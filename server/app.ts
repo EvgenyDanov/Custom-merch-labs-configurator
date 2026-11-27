@@ -1,0 +1,521 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import { loadImage } from '@napi-rs/canvas';
+import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
+import { calcPrice, parsePricing } from '../shared/pricing';
+import { groupPrints } from '../shared/prints';
+import { guessPlacement, guessSide } from '../shared/geometry';
+import { parsePatternSvg } from './lib/svgPattern';
+import { Db } from './lib/db';
+import { buildExport, slug, uploadPath } from './lib/export';
+import { analyzePalette } from './lib/palette';
+import { HttpError, limiter, rateLimit } from './lib/guards';
+import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
+import { contentKey, HEX, nowIso, num, publishProblems, sanitizeColors, sanitizeNames, sanitizePlacement, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export { HttpError };
+
+export interface AppOptions {
+  dataDir: string;
+  adminToken: string;
+  orderWebhook?: WebhookConfig;
+  /** Сколько дней хранить проекты без заявок. */
+  projectTtlDays?: number;
+  /** Значение express «trust proxy», если сервис стоит за nginx. */
+  trustProxy?: string | number | boolean;
+}
+
+const MAX_SIDE = 12000;
+const ORDER_STATUSES: OrderStatus[] = ['new', 'in_work', 'done', 'cancelled'];
+const DAY = 86_400_000;
+
+function sniffImage(buf: Buffer): 'png' | 'jpg' | 'svg' | null {
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (/<svg[\s>]/i.test(buf.subarray(0, 2048).toString('utf8'))) return 'svg';
+  return null;
+}
+
+export function createApp(opts: AppOptions) {
+  if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
+  const db = new Db(opts.dataDir);
+  const app = express();
+  const exportSlot = limiter(2);
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+  const ttlDays = opts.projectTtlDays ?? 180;
+
+  app.disable('x-powered-by');
+  if (opts.trustProxy !== undefined) app.set('trust proxy', opts.trustProxy);
+  app.use(express.json({ limit: '1mb' }));
+
+  // ---- админ-доступ ----
+  const tokenHash = crypto.createHash('sha256').update(opts.adminToken).digest();
+  const adminFails = rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Слишком много неверных попыток. Подождите 15 минут.', countOnlyFailures: true });
+  function admin(req: Request, _res: Response, next: NextFunction) {
+    const got = crypto.createHash('sha256').update(String(req.header('x-admin-token') ?? '')).digest();
+    if (!crypto.timingSafeEqual(got, tokenHash)) return next(new HttpError(401, 'Неверный токен администратора.'));
+    next();
+  }
+  const adminGuard = [adminFails, admin];
+
+  // ---- проекты ----
+  /** Проверяет и нормализует проект из тела запроса относительно снимка изделия. */
+  function buildProject(body: any, product: Product, existing?: Project): Project {
+    const layersRaw = Array.isArray(body?.layers) ? body.layers : [];
+    if (layersRaw.length > 50) throw new HttpError(400, 'Слишком много слоёв (максимум 50).');
+    const layers: Layer[] = layersRaw.map((l: any) => {
+      const piece = product.pieces.find((p) => p.id === l?.pieceId);
+      if (!piece) throw new HttpError(409, 'Изделие обновилось: перезагрузите страницу.');
+      const type = l?.type === 'text' ? 'text' : 'image';
+      const layer: Layer = {
+        id: str(l?.id, 64) || uuid(),
+        pieceId: piece.id,
+        type,
+        cx: num(l?.cx, -5000, 5000, 0),
+        cy: num(l?.cy, -5000, 5000, 0),
+        width: num(l?.width, 1, 3000, 100),
+        height: num(l?.height, 1, 3000, 100),
+        rotation: num(l?.rotation, -360, 360, 0),
+        visible: l?.visible !== false,
+      };
+      if (type === 'image') {
+        const file = str(l?.file, 80);
+        const up = uploadPath(db.uploadsDir, file) && db.getUpload(file);
+        if (!up || !fs.existsSync(path.join(db.uploadsDir, file))) throw new HttpError(400, 'Файл слоя не найден: загрузите изображение заново.');
+        layer.file = file;
+        layer.srcWidthPx = up.widthPx;
+        layer.srcHeightPx = up.heightPx;
+        layer.palette = up.palette;
+      } else {
+        layer.text = str(l?.text, 100);
+        layer.color = HEX.test(l?.color ?? '') ? String(l.color).toLowerCase() : '#000000';
+      }
+      return layer;
+    });
+    const color = product.colors.find((c) => c.hex.toLowerCase() === String(body?.color ?? '').toLowerCase())?.hex ?? product.colors[0]?.hex ?? '#ffffff';
+    const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
+    const technique = product.techniques.includes(body?.technique) ? body.technique : product.techniques[0] ?? '';
+    const t = nowIso();
+    return {
+      id: existing?.id ?? uuid(),
+      productId: product.id,
+      productVersion: product.version,
+      color,
+      size,
+      technique,
+      quantity: Math.round(num(body?.quantity, 1, 100000, 1)),
+      layers,
+      createdAt: existing?.createdAt ?? t,
+      updatedAt: t,
+      orderedAt: existing?.orderedAt,
+    };
+  }
+  const latestProduct = (id: unknown): Product => {
+    const p = db.getPublished(String(id ?? ''));
+    if (!p) throw new HttpError(404, 'Изделие не найдено или снято с публикации.');
+    return p;
+  };
+  const projectProduct = (pr: Project): Product => {
+    const p = db.getProductVersion(pr.productId, pr.productVersion);
+    if (!p) throw new HttpError(404, 'Изделие проекта не найдено.');
+    return p;
+  };
+
+  // ================= публичный API =================
+  app.get('/api/health', (_req, res) => {
+    db.db.prepare('SELECT 1').get();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/products', (_req, res) => {
+    res.json(db.listPublished());
+  });
+
+  app.get('/api/products/:id', (req, res) => {
+    res.json(latestProduct(String(req.params.id)));
+  });
+
+  app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), upload.single('file'), async (req, res) => {
+    if (!req.file) throw new HttpError(400, 'Файл не передан.');
+    const kind = sniffImage(req.file.buffer);
+    if (!kind) throw new HttpError(400, 'Допустимы PNG, JPG и SVG.');
+    const name = `${uuid()}.${kind}`;
+    const full = path.join(db.uploadsDir, name);
+    fs.writeFileSync(full, req.file.buffer);
+    try {
+      const img = await loadImage(full);
+      if (img.width > MAX_SIDE || img.height > MAX_SIDE) throw new HttpError(400, `Изображение больше ${MAX_SIDE} px по стороне.`);
+      const { palette, opaque } = analyzePalette(img);
+      if (!opaque) throw new HttpError(400, 'Изображение полностью прозрачное.');
+      db.insertUpload({ file: name, widthPx: img.width, heightPx: img.height, palette, createdAt: nowIso() });
+      res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind, palette });
+    } catch (e) {
+      fs.rmSync(full, { force: true });
+      throw e instanceof HttpError ? e : new HttpError(400, 'Не удалось прочитать изображение.');
+    }
+  });
+
+  app.use(
+    '/uploads',
+    (_req, res, next) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+      next();
+    },
+    express.static(db.uploadsDir, { index: false, dotfiles: 'deny', maxAge: '1h' }),
+  );
+
+  // Цена по текущему состоянию макета, без сохранения.
+  app.post('/api/price', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые запросы цены.' }), (req, res) => {
+    const product = latestProduct(req.body?.productId);
+    const project = buildProject(req.body, product);
+    res.json(calcPrice({ project, product, pricing: db.getPricing() }));
+  });
+
+  app.post('/api/projects', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много проектов. Попробуйте позже.' }), (req, res) => {
+    const product = latestProduct(req.body?.productId);
+    const project = buildProject(req.body, product);
+    db.insertProject(project);
+    res.status(201).json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    const cur = db.getProject(String(req.params.id));
+    if (!cur) throw new HttpError(404, 'Проект не найден.');
+    const product = projectProduct(cur);
+    const project = buildProject(req.body, product, cur);
+    db.saveProject(project);
+    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+  });
+
+  app.get('/api/projects/:id', (req, res) => {
+    const project = db.getProject(String(req.params.id));
+    if (!project) throw new HttpError(404, 'Проект не найден.');
+    const product = projectProduct(project);
+    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+  });
+
+  app.get('/api/projects/:id/export', async (req, res) => {
+    const project = db.getProject(String(req.params.id));
+    if (!project) throw new HttpError(404, 'Проект не найден.');
+    const product = projectProduct(project);
+    await sendExport(res, product, project);
+  });
+
+  async function sendExport(res: Response, product: Product, project: Project) {
+    if (!groupPrints(product, project).prints.length) throw new HttpError(422, 'В проекте нет принтов внутри зон печати.');
+    const result = await exportSlot(() => buildExport({ product, project, pricing: db.getPricing(), uploadsDir: db.uploadsDir }));
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="labs-${slug(product.name)}-${project.id.slice(0, 8)}.zip"`);
+    res.setHeader('X-Export-Warnings', String(result.warnings.length));
+    res.send(result.zip);
+  }
+
+  function parseCustomer(b: any): Customer {
+    const name = str(b?.name, 100);
+    const phone = str(b?.phone, 30);
+    const email = str(b?.email, 120);
+    const comment = str(b?.comment, 2000);
+    if (!name) throw new HttpError(400, 'Укажите имя.');
+    if (phone && phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Телефон указан неверно.');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, 'Почта указана неверно.');
+    if (!phone && !email) throw new HttpError(400, 'Укажите телефон или почту, чтобы с вами связаться.');
+    return { name, phone, email, comment };
+  }
+
+  async function deliverWebhook(order: Order) {
+    if (!opts.orderWebhook) return;
+    const err = await sendOrderWebhook(opts.orderWebhook, order);
+    db.setOrderWebhook(order.id, err ? 'failed' : 'sent', err ?? '');
+  }
+
+  app.post('/api/projects/:id/order', rateLimit({ windowMs: 3600_000, max: 10, message: 'Слишком много заявок с вашего адреса.' }), async (req, res) => {
+    const cur = db.getProject(String(req.params.id));
+    if (!cur) throw new HttpError(404, 'Проект не найден.');
+    const customer = parseCustomer(req.body);
+    const product = projectProduct(cur);
+    // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
+    const project = req.body?.layers ? buildProject(req.body, product, cur) : cur;
+    if (!groupPrints(product, project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати.');
+    project.orderedAt = nowIso();
+    db.saveProject(project);
+    const price = calcPrice({ project, product, pricing: db.getPricing() });
+    const id = db.insertOrder(project.id, customer, { project, product, price }, nowIso());
+    const order = db.getOrder(id)!;
+    await deliverWebhook(order);
+    res.status(201).json({ orderId: id, price: price.price, problems: price.problems });
+  });
+
+  // ================= админ API =================
+  app.get('/api/admin/check', ...adminGuard, (_req, res) => {
+    res.json({ ok: true, webhook: !!opts.orderWebhook });
+  });
+
+  app.get('/api/admin/pricing', ...adminGuard, (_req, res) => {
+    res.json(db.getPricing());
+  });
+
+  app.put('/api/admin/pricing', ...adminGuard, (req, res) => {
+    const r = parsePricing(req.body);
+    if (!r.ok) throw new HttpError(422, 'Прайс заполнен неверно.', r.errors);
+    // Нельзя убрать технику или ткань, на которые ссылаются изделия.
+    const broken: string[] = [];
+    for (const p of db.listProducts()) {
+      for (const t of p.techniques) if (!r.pricing.techniques.some((x) => x.name === t)) broken.push(`Техника «${t}» используется изделием «${p.name}».`);
+      if (!r.pricing.fabrics.some((f) => f.name === p.fabric)) broken.push(`Ткань «${p.fabric}» используется изделием «${p.name}».`);
+    }
+    if (broken.length) throw new HttpError(422, 'Сначала поправьте изделия, которые используют удаляемые позиции.', broken);
+    db.setPricing(r.pricing);
+    res.json(r.pricing);
+  });
+
+  app.get('/api/admin/patterns', ...adminGuard, (_req, res) => {
+    res.json(db.listPatterns());
+  });
+
+  app.post('/api/admin/patterns', ...adminGuard, upload.single('file'), (req, res) => {
+    if (!req.file) throw new HttpError(400, 'Файл не передан.');
+    if (sniffImage(req.file.buffer) !== 'svg') throw new HttpError(400, 'Нужен файл SVG.');
+    const mm = req.body?.mmPerUnit ? Number(req.body.mmPerUnit) : undefined;
+    if (mm !== undefined && !(mm > 0 && mm < 1000)) throw new HttpError(400, 'Некорректный масштаб.');
+    let parsed;
+    try {
+      parsed = parsePatternSvg(req.file.buffer.toString('utf8'), { mmPerUnit: mm });
+    } catch (e) {
+      throw new HttpError(422, (e as Error).message);
+    }
+    const pattern: Pattern = {
+      id: uuid(),
+      originalName: path.basename(String(req.file.originalname ?? 'pattern.svg')).slice(0, 120),
+      mmPerUnit: parsed.mmPerUnit,
+      pieces: parsed.pieces,
+      warnings: parsed.warnings,
+      createdAt: nowIso(),
+    };
+    fs.writeFileSync(path.join(db.patternsDir, `${pattern.id}.svg`), req.file.buffer);
+    db.insertPattern(pattern);
+    res.status(201).json(pattern);
+  });
+
+  app.get('/api/admin/patterns/:id', ...adminGuard, (req, res) => {
+    const p = db.getPattern(String(req.params.id));
+    if (!p) throw new HttpError(404, 'Лекало не найдено.');
+    res.json(p);
+  });
+
+  /** Изделие для админки: рабочая копия, есть ли правки после публикации. */
+  function adminView(p: Product) {
+    const snap = p.version > 0 ? db.getProductVersion(p.id, p.version) : null;
+    return { ...p, dirty: !snap || contentKey(snap) !== contentKey(p), problems: publishProblems(p, db.getPricing()) };
+  }
+
+  app.get('/api/admin/products', ...adminGuard, (_req, res) => {
+    res.json(db.listProducts().map(adminView));
+  });
+
+  app.get('/api/admin/products/:id', ...adminGuard, (req, res) => {
+    const p = db.getProduct(String(req.params.id));
+    if (!p) throw new HttpError(404, 'Изделие не найдено.');
+    res.json(adminView(p));
+  });
+
+  app.post('/api/admin/products', ...adminGuard, (req, res) => {
+    const pattern = db.getPattern(String(req.body?.patternId ?? ''));
+    if (!pattern) throw new HttpError(404, 'Лекало не найдено.');
+    const chosen: number[] = Array.isArray(req.body?.pieceIndexes)
+      ? req.body.pieceIndexes.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < pattern.pieces.length)
+      : pattern.pieces.map((_, i) => i);
+    if (!chosen.length) throw new HttpError(400, 'Не выбрано ни одной детали.');
+    const frontSrc = chosen.map((i) => pattern.pieces[i]).find((p) => guessSide(p.name) === 'front') ?? pattern.pieces[chosen[0]];
+    const ctx = { frontW: frontSrc.width, frontH: frontSrc.height };
+    const pieces: Piece[] = chosen.map((pi, n) => {
+      const src = pattern.pieces[pi];
+      const side = guessSide(src.name);
+      return {
+        id: uuid(),
+        name: src.name,
+        side,
+        contour: src.contour,
+        width: src.width,
+        height: src.height,
+        zones: [{ id: uuid(), label: 'Основная зона', x: Math.round(src.width * 0.1), y: Math.round(src.height * 0.12), w: Math.round(src.width * 0.8), h: Math.round(src.height * 0.68) }],
+        placement: guessPlacement(side, src.width, src.height, n, ctx),
+      };
+    });
+    const pricing = db.getPricing();
+    const t = nowIso();
+    const product: Product = {
+      id: uuid(),
+      name: str(req.body?.name, 120) || pattern.originalName.replace(/\.svg$/i, '') || 'Новое изделие',
+      status: 'draft',
+      version: 0,
+      patternId: pattern.id,
+      pieces,
+      colors: sanitizeColors([{ name: 'Белый', hex: '#ffffff' }, { name: 'Чёрный', hex: '#1a1a1a' }]),
+      sizes: [{ name: 'M', scale: 1 }],
+      techniques: pricing.techniques.slice(0, 1).map((x) => x.name),
+      fabric: pricing.fabrics[0]?.name ?? '',
+      createdAt: t,
+      updatedAt: t,
+    };
+    db.insertProduct(product);
+    res.status(201).json(adminView(product));
+  });
+
+  app.put('/api/admin/products/:id', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const b = req.body ?? {};
+    product.name = str(b.name, 120) || product.name;
+    product.fabric = str(b.fabric, 60) || product.fabric;
+    if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
+    if (b.sizes !== undefined) product.sizes = sanitizeSizes(b.sizes);
+    if (b.techniques !== undefined) product.techniques = sanitizeNames(b.techniques);
+    if (Array.isArray(b.pieces)) {
+      const next: Piece[] = [];
+      for (const raw of b.pieces) {
+        const cur = product.pieces.find((p) => p.id === raw?.id);
+        if (!cur) continue;
+        next.push({
+          ...cur,
+          name: str(raw.name, 80) || cur.name,
+          side: ['front', 'back', 'left', 'right', 'other'].includes(raw.side) ? raw.side : cur.side,
+          zones: sanitizeZones(raw.zones, cur),
+          placement: sanitizePlacement(raw.placement, cur.placement),
+        });
+      }
+      if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
+      product.pieces = next;
+    }
+    product.updatedAt = nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
+  app.post('/api/admin/products/:id/publish', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const problems = publishProblems(product, db.getPricing());
+    if (problems.length) throw new HttpError(422, 'Изделие нельзя опубликовать.', problems);
+    res.json(adminView(db.publishProduct(product, nowIso())));
+  });
+
+  app.post('/api/admin/products/:id/unpublish', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    product.status = 'draft';
+    product.updatedAt = nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
+  app.delete('/api/admin/products/:id', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    if (product.status === 'published') throw new HttpError(409, 'Сначала снимите изделие с публикации.');
+    if (db.productHasProjects(product.id)) throw new HttpError(409, 'По изделию есть проекты клиентов: удалять нельзя, оставьте его снятым с публикации.');
+    db.deleteProduct(product.id);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/orders', ...adminGuard, (_req, res) => {
+    res.json(db.listOrders());
+  });
+
+  app.get('/api/admin/orders/:id', ...adminGuard, (req, res) => {
+    const o = db.getOrder(Number(String(req.params.id)));
+    if (!o) throw new HttpError(404, 'Заявка не найдена.');
+    res.json(o);
+  });
+
+  app.patch('/api/admin/orders/:id', ...adminGuard, (req, res) => {
+    const id = Number(String(req.params.id));
+    if (!db.getOrder(id)) throw new HttpError(404, 'Заявка не найдена.');
+    if (!ORDER_STATUSES.includes(req.body?.status)) throw new HttpError(400, 'Неизвестный статус.');
+    db.setOrderStatus(id, req.body.status);
+    res.json(db.getOrder(id));
+  });
+
+  app.post('/api/admin/orders/:id/resend', ...adminGuard, async (req, res) => {
+    const order = db.getOrder(Number(String(req.params.id)));
+    if (!order) throw new HttpError(404, 'Заявка не найдена.');
+    if (!opts.orderWebhook) throw new HttpError(409, 'Адрес для отправки заявок (ORDER_WEBHOOK_URL) не настроен.');
+    await deliverWebhook(order);
+    res.json(db.getOrder(order.id));
+  });
+
+  app.get('/api/admin/orders/:id/export', ...adminGuard, async (req, res) => {
+    const snap = db.getOrderSnapshot(Number(String(req.params.id)));
+    if (!snap) throw new HttpError(404, 'Заявка не найдена.');
+    await sendExport(res, snap.product, snap.project);
+  });
+
+  // Шрифт, которым сервер рисует надписи в принтах: тот же отдаём в превью, чтобы совпадала ширина.
+  app.use('/fonts', express.static(path.join(HERE, 'assets', 'fonts'), { index: false, dotfiles: 'deny', maxAge: '7d' }));
+
+  // ---- клиент (сборка Vite) ----
+  const dist = path.join(HERE, '..', 'web', 'dist');
+  if (fs.existsSync(dist)) app.use(express.static(dist));
+
+  app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Не найдено.')));
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message, details: err.details });
+    } else if (err instanceof multer.MulterError) {
+      res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше 20 МБ.' : 'Ошибка загрузки файла.' });
+    } else if ((err as any)?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Некорректный JSON.' });
+    } else {
+      console.error(err);
+      res.status(500).json({ error: 'Внутренняя ошибка сервера.' });
+    }
+  });
+
+  // ---- уборка ----
+  /** Удаляет старые неоформленные проекты и загрузки, на которые никто не ссылается. */
+  function housekeeping(): { projects: number; uploads: number } {
+    const projects = db.purgeProjects(new Date(Date.now() - ttlDays * DAY).toISOString());
+    const used = db.referencedUploads();
+    const cutoff = Date.now() - DAY;
+    let uploads = 0;
+    for (const u of db.allUploads()) {
+      if (used.has(u.file) || Date.parse(u.createdAt) > cutoff) continue;
+      fs.rmSync(path.join(db.uploadsDir, u.file), { force: true });
+      db.deleteUpload(u.file);
+      uploads++;
+    }
+    // Файлы без записи (сбой посреди загрузки).
+    for (const f of fs.readdirSync(db.uploadsDir)) {
+      const full = path.join(db.uploadsDir, f);
+      if (!used.has(f) && !db.getUpload(f) && fs.statSync(full).mtimeMs < cutoff) {
+        fs.rmSync(full, { force: true });
+        uploads++;
+      }
+    }
+    return { projects, uploads };
+  }
+  const timer = setInterval(() => {
+    try {
+      housekeeping();
+    } catch (e) {
+      console.error('housekeeping', e);
+    }
+  }, 6 * 3600_000);
+  timer.unref();
+
+  return {
+    app,
+    db,
+    housekeeping,
+    close() {
+      clearInterval(timer);
+      db.close();
+    },
+  };
+}

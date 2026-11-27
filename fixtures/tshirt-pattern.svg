@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Учебное лекало футболки, нарисовано для проверки разбора. Размеры в мм. Не является чьей-либо выкройкой. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1200mm" height="1000mm" viewBox="0 0 1200 1000">
+  <defs>
+    <rect id="ignored" x="0" y="0" width="5000" height="5000"/>
+  </defs>
+  <g id="Перед" transform="translate(20,20)">
+    <path d="M160 0C190 70 330 70 360 0L470 35C440 110 440 190 460 240L460 700L60 700L60 240C80 190 80 110 50 35Z" fill="none" stroke="#000"/>
+    <circle cx="260" cy="300" r="4"/>
+  </g>
+  <g id="Спинка" transform="translate(520,20)">
+    <path d="M160 0C190 25 330 25 360 0L470 35C440 110 440 190 460 240L460 700L60 700L60 240C80 190 80 110 50 35Z" fill="none" stroke="#000"/>
+    <line x1="260" y1="100" x2="260" y2="600" stroke="#000"/>
+  </g>
+  <g data-name="Рукав левый" transform="translate(20,760) translate(0,-0.001)">
+    <path d="M0 60C60 10 180 10 240 60L220 220L20 220Z" fill="none" stroke="#000"/>
+  </g>
+  <g transform="translate(300,740) scale(1,1)">
+    <path data-name="Рукав правый" d="M0 60C60 10 180 10 240 60L220 220L20 220Z" fill="none" stroke="#000" transform="translate(20,20)"/>
+  </g>
+</svg>
