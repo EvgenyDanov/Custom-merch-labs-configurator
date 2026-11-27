@@ -1,0 +1,88 @@
+import crypto from 'node:crypto';
+import type { ColorOption, Piece, Placement3D, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
+import { isDarkColor } from '../../shared/colors';
+
+export const HEX = /^#[0-9a-f]{6}$/i;
+export const num = (v: unknown, min: number, max: number, def: number): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+};
+export const str = (v: unknown, max: number, def = ''): string => (typeof v === 'string' ? v.trim().slice(0, max) : def);
+export const uuid = () => crypto.randomUUID();
+export const nowIso = () => new Date().toISOString();
+
+export function sanitizeZones(raw: unknown, piece: Pick<Piece, 'width' | 'height'>): PrintZone[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 10).map((z: any, i) => {
+    const x = num(z?.x, 0, piece.width - 5, 0);
+    const y = num(z?.y, 0, piece.height - 5, 0);
+    return {
+      id: str(z?.id, 64) || uuid(),
+      label: str(z?.label, 80) || `Зона ${i + 1}`,
+      x,
+      y,
+      w: num(z?.w, 5, piece.width - x, piece.width - x),
+      h: num(z?.h, 5, piece.height - y, piece.height - y),
+    };
+  });
+}
+
+export function sanitizePlacement(raw: any, cur: Placement3D): Placement3D {
+  return {
+    x: num(raw?.x, -500, 500, cur.x),
+    y: num(raw?.y, -500, 500, cur.y),
+    z: num(raw?.z, -500, 500, cur.z),
+    rotX: num(raw?.rotX, -360, 360, cur.rotX),
+    rotY: num(raw?.rotY, -360, 360, cur.rotY),
+    rotZ: num(raw?.rotZ, -360, 360, cur.rotZ),
+    bendDeg: num(raw?.bendDeg, 0, 355, cur.bendDeg),
+  };
+}
+
+export function sanitizeColors(raw: unknown): ColorOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ColorOption[] = [];
+  for (const c of raw.slice(0, 40) as any[]) {
+    if (!HEX.test(c?.hex ?? '')) continue;
+    const hex = String(c.hex).toLowerCase();
+    if (seen.has(hex)) continue;
+    seen.add(hex);
+    out.push({ name: str(c.name, 40) || hex, hex, dark: typeof c.dark === 'boolean' ? c.dark : isDarkColor(hex) });
+  }
+  return out;
+}
+
+export function sanitizeSizes(raw: unknown): SizeOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SizeOption[] = [];
+  for (const s of raw.slice(0, 30) as any[]) {
+    const name = str(s?.name, 20);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, scale: Math.round(num(s?.scale, 0.3, 3, 1) * 1000) / 1000 });
+  }
+  return out;
+}
+
+export function sanitizeNames(raw: unknown, max = 30): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((s) => str(s, 60)).filter(Boolean))].slice(0, max);
+}
+
+/** Что мешает опубликовать изделие. Пустой список — можно. */
+export function publishProblems(p: Product, pricing: Pricing): string[] {
+  const out: string[] = [];
+  if (!p.pieces.length) out.push('Нет деталей.');
+  for (const piece of p.pieces) if (!piece.zones.length) out.push(`У детали «${piece.name}» нет зоны печати.`);
+  if (!p.colors.length) out.push('Не задано ни одного цвета.');
+  if (!p.sizes.length) out.push('Не задано ни одного размера.');
+  if (!p.techniques.length) out.push('Не выбрано ни одной техники печати.');
+  for (const t of p.techniques) if (!pricing.techniques.some((x) => x.name === t)) out.push(`Техники «${t}» нет в прайсе.`);
+  if (!pricing.fabrics.some((f) => f.name === p.fabric)) out.push(`Ткани «${p.fabric}» нет в прайсе.`);
+  return out;
+}
+
+/** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric]);

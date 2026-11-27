@@ -1,0 +1,37 @@
+import type { Order } from '../../shared/types';
+
+export interface WebhookConfig {
+  url: string;
+  /** Публичный адрес сервиса, чтобы в уведомлении была ссылка на заявку в админке. */
+  publicUrl?: string;
+}
+
+/** Отправляет заявку на сторонний адрес (CRM, Tilda-вебхук, бот). Возвращает текст ошибки или null. */
+export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promise<string | null> {
+  try {
+    const r = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event: 'order.created',
+        orderId: order.id,
+        createdAt: order.createdAt,
+        customer: order.customer,
+        product: order.productName,
+        size: order.size,
+        color: order.color,
+        technique: order.technique,
+        quantity: order.quantity,
+        total: order.price?.total ?? null,
+        perItem: order.price?.perItem ?? null,
+        problems: order.problems,
+        warnings: order.warnings,
+        adminUrl: cfg.publicUrl ? `${cfg.publicUrl.replace(/\/$/, '')}/admin.html#order=${order.id}` : null,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    return r.ok ? null : `Ответ ${r.status}`;
+  } catch (e) {
+    return (e as Error).message || 'Нет связи';
+  }
+}

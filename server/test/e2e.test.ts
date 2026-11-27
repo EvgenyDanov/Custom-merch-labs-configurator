@@ -1,0 +1,358 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import JSZip from 'jszip';
+import { createCanvas } from '@napi-rs/canvas';
+import { PDFDocument } from 'pdf-lib';
+import { createApp } from '../app';
+import { parsePatternSvg } from '../lib/svgPattern';
+import http from 'node:http';
+import { calcPrice } from '../../shared/pricing';
+import { effectiveDpi } from '../../shared/prints';
+import { DEFAULT_PRICING } from '../lib/defaultPricing';
+import type { Layer, Product, Project } from '../../shared/types';
+
+const ROOT = path.join(import.meta.dirname, '..', '..');
+const TOKEN = 'test-token-123456';
+
+function startServer(extra: Partial<Parameters<typeof createApp>[0]> = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'labs-test-'));
+  const { app, db, housekeeping, close } = createApp({ dataDir, adminToken: TOKEN, ...extra });
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    base,
+    db,
+    housekeeping,
+    dataDir,
+    close: () => {
+      server.close();
+      close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+function testPng(w: number, h: number): Buffer {
+  const c = createCanvas(w, h);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#e11';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(w / 4, h / 4, w / 2, h / 2);
+  return c.toBuffer('image/png');
+}
+
+test('parser: масштаб, имена, пропуск меток и вспомогательных элементов', () => {
+  const svg = fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg'), 'utf8');
+  const r = parsePatternSvg(svg);
+  assert.equal(r.mmPerUnit, 1);
+  const names = r.pieces.map((p) => p.name).sort();
+  assert.deepEqual(names, ['Перед', 'Рукав левый', 'Рукав правый', 'Спинка'].sort());
+  const front = r.pieces.find((p) => p.name === 'Перед')!;
+  assert.ok(Math.abs(front.width - 420) < 1.5, `ширина переда ${front.width}`);
+  assert.ok(Math.abs(front.height - 700) < 1.5, `высота переда ${front.height}`);
+  // круг радиусом 4 мм и линия-метка не стали деталями, defs тоже
+  assert.equal(r.pieces.length, 4);
+  assert.ok(r.warnings.some((w) => w.includes('Масштаб')));
+});
+
+test('parser: мусор и единицы', () => {
+  assert.throws(() => parsePatternSvg('<html></html>'), /не похож на SVG/);
+  const cm = parsePatternSvg('<svg xmlns="http://www.w3.org/2000/svg" width="20cm" height="20cm" viewBox="0 0 20 20"><rect x="0" y="0" width="10" height="10"/></svg>');
+  assert.equal(cm.mmPerUnit, 10);
+  assert.equal(cm.pieces[0].width, 100);
+  const forced = parsePatternSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="0" y="0" width="100" height="100"/></svg>', { mmPerUnit: 2 });
+  assert.equal(forced.pieces[0].width, 200);
+});
+
+
+// ---------- цена ----------
+const zoneFor = (w: number, h: number) => ({ id: 'z', label: 'Зона', x: 0, y: 0, w, h });
+const mkProduct = (over: Partial<Product> = {}): Product => ({
+  id: 'prod', name: 'Тест', status: 'published', version: 1, patternId: 'pat',
+  pieces: [{ id: 'p1', name: 'Перед', side: 'front', contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)], placement: { x: 0, y: 0, z: 0, rotX: 0, rotY: 0, rotZ: 0, bendDeg: 180 } }],
+  colors: [{ name: 'Белый', hex: '#ffffff', dark: false }, { name: 'Чёрный', hex: '#111111', dark: true }],
+  sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }],
+  techniques: DEFAULT_PRICING.techniques.map((t) => t.name), fabric: 'Футболка, хлопок', createdAt: '', updatedAt: '', ...over,
+});
+const imgLayer = (over: Partial<Layer> = {}): Layer => ({ id: 'l', pieceId: 'p1', type: 'image', file: 'x', cx: 200, cy: 150, width: 210, height: 300, rotation: 0, visible: true, palette: ['#ff0000', '#00ff00', '#0000ff'], ...over });
+const mkProject = (layers: Layer[], over: Partial<Project> = {}): Project => ({ id: 'pr', productId: 'prod', productVersion: 1, color: '#111111', size: 'M', technique: 'Шелкография, пластизоль', quantity: 100, layers, createdAt: '', updatedAt: '', ...over });
+
+test('price: контрольная точка прайса — 100 шт, А4, 3 цвета + подложка ≈ 133 руб/шт, формы 4×750', () => {
+  const r = calcPrice({ project: mkProject([imgLayer()]), product: mkProduct(), pricing: DEFAULT_PRICING });
+  assert.ok(r.price, r.problems.join());
+  assert.equal(r.price.lines[0].colors, 4);
+  assert.ok(Math.abs(r.price.lines[0].perItemRub - 133) < 1.5, `на изделие ${r.price.lines[0].perItemRub}`);
+  assert.equal(r.price.lines[0].setupRub, 3000);
+  assert.equal(r.price.total, Math.round(r.price.lines[0].perItemRub * 100 + 3000));
+});
+
+test('price: ткань, размер, тёмная ткань, минимум и ограничения', () => {
+  const base = calcPrice({ project: mkProject([imgLayer()]), product: mkProduct(), pricing: DEFAULT_PRICING }).price!;
+  const hood = calcPrice({ project: mkProject([imgLayer()]), product: mkProduct({ fabric: 'Толстовка' }), pricing: DEFAULT_PRICING }).price!;
+  assert.ok(Math.abs(hood.lines[0].perItemRub / base.lines[0].perItemRub - 1.5) < 0.01);
+  // светлая ткань: без подложки на один цвет меньше
+  const light = calcPrice({ project: mkProject([imgLayer()], { color: '#ffffff' }), product: mkProduct(), pricing: DEFAULT_PRICING }).price!;
+  assert.equal(light.lines[0].colors, 3);
+  // размер L больше на 10%: площадь на 21%
+  const big = calcPrice({ project: mkProject([imgLayer()], { size: 'L' }), product: mkProduct(), pricing: DEFAULT_PRICING }).price!;
+  assert.ok(Math.abs(big.lines[0].areaMm2 / base.lines[0].areaMm2 - 1.21) < 0.01);
+  // тираж меньше 50: не меньше 4000
+  const few = calcPrice({ project: mkProject([imgLayer({ width: 20, height: 20 })], { quantity: 10 }), product: mkProduct(), pricing: DEFAULT_PRICING }).price!;
+  assert.equal(few.total, 4000);
+  assert.ok(few.notes.length === 1);
+  // фотография: слишком много цветов для красок, но полноцветная техника считает
+  const photo = imgLayer({ palette: ['#100000', '#001000', '#000010', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#00ffff', '#ff00ff', '#888888'] });
+  const bad = calcPrice({ project: mkProject([photo]), product: mkProduct(), pricing: DEFAULT_PRICING });
+  assert.equal(bad.price, null);
+  assert.match(bad.problems[0], /не больше 6/);
+  const full = { ...DEFAULT_PRICING, techniques: [...DEFAULT_PRICING.techniques, { name: 'DTF', coef: 1.4, mode: 'full' as const, underbase: false, extraColors: 0 }] };
+  const dtf = calcPrice({ project: mkProject([photo], { technique: 'DTF' }), product: mkProduct({ techniques: ['DTF'] }), pricing: full }).price!;
+  assert.equal(dtf.lines[0].setupRub, 0);
+  // принт больше максимального формата формы
+  const huge = calcPrice({ project: mkProject([imgLayer({ width: 400, height: 500, cy: 250 })]), product: mkProduct(), pricing: DEFAULT_PRICING });
+  assert.match(huge.problems.join(), /больше максимального формата/);
+  // пустой макет
+  assert.equal(calcPrice({ project: mkProject([]), product: mkProduct(), pricing: DEFAULT_PRICING }).price, null);
+  assert.equal(effectiveDpi(3000, 254), 300);
+});
+
+// ---------- сервер ----------
+const JSON_H = { 'content-type': 'application/json' };
+const admin = { 'x-admin-token': TOKEN };
+const j = async (res: Response) => ({ status: res.status, body: (await res.json().catch(() => null)) as any });
+
+async function upPng(base: string, w = 1500, h = 1000) {
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array(testPng(w, h))], { type: 'image/png' }), 'logo.png');
+  return j(await fetch(`${base}/api/uploads`, { method: 'POST', body: fd }));
+}
+
+async function makePublished(base: string) {
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
+  const pat = await j(await fetch(`${base}/api/admin/patterns`, { method: 'POST', headers: admin, body: fd }));
+  assert.equal(pat.status, 201);
+  assert.equal(pat.body.pieces.length, 4);
+  const prod = await j(await fetch(`${base}/api/admin/products`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ patternId: pat.body.id, name: 'Футболка тест' }) }));
+  assert.equal(prod.status, 201);
+  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }] }) }));
+  assert.equal(put.status, 200);
+  return { pat: pat.body, product: put.body };
+}
+
+test('e2e: лекало → изделие → версии → проект → цена → экспорт', async (t) => {
+  const { base, close } = startServer();
+  t.after(close);
+  assert.equal((await fetch(`${base}/api/admin/products`)).status, 401);
+
+  const { product: draft } = await makePublished(base);
+  assert.equal(draft.status, 'draft');
+  const front0 = draft.pieces.find((p: any) => p.name === 'Перед');
+  assert.equal(front0.side, 'front');
+  assert.equal(front0.placement.bendDeg, 180);
+  assert.equal(draft.pieces.find((p: any) => p.name === 'Рукав левый').placement.bendDeg, 330);
+  assert.equal((await j(await fetch(`${base}/api/products`))).body.length, 0);
+  assert.equal((await fetch(`${base}/api/products/${draft.id}`)).status, 404);
+
+  // публикация: версия 1, правок нет
+  const pub = await j(await fetch(`${base}/api/admin/products/${draft.id}/publish`, { method: 'POST', headers: admin }));
+  assert.equal(pub.status, 200);
+  assert.equal(pub.body.version, 1);
+  assert.equal(pub.body.dirty, false);
+  const product = pub.body;
+  const front = product.pieces.find((p: any) => p.name === 'Перед');
+
+  // загрузки: подделка отклоняется, настоящий png даёт палитру
+  const bad = new FormData();
+  bad.append('file', new Blob(['not an image at all'], { type: 'image/png' }), 'x.png');
+  assert.equal((await fetch(`${base}/api/uploads`, { method: 'POST', body: bad })).status, 400);
+  const up = await upPng(base);
+  assert.equal(up.status, 200);
+  assert.equal(up.body.widthPx, 1500);
+  assert.equal(up.body.palette.length, 2);
+
+  const zone = front.zones[0];
+  const body = {
+    productId: product.id, color: '#1a1a1a', size: 'L', technique: product.techniques[0], quantity: 100,
+    layers: [
+      { pieceId: front.id, type: 'image', file: up.body.file, cx: zone.x + zone.w / 2, cy: zone.y + 120, width: 250, height: 167, rotation: 0, palette: ['#000000'] },
+      { pieceId: front.id, type: 'text', text: 'Тест привет', color: '#112233', cx: zone.x + zone.w / 2, cy: zone.y + 300, width: 200, height: 30, rotation: 0 },
+      { pieceId: front.id, type: 'image', file: up.body.file, cx: 5000, cy: 5000, width: 50, height: 50, rotation: 0 },
+    ],
+  };
+  const created = await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }));
+  assert.equal(created.status, 201);
+  const price = created.body.price;
+  assert.ok(price && price.total > 0, JSON.stringify(created.body.problems));
+  // палитра слоя берётся с сервера, а не от клиента: у картинки 2 цвета + надпись + подложка
+  assert.equal(price.lines[0].colors, 4);
+  assert.ok(created.body.warnings.some((w: string) => /вне зон/.test(w)));
+  // «живая» цена без сохранения совпадает
+  const live = await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }));
+  assert.equal(live.body.price.total, price.total);
+
+  const evil = { ...body, layers: [{ ...body.layers[0], file: '../../etc/passwd' }] };
+  assert.equal((await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify(evil) })).status, 400);
+
+  // экспорт размера L: размеры в мм = лекало × 1.1
+  const ex = await fetch(`${base}/api/projects/${created.body.project.id}/export`);
+  assert.equal(ex.status, 200);
+  const zip = await JSZip.loadAsync(Buffer.from(await ex.arrayBuffer()));
+  const files = Object.keys(zip.files);
+  const pngs = files.filter((f) => f.startsWith('prints/') && f.endsWith('.png'));
+  assert.equal(pngs.length, 1, files.join(', '));
+  assert.ok(files.includes('techcard.pdf'));
+  assert.match(await zip.file('warnings.txt')!.async('string'), /вне зон/);
+  const png = await zip.file(pngs[0])!.async('nodebuffer');
+  const m = /_(\d+)x(\d+)mm\.png$/.exec(pngs[0])!;
+  assert.ok(Math.abs(Number(m[1]) - 275) <= 1, `ширина ${m[1]} мм`);
+  assert.ok(Math.abs(Number(m[2]) - 306) <= 1.5, `высота ${m[2]} мм`);
+  assert.ok(Math.abs(png.readUInt32BE(16) - Number(m[1]) * (300 / 25.4)) <= 6.5);
+  assert.ok(Math.abs(png.readUInt32BE(20) - Number(m[2]) * (300 / 25.4)) <= 6.5);
+  const phys = png.indexOf(Buffer.from('pHYs'));
+  assert.ok(phys > 0 && png.readUInt32BE(phys + 4) === Math.round(300 / 0.0254));
+  const pdf = await PDFDocument.load(await zip.file('techcard.pdf')!.async('nodebuffer'));
+  assert.ok(pdf.getPageCount() >= 2);
+
+  // правка изделия: админ видит неопубликованные изменения, клиенты — прежнюю версию
+  const edit = JSON.parse(JSON.stringify(product));
+  edit.pieces[0].zones[0].w = 50;
+  const put = await j(await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify(edit) }));
+  assert.equal(put.body.dirty, true);
+  const pubList = (await j(await fetch(`${base}/api/products`))).body;
+  assert.notEqual(pubList[0].pieces[0].zones[0].w, 50);
+  const pub2 = await j(await fetch(`${base}/api/admin/products/${product.id}/publish`, { method: 'POST', headers: admin }));
+  assert.equal(pub2.body.version, 2);
+  // старый проект остаётся на версии 1 и считается как раньше
+  const again = await j(await fetch(`${base}/api/projects/${created.body.project.id}`));
+  assert.equal(again.body.project.productVersion, 1);
+  assert.equal(again.body.price.total, price.total);
+  assert.equal((await fetch(`${base}/api/projects/${created.body.project.id}/export`)).status, 200);
+  const fresh = await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ ...body, layers: [] }) }));
+  assert.equal(fresh.body.project.productVersion, 2);
+});
+
+test('e2e: прайс в админке, публикация проверяет прайс', async (t) => {
+  const { base, close } = startServer();
+  t.after(close);
+  const { product } = await makePublished(base);
+  const pr = await j(await fetch(`${base}/api/admin/pricing`, { headers: admin }));
+  assert.equal(pr.body.markupFloor, 2.4);
+  // нельзя убрать технику, которую использует изделие
+  const noTech = { ...pr.body, techniques: pr.body.techniques.slice(1) };
+  const rej = await j(await fetch(`${base}/api/admin/pricing`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify(noTech) }));
+  assert.equal(rej.status, 422);
+  assert.match(rej.body.details[0], /используется изделием/);
+  // неверные числа
+  const wrong = await j(await fetch(`${base}/api/admin/pricing`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ ...pr.body, baseRubPerMm2: -1 }) }));
+  assert.equal(wrong.status, 422);
+  // публикация с техникой не из прайса отклоняется
+  await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ techniques: ['Несуществующая'] }) });
+  const bad = await j(await fetch(`${base}/api/admin/products/${product.id}/publish`, { method: 'POST', headers: admin }));
+  assert.equal(bad.status, 422);
+  assert.match(bad.body.details.join(), /нет в прайсе/);
+  // изменение прайса меняет цену
+  await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ techniques: [pr.body.techniques[0].name] }) });
+  const pub = await j(await fetch(`${base}/api/admin/products/${product.id}/publish`, { method: 'POST', headers: admin }));
+  assert.equal(pub.status, 200);
+  const up = await upPng(base);
+  const front = pub.body.pieces.find((p: any) => p.side === 'front');
+  const body = { productId: product.id, quantity: 100, layers: [{ pieceId: front.id, type: 'image', file: up.body.file, cx: 200, cy: 200, width: 150, height: 100, rotation: 0 }] };
+  const p1 = (await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }))).body.price.total;
+  await fetch(`${base}/api/admin/pricing`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ ...pr.body, baseRubPerMm2: pr.body.baseRubPerMm2 * 2 }) });
+  const p2 = (await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }))).body.price.total;
+  assert.ok(p2 > p1);
+});
+
+test('e2e: заявка, вебхук, повторная отправка, экспорт из снимка', async (t) => {
+  const received: any[] = [];
+  let failNext = false;
+  const hook = http.createServer((req, res) => {
+    let d = '';
+    req.on('data', (c) => (d += c));
+    req.on('end', () => {
+      received.push(JSON.parse(d));
+      res.statusCode = failNext ? 500 : 200;
+      res.end('ok');
+    });
+  }).listen(0);
+  const hookUrl = `http://127.0.0.1:${(hook.address() as AddressInfo).port}/hook`;
+  const { base, close } = startServer({ orderWebhook: { url: hookUrl, publicUrl: 'https://labs.example' } });
+  t.after(() => {
+    hook.close();
+    close();
+  });
+  const { product: draft } = await makePublished(base);
+  const product = (await j(await fetch(`${base}/api/admin/products/${draft.id}/publish`, { method: 'POST', headers: admin }))).body;
+  const front = product.pieces.find((p: any) => p.side === 'front');
+  const up = await upPng(base);
+  const body = { productId: product.id, quantity: 60, layers: [{ pieceId: front.id, type: 'image', file: up.body.file, cx: 200, cy: 200, width: 150, height: 100, rotation: 0 }] };
+  const created = (await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }))).body;
+  const url = `${base}/api/projects/${created.project.id}/order`;
+
+  assert.equal((await fetch(url, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван' }) })).status, 400);
+  assert.equal((await fetch(url, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван', phone: '123' }) })).status, 400);
+  const ok = await j(await fetch(url, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван', phone: '+7 900 123-45-67', comment: 'Срочно' }) }));
+  assert.equal(ok.status, 201);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].orderId, ok.body.orderId);
+  assert.equal(received[0].customer.name, 'Иван');
+  assert.equal(received[0].adminUrl, `https://labs.example/admin.html#order=${ok.body.orderId}`);
+
+  const list = await j(await fetch(`${base}/api/admin/orders`, { headers: admin }));
+  assert.equal(list.body.length, 1);
+  assert.equal(list.body[0].webhook, 'sent');
+  assert.equal(list.body[0].status, 'new');
+  assert.equal((await fetch(`${base}/api/admin/orders`)).status, 401);
+
+  // сбой получателя фиксируется, повтор уходит
+  failNext = true;
+  await fetch(`${base}/api/admin/orders/${ok.body.orderId}/resend`, { method: 'POST', headers: admin });
+  assert.equal((await j(await fetch(`${base}/api/admin/orders/${ok.body.orderId}`, { headers: admin }))).body.webhook, 'failed');
+  failNext = false;
+  const again = await j(await fetch(`${base}/api/admin/orders/${ok.body.orderId}/resend`, { method: 'POST', headers: admin }));
+  assert.equal(again.body.webhook, 'sent');
+
+  const st = await j(await fetch(`${base}/api/admin/orders/${ok.body.orderId}`, { method: 'PATCH', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ status: 'in_work' }) }));
+  assert.equal(st.body.status, 'in_work');
+  const ex = await fetch(`${base}/api/admin/orders/${ok.body.orderId}/export`, { headers: admin });
+  assert.equal(ex.status, 200);
+  assert.ok(Object.keys((await JSZip.loadAsync(Buffer.from(await ex.arrayBuffer()))).files).some((f) => f.endsWith('.png')));
+});
+
+test('e2e: перебор токена блокируется', async (t) => {
+  const { base, close } = startServer();
+  t.after(close);
+  for (let i = 0; i < 10; i++) assert.equal((await fetch(`${base}/api/admin/check`, { headers: { 'x-admin-token': 'wrong' } })).status, 401);
+  assert.equal((await fetch(`${base}/api/admin/check`, { headers: admin })).status, 429);
+});
+
+test('уборка: старые неиспользуемые загрузки и проекты удаляются, заявки и их файлы остаются', async (t) => {
+  const { base, close, db, housekeeping, dataDir } = startServer();
+  t.after(close);
+  const { product: draft } = await makePublished(base);
+  const product = (await j(await fetch(`${base}/api/admin/products/${draft.id}/publish`, { method: 'POST', headers: admin }))).body;
+  const front = product.pieces.find((p: any) => p.side === 'front');
+  const lay = (file: string) => ({ pieceId: front.id, type: 'image', file, cx: 200, cy: 200, width: 100, height: 100, rotation: 0 });
+  const [a, b, c] = [await upPng(base, 100, 100), await upPng(base, 100, 100), await upPng(base, 100, 100)];
+  const mk = async (file: string) => (await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ productId: product.id, layers: [lay(file)] }) }))).body.project.id;
+  const keepProject = await mk(a.body.file);
+  const orderedProject = await mk(b.body.file);
+  await fetch(`${base}/api/projects/${orderedProject}/order`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван', email: 'a@b.ru' }) });
+  const old = '2020-01-01T00:00:00.000Z';
+  db.db.prepare('UPDATE uploads SET created_at = ?').run(old);
+  db.db.prepare('UPDATE projects SET updated_at = ?').run(old);
+  const r = housekeeping();
+  // неоформленный проект и его файл, и сирота c — удалены; заявка и её файл целы
+  assert.equal(r.projects, 1);
+  assert.equal(db.getProject(keepProject), null);
+  assert.notEqual(db.getProject(orderedProject), null);
+  assert.ok(!fs.existsSync(path.join(dataDir, 'uploads', c.body.file)));
+  assert.ok(fs.existsSync(path.join(dataDir, 'uploads', b.body.file)));
+  assert.ok(!fs.existsSync(path.join(dataDir, 'uploads', a.body.file)) || r.uploads >= 1);
+});

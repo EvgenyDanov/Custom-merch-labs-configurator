@@ -1,0 +1,152 @@
+import type { Layer } from '../../shared/types';
+
+export class ApiError extends Error {
+  constructor(message: string, public status = 0, public details: string[] = []) {
+    super(message);
+  }
+}
+
+let adminToken = '';
+export function setAdminToken(t: string) {
+  adminToken = t;
+}
+
+export async function api<T = any>(url: string, init: RequestInit & { json?: unknown; admin?: boolean } = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  let body = init.body;
+  if (init.json !== undefined) {
+    headers.set('content-type', 'application/json');
+    body = JSON.stringify(init.json);
+  }
+  if (init.admin) headers.set('x-admin-token', adminToken);
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, headers, body });
+  } catch {
+    throw new ApiError('Нет связи с сервером.');
+  }
+  if (!res.ok) {
+    let msg = `Ошибка ${res.status}`;
+    let details: string[] = [];
+    try {
+      const j = await res.json();
+      msg = j.error ?? msg;
+      details = Array.isArray(j.details) ? j.details : [];
+    } catch {
+      /* не JSON */
+    }
+    throw new ApiError(msg, res.status, details);
+  }
+  return res.json();
+}
+
+/** Скачивает ответ сервера как файл; ошибки показываются текстом, а не страницей с JSON. */
+export async function download(url: string, admin = false): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: admin ? { 'x-admin-token': adminToken } : {} });
+  } catch {
+    throw new ApiError('Нет связи с сервером.');
+  }
+  if (!res.ok) {
+    let msg = `Ошибка ${res.status}`;
+    try {
+      msg = (await res.json()).error ?? msg;
+    } catch {
+      /* не JSON */
+    }
+    throw new ApiError(msg, res.status);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'export.zip';
+  const a = h('a', { href: URL.createObjectURL(await res.blob()), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 1000);
+}
+
+export function uuid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 3) | 8).toString(16);
+  });
+}
+
+/** Небольшой помощник для безопасной сборки DOM: текст всегда через textContent. */
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, any> = {},
+  ...children: Array<Node | string | null | undefined | false>
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k in el && k !== 'list') (el as any)[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+// ---- загруженные изображения слоёв ----
+const imgCache = new Map<string, HTMLImageElement>();
+const imgLoaded = new Set<string>();
+const listeners = new Set<() => void>();
+
+export function onImageLoaded(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function getImage(file: string): HTMLImageElement | null {
+  let img = imgCache.get(file);
+  if (!img) {
+    img = new Image();
+    img.onload = () => {
+      imgLoaded.add(file);
+      listeners.forEach((f) => f());
+    };
+    img.src = `/uploads/${encodeURIComponent(file)}`;
+    imgCache.set(file, img);
+  }
+  return imgLoaded.has(file) ? img : null;
+}
+
+export const FONT_FAMILY = '"DejaVu Sans", sans-serif';
+
+/** Рисует слой в системе координат детали (единицы = мм). Так же, как это делает серверный экспорт. */
+export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer) {
+  ctx.save();
+  ctx.translate(l.cx, l.cy);
+  ctx.rotate((l.rotation * Math.PI) / 180);
+  if (l.type === 'image' && l.file) {
+    const img = getImage(l.file);
+    if (img) ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
+  } else if (l.type === 'text' && l.text) {
+    ctx.font = `${l.height}px ${FONT_FAMILY}`;
+    ctx.fillStyle = l.color ?? '#000000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const mw = ctx.measureText(l.text).width;
+    if (mw > 0 && l.width > 0) ctx.scale(l.width / mw, 1);
+    ctx.fillText(l.text, 0, 0);
+  }
+  ctx.restore();
+}
+
+/** Холст с текстом нужного размера, для показа в 2D-редакторе. */
+export function renderTextCanvas(l: Layer, pxPerMm: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = Math.max(2, Math.ceil(l.width * pxPerMm));
+  c.height = Math.max(2, Math.ceil(l.height * pxPerMm));
+  const ctx = c.getContext('2d')!;
+  ctx.scale(pxPerMm, pxPerMm);
+  drawLayerMm(ctx, { ...l, cx: l.width / 2, cy: l.height / 2, rotation: 0 });
+  return c;
+}

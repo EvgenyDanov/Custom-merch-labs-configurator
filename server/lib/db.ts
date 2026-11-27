@@ -1,0 +1,276 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
+import { DEFAULT_PRICING } from './defaultPricing';
+
+/** Миграции применяются по порядку; номер = PRAGMA user_version. Менять уже выпущенные нельзя, только добавлять. */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE patterns (
+    id TEXT PRIMARY KEY,
+    original_name TEXT NOT NULL,
+    mm_per_unit REAL NOT NULL,
+    pieces TEXT NOT NULL,
+    warnings TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE products (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE product_versions (
+    product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    PRIMARY KEY (product_id, version)
+  );
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    ordered_at TEXT
+  );
+  CREATE INDEX projects_updated ON projects(updated_at);
+  CREATE TABLE uploads (
+    file TEXT PRIMARY KEY,
+    width_px INTEGER NOT NULL,
+    height_px INTEGER NOT NULL,
+    palette TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    customer TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    webhook TEXT NOT NULL,
+    webhook_error TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
+];
+
+export interface UploadRow {
+  file: string;
+  widthPx: number;
+  heightPx: number;
+  palette: string[];
+  createdAt: string;
+}
+
+export class Db {
+  readonly db: Database.Database;
+  readonly uploadsDir: string;
+  readonly patternsDir: string;
+
+  constructor(public dataDir: string) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    this.uploadsDir = path.join(dataDir, 'uploads');
+    this.patternsDir = path.join(dataDir, 'patterns');
+    fs.mkdirSync(this.uploadsDir, { recursive: true });
+    fs.mkdirSync(this.patternsDir, { recursive: true });
+    this.db = new Database(path.join(dataDir, 'labs.db'));
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('foreign_keys = ON');
+    this.migrate();
+    if (!this.getSetting('pricing')) this.setSetting('pricing', JSON.stringify(DEFAULT_PRICING));
+  }
+
+  private migrate() {
+    const current = this.db.pragma('user_version', { simple: true }) as number;
+    for (let v = current; v < MIGRATIONS.length; v++) {
+      this.db.transaction(() => {
+        this.db.exec(MIGRATIONS[v]);
+        this.db.pragma(`user_version = ${v + 1}`);
+      })();
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  // ---- настройки ----
+  getSetting(key: string): string | null {
+    return (this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+  }
+  setSetting(key: string, value: string) {
+    this.db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+  getPricing(): Pricing {
+    return JSON.parse(this.getSetting('pricing')!) as Pricing;
+  }
+  setPricing(p: Pricing) {
+    this.setSetting('pricing', JSON.stringify(p));
+  }
+
+  // ---- лекала ----
+  insertPattern(p: Pattern) {
+    this.db
+      .prepare('INSERT INTO patterns(id, original_name, mm_per_unit, pieces, warnings, created_at) VALUES(?,?,?,?,?,?)')
+      .run(p.id, p.originalName, p.mmPerUnit, JSON.stringify(p.pieces), JSON.stringify(p.warnings), p.createdAt);
+  }
+  private patternRow(r: any): Pattern {
+    return { id: r.id, originalName: r.original_name, mmPerUnit: r.mm_per_unit, pieces: JSON.parse(r.pieces), warnings: JSON.parse(r.warnings), createdAt: r.created_at };
+  }
+  getPattern(id: string): Pattern | null {
+    const r = this.db.prepare('SELECT * FROM patterns WHERE id = ?').get(id);
+    return r ? this.patternRow(r) : null;
+  }
+  listPatterns(): Array<Pick<Pattern, 'id' | 'originalName' | 'createdAt'> & { pieceCount: number }> {
+    return (this.db.prepare('SELECT * FROM patterns ORDER BY created_at DESC').all() as any[]).map((r) => ({
+      id: r.id,
+      originalName: r.original_name,
+      createdAt: r.created_at,
+      pieceCount: JSON.parse(r.pieces).length,
+    }));
+  }
+
+  // ---- изделия ----
+  insertProduct(p: Product) {
+    this.db.prepare('INSERT INTO products(id, status, version, data, created_at, updated_at) VALUES(?,?,?,?,?,?)').run(p.id, p.status, p.version, JSON.stringify(p), p.createdAt, p.updatedAt);
+  }
+  saveProduct(p: Product) {
+    this.db.prepare('UPDATE products SET status = ?, version = ?, data = ?, updated_at = ? WHERE id = ?').run(p.status, p.version, JSON.stringify(p), p.updatedAt, p.id);
+  }
+  getProduct(id: string): Product | null {
+    const r = this.db.prepare('SELECT data FROM products WHERE id = ?').get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Product) : null;
+  }
+  listProducts(): Product[] {
+    return (this.db.prepare('SELECT data FROM products ORDER BY created_at DESC').all() as Array<{ data: string }>).map((r) => JSON.parse(r.data));
+  }
+  /** Публикация: версия растёт, рабочая копия сохраняется как неизменяемый снимок. */
+  publishProduct(p: Product, at: string): Product {
+    return this.db.transaction(() => {
+      const next: Product = { ...p, status: 'published', version: p.version + 1, updatedAt: at };
+      this.saveProduct(next);
+      this.db.prepare('INSERT INTO product_versions(product_id, version, data, published_at) VALUES(?,?,?,?)').run(next.id, next.version, JSON.stringify(next), at);
+      return next;
+    })();
+  }
+  /** Версия изделия, на которой сделан проект. */
+  getProductVersion(productId: string, version: number): Product | null {
+    const r = this.db.prepare('SELECT data FROM product_versions WHERE product_id = ? AND version = ?').get(productId, version) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Product) : null;
+  }
+  /** Опубликованные изделия для пользователей — всегда последняя опубликованная версия. */
+  listPublished(): Product[] {
+    return (this.db.prepare("SELECT product_id, MAX(version) v FROM product_versions WHERE product_id IN (SELECT id FROM products WHERE status = 'published') GROUP BY product_id").all() as Array<{ product_id: string; v: number }>)
+      .map((r) => this.getProductVersion(r.product_id, r.v)!)
+      .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  }
+  getPublished(id: string): Product | null {
+    const p = this.getProduct(id);
+    return p && p.status === 'published' ? this.getProductVersion(id, p.version) : null;
+  }
+  deleteProduct(id: string) {
+    this.db.prepare('DELETE FROM products WHERE id = ?').run(id);
+  }
+  productHasProjects(id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM projects WHERE product_id = ? LIMIT 1').get(id);
+  }
+
+  // ---- проекты ----
+  insertProject(p: Project) {
+    this.db.prepare('INSERT INTO projects(id, product_id, data, created_at, updated_at) VALUES(?,?,?,?,?)').run(p.id, p.productId, JSON.stringify(p), p.createdAt, p.updatedAt);
+  }
+  saveProject(p: Project) {
+    this.db.prepare('UPDATE projects SET data = ?, updated_at = ?, ordered_at = ? WHERE id = ?').run(JSON.stringify(p), p.updatedAt, p.orderedAt ?? null, p.id);
+  }
+  getProject(id: string): Project | null {
+    const r = this.db.prepare('SELECT data, ordered_at FROM projects WHERE id = ?').get(id) as { data: string; ordered_at: string | null } | undefined;
+    return r ? (JSON.parse(r.data) as Project) : null;
+  }
+
+  // ---- загрузки ----
+  insertUpload(u: UploadRow) {
+    this.db.prepare('INSERT INTO uploads(file, width_px, height_px, palette, created_at) VALUES(?,?,?,?,?)').run(u.file, u.widthPx, u.heightPx, JSON.stringify(u.palette), u.createdAt);
+  }
+  getUpload(file: string): UploadRow | null {
+    const r = this.db.prepare('SELECT * FROM uploads WHERE file = ?').get(file) as any;
+    return r ? { file: r.file, widthPx: r.width_px, heightPx: r.height_px, palette: JSON.parse(r.palette), createdAt: r.created_at } : null;
+  }
+
+  // ---- заявки ----
+  insertOrder(projectId: string, customer: Customer, snapshot: OrderSnapshot, at: string): number {
+    return Number(
+      this.db
+        .prepare("INSERT INTO orders(project_id, status, customer, snapshot, webhook, webhook_error, created_at) VALUES(?, 'new', ?, ?, 'none', '', ?)")
+        .run(projectId, JSON.stringify(customer), JSON.stringify(snapshot), at).lastInsertRowid,
+    );
+  }
+  private orderRow(r: any): Order {
+    const s = JSON.parse(r.snapshot) as OrderSnapshot;
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      customer: JSON.parse(r.customer),
+      status: r.status,
+      productName: s.product.name,
+      size: s.project.size,
+      color: s.project.color,
+      technique: s.project.technique,
+      quantity: s.project.quantity,
+      price: s.price.price,
+      problems: s.price.problems,
+      warnings: s.price.warnings,
+      webhook: r.webhook,
+      webhookError: r.webhook_error,
+      createdAt: r.created_at,
+    };
+  }
+  listOrders(limit = 200): Order[] {
+    return (this.db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT ?').all(limit) as any[]).map((r) => this.orderRow(r));
+  }
+  getOrder(id: number): Order | null {
+    const r = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+    return r ? this.orderRow(r) : null;
+  }
+  getOrderSnapshot(id: number): OrderSnapshot | null {
+    const r = this.db.prepare('SELECT snapshot FROM orders WHERE id = ?').get(id) as { snapshot: string } | undefined;
+    return r ? (JSON.parse(r.snapshot) as OrderSnapshot) : null;
+  }
+  setOrderStatus(id: number, status: OrderStatus) {
+    this.db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, id);
+  }
+  setOrderWebhook(id: number, state: 'sent' | 'failed', error: string) {
+    this.db.prepare('UPDATE orders SET webhook = ?, webhook_error = ? WHERE id = ?').run(state, error.slice(0, 300), id);
+  }
+
+  // ---- уборка ----
+  /** Удаляет неоформленные проекты, не менявшиеся дольше срока; проекты с заявками не трогает. Возвращает число удалённых. */
+  purgeProjects(olderThanIso: string): number {
+    return this.db
+      .prepare('DELETE FROM projects WHERE updated_at < ? AND id NOT IN (SELECT project_id FROM orders)')
+      .run(olderThanIso).changes;
+  }
+  /** Имена файлов, на которые ещё ссылаются проекты или заявки. */
+  referencedUploads(): Set<string> {
+    const used = new Set<string>();
+    const re = /[a-f0-9-]{36}\.(?:png|jpg|svg)/g;
+    for (const table of ['projects', 'orders'] as const) {
+      const col = table === 'projects' ? 'data' : 'snapshot';
+      for (const r of this.db.prepare(`SELECT ${col} AS t FROM ${table}`).iterate() as Iterable<{ t: string }>) {
+        for (const m of r.t.matchAll(re)) used.add(m[0]);
+      }
+    }
+    return used;
+  }
+  allUploads(): UploadRow[] {
+    return (this.db.prepare('SELECT * FROM uploads').all() as any[]).map((r) => ({ file: r.file, widthPx: r.width_px, heightPx: r.height_px, palette: JSON.parse(r.palette), createdAt: r.created_at }));
+  }
+  deleteUpload(file: string) {
+    this.db.prepare('DELETE FROM uploads WHERE file = ?').run(file);
+  }
+}
