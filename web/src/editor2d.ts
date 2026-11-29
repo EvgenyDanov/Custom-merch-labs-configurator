@@ -31,6 +31,14 @@ export class Editor2D {
   private color = '#ffffff';
   private layers: Layer[] = [];
   private k = 1;
+  private zoom = 1;
+  private readonly minZoom = 0.25;
+  private readonly maxZoom = 4;
+  onViewChange: (zoom: number, view?: { x: number; y: number; scale: number; pxPerMm: number }) => void = () => {};
+  private tool: 'select' | 'pan' = 'select';
+  private panning = false;
+  private panStart = { x: 0, y: 0 };
+  private panOrigin = { x: 0, y: 0 };
   selectedId: string | null = null;
   activePieceId: string | null = null;
 
@@ -44,8 +52,53 @@ export class Editor2D {
   constructor(private container: HTMLElement) {
     this.stage = new Konva.Stage({ container: container as HTMLDivElement, width: Math.max(10, container.clientWidth), height: Math.max(10, container.clientHeight) });
     this.stage.add(this.layer);
+    this.layer.on('dragmove dragend', () => this.onViewChange(this.zoom, this.viewState()));
     this.stage.on('mousedown touchstart', (e) => {
-      if (e.target === this.stage) this.select(null);
+      if (this.tool === 'pan') {
+        const pointer = this.stage.getPointerPosition();
+        if (!pointer) return;
+        this.panning = true;
+        this.panStart = pointer;
+        this.panOrigin = { x: this.layer.x(), y: this.layer.y() };
+        this.stage.container().style.cursor = 'grabbing';
+        return;
+      }
+      if (e.target === this.stage) {
+        this.select(null);
+        // Пустое место холста можно перетаскивать левой кнопкой мыши.
+        this.layer.startDrag();
+      }
+    });
+    this.stage.on('mousemove touchmove', () => {
+      if (!this.panning) return;
+      const pointer = this.stage.getPointerPosition();
+      if (!pointer) return;
+      this.layer.position({ x: this.panOrigin.x + pointer.x - this.panStart.x, y: this.panOrigin.y + pointer.y - this.panStart.y });
+      this.layer.batchDraw();
+      this.onViewChange(this.zoom, this.viewState());
+    });
+    this.stage.on('mouseup touchend', () => {
+      if (!this.panning) return;
+      this.panning = false;
+      this.stage.container().style.cursor = this.tool === 'pan' ? 'grab' : 'default';
+      this.onViewChange(this.zoom, this.viewState());
+    });
+    this.stage.on('wheel', (e) => {
+      e.evt.preventDefault();
+      const pointer = this.stage.getPointerPosition();
+      if (!pointer) return;
+      const oldScale = this.layer.scaleX();
+      const direction = e.evt.deltaY > 0 ? -1 : 1;
+      const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * (direction > 0 ? 1.12 : 1 / 1.12)));
+      const point = {
+        x: (pointer.x - this.layer.x()) / oldScale,
+        y: (pointer.y - this.layer.y()) / oldScale,
+      };
+      this.zoom = nextScale;
+      this.layer.scale({ x: nextScale, y: nextScale });
+      this.layer.position({ x: pointer.x - point.x * nextScale, y: pointer.y - point.y * nextScale });
+      this.layer.batchDraw();
+      this.onViewChange(this.zoom, this.viewState());
     });
     this.ro = new ResizeObserver(() => {
       const w = Math.max(10, container.clientWidth), hh = Math.max(10, container.clientHeight);
@@ -92,8 +145,39 @@ export class Editor2D {
     this.onSelect(id);
   }
 
+  setTool(tool: 'select' | 'pan') {
+    this.tool = tool;
+    this.panning = false;
+    this.stage.container().style.cursor = tool === 'pan' ? 'grab' : 'default';
+  }
+
+  private viewState() {
+    return { x: this.layer.x(), y: this.layer.y(), scale: this.zoom, pxPerMm: this.k * this.zoom };
+  }
+
   pxPerMm() {
     return this.k;
+  }
+
+  /** Масштаб рабочей области; размеры слоёв в мм не меняются. */
+  zoomBy(factor: number) {
+    const center = { x: this.stage.width() / 2, y: this.stage.height() / 2 };
+    const oldScale = this.layer.scaleX();
+    const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * factor));
+    const point = { x: (center.x - this.layer.x()) / oldScale, y: (center.y - this.layer.y()) / oldScale };
+    this.zoom = nextScale;
+    this.layer.scale({ x: nextScale, y: nextScale });
+    this.layer.position({ x: center.x - point.x * nextScale, y: center.y - point.y * nextScale });
+    this.layer.batchDraw();
+    this.onViewChange(this.zoom, this.viewState());
+  }
+
+  resetView() {
+    this.zoom = 1;
+    this.layer.scale({ x: 1, y: 1 });
+    this.layer.position({ x: 0, y: 0 });
+    this.build();
+    this.onViewChange(this.zoom, this.viewState());
   }
 
   private computeLayout(): { k: number; pos: Array<[number, number]> } {
@@ -133,6 +217,7 @@ export class Editor2D {
     if (!this.product) return this.layer.draw();
     const { k, pos } = this.computeLayout();
     this.k = k;
+    this.layer.scale({ x: this.zoom, y: this.zoom });
     const mmToPx = k;
     // Сдвиг, чтобы раскладка стояла по центру холста.
     let totW = 0, totH = 0;
@@ -203,6 +288,7 @@ export class Editor2D {
     this.layer.add(this.tr);
     this.attachTransformer();
     this.layer.batchDraw();
+    this.onViewChange(this.zoom, this.viewState());
   }
 
   private makeLayerNode(l: Layer): Konva.Shape {

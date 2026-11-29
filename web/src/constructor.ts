@@ -462,6 +462,74 @@ async function boot() {
   }
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'));
+  // Инструменты масштаба располагаются поверх рабочей области, не перекрывая лекала.
+  // Линейки и панель инструментов 2D-редактора.
+  const ruler = h('canvas', { class: 'ruler-overlay', 'aria-hidden': 'true' }) as HTMLCanvasElement;
+  $('pane2d').append(ruler);
+  let rulerUnit: 'mm' | 'cm' | 'in' = 'cm';
+  const drawRulers = (view?: { x: number; y: number; scale: number; pxPerMm: number }) => {
+    const pane = $('pane2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = pane.clientWidth, hh = pane.clientHeight;
+    ruler.width = Math.max(1, Math.round(w * dpr));
+    ruler.height = Math.max(1, Math.round(hh * dpr));
+    ruler.style.width = `${w}px`; ruler.style.height = `${hh}px`;
+    const ctx = ruler.getContext('2d'); if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, hh);
+    const left = 32, top = 26;
+    ctx.fillStyle = 'rgba(25,28,32,.94)'; ctx.fillRect(0, 0, w, top); ctx.fillRect(0, 0, left, hh);
+    ctx.fillStyle = '#9aa0aa'; ctx.font = '10px system-ui'; ctx.strokeStyle = '#626a75'; ctx.lineWidth = 1;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    const stateView = view ?? { x: 0, y: 0, scale: 1, pxPerMm: editor.pxPerMm() };
+    const pxmm = Math.max(.001, stateView.pxPerMm);
+    const mmPerUnit = rulerUnit === 'mm' ? 1 : rulerUnit === 'cm' ? 10 : 25.4;
+    const unitLabel = rulerUnit === 'in' ? 'дюйм' : rulerUnit;
+    const rawStep = 58 / (pxmm * mmPerUnit);
+    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, .0001))));
+    const norm = rawStep / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+    const stepPx = step * mmPerUnit * pxmm;
+    const startX = stateView.x + left;
+    const startY = stateView.y + top;
+    ctx.beginPath();
+    for (let x = left + ((startX % stepPx) + stepPx) % stepPx; x < w; x += stepPx) {
+      ctx.moveTo(Math.round(x) + .5, top - 7); ctx.lineTo(Math.round(x) + .5, top);
+      const val = Math.round(((x - stateView.x - left) / pxmm / mmPerUnit) / step) * step;
+      ctx.fillText(String(Number(val.toFixed(3))), x, 5);
+    }
+    for (let y = top + ((startY % stepPx) + stepPx) % stepPx; y < hh; y += stepPx) {
+      ctx.moveTo(left - 7, Math.round(y) + .5); ctx.lineTo(left, Math.round(y) + .5);
+      const val = Math.round(((y - stateView.y - top) / pxmm / mmPerUnit) / step) * step;
+      ctx.save(); ctx.translate(4, y); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.fillText(String(Number(val.toFixed(3))), 0, 0); ctx.restore();
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#c6ccd4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(unitLabel, left / 2, top / 2);
+  };
+  const toolBar = h('div', { class: 'editor-tools', 'aria-label': 'Инструменты рабочей области' });
+  const selectTool = h('button', { type: 'button', class: 'small active', title: 'Выбор и редактирование', 'aria-label': 'Выбор' }, '↖');
+  const panTool = h('button', { type: 'button', class: 'small', title: 'Перемещение рабочей области', 'aria-label': 'Рука' }, '✋');
+  const unitSelect = h('select', { class: 'ruler-unit', 'aria-label': 'Единицы измерения' },
+    h('option', { value: 'mm' }, 'мм'), h('option', { value: 'cm', selected: true }, 'см'), h('option', { value: 'in' }, 'дюйм')) as HTMLSelectElement;
+  selectTool.addEventListener('click', () => { editor.setTool('select'); selectTool.classList.add('active'); panTool.classList.remove('active'); });
+  panTool.addEventListener('click', () => { editor.setTool('pan'); panTool.classList.add('active'); selectTool.classList.remove('active'); });
+  unitSelect.addEventListener('change', () => { rulerUnit = unitSelect.value as typeof rulerUnit; drawRulers(); });
+  toolBar.append(selectTool, panTool, unitSelect);
+  $('pane2d').append(toolBar);
+
+  const viewTools = h('div', { class: 'view-tools', 'aria-label': 'Управление рабочей областью' });
+  const zoomOut = h('button', { type: 'button', class: 'small', title: 'Уменьшить масштаб', 'aria-label': 'Уменьшить масштаб' }, '−');
+  const zoomLabel = h('span', { class: 'zoom-label', 'aria-live': 'polite' }, '100%');
+  const zoomIn = h('button', { type: 'button', class: 'small', title: 'Увеличить масштаб', 'aria-label': 'Увеличить масштаб' }, '+');
+  const zoomReset = h('button', { type: 'button', class: 'small', title: 'Сбросить вид', 'aria-label': 'Сбросить вид' }, 'Вписать');
+  zoomOut.addEventListener('click', () => editor.zoomBy(1 / 1.2));
+  zoomIn.addEventListener('click', () => editor.zoomBy(1.2));
+  zoomReset.addEventListener('click', () => editor.resetView());
+  viewTools.append(zoomOut, zoomLabel, zoomIn, zoomReset);
+  $('pane2d').append(viewTools);
+  editor.onViewChange = (zoom, view) => { zoomLabel.textContent = `${Math.round(zoom * 100)}%`; drawRulers(view); };
+  new ResizeObserver(() => drawRulers()).observe($('pane2d'));
+  drawRulers();
   editor.onChange = (final) => sync(final);
   editor.onSelect = () => { renderLayers(); renderProps(); };
   $('face-front').onclick = () => preview.face('front');
