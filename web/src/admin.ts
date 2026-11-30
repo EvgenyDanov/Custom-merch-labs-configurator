@@ -199,11 +199,39 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const piece = () => ed.pieces.find((p) => p.id === cur)!;
   const frontOf = () => ed.pieces.find((p) => p.side === 'front') ?? ed.pieces[0];
 
-  // --- общие свойства ---
+    // --- общие свойства ---
   const general = h('div', { class: 'card' },
     h('h2', {}, 'Изделие'),
     h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
       field('Ткань (из прайса)', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, `${f.name} (×${f.coef})`))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
+    // ← ДОБАВИТЬ ЭТО ПОЛЕ ПОСЛЕ ТКАНИ
+    h('div', { class: 'field' },
+      h('span', {}, '3D-модель (GLB)'),
+      h('div', { class: 'row', style: { marginTop: '4px' } },
+        (() => {
+          const fileInput = h('input', { type: 'file', accept: '.glb,.gltf', 'aria-label': 'GLB файл' });
+          const status = h('span', { class: 'muted small-t', style: { marginLeft: '8px' } }, ed.glbUrl ? `Загружено: ${ed.glbUrl}` : 'Не загружено');
+          const btn = h('button', { class: 'small', onclick: async () => {
+            const file = fileInput.files?.[0];
+            if (!file) return toast('Выберите GLB файл.', true);
+            status.textContent = 'Загрузка...';
+            const fd = new FormData();
+            fd.append('file', file);
+            try {
+              const res = await api<{ url: string }>('/api/uploads/glb', { method: 'POST', body: fd, admin: true });
+              ed.glbUrl = res.url;
+              status.textContent = `Загружено: ${res.url}`;
+              status.style.color = 'var(--ok)';
+              toast('GLB загружен. Сохраните изделие.');
+            } catch (e) {
+              status.textContent = 'Ошибка загрузки';
+              status.style.color = 'var(--danger)';
+              toast(msg(e), true);
+            }
+          } }, 'Загрузить GLB');
+          return h('div', {}, fileInput, btn, status);
+        })()),
+    ),
     h('h3', {}, 'Техники печати'),
     h('div', { class: 'chips' }, ...pricing.techniques.map((t) => { const c = h('input', { type: 'checkbox', checked: ed.techniques.includes(t.name) }); c.addEventListener('change', () => { ed.techniques = c.checked ? [...ed.techniques, t.name] : ed.techniques.filter((x) => x !== t.name); }); return h('label', { class: 'row' }, c, t.name); })),
     ...(ed.techniques.filter((t) => !pricing.techniques.some((x) => x.name === t)).length ? [h('div', { class: 'warn small-t' }, 'В изделии есть техники, которых нет в прайсе: они не пройдут публикацию.')] : []));
@@ -344,6 +372,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   // --- сохранение и публикация ---
   const payload = () => ({
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
+    glbUrl: ed.glbUrl,
     pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, zones: p.zones, placement: p.placement })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);

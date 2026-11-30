@@ -1,0 +1,38 @@
+# Зависимости
+node_modules/
+
+# Сборка
+dist/
+web/dist/
+
+# Данные приложения (БД, загрузки, лекала)
+data/
+
+# Переменные окружения
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Логи
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# Временные файлы
+*.tmp
+*.temp
