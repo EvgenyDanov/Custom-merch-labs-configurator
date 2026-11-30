@@ -421,7 +421,21 @@ function renderActions() {
     h('div', { class: 'grid2' },
       h('button', { disabled: busy || !hasPrints, onclick: () => guard(exportZip) }, 'Скачать файлы'),
       h('button', { disabled: busy, onclick: () => guard(copyLink) }, projectId ? 'Скопировать ссылку' : 'Сохранить по ссылке')),
-    h('div', { class: 'muted small-t' }, 'Файлы: принты в натуральную величину, 300 dpi, и техкарта в PDF.'));
+    // ← ДОБАВИТЬ ЭТУ КНОПКУ
+    h('button', { disabled: busy || !hasPrints, onclick: () => exportMockupHD() }, 'Скачать HD-мокап (2000×2000)'),
+    h('div', { class: 'muted small-t' }, 'Файлы: принты в натуральную величину, 300 dpi, и техкарта в PDF.')
+  );
+}
+
+// ← ДОБАВИТЬ ЭТУ ФУНКЦИЮ ПОСЛЕ renderActions
+async function exportMockupHD() {
+  const id = await ensureSaved();
+  const dataUrl = preview.snapshotHD(2000);
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = `mockup-${id}.png`;
+  a.click();
+  toast('HD-мокап скачан (2000×2000px).');
 }
 
 // ---------- загрузка ----------

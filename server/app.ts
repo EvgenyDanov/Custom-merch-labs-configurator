@@ -140,7 +140,7 @@ export function createApp(opts: AppOptions) {
     res.json(latestProduct(String(req.params.id)));
   });
 
-  app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), upload.single('file'), async (req, res) => {
+   app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), upload.single('file'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'Файл не передан.');
     const kind = sniffImage(req.file.buffer);
     if (!kind) throw new HttpError(400, 'Допустимы PNG, JPG и SVG.');
@@ -158,6 +158,18 @@ export function createApp(opts: AppOptions) {
       fs.rmSync(full, { force: true });
       throw e instanceof HttpError ? e : new HttpError(400, 'Не удалось прочитать изображение.');
     }
+  });
+
+  const glbUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
+  app.post('/api/uploads/glb', ...adminGuard, glbUpload.single('file'), (req, res) => {
+    if (!req.file) throw new HttpError(400, 'Файл не передан.');
+    if (!req.file.originalname?.endsWith('.glb') && !req.file.originalname?.endsWith('.gltf')) {
+      throw new HttpError(400, 'Допустимы только файлы .glb или .gltf.');
+    }
+    const name = `${uuid()}.glb`;
+    const full = path.join(db.uploadsDir, name);
+    fs.writeFileSync(full, req.file.buffer);
+    res.json({ file: name, url: `/uploads/${name}` });
   });
 
   app.use(
@@ -184,13 +196,14 @@ export function createApp(opts: AppOptions) {
     res.status(201).json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
 
-  app.put('/api/projects/:id', (req, res) => {
-    const cur = db.getProject(String(req.params.id));
-    if (!cur) throw new HttpError(404, 'Проект не найден.');
-    const product = projectProduct(cur);
-    const project = buildProject(req.body, product, cur);
-    db.saveProject(project);
-    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+  app.put('/api/admin/products/:id', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const b = req.body ?? {};
+    product.name = str(b.name, 120) || product.name;
+    product.fabric = str(b.fabric, 60) || product.fabric;
+    product.glbUrl = b.glbUrl ? str(b.glbUrl, 200) : undefined; // ← ДОБАВИТЬ ЭТУ СТРОКУ
+    if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
   });
 
   app.get('/api/projects/:id', (req, res) => {

@@ -64,6 +64,9 @@ export interface Product {
   techniques: string[];
   /** Название ткани из прайса. */
   fabric: string;
+
+  glbUrl?: string;
+
   createdAt: string;
   updatedAt: string;
 }
