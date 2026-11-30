@@ -272,27 +272,27 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     h('h2', {}, 'Детали, зоны печати и 3D'),
     renderPieceTabs(),
     h('div', { class: 'pe' },
-      h('div', {}, view2d),
-      h('div', {},
-        view3d,
-        // Показываем сообщение, если GLB не загружен
-        !ed.glbUrl ? h('div', {
-          style: {
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(0,0,0,0.5)',
-            color: 'white',
-            fontSize: '14px',
-            textAlign: 'center',
-            padding: '20px',
-            zIndex: 10,
-            borderRadius: '10px',
-          }
-        }, '3D-превью недоступно. Загрузите GLB-модель изделия.') : null
-      )
+  h('div', {}, view2d),
+  h('div', { style: { position: 'relative' } },
+    view3d,
+    !ed.glbUrl ? h('div', {
+      style: {
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'rgba(27,29,33,0.75)',
+        color: 'var(--muted)',
+        fontSize: '13px',
+        textAlign: 'center',
+        padding: '16px',
+        zIndex: 2,
+        borderRadius: '10px',
+        pointerEvents: 'none',
+      }
+    }, '3D-превью недоступно.\nЗагрузите GLB-модель изделия.') : null
+  )
     ),
     fieldsBox
   );
