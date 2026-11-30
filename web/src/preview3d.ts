@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { Layer, Piece, Product } from '../../shared/types';
 import { drawLayerMm, onImageLoaded } from './api';
 
@@ -41,14 +41,13 @@ export class Preview3D {
   private fabricBump: THREE.Texture | null = null;
   private product: Product | null = null;
   private imageCache = new Map<string, HTMLImageElement>();
-  resize: any;
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     container.append(this.renderer.domElement);
@@ -56,7 +55,8 @@ export class Preview3D {
 
     this.scene.background = new THREE.Color(0xf5f5f7);
 
-    new RGBELoader()
+    // HDRLoader вместо RGBELoader
+    new HDRLoader()
       .setPath('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/')
       .load('studio_small_09_1k.hdr', (texture) => {
         texture.mapping = THREE.EquirectangularReflectionMapping;
@@ -96,6 +96,7 @@ export class Preview3D {
     this.controls.maxDistance = 600;
     this.controls.addEventListener('change', () => (this.dirty = true));
 
+    // Исправлено: стрелочная функция сохраняет контекст this
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
     this.offImage = onImageLoaded(() => this.redrawTextures());
@@ -112,6 +113,18 @@ export class Preview3D {
       }
     };
     loop();
+  }
+
+  // Метод resize теперь явно определён
+  private resize() {
+    const w = Math.max(10, this.container.clientWidth);
+    const h = Math.max(10, this.container.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 
   async loadGarmentModel(glbUrl: string) {
@@ -209,22 +222,29 @@ export class Preview3D {
     }
   }
 
-  setProduct(product: Product, keepCamera = false) {
-    this.product = product;
-    const glbUrl = product.glbUrl ?? null;
+setProduct(product: Product, keepCamera = false) {
+  this.product = product;
+  const glbUrl = product.glbUrl ?? null;
 
-    if (glbUrl) {
-      this.clearGarmentModel();
-      this.pieces = [];
-      this.loadGarmentModel(glbUrl);
-    } else {
-      this.clearGarmentModel();
-      this.setProceduralPieces(product);
+  if (glbUrl) {
+    this.clearGarmentModel();
+    this.pieces = [];
+    this.loadGarmentModel(glbUrl);
+  } else {
+    // GLB не загружен — очищаем сцену и показываем заглушку
+    this.clearGarmentModel();
+    for (const p of this.pieces) {
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+      p.tex.dispose();
+      this.group.remove(p.mesh);
     }
-
-    if (!keepCamera) this.frame();
+    this.pieces = [];
     this.dirty = true;
   }
+
+  if (!keepCamera) this.frame();
+}
 
   private setProceduralPieces(product: Product) {
     for (const p of this.pieces) {

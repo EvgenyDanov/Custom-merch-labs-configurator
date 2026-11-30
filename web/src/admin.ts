@@ -267,16 +267,43 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const renderPieceTabs = () => h('div', { class: 'chips', role: 'tablist' }, ...ed.pieces.map((p) => h('button', { class: 'chip', role: 'tab', 'aria-pressed': String(p.id === cur), onclick: () => { cur = p.id; selZone = 0; renderPiece(); } }, p.name)));
 
   function renderPiece() {
-    const pc = piece();
-    pieceBox.replaceChildren(h('h2', {}, 'Детали, зоны печати и 3D'), renderPieceTabs(), h('div', { class: 'pe' }, h('div', {}, view2d), h('div', {}, view3d)), fieldsBox);
-    drawZones(pc);
-    renderFields(pc);
-    if (!preview) {
-      preview = new Preview3D(view3d);
-      preview.setShowZones(true);
-      preview.setProduct(ed);
-    }
+  const pc = piece();
+  pieceBox.replaceChildren(
+    h('h2', {}, 'Детали, зоны печати и 3D'),
+    renderPieceTabs(),
+    h('div', { class: 'pe' },
+      h('div', {}, view2d),
+      h('div', {},
+        view3d,
+        // Показываем сообщение, если GLB не загружен
+        !ed.glbUrl ? h('div', {
+          style: {
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(0,0,0,0.5)',
+            color: 'white',
+            fontSize: '14px',
+            textAlign: 'center',
+            padding: '20px',
+            zIndex: 10,
+            borderRadius: '10px',
+          }
+        }, '3D-превью недоступно. Загрузите GLB-модель изделия.') : null
+      )
+    ),
+    fieldsBox
+  );
+  drawZones(pc);
+  renderFields(pc);
+  if (!preview) {
+    preview = new Preview3D(view3d);
+    preview.setShowZones(true);
+    preview.setProduct(ed);
   }
+}
 
   function renderFields(pc: Piece) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
