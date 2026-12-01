@@ -8,14 +8,14 @@ import { loadImage } from '@napi-rs/canvas';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { groupPrints } from '../shared/prints';
-import { guessPlacement, guessSide } from '../shared/geometry';
+import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
 import { Db } from './lib/db';
 import { buildExport, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { HttpError, limiter, rateLimit } from './lib/guards';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
-import { contentKey, HEX, nowIso, num, publishProblems, sanitizeColors, sanitizeNames, sanitizePlacement, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
+import { contentKey, HEX, nowIso, num, publishProblems, sanitizeColors, sanitizeNames, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
@@ -163,8 +163,11 @@ export function createApp(opts: AppOptions) {
   const glbUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
   app.post('/api/uploads/glb', ...adminGuard, glbUpload.single('file'), (req, res) => {
     if (!req.file) throw new HttpError(400, 'Файл не передан.');
-    if (!req.file.originalname?.endsWith('.glb') && !req.file.originalname?.endsWith('.gltf')) {
-      throw new HttpError(400, 'Допустимы только файлы .glb или .gltf.');
+    if (!req.file.originalname?.toLowerCase().endsWith('.glb') || req.file.buffer.length < 12 ||
+        req.file.buffer.toString('ascii', 0, 4) !== 'glTF' ||
+        req.file.buffer.readUInt32LE(4) !== 2 ||
+        req.file.buffer.readUInt32LE(8) !== req.file.buffer.length) {
+      throw new HttpError(400, 'Нужен корректный бинарный файл GLB 2.0.');
     }
     const name = `${uuid()}.glb`;
     const full = path.join(db.uploadsDir, name);
@@ -196,14 +199,14 @@ export function createApp(opts: AppOptions) {
     res.status(201).json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
 
-  app.put('/api/admin/products/:id', ...adminGuard, (req, res) => {
-    const product = db.getProduct(String(req.params.id));
-    if (!product) throw new HttpError(404, 'Изделие не найдено.');
-    const b = req.body ?? {};
-    product.name = str(b.name, 120) || product.name;
-    product.fabric = str(b.fabric, 60) || product.fabric;
-    product.glbUrl = b.glbUrl ? str(b.glbUrl, 200) : undefined; // ← ДОБАВИТЬ ЭТУ СТРОКУ
-    if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
+  // Обновление проекта по его исходной версии изделия. Нельзя перескакивать на новую опубликованную версию.
+  app.put('/api/projects/:id', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые изменения проекта.' }), (req, res) => {
+    const current = db.getProject(String(req.params.id));
+    if (!current) throw new HttpError(404, 'Проект не найден.');
+    const product = projectProduct(current);
+    const project = buildProject(req.body, product, current);
+    db.saveProject(project);
+    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
 
   app.get('/api/projects/:id', (req, res) => {
@@ -213,7 +216,7 @@ export function createApp(opts: AppOptions) {
     res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
 
-  app.get('/api/projects/:id/export', async (req, res) => {
+  app.get('/api/projects/:id/export', rateLimit({ windowMs: 60_000, max: 10, message: 'Слишком много запросов на экспорт.' }), async (req, res) => {
     const project = db.getProject(String(req.params.id));
     if (!project) throw new HttpError(404, 'Проект не найден.');
     const product = projectProduct(project);
@@ -344,9 +347,7 @@ export function createApp(opts: AppOptions) {
       ? req.body.pieceIndexes.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < pattern.pieces.length)
       : pattern.pieces.map((_, i) => i);
     if (!chosen.length) throw new HttpError(400, 'Не выбрано ни одной детали.');
-    const frontSrc = chosen.map((i) => pattern.pieces[i]).find((p) => guessSide(p.name) === 'front') ?? pattern.pieces[chosen[0]];
-    const ctx = { frontW: frontSrc.width, frontH: frontSrc.height };
-    const pieces: Piece[] = chosen.map((pi, n) => {
+    const pieces: Piece[] = chosen.map((pi) => {
       const src = pattern.pieces[pi];
       const side = guessSide(src.name);
       return {
@@ -357,7 +358,6 @@ export function createApp(opts: AppOptions) {
         width: src.width,
         height: src.height,
         zones: [{ id: uuid(), label: 'Основная зона', x: Math.round(src.width * 0.1), y: Math.round(src.height * 0.12), w: Math.round(src.width * 0.8), h: Math.round(src.height * 0.68) }],
-        placement: guessPlacement(side, src.width, src.height, n, ctx),
       };
     });
     const pricing = db.getPricing();
@@ -386,6 +386,13 @@ export function createApp(opts: AppOptions) {
     const b = req.body ?? {};
     product.name = str(b.name, 120) || product.name;
     product.fabric = str(b.fabric, 60) || product.fabric;
+    if (b.glbUrl !== undefined) {
+      const modelUrl = str(b.glbUrl, 200);
+      if (modelUrl && !/^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(modelUrl)) {
+        throw new HttpError(400, 'Некорректный адрес 3D-модели.');
+      }
+      product.glbUrl = modelUrl || undefined;
+    }
     if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
     if (b.sizes !== undefined) product.sizes = sanitizeSizes(b.sizes);
     if (b.techniques !== undefined) product.techniques = sanitizeNames(b.techniques);
@@ -395,11 +402,13 @@ export function createApp(opts: AppOptions) {
         const cur = product.pieces.find((p) => p.id === raw?.id);
         if (!cur) continue;
         next.push({
-          ...cur,
+          id: cur.id,
           name: str(raw.name, 80) || cur.name,
           side: ['front', 'back', 'left', 'right', 'other'].includes(raw.side) ? raw.side : cur.side,
+          contour: cur.contour,
+          width: cur.width,
+          height: cur.height,
           zones: sanitizeZones(raw.zones, cur),
-          placement: sanitizePlacement(raw.placement, cur.placement),
         });
       }
       if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
@@ -462,7 +471,7 @@ export function createApp(opts: AppOptions) {
     res.json(db.getOrder(order.id));
   });
 
-  app.get('/api/admin/orders/:id/export', ...adminGuard, async (req, res) => {
+  app.get('/api/admin/orders/:id/export', ...adminGuard, rateLimit({ windowMs: 60_000, max: 20, message: 'Слишком много запросов на экспорт.' }), async (req, res) => {
     const snap = db.getOrderSnapshot(Number(String(req.params.id)));
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
     await sendExport(res, snap.product, snap.project);

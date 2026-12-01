@@ -2,16 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import type { Layer, Piece, Product } from '../../shared/types';
-import { drawLayerMm, onImageLoaded } from './api';
-
-interface PieceMesh {
-  piece: Piece;
-  mesh: THREE.Mesh;
-  canvas: HTMLCanvasElement;
-  tex: THREE.CanvasTexture;
-  scale: number;
-}
+import type { Layer, Product } from '../../shared/types';
+import { onImageLoaded } from './api';
 
 interface PrintZone {
   materialName: string;
@@ -27,7 +19,6 @@ export class Preview3D {
   private camera = new THREE.PerspectiveCamera(35, 1, 1, 2000);
   private controls: OrbitControls;
   private group = new THREE.Group();
-  private pieces: PieceMesh[] = [];
   private printZones: PrintZone[] = [];
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
@@ -129,20 +120,8 @@ export class Preview3D {
 
   async loadGarmentModel(glbUrl: string) {
     if (this.glbUrl === glbUrl && this.garmentModel) return;
+    this.clearGarmentModel();
     this.glbUrl = glbUrl;
-
-    if (this.garmentModel) {
-      this.group.remove(this.garmentModel);
-      this.garmentModel.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-          else child.material.dispose();
-        }
-      });
-      this.garmentModel = null;
-      this.printZones = [];
-    }
 
     const loader = new GLTFLoader();
     try {
@@ -150,6 +129,17 @@ export class Preview3D {
         loader.load(glbUrl, resolve, undefined, reject),
       );
       const model = gltf.scene;
+      // Не позволяем медленной загрузке предыдущего изделия затереть уже выбранное.
+      if (this.glbUrl !== glbUrl || this.product?.glbUrl !== glbUrl) {
+        model.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+            else child.material.dispose();
+          }
+        });
+        return;
+      }
 
       model.traverse((child: THREE.Object3D) => {
         if (child instanceof THREE.Mesh) {
@@ -164,6 +154,7 @@ export class Preview3D {
             tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
 
             const newMat = new THREE.MeshPhysicalMaterial({
+              name: matName,
               map: tex,
               bumpMap: this.fabricBump,
               bumpScale: 0.04,
@@ -210,98 +201,38 @@ export class Preview3D {
       this.frame();
     } catch (err) {
       console.error('Не удалось загрузить GLB:', err);
+      if (this.product?.glbUrl === glbUrl && this.glbUrl === glbUrl) {
+        this.glbUrl = null;
+        this.dirty = true;
+      }
     }
   }
 
   clearGarmentModel() {
     if (this.garmentModel) {
       this.group.remove(this.garmentModel);
+      this.garmentModel.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+          else child.material.dispose();
+        }
+      });
       this.garmentModel = null;
-      this.printZones = [];
-      this.glbUrl = null;
     }
+    for (const zone of this.printZones) zone.tex.dispose();
+    this.printZones = [];
+    this.glbUrl = null;
   }
 
 setProduct(product: Product, keepCamera = false) {
   this.product = product;
-  const glbUrl = product.glbUrl ?? null;
-
-  if (glbUrl) {
-    this.clearGarmentModel();
-    this.pieces = [];
-    this.loadGarmentModel(glbUrl);
-  } else {
-    // GLB не загружен — очищаем сцену и показываем заглушку
-    this.clearGarmentModel();
-    for (const p of this.pieces) {
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
-      p.tex.dispose();
-      this.group.remove(p.mesh);
-    }
-    this.pieces = [];
-    this.dirty = true;
+  this.clearGarmentModel();
+  if (product.glbUrl) {
+    this.loadGarmentModel(product.glbUrl);
   }
-
   if (!keepCamera) this.frame();
 }
-
-  private setProceduralPieces(product: Product) {
-    for (const p of this.pieces) {
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
-      p.tex.dispose();
-      this.group.remove(p.mesh);
-    }
-    this.pieces = [];
-    for (const piece of product.pieces) {
-      const wCm = piece.width / 10, hCm = piece.height / 10;
-      const pl = piece.placement;
-      const bend = THREE.MathUtils.degToRad(pl.bendDeg);
-      const segX = bend > 0 ? Math.min(90, Math.max(8, Math.ceil(pl.bendDeg / 5))) : 2;
-      const geo = new THREE.PlaneGeometry(wCm, hCm, segX, 2);
-      if (bend > 0) {
-        const R = wCm / bend;
-        const pos = geo.attributes.position as THREE.BufferAttribute;
-        for (let i = 0; i < pos.count; i++) {
-          const theta = pos.getX(i) / R;
-          pos.setX(i, R * Math.sin(theta));
-          pos.setZ(i, R * Math.cos(theta));
-        }
-        geo.computeVertexNormals();
-      }
-      const scale = Math.min(2, 2048 / Math.max(piece.width, piece.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(2, Math.round(piece.width * scale));
-      canvas.height = Math.max(2, Math.round(piece.height * scale));
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      const mat = new THREE.MeshPhysicalMaterial({
-        map: tex,
-        bumpMap: this.fabricBump,
-        bumpScale: 0.04,
-        side: THREE.DoubleSide,
-        roughness: 0.95,
-        metalness: 0,
-        sheen: 0.3,
-        sheenColor: new THREE.Color(0xffffff),
-        sheenRoughness: 0.9,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(pl.x, pl.y, pl.z);
-      mesh.rotation.set(
-        THREE.MathUtils.degToRad(pl.rotX),
-        THREE.MathUtils.degToRad(pl.rotY),
-        THREE.MathUtils.degToRad(pl.rotZ),
-      );
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.group.add(mesh);
-      this.pieces.push({ piece, mesh, canvas, tex, scale });
-    }
-    this.redrawTextures();
-  }
 
   setColor(hex: string) {
     this.color = hex;
@@ -315,9 +246,8 @@ setProduct(product: Product, keepCamera = false) {
           }
         }
       });
-    } else {
-      this.redrawTextures();
     }
+    this.redrawTextures();
     this.dirty = true;
   }
 
@@ -338,11 +268,7 @@ setProduct(product: Product, keepCamera = false) {
     requestAnimationFrame(() => {
       this.pending = false;
       if (this.garmentModel) {
-        for (const zone of this.printZones) {
-          this.drawPrintZone(zone);
-        }
-      } else {
-        for (const pm of this.pieces) this.drawPiece(pm);
+        for (const zone of this.printZones) this.drawPrintZone(zone);
       }
       this.dirty = true;
     });
@@ -421,41 +347,6 @@ setProduct(product: Product, keepCamera = false) {
     return null;
   }
 
-  private drawPiece(pm: PieceMesh) {
-    const { piece, canvas, tex, scale } = pm;
-    const ctx = canvas.getContext('2d')!;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.save();
-    ctx.beginPath();
-    piece.contour.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.closePath();
-    ctx.clip();
-    ctx.fillStyle = this.color;
-    ctx.fillRect(0, 0, piece.width, piece.height);
-    for (const l of this.layers) if (l.pieceId === piece.id && l.visible) drawLayerMm(ctx, l);
-    ctx.restore();
-    if (this.showZones) {
-      ctx.save();
-      ctx.strokeStyle = '#ff8000';
-      ctx.fillStyle = 'rgba(255,128,0,0.14)';
-      ctx.lineWidth = 2 / scale;
-      ctx.setLineDash([8 / scale, 6 / scale]);
-      for (const z of piece.zones) {
-        ctx.fillRect(z.x, z.y, z.w, z.h);
-        ctx.strokeRect(z.x, z.y, z.w, z.h);
-      }
-      ctx.restore();
-    }
-    ctx.beginPath();
-    piece.contour.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.closePath();
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = 1.2 / scale;
-    ctx.stroke();
-    tex.needsUpdate = true;
-  }
 
   private createFabricBump(): THREE.Texture {
     const size = 512;
@@ -508,19 +399,24 @@ setProduct(product: Product, keepCamera = false) {
   }
 
   snapshotHD(resolution = 2000): string {
-    const oldW = this.renderer.domElement.width;
-    const oldH = this.renderer.domElement.height;
+    // WebGLRenderer.setSize принимает CSS-пиксели, а не физический размер canvas.
+    const oldSize = this.renderer.getSize(new THREE.Vector2());
+    const oldPixelRatio = this.renderer.getPixelRatio();
     const oldAspect = this.camera.aspect;
-    this.renderer.setSize(resolution, resolution, false);
-    this.camera.aspect = 1;
-    this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
-    const dataUrl = this.renderer.domElement.toDataURL('image/png', 1.0);
-    this.renderer.setSize(oldW, oldH, false);
-    this.camera.aspect = oldAspect;
-    this.camera.updateProjectionMatrix();
-    this.dirty = true;
-    return dataUrl;
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(resolution, resolution, false);
+      this.camera.aspect = 1;
+      this.camera.updateProjectionMatrix();
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL('image/png', 1.0);
+    } finally {
+      this.renderer.setPixelRatio(oldPixelRatio);
+      this.renderer.setSize(oldSize.x, oldSize.y, false);
+      this.camera.aspect = oldAspect;
+      this.camera.updateProjectionMatrix();
+      this.dirty = true;
+    }
   }
 
   snapshot(): string {

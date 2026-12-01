@@ -74,7 +74,7 @@ test('parser: мусор и единицы', () => {
 const zoneFor = (w: number, h: number) => ({ id: 'z', label: 'Зона', x: 0, y: 0, w, h });
 const mkProduct = (over: Partial<Product> = {}): Product => ({
   id: 'prod', name: 'Тест', status: 'published', version: 1, patternId: 'pat',
-  pieces: [{ id: 'p1', name: 'Перед', side: 'front', contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)], placement: { x: 0, y: 0, z: 0, rotX: 0, rotY: 0, rotZ: 0, bendDeg: 180 } }],
+  pieces: [{ id: 'p1', name: 'Перед', side: 'front', contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)] }],
   colors: [{ name: 'Белый', hex: '#ffffff', dark: false }, { name: 'Чёрный', hex: '#111111', dark: true }],
   sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }],
   techniques: DEFAULT_PRICING.techniques.map((t) => t.name), fabric: 'Футболка, хлопок', createdAt: '', updatedAt: '', ...over,
@@ -132,6 +132,16 @@ async function upPng(base: string, w = 1500, h = 1000) {
   return j(await fetch(`${base}/api/uploads`, { method: 'POST', body: fd }));
 }
 
+async function upGlb(base: string) {
+  const header = Buffer.alloc(12);
+  header.write('glTF', 0, 'ascii');
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12, 8);
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array(header)], { type: 'model/gltf-binary' }), 'test.glb');
+  return j(await fetch(`${base}/api/uploads/glb`, { method: 'POST', headers: admin, body: fd }));
+}
+
 async function makePublished(base: string) {
   const fd = new FormData();
   fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
@@ -140,7 +150,9 @@ async function makePublished(base: string) {
   assert.equal(pat.body.pieces.length, 4);
   const prod = await j(await fetch(`${base}/api/admin/products`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ patternId: pat.body.id, name: 'Футболка тест' }) }));
   assert.equal(prod.status, 201);
-  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }] }) }));
+  const glb = await upGlb(base);
+  assert.equal(glb.status, 200);
+  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url, sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }] }) }));
   assert.equal(put.status, 200);
   return { pat: pat.body, product: put.body };
 }
@@ -154,8 +166,6 @@ test('e2e: лекало → изделие → версии → проект →
   assert.equal(draft.status, 'draft');
   const front0 = draft.pieces.find((p: any) => p.name === 'Перед');
   assert.equal(front0.side, 'front');
-  assert.equal(front0.placement.bendDeg, 180);
-  assert.equal(draft.pieces.find((p: any) => p.name === 'Рукав левый').placement.bendDeg, 330);
   assert.equal((await j(await fetch(`${base}/api/products`))).body.length, 0);
   assert.equal((await fetch(`${base}/api/products/${draft.id}`)).status, 404);
 
@@ -195,6 +205,13 @@ test('e2e: лекало → изделие → версии → проект →
   // «живая» цена без сохранения совпадает
   const live = await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }));
   assert.equal(live.body.price.total, price.total);
+
+  // Сохранённый проект обновляется по своей версии изделия.
+  const updated = await j(await fetch(`${base}/api/projects/${created.body.project.id}`, { method: 'PUT', headers: JSON_H, body: JSON.stringify(body) }));
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.project.id, created.body.project.id);
+  assert.equal(updated.body.project.productVersion, 1);
+  assert.equal(updated.body.price.total, price.total);
 
   const evil = { ...body, layers: [{ ...body.layers[0], file: '../../etc/passwd' }] };
   assert.equal((await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify(evil) })).status, 400);

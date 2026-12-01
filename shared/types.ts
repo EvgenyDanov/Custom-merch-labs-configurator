@@ -14,18 +14,6 @@ export interface PrintZone {
   h: number;
 }
 
-/** Положение детали в 3D-превью: сантиметры и градусы. */
-export interface Placement3D {
-  x: number;
-  y: number;
-  z: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  /** На сколько градусов деталь огибает вертикальную ось: 0 — плоская, 180 — половина торса, 330 — рукав-труба. */
-  bendDeg: number;
-}
-
 export interface Piece {
   id: string;
   name: string;
@@ -34,7 +22,6 @@ export interface Piece {
   width: number;
   height: number;
   zones: PrintZone[];
-  placement: Placement3D;
 }
 
 export interface ColorOption {
