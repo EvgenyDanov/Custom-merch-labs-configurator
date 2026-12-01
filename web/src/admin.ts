@@ -1,5 +1,4 @@
 import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption } from '../../shared/types';
-import { guessPlacement } from '../../shared/geometry';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
 import { Preview3D } from './preview3d';
@@ -204,12 +203,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     h('h2', {}, 'Изделие'),
     h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
       field('Ткань (из прайса)', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, `${f.name} (×${f.coef})`))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
-    // ← ДОБАВИТЬ ЭТО ПОЛЕ ПОСЛЕ ТКАНИ
+    // Загрузка пользовательской 3D-модели
     h('div', { class: 'field' },
       h('span', {}, '3D-модель (GLB)'),
       h('div', { class: 'row', style: { marginTop: '4px' } },
         (() => {
-          const fileInput = h('input', { type: 'file', accept: '.glb,.gltf', 'aria-label': 'GLB файл' });
+          const fileInput = h('input', { type: 'file', accept: '.glb', 'aria-label': 'GLB файл' });
           const status = h('span', { class: 'muted small-t', style: { marginLeft: '8px' } }, ed.glbUrl ? `Загружено: ${ed.glbUrl}` : 'Не загружено');
           const btn = h('button', { class: 'small', onclick: async () => {
             const file = fileInput.files?.[0];
@@ -309,8 +308,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
     side.addEventListener('change', () => { pc.side = side.value as Piece['side']; });
-    const pl = pc.placement;
-    const pf = (k: keyof typeof pl, label: string, step = 0.5) => field(label, numInput(pl[k], (v) => { pl[k] = v; update3d(); }, { step, label }));
     const zone = pc.zones[selZone];
     const zonesTable = h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Зона', 'x, мм', 'y, мм', 'ширина', 'высота', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...pc.zones.map((z, i) => {
       const refresh = () => { drawZones(pc); update3d(); };
@@ -327,10 +324,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       h('p', { class: 'muted small-t', style: { margin: 0 } }, `Габарит детали ${Math.round(pc.width)} × ${Math.round(pc.height)} мм. Зоны можно двигать и менять размер на схеме. Принт вне зон не печатается.`),
       h('div', { class: 'scroll-x' }, zonesTable),
       h('div', {}, h('button', { class: 'small', disabled: pc.zones.length >= 10, onclick: () => { pc.zones.push({ id: uuid(), label: `Зона ${pc.zones.length + 1}`, x: Math.round(pc.width * 0.2), y: Math.round(pc.height * 0.2), w: Math.round(pc.width * 0.6), h: Math.round(pc.height * 0.4) }); selZone = pc.zones.length - 1; renderFields(pc); drawZones(pc); update3d(); } }, '＋ Зона')),
-      h('h3', {}, 'Положение в 3D'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Единицы: сантиметры и градусы. «Изгиб» — на сколько градусов деталь огибает вертикальную ось: 180 для переда и спины, около 330 для рукава-трубы, 0 для плоской детали.'),
-      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '8px' } }, pf('x', 'x, см'), pf('y', 'y, см'), pf('z', 'z, см'), pf('rotX', 'Поворот X°', 1), pf('rotY', 'Поворот Y°', 1), pf('rotZ', 'Поворот Z°', 1), pf('bendDeg', 'Изгиб °', 5)),
-      h('div', {}, h('button', { class: 'small', onclick: () => { const f = frontOf(); pc.placement = guessPlacement(pc.side, pc.width, pc.height, ed.pieces.indexOf(pc), { frontW: f.width, frontH: f.height }); renderFields(pc); update3d(); } }, 'Расставить автоматически по стороне')),
       ...(zone ? [] : [h('div', { class: 'warn small-t' }, 'У детали нет зон печати.')]));
   }
 
@@ -400,7 +393,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const payload = () => ({
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl,
-    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, zones: p.zones, placement: p.placement })),
+    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, zones: p.zones })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
   const act = async (fn: () => Promise<AdminProduct | null>, done: string) => {

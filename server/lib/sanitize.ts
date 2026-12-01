@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ColorOption, Piece, Placement3D, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
+import type { ColorOption, Piece, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -25,18 +25,6 @@ export function sanitizeZones(raw: unknown, piece: Pick<Piece, 'width' | 'height
       h: num(z?.h, 5, piece.height - y, piece.height - y),
     };
   });
-}
-
-export function sanitizePlacement(raw: any, cur: Placement3D): Placement3D {
-  return {
-    x: num(raw?.x, -500, 500, cur.x),
-    y: num(raw?.y, -500, 500, cur.y),
-    z: num(raw?.z, -500, 500, cur.z),
-    rotX: num(raw?.rotX, -360, 360, cur.rotX),
-    rotY: num(raw?.rotY, -360, 360, cur.rotY),
-    rotZ: num(raw?.rotZ, -360, 360, cur.rotZ),
-    bendDeg: num(raw?.bendDeg, 0, 355, cur.bendDeg),
-  };
 }
 
 export function sanitizeColors(raw: unknown): ColorOption[] {
@@ -74,6 +62,7 @@ export function sanitizeNames(raw: unknown, max = 30): string[] {
 /** Что мешает опубликовать изделие. Пустой список — можно. */
 export function publishProblems(p: Product, pricing: Pricing): string[] {
   const out: string[] = [];
+  if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
   for (const piece of p.pieces) if (!piece.zones.length) out.push(`У детали «${piece.name}» нет зоны печати.`);
   if (!p.colors.length) out.push('Не задано ни одного цвета.');
@@ -85,4 +74,4 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl]);
