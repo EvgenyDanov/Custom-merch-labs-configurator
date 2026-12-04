@@ -321,7 +321,13 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     })));
     fieldsBox.replaceChildren(
       h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => (pc.name = v), 'Название детали', 80)), field('Сторона', side)),
+      field('Ключ детали в GLB', h('input', { type: 'text', value: pc.glbKey, readOnly: true, 'aria-label': 'Ключ детали в GLB' })),
       h('p', { class: 'muted small-t', style: { margin: 0 } }, `Габарит детали ${Math.round(pc.width)} × ${Math.round(pc.height)} мм. Зоны можно двигать и менять размер на схеме. Принт вне зон не печатается.`),
+      h('h3', {}, 'Контрольные линии для размерных отступов'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Укажите координаты линии центра детали и контрольной линии горловины в системе координат лекала. Эти линии используются в размерных обозначениях выбранного принта.'),
+      h('div', { class: 'grid2' },
+        field('Центральная линия X, мм', (() => { const i = h('input', { type: 'number', min: 0, max: pc.width, step: 0.5, value: pc.centerlineX === undefined ? '' : String(pc.centerlineX), 'aria-label': 'Центральная линия X' }); i.addEventListener('input', () => { pc.centerlineX = i.value === '' ? undefined : Number(i.value); }); return i; })()),
+        field('Контрольная линия горловины Y, мм', (() => { const i = h('input', { type: 'number', min: 0, max: pc.height, step: 0.5, value: pc.necklineY === undefined ? '' : String(pc.necklineY), 'aria-label': 'Контрольная линия горловины Y' }); i.addEventListener('input', () => { pc.necklineY = i.value === '' ? undefined : Number(i.value); }); return i; })())),
       h('div', { class: 'scroll-x' }, zonesTable),
       h('div', {}, h('button', { class: 'small', disabled: pc.zones.length >= 10, onclick: () => { pc.zones.push({ id: uuid(), label: `Зона ${pc.zones.length + 1}`, x: Math.round(pc.width * 0.2), y: Math.round(pc.height * 0.2), w: Math.round(pc.width * 0.6), h: Math.round(pc.height * 0.4) }); selZone = pc.zones.length - 1; renderFields(pc); drawZones(pc); update3d(); } }, '＋ Зона')),
       ...(zone ? [] : [h('div', { class: 'warn small-t' }, 'У детали нет зон печати.')]));
@@ -393,7 +399,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const payload = () => ({
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl,
-    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, zones: p.zones })),
+    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
   const act = async (fn: () => Promise<AdminProduct | null>, done: string) => {

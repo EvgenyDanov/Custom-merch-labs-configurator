@@ -64,7 +64,14 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
   const out: string[] = [];
   if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
-  for (const piece of p.pieces) if (!piece.zones.length) out.push(`У детали «${piece.name}» нет зоны печати.`);
+  for (const piece of p.pieces) {
+    if (!piece.zones.length) out.push(`У детали «${piece.name}» нет зоны печати.`);
+    if (piece.side === 'front' || piece.side === 'back') {
+      if (piece.centerlineX === undefined) out.push(`Для детали «${piece.name}» не задана центральная линия.`);
+      if (piece.necklineY === undefined) out.push(`Для детали «${piece.name}» не задана контрольная линия горловины.`);
+    }
+    if (!piece.glbKey) out.push(`Для детали «${piece.name}» не задан ключ GLB.`);
+  }
   if (!p.colors.length) out.push('Не задано ни одного цвета.');
   if (!p.sizes.length) out.push('Не задано ни одного размера.');
   if (!p.techniques.length) out.push('Не выбрано ни одной техники печати.');

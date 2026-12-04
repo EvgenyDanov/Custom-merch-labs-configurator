@@ -10,6 +10,7 @@ import { calcPrice, parsePricing } from '../shared/pricing';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
+import { validateProductGlb } from './lib/glb';
 import { Db } from './lib/db';
 import { buildExport, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
@@ -97,7 +98,7 @@ export function createApp(opts: AppOptions) {
       }
       return layer;
     });
-    const color = product.colors.find((c) => c.hex.toLowerCase() === String(body?.color ?? '').toLowerCase())?.hex ?? product.colors[0]?.hex ?? '#ffffff';
+    const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : product.colors[0]?.hex ?? '#ffffff';
     const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
     const technique = product.techniques.includes(body?.technique) ? body.technique : product.techniques[0] ?? '';
     const t = nowIso();
@@ -347,13 +348,17 @@ export function createApp(opts: AppOptions) {
       ? req.body.pieceIndexes.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < pattern.pieces.length)
       : pattern.pieces.map((_, i) => i);
     if (!chosen.length) throw new HttpError(400, 'Не выбрано ни одной детали.');
+    const sideCounts = new Map<string, number>();
     const pieces: Piece[] = chosen.map((pi) => {
       const src = pattern.pieces[pi];
       const side = guessSide(src.name);
+      const sideIndex = (sideCounts.get(side) ?? 0) + 1;
+      sideCounts.set(side, sideIndex);
       return {
         id: uuid(),
         name: src.name,
         side,
+        glbKey: `${side}-${sideIndex}`,
         contour: src.contour,
         width: src.width,
         height: src.height,
@@ -405,10 +410,13 @@ export function createApp(opts: AppOptions) {
           id: cur.id,
           name: str(raw.name, 80) || cur.name,
           side: ['front', 'back', 'left', 'right', 'other'].includes(raw.side) ? raw.side : cur.side,
+          glbKey: str(raw.glbKey, 64) || cur.glbKey,
           contour: cur.contour,
           width: cur.width,
           height: cur.height,
           zones: sanitizeZones(raw.zones, cur),
+          centerlineX: raw.centerlineX === null || raw.centerlineX === undefined ? undefined : num(raw.centerlineX, 0, cur.width, cur.width / 2),
+          necklineY: raw.necklineY === null || raw.necklineY === undefined ? undefined : num(raw.necklineY, 0, cur.height, 0),
         });
       }
       if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
@@ -423,6 +431,10 @@ export function createApp(opts: AppOptions) {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const problems = publishProblems(product, db.getPricing());
+    if (product.glbUrl) {
+      const file = path.basename(product.glbUrl);
+      problems.push(...validateProductGlb(path.join(db.uploadsDir, file), product));
+    }
     if (problems.length) throw new HttpError(422, 'Изделие нельзя опубликовать.', problems);
     res.json(adminView(db.publishProduct(product, nowIso())));
   });
