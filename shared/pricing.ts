@@ -1,5 +1,5 @@
 import type { Pricing, PriceLine, PriceResponse, Product, Project } from './types';
-import { printColorCount } from './colors';
+import { isDarkColor, printColorCount } from './colors';
 import { groupPrints, sizeScale } from './prints';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
@@ -39,7 +39,7 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
   if (!prints.length) problems.push('В макете нет принтов внутри зон печати.');
   if (!tech || !fabric || !prints.length) return { price: null, problems, warnings };
 
-  const dark = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.dark ?? false;
+  const dark = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.dark ?? isDarkColor(project.color);
   const m = markup(pricing, qty);
   const lines: PriceLine[] = [];
   for (const p of prints) {

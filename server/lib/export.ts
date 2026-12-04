@@ -250,6 +250,16 @@ async function buildTechCard(product: Product, project: Project, prints: PrintFi
     const d = 'M' + piece.contour.map(([px, py]) => `${(px * kk).toFixed(2)} ${(py * kk).toFixed(2)}`).join('L') + 'Z';
     pg.moveTo(ox, oyTop);
     pg.drawSvgPath(d, { borderColor: ink, borderWidth: 1 });
+    if (piece.centerlineX !== undefined) {
+      const x = ox + piece.centerlineX * kk;
+      pg.drawLine({ start: { x, y: oyTop }, end: { x, y: oyTop - piece.height * kk }, color: rgb(0.12, 0.42, 0.72), thickness: 0.7, dashArray: [3, 3] });
+      text(pg, 'Центр', x + 3, oyTop - 12, 7, rgb(0.12, 0.42, 0.72));
+    }
+    if (piece.necklineY !== undefined) {
+      const y = oyTop - piece.necklineY * kk;
+      pg.drawLine({ start: { x: ox, y }, end: { x: ox + piece.width * kk, y }, color: rgb(0.12, 0.42, 0.72), thickness: 0.7, dashArray: [3, 3] });
+      text(pg, 'Линия горловины', ox + 3, y + 3, 7, rgb(0.12, 0.42, 0.72));
+    }
     for (const z of piece.zones) {
       pg.drawRectangle({ x: ox + z.x * kk, y: oyTop - (z.y + z.h) * kk, width: z.w * kk, height: z.h * kk, borderColor: grey, borderWidth: 0.6, borderDashArray: [3, 3] });
     }
@@ -257,6 +267,16 @@ async function buildTechCard(product: Product, project: Project, prints: PrintFi
       const px = (p.x / scale) * kk, pw = (p.w / scale) * kk, ph = (p.h / scale) * kk, py = (p.y / scale) * kk;
       pg.drawRectangle({ x: ox + px, y: oyTop - py - ph, width: pw, height: ph, borderColor: accent, borderWidth: 1.2, color: accent, opacity: 0.08 });
       text(pg, `${Math.round(p.w)} × ${Math.round(p.h)} мм`, ox + px + 3, oyTop - py - ph + 3, 8, accent);
+      const notes: string[] = [];
+      const topMm = p.y / scale;
+      const leftMm = p.x / scale;
+      const rightMm = leftMm + p.w / scale;
+      if (piece.necklineY !== undefined) notes.push(`От горловины: ${Math.round(Math.abs(topMm - piece.necklineY) * scale)} мм`);
+      if (piece.centerlineX !== undefined) {
+        const edge = piece.centerlineX < (leftMm + rightMm) / 2 ? leftMm : rightMm;
+        notes.push(`От центра: ${Math.round(Math.abs(edge - piece.centerlineX) * scale)} мм`);
+      }
+      if (notes.length) text(pg, notes.join('  |  '), ox + px + 3, oyTop - py - ph - 10, 7, accent);
     }
   }
   return pdf.save();

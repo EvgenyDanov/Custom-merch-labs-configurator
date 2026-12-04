@@ -273,10 +273,11 @@ function renderSide() {
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...p.colors.map((c) =>
         h('button', { class: 'sw', title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
-      h('div', { class: 'muted small-t' }, p.colors.find((c) => c.hex.toLowerCase() === state.color.toLowerCase())?.name ?? '')),
+      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; editor.setColor(state.color); preview.setColor(state.color); schedulePrice(); } })),
+        h('span', { class: 'muted small-t' }, p.colors.find((c) => c.hex.toLowerCase() === state.color.toLowerCase())?.name ?? state.color.toUpperCase()))),
     h('div', { class: 'grid2' },
       section('Размер', h('div', { class: 'chips', role: 'group', 'aria-label': 'Размер' }, ...p.sizes.map((s) =>
-        h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; sync(); renderSide(); } }, s.name)))),
+        h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; editor.setGarmentScale(scale()); sync(); renderSide(); } }, s.name)))),
       section('Тираж, шт', h('input', { type: 'number', min: 1, max: 100000, step: 1, value: String(state.quantity), 'aria-label': 'Тираж', oninput: (e: Event) => { state.quantity = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value) || 1)); schedulePrice(); } }))),
     section('Техника печати', h('select', { 'aria-label': 'Техника', onchange: (e: Event) => { state.technique = (e.target as HTMLSelectElement).value; schedulePrice(); } }, ...p.techniques.map((t) => h('option', { value: t, selected: t === state.technique }, t)))),
     layersSection(),
@@ -329,6 +330,9 @@ function renderLayers() {
 
 let propInputs: Partial<Record<'w' | 'h' | 'rot' | 'x' | 'y', HTMLInputElement>> = {};
 let dpiBadge: HTMLElement | null = null;
+let displayUnit: 'mm' | 'cm' | 'in' = 'mm';
+const unitFactor = () => displayUnit === 'cm' ? 10 : displayUnit === 'in' ? 25.4 : 1;
+const unitLabel = () => displayUnit === 'mm' ? 'мм' : displayUnit === 'cm' ? 'см' : 'дюйм';
 
 function renderProps() {
   const box = document.getElementById('props');
@@ -342,21 +346,24 @@ function renderProps() {
   const piece = product.pieces.find((p) => p.id === l.pieceId)!;
   const ratio = l.height / l.width;
   const num = (key: 'w' | 'h' | 'rot' | 'x' | 'y', label: string, on: (v: number) => void) => {
-    const input = h('input', { type: 'number', step: key === 'rot' ? 1 : 0.5, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(v); } });
+    const input = h('input', { type: 'number', step: key === 'rot' ? 1 : displayUnit === 'mm' ? 0.5 : 0.1, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(key === 'rot' ? v : v * unitFactor()); } });
     propInputs[key] = input;
     return h('label', { class: 'f' }, h('span', {}, label), input);
   };
   const apply = () => { editor.refresh(); sync(false); };
+  const unitSelect = h('select', { 'aria-label': 'Единицы измерения', onchange: (e: Event) => { displayUnit = (e.target as HTMLSelectElement).value as typeof displayUnit; editor.setMeasurementUnit(displayUnit, unitFactor()); renderProps(); } },
+    ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
   box.append(h('div', { class: 'props' },
     h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
+    h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
     l.type === 'text' ? h('div', { class: 'row' },
       h('input', { type: 'text', value: l.text ?? '', maxLength: 100, 'aria-label': 'Текст', oninput: (e: Event) => { l.text = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } }),
       h('input', { type: 'color', value: l.color ?? '#000000', 'aria-label': 'Цвет', oninput: (e: Event) => { l.color = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } })) : null,
     h('div', { class: 'grid2' },
-      num('w', 'Ширина, мм', (v) => { if (v < 1) return; l.width = v / k; if (l.type === 'image') l.height = l.width * ratio; apply(); }),
-      num('h', 'Высота, мм', (v) => { if (v < 1) return; l.height = v / k; if (l.type === 'image') l.width = l.height / ratio; apply(); }),
-      num('x', `Центр от края детали, мм`, (v) => { l.cx = v / k; apply(); }),
-      num('y', `Центр от верха детали, мм`, (v) => { l.cy = v / k; apply(); })),
+      num('w', `Ширина, ${unitLabel()}`, (v) => { if (v < 1) return; l.width = v / k; if (l.type === 'image') l.height = l.width * ratio; apply(); }),
+      num('h', `Высота, ${unitLabel()}`, (v) => { if (v < 1) return; l.height = v / k; if (l.type === 'image') l.width = l.height / ratio; apply(); }),
+      num('x', `Центр от края детали, ${unitLabel()}`, (v) => { l.cx = v / k; apply(); }),
+      num('y', `Центр от верха детали, ${unitLabel()}`, (v) => { l.cy = v / k; apply(); })),
     h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { l.rotation = v; apply(); })),
     h('div', { class: 'row' },
       h('button', { class: 'small grow', onclick: () => { const z = piece.zones.find((q) => l.cx >= q.x && l.cx <= q.x + q.w && l.cy >= q.y && l.cy <= q.y + q.h) ?? piece.zones[0]; if (z) { l.cx = z.x + z.w / 2; apply(); renderPropsValues(); } } }, 'По центру зоны ↔'),
@@ -369,10 +376,11 @@ function renderPropsValues() {
   if (!l) return;
   const k = scale();
   const set = (i: HTMLInputElement | undefined, v: number) => { if (i && document.activeElement !== i) i.value = String(Math.round(v * 10) / 10); };
-  set(propInputs.w, l.width * k);
-  set(propInputs.h, l.height * k);
-  set(propInputs.x, l.cx * k);
-  set(propInputs.y, l.cy * k);
+  const display = (mm: number) => mm / unitFactor();
+  set(propInputs.w, display(l.width * k));
+  set(propInputs.h, display(l.height * k));
+  set(propInputs.x, display(l.cx * k));
+  set(propInputs.y, display(l.cy * k));
   set(propInputs.rot, l.rotation);
   if (dpiBadge) {
     if (l.type === 'image' && l.srcWidthPx && !/\.svg$/.test(l.file ?? '')) {
@@ -454,6 +462,8 @@ function setProduct(p: Product, s: State) {
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
   if (!p.techniques.includes(state.technique)) state.technique = p.techniques[0] ?? '';
   editor.setProduct(p);
+  editor.setMeasurementUnit(displayUnit, unitFactor());
+  editor.setGarmentScale(sizeScale(p, state.size));
   editor.setColor(state.color);
   editor.setLayers(state.layers);
   preview.setProduct(p);

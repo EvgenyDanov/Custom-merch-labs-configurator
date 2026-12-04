@@ -18,10 +18,15 @@ export interface Piece {
   id: string;
   name: string;
   side: Side;
+  /** Стабильный ключ детали для имени GLB-материала print_<glbKey>. */
+  glbKey: string;
   contour: Pt[];
   width: number;
   height: number;
   zones: PrintZone[];
+  /** Контрольные линии лекала в миллиметрах; используются для производственных размеров. */
+  centerlineX?: number;
+  necklineY?: number;
 }
 
 export interface ColorOption {
@@ -76,6 +81,7 @@ export interface Layer {
   file?: string;
   text?: string;
   color?: string;
+  fontFamily?: 'DejaVu Sans' | 'Arial' | 'Georgia' | 'Courier New';
   /** Центр слоя и размеры, мм на лекале, в системе координат детали. */
   cx: number;
   cy: number;

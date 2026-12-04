@@ -151,3 +151,6 @@ table.t input, table.t select { min-height: 30px; padding: 4px 8px; }
 .editor-tools button { min-width: 30px; min-height: 28px; padding: 3px 8px; }
 .editor-tools button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .editor-tools .ruler-unit { width: auto; min-height: 28px; padding: 3px 22px 3px 7px; font-size: 12px; }
+
+.preview-error { position:absolute; inset:12px; z-index:6; display:grid; place-items:center; padding:20px; text-align:center; color:var(--danger); background:rgba(255,255,255,.92); border:1px solid var(--danger); border-radius:10px; white-space:pre-wrap; pointer-events:none; }
+.preview-error[hidden] { display:none; }

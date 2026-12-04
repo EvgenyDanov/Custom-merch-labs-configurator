@@ -74,7 +74,7 @@ test('parser: мусор и единицы', () => {
 const zoneFor = (w: number, h: number) => ({ id: 'z', label: 'Зона', x: 0, y: 0, w, h });
 const mkProduct = (over: Partial<Product> = {}): Product => ({
   id: 'prod', name: 'Тест', status: 'published', version: 1, patternId: 'pat',
-  pieces: [{ id: 'p1', name: 'Перед', side: 'front', contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)] }],
+  pieces: [{ id: 'p1', name: 'Перед', side: 'front', glbKey: 'front-1', centerlineX: 200, necklineY: 0, contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)] }],
   colors: [{ name: 'Белый', hex: '#ffffff', dark: false }, { name: 'Чёрный', hex: '#111111', dark: true }],
   sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }],
   techniques: DEFAULT_PRICING.techniques.map((t) => t.name), fabric: 'Футболка, хлопок', createdAt: '', updatedAt: '', ...over,
@@ -132,13 +132,39 @@ async function upPng(base: string, w = 1500, h = 1000) {
   return j(await fetch(`${base}/api/uploads`, { method: 'POST', body: fd }));
 }
 
-async function upGlb(base: string) {
+async function upGlb(base: string, product: any) {
+  const materials = [{ name: 'fabric' }, ...product.pieces.map((p: any) => ({ name: `print_${p.glbKey}` }))];
+  const positions = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+  const uvs = Buffer.from(new Float32Array([0, 0, 1, 0, 0, 1]).buffer);
+  const binary = Buffer.concat([positions, uvs]);
+  const json = Buffer.from(JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: materials.map((_, material) => ({ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material })) }],
+    materials,
+    buffers: [{ byteLength: binary.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36, target: 34962 }, { buffer: 0, byteOffset: 36, byteLength: 24, target: 34962 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2', min: [0, 0], max: [1, 1] },
+    ],
+  }));
+  const jsonPadding = (4 - (json.length % 4)) % 4;
+  const binPadding = (4 - (binary.length % 4)) % 4;
+  const jsonChunk = Buffer.concat([json, Buffer.alloc(jsonPadding, 0x20)]);
+  const binChunk = Buffer.concat([binary, Buffer.alloc(binPadding)]);
+  const total = 12 + 8 + jsonChunk.length + 8 + binChunk.length;
   const header = Buffer.alloc(12);
   header.write('glTF', 0, 'ascii');
   header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(12, 8);
+  header.writeUInt32LE(total, 8);
+  const jsonHeader = Buffer.alloc(8); jsonHeader.writeUInt32LE(jsonChunk.length, 0); jsonHeader.writeUInt32LE(0x4e4f534a, 4);
+  const binHeader = Buffer.alloc(8); binHeader.writeUInt32LE(binChunk.length, 0); binHeader.writeUInt32LE(0x004e4942, 4);
+  const glb = Buffer.concat([header, jsonHeader, jsonChunk, binHeader, binChunk]);
   const fd = new FormData();
-  fd.append('file', new Blob([new Uint8Array(header)], { type: 'model/gltf-binary' }), 'test.glb');
+  fd.append('file', new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }), 'test.glb');
   return j(await fetch(`${base}/api/uploads/glb`, { method: 'POST', headers: admin, body: fd }));
 }
 
@@ -150,9 +176,9 @@ async function makePublished(base: string) {
   assert.equal(pat.body.pieces.length, 4);
   const prod = await j(await fetch(`${base}/api/admin/products`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ patternId: pat.body.id, name: 'Футболка тест' }) }));
   assert.equal(prod.status, 201);
-  const glb = await upGlb(base);
+  const glb = await upGlb(base, prod.body);
   assert.equal(glb.status, 200);
-  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url, sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }] }) }));
+  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url, sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }], pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.width / 2, necklineY: 0 })) }) }));
   assert.equal(put.status, 200);
   return { pat: pat.body, product: put.body };
 }

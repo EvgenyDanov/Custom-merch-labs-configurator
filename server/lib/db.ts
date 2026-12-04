@@ -137,6 +137,17 @@ export class Db {
   }
 
   // ---- изделия ----
+  private normalizeProduct(raw: Product): Product {
+    const counts = new Map<string, number>();
+    raw.pieces = (raw.pieces ?? []).map((piece) => {
+      if (piece.glbKey) return piece;
+      const n = (counts.get(piece.side) ?? 0) + 1;
+      counts.set(piece.side, n);
+      return { ...piece, glbKey: `${piece.side}-${n}` };
+    });
+    return raw;
+  }
+
   insertProduct(p: Product) {
     this.db.prepare('INSERT INTO products(id, status, version, data, created_at, updated_at) VALUES(?,?,?,?,?,?)').run(p.id, p.status, p.version, JSON.stringify(p), p.createdAt, p.updatedAt);
   }
@@ -145,10 +156,10 @@ export class Db {
   }
   getProduct(id: string): Product | null {
     const r = this.db.prepare('SELECT data FROM products WHERE id = ?').get(id) as { data: string } | undefined;
-    return r ? (JSON.parse(r.data) as Product) : null;
+    return r ? this.normalizeProduct(JSON.parse(r.data) as Product) : null;
   }
   listProducts(): Product[] {
-    return (this.db.prepare('SELECT data FROM products ORDER BY created_at DESC').all() as Array<{ data: string }>).map((r) => JSON.parse(r.data));
+    return (this.db.prepare('SELECT data FROM products ORDER BY created_at DESC').all() as Array<{ data: string }>).map((r) => this.normalizeProduct(JSON.parse(r.data) as Product));
   }
   /** Публикация: версия растёт, рабочая копия сохраняется как неизменяемый снимок. */
   publishProduct(p: Product, at: string): Product {

@@ -32,6 +32,7 @@ export class Preview3D {
   private fabricBump: THREE.Texture | null = null;
   private product: Product | null = null;
   private imageCache = new Map<string, HTMLImageElement>();
+  private errorEl: HTMLDivElement;
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -43,6 +44,10 @@ export class Preview3D {
     this.renderer.toneMappingExposure = 1.1;
     container.append(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
+    this.errorEl = document.createElement('div');
+    this.errorEl.className = 'preview-error';
+    this.errorEl.hidden = true;
+    container.append(this.errorEl);
 
     this.scene.background = new THREE.Color(0xf5f5f7);
 
@@ -124,11 +129,13 @@ export class Preview3D {
     this.glbUrl = glbUrl;
 
     const loader = new GLTFLoader();
+    let candidate: THREE.Group | null = null;
     try {
       const gltf = await new Promise<any>((resolve, reject) =>
         loader.load(glbUrl, resolve, undefined, reject),
       );
-      const model = gltf.scene;
+      const model = gltf.scene as THREE.Group;
+      candidate = model;
       // Не позволяем медленной загрузке предыдущего изделия затереть уже выбранное.
       if (this.glbUrl !== glbUrl || this.product?.glbUrl !== glbUrl) {
         model.traverse((child) => {
@@ -141,11 +148,20 @@ export class Preview3D {
         return;
       }
 
+      const requiredKeys = new Set((this.product?.pieces ?? []).map((p) => p.glbKey || p.id));
+      const foundKeys = new Set<string>();
+      let hasFabric = false;
       model.traverse((child: THREE.Object3D) => {
         if (child instanceof THREE.Mesh) {
+          if (Array.isArray(child.material)) throw new Error(`Меш ${child.name || child.uuid} использует несколько материалов. По стандарту CM-GLB v1.0 требуется один материал на меш.`);
           const matName = child.material?.name ?? '';
+          if (matName === 'fabric') hasFabric = true;
           if (matName.startsWith('print_')) {
-            const pieceId = matName.replace('print_', '');
+            const glbKey = matName.slice('print_'.length);
+            const piece = this.product?.pieces.find((p) => p.glbKey === glbKey || p.id === glbKey);
+            if (!piece) throw new Error(`Материал ${matName} не сопоставлен ни с одной деталью изделия.`);
+            foundKeys.add(glbKey);
+            const pieceId = piece.id;
             const canvas = document.createElement('canvas');
             canvas.width = 1024;
             canvas.height = 1024;
@@ -179,7 +195,7 @@ export class Preview3D {
             });
           } else {
             const mat = child.material as THREE.MeshPhysicalMaterial;
-            if (mat) {
+            if (matName === 'fabric' && mat) {
               mat.color = new THREE.Color(this.color);
               mat.roughness = 0.95;
               mat.metalness = 0.0;
@@ -194,15 +210,28 @@ export class Preview3D {
           }
         }
       });
+      if (!hasFabric) throw new Error('В GLB отсутствует обязательный материал fabric.');
+      const missing = [...requiredKeys].filter((key) => !foundKeys.has(key));
+      if (missing.length) throw new Error(`В GLB отсутствуют зоны печати: ${missing.map((key) => `print_${key}`).join(', ')}.`);
 
       this.garmentModel = model;
+      this.errorEl.hidden = true;
       this.group.add(model);
       this.redrawTextures();
       this.frame();
     } catch (err) {
       console.error('Не удалось загрузить GLB:', err);
       if (this.product?.glbUrl === glbUrl && this.glbUrl === glbUrl) {
-        this.glbUrl = null;
+        this.clearGarmentModel();
+        candidate?.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+            else child.material.dispose();
+          }
+        });
+        this.errorEl.textContent = err instanceof Error ? `Ошибка 3D-модели: ${err.message}` : 'Не удалось загрузить 3D-модель.';
+        this.errorEl.hidden = false;
         this.dirty = true;
       }
     }
@@ -228,7 +257,12 @@ export class Preview3D {
 setProduct(product: Product, keepCamera = false) {
   this.product = product;
   this.clearGarmentModel();
-  if (product.glbUrl) {
+  this.errorEl.hidden = false;
+  if (!product.glbUrl) {
+    this.errorEl.textContent = 'Для изделия не загружена GLB-модель.';
+    this.errorEl.hidden = false;
+  } else {
+    this.errorEl.textContent = 'Загрузка 3D-модели…';
     this.loadGarmentModel(product.glbUrl);
   }
   if (!keepCamera) this.frame();
@@ -240,7 +274,7 @@ setProduct(product: Product, keepCamera = false) {
       this.garmentModel.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           const matName = child.material?.name ?? '';
-          if (!matName.startsWith('print_')) {
+          if (matName === 'fabric') {
             const mat = child.material as THREE.MeshPhysicalMaterial;
             if (mat) mat.color = new THREE.Color(hex);
           }
@@ -430,5 +464,6 @@ setProduct(product: Product, keepCamera = false) {
     this.offImage();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.errorEl.remove();
   }
 }
