@@ -1,5 +1,6 @@
 import Konva from 'konva';
 import type { Layer, Piece, Product } from '../../shared/types';
+import { printMetrics } from '../../shared/measure';
 import { getImage, onImageLoaded, renderTextCanvas } from './api';
 
 interface View {
@@ -10,6 +11,21 @@ interface View {
 }
 
 const GAP_MM = 40;
+/** Минимальная ширина места под деталь в раскладке: чтобы подписи узких деталей не налезали друг на друга. */
+const footprint = (p: { width: number }) => Math.max(p.width, 170);
+
+export interface ViewState {
+  x: number;
+  y: number;
+  scale: number;
+  /** Экранных пикселей в одном мм лекала. */
+  pxPerMm: number;
+  /** Экранных пикселей в одном реальном мм изделия выбранного размера. */
+  pxPerRealMm: number;
+  /** Экранное положение левого верхнего угла активной детали (начало линеек). */
+  ox: number;
+  oy: number;
+}
 
 /** Холст выкройки: детали в масштабе, зоны печати, слои с перетаскиванием и трансформером. Единицы слоёв — мм детали. */
 export class Editor2D {
@@ -35,9 +51,12 @@ export class Editor2D {
   private garmentScale = 1;
   private measurementUnit: 'mm' | 'cm' | 'in' = 'mm';
   private measurementFactor = 1;
+  private insetL = 0;
+  private insetT = 0;
+  private measureGroup: Konva.Group | null = null;
   private readonly minZoom = 0.25;
   private readonly maxZoom = 4;
-  onViewChange: (zoom: number, view?: { x: number; y: number; scale: number; pxPerMm: number }) => void = () => {};
+  onViewChange: (zoom: number, view?: ViewState) => void = () => {};
   private tool: 'select' | 'pan' = 'select';
   private panning = false;
   private panStart = { x: 0, y: 0 };
@@ -100,7 +119,7 @@ export class Editor2D {
       this.zoom = nextScale;
       this.layer.scale({ x: nextScale, y: nextScale });
       this.layer.position({ x: pointer.x - point.x * nextScale, y: pointer.y - point.y * nextScale });
-      this.layer.batchDraw();
+      this.updateMeasurements();
       this.onViewChange(this.zoom, this.viewState());
     });
     this.ro = new ResizeObserver(() => {
@@ -165,8 +184,33 @@ export class Editor2D {
     this.stage.container().style.cursor = tool === 'pan' ? 'grab' : 'default';
   }
 
-  private viewState() {
-    return { x: this.layer.x(), y: this.layer.y(), scale: this.zoom, pxPerMm: this.k * this.zoom };
+  private viewState(): ViewState {
+    const active = this.views.find((v) => v.piece.id === this.activePieceId) ?? this.views[0];
+    const x = this.layer.x(), y = this.layer.y();
+    return {
+      x,
+      y,
+      scale: this.zoom,
+      pxPerMm: this.k * this.zoom,
+      pxPerRealMm: (this.k * this.zoom) / this.garmentScale,
+      ox: x + (active?.gx ?? 0) * this.zoom,
+      oy: y + (active?.gy ?? 0) * this.zoom,
+    };
+  }
+
+  /** Поля под линейки: раскладка деталей не должна уезжать под них. */
+  setInsets(left: number, top: number) {
+    this.insetL = left;
+    this.insetT = top;
+    this.build();
+  }
+
+  /** Длина в мм лекала → реальная длина изделия выбранного размера в выбранных единицах, с подписью. */
+  private fmtLen(mmPattern: number): string {
+    const v = (Math.abs(mmPattern) * this.garmentScale) / this.measurementFactor;
+    const digits = this.measurementUnit === 'mm' ? 1 : 2;
+    const unit = this.measurementUnit === 'mm' ? 'мм' : this.measurementUnit === 'cm' ? 'см' : 'дюйм';
+    return `${Number(v.toFixed(digits))} ${unit}`;
   }
 
   pxPerMm() {
@@ -182,7 +226,7 @@ export class Editor2D {
     this.zoom = nextScale;
     this.layer.scale({ x: nextScale, y: nextScale });
     this.layer.position({ x: center.x - point.x * nextScale, y: center.y - point.y * nextScale });
-    this.layer.batchDraw();
+    this.updateMeasurements();
     this.onViewChange(this.zoom, this.viewState());
   }
 
@@ -196,19 +240,19 @@ export class Editor2D {
 
   private computeLayout(): { k: number; pos: Array<[number, number]> } {
     const pieces = this.product?.pieces ?? [];
-    const W = this.stage.width() - 24, H = this.stage.height() - 24;
+    const W = this.stage.width() - this.insetL - 24, H = this.stage.height() - this.insetT - 46;
     const place = (k: number) => {
       const maxW = W / k;
       let x = 0, y = 0, rowH = 0, tot = 0;
       const pos: Array<[number, number]> = [];
       for (const p of pieces) {
-        if (x > 0 && x + p.width > maxW) {
+        if (x > 0 && x + footprint(p) > maxW) {
           x = 0;
           y += rowH + GAP_MM;
           rowH = 0;
         }
         pos.push([x, y]);
-        x += p.width + GAP_MM;
+        x += footprint(p) + GAP_MM;
         rowH = Math.max(rowH, p.height);
         tot = y + rowH;
       }
@@ -226,6 +270,7 @@ export class Editor2D {
   private build() {
     this.tr.nodes([]);
     this.layer.destroyChildren();
+    this.measureGroup = null;
     this.views = [];
     this.nodes.clear();
     if (!this.product) return this.layer.draw();
@@ -239,8 +284,8 @@ export class Editor2D {
       totW = Math.max(totW, pos[i][0] + p.width);
       totH = Math.max(totH, pos[i][1] + p.height);
     });
-    const offX = Math.max(12, (this.stage.width() - totW * mmToPx) / 2);
-    const offY = Math.max(12, (this.stage.height() - totH * mmToPx) / 2);
+    const offX = this.insetL + Math.max(12, (this.stage.width() - this.insetL - totW * mmToPx) / 2);
+    const offY = this.insetT + Math.max(36, (this.stage.height() - this.insetT - totH * mmToPx) / 2);
 
     this.product.pieces.forEach((piece, i) => {
       const gx = offX + pos[i][0] * mmToPx, gy = offY + pos[i][1] * mmToPx;
@@ -277,12 +322,18 @@ export class Editor2D {
           }),
         );
       }
+      // Контрольные линии видны всегда, не только при выделенном принте.
+      if (piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
+      if (piece.centerlineX !== undefined) group.add(new Konva.Line({ points: [piece.centerlineX, 0, piece.centerlineX, piece.height], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       this.layer.add(group);
       this.layer.add(
         new Konva.Text({
           x: gx,
-          y: gy - 17,
-          text: piece.name,
+          y: gy - 30,
+          width: footprint(piece) * k,
+          wrap: 'none',
+          ellipsis: true,
+          text: `${piece.name}\n${this.fmtLen(piece.width)} × ${this.fmtLen(piece.height)}`,
           fontSize: 12,
           fill: active ? '#d6402c' : '#6a6a6a',
           listening: false,
@@ -297,11 +348,11 @@ export class Editor2D {
         const node = this.makeLayerNode(l);
         group.add(node);
         this.nodes.set(l.id, node);
-        if (l.id === this.selectedId) this.drawMeasurements(piece, l, group);
       }
     });
     this.layer.add(this.tr);
     this.attachTransformer();
+    this.updateMeasurements();
     this.layer.batchDraw();
     this.onViewChange(this.zoom, this.viewState());
   }
@@ -323,12 +374,18 @@ export class Editor2D {
     node.on('dragmove', () => {
       l.cx = node.x();
       l.cy = node.y();
+      this.updateMeasurements();
       this.onChange(false);
     });
     node.on('dragend', () => {
       l.cx = node.x();
       l.cy = node.y();
+      this.updateMeasurements();
       this.onChange(true);
+    });
+    node.on('transform', () => {
+      // Пока тянут рамку, слой ещё не обновлён: берём размеры прямо с узла.
+      this.updateMeasurements({ cx: node.x(), cy: node.y(), width: Math.max(1, node.width() * Math.abs(node.scaleX())), height: Math.max(1, node.height() * Math.abs(node.scaleY())), rotation: node.rotation() });
     });
     node.on('transformend', () => {
       const w = Math.max(1, node.width() * node.scaleX());
@@ -346,53 +403,91 @@ export class Editor2D {
   }
 
 
-  /** Размерные обозначения в миллиметрах для выбранного принта. */
-  private drawMeasurements(piece: Piece, l: Layer, group: Konva.Group) {
+  /** Пересоздаёт размерные линии выбранного принта. Дёшево, поэтому вызывается при каждом движении, повороте, зуме. */
+  private updateMeasurements(override?: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>) {
+    this.measureGroup?.destroy();
+    this.measureGroup = null;
+    const l = this.selectedId ? this.layers.find((x) => x.id === this.selectedId) : undefined;
+    const view = l && l.visible ? this.views.find((v) => v.piece.id === l.pieceId) : undefined;
+    if (l && view) {
+      const g = new Konva.Group({ listening: false });
+      view.group.add(g);
+      this.measureGroup = g;
+      this.drawMeasurements(view.piece, override ? { ...l, ...override } : l, g);
+    }
+    this.layer.batchDraw();
+  }
+
+  /** Размерные обозначения выбранного принта в реальных размерах изделия выбранного размера. */
+  private drawMeasurements(piece: Piece, l: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>, g: Konva.Group) {
+    const m = printMetrics(piece, l);
     const rad = (l.rotation * Math.PI) / 180;
     const corners = [[-l.width / 2, -l.height / 2], [l.width / 2, -l.height / 2], [l.width / 2, l.height / 2], [-l.width / 2, l.height / 2]]
       .map(([x, y]) => [l.cx + x * Math.cos(rad) - y * Math.sin(rad), l.cy + x * Math.sin(rad) + y * Math.cos(rad)] as [number, number]);
-    const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
-    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
-    const inv = 1 / Math.max(this.k * this.zoom, 0.001);
+    const inv = 1 / Math.max(this.k * this.zoom, 0.001); // экранный пиксель в единицах группы (мм лекала)
     const stroke = 1.1 * inv;
     const font = 12 * inv;
-    const arrow = (points: number[], label: string, tx: number, ty: number) => {
-      group.add(new Konva.Arrow({ points, stroke: '#c92d20', fill: '#c92d20', strokeWidth: stroke, pointerLength: 5 * inv, pointerWidth: 5 * inv, pointerAtBeginning: true, listening: false }));
-      group.add(new Konva.Text({ x: tx, y: ty, text: label, fontSize: font, fill: '#a51f16', fontStyle: 'bold', padding: 2 * inv, listening: false, align: 'center' }));
+    const RED = '#c92d20', BLUE = '#2476c7';
+
+    const label = (text: string, x: number, y: number, color = RED) => {
+      const lab = new Konva.Label({ x, y, listening: false });
+      lab.add(new Konva.Tag({ fill: 'rgba(255,255,255,0.94)', stroke: color, strokeWidth: 0.8 * inv, cornerRadius: 3 * inv }));
+      const t = new Konva.Text({ text, fontSize: font, fill: color, fontStyle: 'bold', padding: 3 * inv, fontFamily: 'system-ui, sans-serif' });
+      lab.add(t);
+      lab.offsetX(t.width() / 2);
+      lab.offsetY(t.height() / 2);
+      g.add(lab);
     };
-    const unitLabel = this.measurementUnit === 'mm' ? 'мм' : this.measurementUnit === 'cm' ? 'см' : 'дюйм';
-    const mm = (v: number) => `${Math.round((Math.abs(v) * this.garmentScale / this.measurementFactor) * 100) / 100} ${unitLabel}`;
+    const dim = (x1: number, y1: number, x2: number, y2: number, text: string, color = RED) => {
+      g.add(new Konva.Arrow({ points: [x1, y1, x2, y2], stroke: color, fill: color, strokeWidth: stroke, pointerLength: 5 * inv, pointerWidth: 5 * inv, pointerAtBeginning: true, listening: false }));
+      label(text, (x1 + x2) / 2, (y1 + y2) / 2, color);
+    };
+    const guide = (x1: number, y1: number, x2: number, y2: number, color = RED) =>
+      g.add(new Konva.Line({ points: [x1, y1, x2, y2], stroke: color, strokeWidth: 0.8 * inv, dash: [3 * inv, 3 * inv], opacity: 0.8, listening: false }));
 
-    if (piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: stroke, dash: [5 * inv, 4 * inv], opacity: 0.7, listening: false }));
-    if (piece.centerlineX !== undefined) group.add(new Konva.Line({ points: [piece.centerlineX, 0, piece.centerlineX, piece.height], stroke: '#2476c7', strokeWidth: stroke, dash: [5 * inv, 4 * inv], opacity: 0.7, listening: false }));
+    // Габарит с учётом поворота (если слой повёрнут, измерения привязаны к нему).
+    const rotated = Math.abs(l.rotation % 90) > 0.01;
+    if (rotated) g.add(new Konva.Rect({ x: m.left, y: m.top, width: m.width, height: m.height, stroke: RED, strokeWidth: 0.8 * inv, dash: [4 * inv, 3 * inv], opacity: 0.6, listening: false }));
 
-    const widthDx = corners[1][0] - corners[0][0], widthDy = corners[1][1] - corners[0][1];
-    const widthLen = Math.hypot(widthDx, widthDy) || 1;
-    const widthNx = widthDy / widthLen, widthNy = -widthDx / widthLen;
-    const w0: [number, number] = [corners[0][0] + widthNx * 12 * inv, corners[0][1] + widthNy * 12 * inv];
-    const w1: [number, number] = [corners[1][0] + widthNx * 12 * inv, corners[1][1] + widthNy * 12 * inv];
-    arrow([w0[0], w0[1], w1[0], w1[1]], mm(l.width), (w0[0] + w1[0]) / 2 - 18 * inv, (w0[1] + w1[1]) / 2 - 16 * inv);
-    const heightDx = corners[3][0] - corners[0][0], heightDy = corners[3][1] - corners[0][1];
-    const heightLen = Math.hypot(heightDx, heightDy) || 1;
-    const heightNx = -heightDy / heightLen, heightNy = heightDx / heightLen;
-    const h0: [number, number] = [corners[0][0] + heightNx * 12 * inv, corners[0][1] + heightNy * 12 * inv];
-    const h1: [number, number] = [corners[3][0] + heightNx * 12 * inv, corners[3][1] + heightNy * 12 * inv];
-    arrow([h0[0], h0[1], h1[0], h1[1]], mm(l.height), (h0[0] + h1[0]) / 2 - 25 * inv, (h0[1] + h1[1]) / 2 - 7 * inv);
+    // Ширина и высота самого принта вдоль его сторон.
+    const side = (a: [number, number], b: [number, number], offset: number, text: string) => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (dy / len) * offset, ny = (-dx / len) * offset;
+      dim(a[0] + nx, a[1] + ny, b[0] + nx, b[1] + ny, text);
+    };
+    side(corners[0], corners[1], 14 * inv, this.fmtLen(l.width));
+    side(corners[3], corners[0], 14 * inv, this.fmtLen(l.height));
 
-    if (piece.necklineY !== undefined) {
-      const x = Math.min(right, Math.max(left, l.cx));
-      const y1 = piece.necklineY;
-      const y2 = top;
-      group.add(new Konva.Line({ points: [x - 5 * inv, y1, x + 5 * inv, y1], stroke: '#2476c7', strokeWidth: stroke, listening: false }));
-      arrow([x + 8 * inv, y1, x + 8 * inv, y2], mm(y2 - y1), x + 11 * inv, (y1 + y2) / 2 - 7 * inv);
+    // Отступ от линии горловины до верха принта.
+    if (m.neckline) {
+      const topCorner = rotated ? corners.reduce((a, c) => (c[1] < a[1] ? c : a)) : null;
+      const x = topCorner ? topCorner[0] : l.cx;
+      const y1 = m.neckline.y, y2 = m.top;
+      guide(x - 6 * inv, y1, x + 6 * inv, y1, BLUE);
+      if (rotated) guide(x, y2, x + 18 * inv, y2);
+      const ax = x + 12 * inv;
+      if (Math.abs(y2 - y1) > 0.05) dim(ax, y1, ax, y2, this.fmtLen(y2 - y1) + (y2 < y1 ? ' выше линии' : ''), BLUE);
+      else label('на линии горловины', ax, y1, BLUE);
+      label('горловина', piece.width - 28 * inv, y1 - 9 * inv, BLUE);
     }
 
-    if (piece.centerlineX !== undefined) {
-      const cx = piece.centerlineX;
-      const edge = cx < l.cx ? left : right;
-      const y = Math.min(bottom, Math.max(top, l.cy));
-      group.add(new Konva.Line({ points: [cx, y - 5 * inv, cx, y + 5 * inv], stroke: '#2476c7', strokeWidth: stroke, listening: false }));
-      arrow([cx, y + 9 * inv, edge, y + 9 * inv], mm(edge - cx), (cx + edge) / 2 - 18 * inv, y + 11 * inv);
+    // Расстояние от центральной линии.
+    if (m.center) {
+      const c = m.center;
+      if (c.straddles) {
+        // Линия проходит через принт: показываем обе стороны, равные числа = принт по центру.
+        const y = m.bottom + 14 * inv;
+        guide(c.x, m.bottom, c.x, y + 6 * inv, BLUE);
+        dim(c.x, y, m.left, y, this.fmtLen(c.toLeft), BLUE);
+        dim(c.x, y, m.right, y, this.fmtLen(c.toRight), BLUE);
+      } else {
+        const y = Math.min(m.bottom, Math.max(m.top, l.cy));
+        const edge = c.side === 'right' ? m.left : m.right;
+        guide(c.x, y - 6 * inv, c.x, y + 6 * inv, BLUE);
+        dim(c.x, y, edge, y, this.fmtLen(c.nearest), BLUE);
+      }
+      label('центр', c.x, 10 * inv, BLUE);
     }
   }
 

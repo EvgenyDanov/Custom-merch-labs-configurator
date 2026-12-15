@@ -1,7 +1,8 @@
 import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
-import { Preview3D } from './preview3d';
+import { Preview3D, type MeshInfo, type ModelReport } from './preview3d';
+import { MESH_ROLES } from '../../shared/glbBinding';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -88,6 +89,13 @@ async function guarded(main: HTMLElement, fn: () => Promise<void>) {
   }
 }
 
+/** Мини-контур детали для таблицы привязки. */
+function pieceThumb(p: Piece | undefined) {
+  const box = h('span', { class: 'pthumb' });
+  if (p) box.append(contourSvg(p.contour, p.width, p.height));
+  return box;
+}
+
 // ================= лекала =================
 function contourSvg(contour: Array<[number, number]>, w: number, h_: number) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -102,27 +110,74 @@ function contourSvg(contour: Array<[number, number]>, w: number, h_: number) {
 
 function patternsView(main: HTMLElement) {
   const file = h('input', { type: 'file', accept: '.svg,image/svg+xml', 'aria-label': 'Файл лекал SVG' });
-  const mm = h('input', { type: 'number', step: 'any', min: 0, placeholder: 'авто', 'aria-label': 'Миллиметров в единице SVG' });
   const out = h('div');
   const list = h('div');
+  const unitPreset = h('select', { 'aria-label': 'Единицы чертежа в файле' },
+    h('option', { value: '' }, 'определить по файлу'), h('option', { value: '1' }, 'миллиметры'), h('option', { value: '10' }, 'сантиметры'),
+    h('option', { value: '25.4' }, 'дюймы'), h('option', { value: String(25.4 / 96) }, 'пиксели 96 dpi'), h('option', { value: String(25.4 / 72) }, 'пункты / пиксели 72 dpi (Illustrator)'));
+  const manual = h('input', { type: 'number', step: 'any', min: 0, placeholder: 'свой масштаб', 'aria-label': 'Миллиметров в единице SVG' });
+
+  /** Разбирает файл без сохранения и показывает детали с размерами в мм. */
+  async function check(mmPerUnit?: number) {
+    const f = file.files?.[0];
+    if (!f) return toast('Выберите файл SVG.', true);
+    const fd = new FormData();
+    fd.append('file', f);
+    const mmv = mmPerUnit ?? (manual.value ? Number(manual.value) : unitPreset.value ? Number(unitPreset.value) : undefined);
+    if (mmv) fd.append('mmPerUnit', String(mmv));
+    try {
+      const r = await api<PatternFull>('/api/admin/patterns/preview', { method: 'POST', body: fd, admin: true });
+      out.replaceChildren(previewCard(r));
+    } catch (e) {
+      out.replaceChildren(errorBlock(e));
+    }
+  }
+
+  function previewCard(r: PatternFull) {
+    const err = h('div');
+    const rows = r.pieces.map((pc) => {
+      const rw = h('input', { type: 'number', step: 'any', min: 1, placeholder: 'мм', 'aria-label': `Реальная ширина «${pc.name}», мм` });
+      const rh = h('input', { type: 'number', step: 'any', min: 1, placeholder: 'мм', 'aria-label': `Реальная высота «${pc.name}», мм` });
+      const apply = h('button', { class: 'small', onclick: () => {
+        // Масштаб один на весь чертёж: по введённой ширине или высоте любой детали пересчитываются все.
+        const factor = rw.value ? Number(rw.value) / pc.width : rh.value ? Number(rh.value) / pc.height : 0;
+        if (!(factor > 0) || !Number.isFinite(factor)) return toast('Введите реальную ширину или высоту детали в мм.', true);
+        manual.value = '';
+        check(r.mmPerUnit * factor);
+      } }, 'Применить');
+      return h('tr', {}, h('td', {}, h('b', {}, pc.name)), h('td', {}, `${Math.round(pc.width * 10) / 10} × ${Math.round(pc.height * 10) / 10} мм`), h('td', {}, rw), h('td', {}, rh), h('td', {}, apply));
+    });
+    return h('div', { class: 'card', style: { background: 'var(--panel-2)' } },
+      h('h2', {}, `Проверьте размеры: деталей ${r.pieces.length}, 1 единица SVG = ${Math.round(r.mmPerUnit * 10000) / 10000} мм`),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Сверьте габариты с реальными. Если они не совпадают, введите настоящую ширину или высоту любой детали (например, перед футболки) и нажмите «Применить»: масштаб пересчитается для всего чертежа. Масштаб единый, пропорции деталей не искажаются.'),
+      ...(r.warnings.length ? [h('ul', { class: 'warn small-t', style: { margin: 0 } }, ...r.warnings.map((w) => h('li', {}, w)))] : []),
+      ...((r as PatternFull & { hints?: Array<{ label: string; mmPerUnit: number; biggestMm: number }> }).hints?.length
+        ? [h('div', { class: 'warn small-t' }, 'Размеры деталей выглядят неправдоподобно для одежды. Возможно, чертёж сохранён с другим разрешением или в других единицах: ', ...(r as PatternFull & { hints: Array<{ label: string; mmPerUnit: number; biggestMm: number }> }).hints.map((hnt) => h('button', { class: 'small', style: { marginRight: '6px' }, onclick: () => { manual.value = ''; check(hnt.mmPerUnit); } }, `${hnt.label} (самая большая деталь ≈ ${hnt.biggestMm} мм)`)))]
+        : []),
+      r.pieces.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Деталь', 'Сейчас', 'Реальная ширина', 'Реальная высота', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...rows))) : null,
+      h('div', { class: 'row' }, h('span', { class: 'grow' }), h('button', { class: 'primary', disabled: !r.pieces.length, onclick: async () => {
+        const f = file.files?.[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append('file', f);
+        fd.append('mmPerUnit', String(r.mmPerUnit));
+        try {
+          const p = await api<PatternFull>('/api/admin/patterns', { method: 'POST', body: fd, admin: true });
+          out.replaceChildren(patternCard(p));
+          file.value = '';
+          loadList();
+        } catch (e) {
+          err.replaceChildren(errorBlock(e));
+        }
+      } }, 'Сохранить лекало с этими размерами')),
+      err);
+  }
+
   const upload = h('div', { class: 'card' },
     h('h2', {}, 'Загрузить лекала (SVG)'),
-    h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Каждая замкнутая фигура верхнего уровня станет деталью. Имя детали берётся из id или названия слоя («Перед», «Спинка», «Рукав левый»). Масштаб определяется по width/viewBox; если в файле нет единиц, укажите, сколько миллиметров в одной единице.'),
-    h('div', { class: 'row' }, file, h('div', { style: { width: '150px' } }, field('мм в единице', mm)), h('button', { class: 'primary', onclick: async () => {
-      const f = file.files?.[0];
-      if (!f) return toast('Выберите файл SVG.', true);
-      const fd = new FormData();
-      fd.append('file', f);
-      if (mm.value) fd.append('mmPerUnit', mm.value);
-      try {
-        const p = await api<PatternFull>('/api/admin/patterns', { method: 'POST', body: fd, admin: true });
-        out.replaceChildren(patternCard(p));
-        file.value = '';
-        loadList();
-      } catch (e) {
-        out.replaceChildren(errorBlock(e));
-      }
-    } }, 'Загрузить')),
+    h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Каждая замкнутая фигура верхнего уровня станет деталью. Имя берётся из id или названия слоя («Перед», «Спинка», «Рукав левый»). Сначала файл разбирается без сохранения: вы увидите реальные размеры деталей и сможете их поправить.'),
+    h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: () => check() }, 'Проверить размеры')),
+    h('div', { class: 'grid2' }, field('Единицы чертежа в файле', unitPreset), field('или мм в одной единице SVG', manual)),
     out);
   main.replaceChildren(upload, list);
 
@@ -219,9 +274,13 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
             try {
               const res = await api<{ url: string }>('/api/uploads/glb', { method: 'POST', body: fd, admin: true });
               ed.glbUrl = res.url;
+              ed.glbBindings = [];
               status.textContent = `Загружено: ${res.url}`;
               status.style.color = 'var(--ok)';
-              toast('GLB загружен. Сохраните изделие.');
+              toast('GLB загружен. Проверьте привязку мешей ниже и сохраните изделие.');
+              renderPiece();
+              preview?.setProduct(ed);
+              await autoMatch(false);
             } catch (e) {
               status.textContent = 'Ошибка загрузки';
               status.style.color = 'var(--danger)';
@@ -265,6 +324,13 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   const renderPieceTabs = () => h('div', { class: 'chips', role: 'tablist' }, ...ed.pieces.map((p) => h('button', { class: 'chip', role: 'tab', 'aria-pressed': String(p.id === cur), onclick: () => { cur = p.id; selZone = 0; renderPiece(); } }, p.name)));
 
+  /** Числовое поле, которое применяется по Enter или уходу из поля (а не на каждый символ). */
+  function commitNum(value: number, on: (v: number) => void, label: string) {
+    const i = h('input', { type: 'number', min: 1, step: 0.5, value: String(Math.round(value * 10) / 10), 'aria-label': label });
+    i.addEventListener('change', () => { const v = Number(i.value); if (v > 0 && Math.abs(v - value) > 0.05) on(v); });
+    return i;
+  }
+
   function renderPiece() {
   const pc = piece();
   pieceBox.replaceChildren(
@@ -299,6 +365,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   renderFields(pc);
   if (!preview) {
     preview = new Preview3D(view3d);
+    preview.onModelLoaded = (r) => {
+      report = r;
+      // Автоопределённые роли сохраняем в изделии, чтобы они не менялись при смене имён и публиковались как есть.
+      if (!ed.glbBindings?.length) ed.glbBindings = r.meshes.map((m) => ({ ...m.binding }));
+      renderBindings();
+    };
     preview.setShowZones(true);
     preview.setProduct(ed);
   }
@@ -321,84 +393,270 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     })));
     fieldsBox.replaceChildren(
       h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => (pc.name = v), 'Название детали', 80)), field('Сторона', side)),
-      field('Ключ детали в GLB', h('input', { type: 'text', value: pc.glbKey, readOnly: true, 'aria-label': 'Ключ детали в GLB' })),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, `Габарит детали ${Math.round(pc.width)} × ${Math.round(pc.height)} мм. Зоны можно двигать и менять размер на схеме. Принт вне зон не печатается.`),
-      h('h3', {}, 'Контрольные линии для размерных отступов'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Укажите координаты линии центра детали и контрольной линии горловины в системе координат лекала. Эти линии используются в размерных обозначениях выбранного принта.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: () => duplicate(pc, false) }, '⧉ Дублировать'),
+        h('button', { class: 'small', title: 'Левый рукав → правый: контур, зоны и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
+        h('button', { class: 'small danger', disabled: ed.pieces.length <= 1, onclick: () => removePiece(pc) }, '✕ Удалить деталь')),
+      h('h3', {}, 'Реальный размер детали'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Потяните синий квадрат в правом нижнем углу схемы или введите размер: пропорции сохраняются, зоны и линии пересчитываются.'),
       h('div', { class: 'grid2' },
-        field('Центральная линия X, мм', (() => { const i = h('input', { type: 'number', min: 0, max: pc.width, step: 0.5, value: pc.centerlineX === undefined ? '' : String(pc.centerlineX), 'aria-label': 'Центральная линия X' }); i.addEventListener('input', () => { pc.centerlineX = i.value === '' ? undefined : Number(i.value); }); return i; })()),
-        field('Контрольная линия горловины Y, мм', (() => { const i = h('input', { type: 'number', min: 0, max: pc.height, step: 0.5, value: pc.necklineY === undefined ? '' : String(pc.necklineY), 'aria-label': 'Контрольная линия горловины Y' }); i.addEventListener('input', () => { pc.necklineY = i.value === '' ? undefined : Number(i.value); }); return i; })())),
+        field('Ширина, мм', commitNum(pc.width, (v) => resizePiece(pc.id, v / pc.width), 'Ширина детали, мм')),
+        field('Высота, мм', commitNum(pc.height, (v) => resizePiece(pc.id, v / pc.height), 'Высота детали, мм'))),
+      h('h3', {}, 'Контрольные линии для размерных отступов'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Линии центра детали и горловины задаются прямо на схеме: добавьте и перетащите. Центральная линия прилипает к середине детали. От них клиент видит отступы принта.'),
+      h('div', { class: 'row' },
+        pc.centerlineX === undefined
+          ? h('button', { class: 'small', onclick: () => { pc.centerlineX = Math.round(pc.width) / 2; drawZones(pc); renderFields(pc); } }, '＋ Центральная линия')
+          : h('button', { class: 'small', onclick: () => { pc.centerlineX = undefined; drawZones(pc); renderFields(pc); } }, '✕ Убрать центральную линию'),
+        pc.necklineY === undefined
+          ? h('button', { class: 'small', onclick: () => { pc.necklineY = Math.round(pc.height * 0.12 * 2) / 2; drawZones(pc); renderFields(pc); } }, '＋ Линия горловины')
+          : h('button', { class: 'small', onclick: () => { pc.necklineY = undefined; drawZones(pc); renderFields(pc); } }, '✕ Убрать линию горловины')),
       h('div', { class: 'scroll-x' }, zonesTable),
       h('div', {}, h('button', { class: 'small', disabled: pc.zones.length >= 10, onclick: () => { pc.zones.push({ id: uuid(), label: `Зона ${pc.zones.length + 1}`, x: Math.round(pc.width * 0.2), y: Math.round(pc.height * 0.2), w: Math.round(pc.width * 0.6), h: Math.round(pc.height * 0.4) }); selZone = pc.zones.length - 1; renderFields(pc); drawZones(pc); update3d(); } }, '＋ Зона')),
       ...(zone ? [] : [h('div', { class: 'warn small-t' }, 'У детали нет зон печати.')]));
   }
 
-  /** Схема детали с зонами: зоны двигаются мышью/пальцем, за угол меняется размер. */
+  /** Схема детали: зоны, линии центра и горловины двигаются мышью/пальцем, размеры видны стрелками, за угол детали меняется масштаб. */
   function drawZones(pc: Piece) {
     const ns = 'http://www.w3.org/2000/svg';
-    const pad = Math.max(pc.width, pc.height) * 0.04;
+    const W = pc.width, H = pc.height, m = Math.max(W, H);
+    const pad = m * 0.14;
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('class', 'zone-svg');
-    svg.setAttribute('viewBox', `${-pad} ${-pad} ${pc.width + 2 * pad} ${pc.height + 2 * pad}`);
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('class', 'contour');
-    path.setAttribute('d', 'M' + pc.contour.map(([x, y]) => `${x} ${y}`).join('L') + 'Z');
-    svg.append(path);
-    const toMm = (e: PointerEvent) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const m = svg.getScreenCTM()!.inverse(); const r = pt.matrixTransform(m); return [r.x, r.y] as const; };
-    const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+    svg.setAttribute('viewBox', `${-pad * 0.55} ${-pad * 0.6} ${W + pad * 1.6} ${H + pad * 1.7}`);
+    const mk = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, cls = '') => {
+      const el = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (cls) el.setAttribute('class', cls);
+      return el;
+    };
+    const fs = m * 0.032;
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    const toMm = (e: PointerEvent) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const r = pt.matrixTransform(svg.getScreenCTM()!.inverse()); return [r.x, r.y] as const; };
+    /** Универсальное перетаскивание элемента: onMove(dx, dy) в мм, onEnd после отпускания. */
+    const drag = (el: Element, onStart: () => void, onMove: (dx: number, dy: number, x: number, y: number) => void, onEnd: () => void) => {
+      el.addEventListener('pointerdown', (ev) => {
+        const e = ev as PointerEvent;
+        e.preventDefault();
+        e.stopPropagation();
+        el.setPointerCapture(e.pointerId);
+        onStart();
+        const [sx, sy] = toMm(e);
+        const move = (mv: Event) => { const [x, y] = toMm(mv as PointerEvent); onMove(x - sx, y - sy, x, y); };
+        const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); onEnd(); };
+        el.addEventListener('pointermove', move);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      });
+    };
+
+    // Всё, что масштабируется за угол, лежит в одной группе.
+    const inner = mk('g');
+    inner.append(mk('path', { d: 'M' + pc.contour.map(([x, y]) => `${x} ${y}`).join('L') + 'Z' }, 'contour'));
+    svg.append(inner);
+
+    // --- размерные стрелки габарита ---
+    const dimW = mk('g', {}, 'dim'), dimH = mk('g', {}, 'dim');
+    const tW = mk('text', { 'font-size': fs, 'text-anchor': 'middle' }, 'dim-t'), tH = mk('text', { 'font-size': fs, 'text-anchor': 'middle' }, 'dim-t');
+    const setDims = (f: number) => {
+      const yd = H * f + pad * 0.34, xd = W * f + pad * 0.34, k = fs * 0.5;
+      dimW.replaceChildren(mk('line', { x1: 0, y1: yd, x2: W * f, y2: yd }), mk('polyline', { points: `${k},${yd - k * 0.6} 0,${yd} ${k},${yd + k * 0.6}` }), mk('polyline', { points: `${W * f - k},${yd - k * 0.6} ${W * f},${yd} ${W * f - k},${yd + k * 0.6}` }));
+      dimH.replaceChildren(mk('line', { x1: xd, y1: 0, x2: xd, y2: H * f }), mk('polyline', { points: `${xd - k * 0.6},${k} ${xd},0 ${xd + k * 0.6},${k}` }), mk('polyline', { points: `${xd - k * 0.6},${H * f - k} ${xd},${H * f} ${xd + k * 0.6},${H * f - k}` }));
+      tW.setAttribute('x', String((W * f) / 2)); tW.setAttribute('y', String(yd + fs * 1.15)); tW.textContent = `${Math.round(W * f * 10) / 10} мм`;
+      tH.setAttribute('x', String(0)); tH.setAttribute('y', String(0)); tH.textContent = `${Math.round(H * f * 10) / 10} мм`;
+      tH.setAttribute('transform', `translate(${xd + fs * 1.2} ${(H * f) / 2}) rotate(-90)`);
+    };
+    setDims(1);
+    svg.append(dimW, dimH, tW, tH);
+
+    // --- зоны печати ---
     pc.zones.forEach((z, i) => {
-      const rect = document.createElementNS(ns, 'rect');
-      rect.setAttribute('class', 'zone' + (i === selZone ? ' on' : ''));
-      const set = () => { rect.setAttribute('x', String(z.x)); rect.setAttribute('y', String(z.y)); rect.setAttribute('width', String(z.w)); rect.setAttribute('height', String(z.h)); };
+      const rect = mk('rect', {}, 'zone' + (i === selZone ? ' on' : ''));
+      const hr = m * 0.018;
+      const handle = mk('circle', { r: hr }, 'handle');
+      const set = () => { rect.setAttribute('x', String(z.x)); rect.setAttribute('y', String(z.y)); rect.setAttribute('width', String(z.w)); rect.setAttribute('height', String(z.h)); handle.setAttribute('cx', String(z.x + z.w)); handle.setAttribute('cy', String(z.y + z.h)); };
       set();
-      const hr = Math.max(pc.width, pc.height) * 0.018;
-      const handle = document.createElementNS(ns, 'circle');
-      handle.setAttribute('class', 'handle');
-      handle.setAttribute('r', String(hr));
-      const setH = () => { handle.setAttribute('cx', String(z.x + z.w)); handle.setAttribute('cy', String(z.y + z.h)); };
-      setH();
-      /** Тянем элемент: onMove получает сдвиг в мм и снимок зоны на момент нажатия. */
-      const drag = (el: Element, onMove: (dx: number, dy: number, start: { x: number; y: number; w: number; h: number }) => void) => {
-        el.addEventListener('pointerdown', (ev) => {
-          const e = ev as PointerEvent;
-          e.preventDefault();
-          e.stopPropagation();
-          el.setPointerCapture(e.pointerId);
-          if (selZone !== i) {
-            selZone = i;
-            svg.querySelectorAll('.zone').forEach((r, k) => r.classList.toggle('on', k === i));
-          }
-          const [sx, sy] = toMm(e);
-          const start = { x: z.x, y: z.y, w: z.w, h: z.h };
-          const move = (m: Event) => {
-            const [x, y] = toMm(m as PointerEvent);
-            onMove(x - sx, y - sy, start);
-            set();
-            setH();
-            update3d();
-          };
-          const up = () => {
-            el.removeEventListener('pointermove', move);
-            el.removeEventListener('pointerup', up);
-            el.removeEventListener('pointercancel', up);
-            renderFields(pc);
-          };
-          el.addEventListener('pointermove', move);
-          el.addEventListener('pointerup', up);
-          el.addEventListener('pointercancel', up);
-        });
-      };
-      drag(rect, (dx, dy, s0) => { z.x = Math.round(clamp(s0.x + dx, 0, pc.width - z.w)); z.y = Math.round(clamp(s0.y + dy, 0, pc.height - z.h)); });
-      drag(handle, (dx, dy, s0) => { z.w = Math.round(clamp(s0.w + dx, 5, pc.width - z.x)); z.h = Math.round(clamp(s0.h + dy, 5, pc.height - z.y)); });
-      svg.append(rect, handle);
+      let start = { x: 0, y: 0, w: 0, h: 0 };
+      const begin = () => { selZone = i; svg.querySelectorAll('.zone').forEach((r, k) => r.classList.toggle('on', k === i)); start = { x: z.x, y: z.y, w: z.w, h: z.h }; };
+      const end = () => renderFields(pc);
+      drag(rect, begin, (dx, dy) => { z.x = Math.round(clamp(start.x + dx, 0, W - z.w)); z.y = Math.round(clamp(start.y + dy, 0, H - z.h)); set(); update3d(); }, end);
+      drag(handle, begin, (dx, dy) => { z.w = Math.round(clamp(start.w + dx, 5, W - z.x)); z.h = Math.round(clamp(start.h + dy, 5, H - z.y)); set(); update3d(); }, end);
+      inner.append(rect, handle);
     });
+
+    // --- контрольные линии: тянутся мышью, у центра есть прилипание к середине детали ---
+    const cap = (txt: string) => { const t = mk('text', { 'font-size': fs }, 'ctl-t'); t.textContent = txt; return t; };
+    if (pc.centerlineX !== undefined) {
+      const line = mk('line', {}, 'ctl'), hit = mk('line', {}, 'hit'), knob = mk('circle', { r: m * 0.02 }, 'knob'), t = cap('');
+      const set = () => {
+        const x = pc.centerlineX!;
+        for (const el of [line, hit]) { el.setAttribute('x1', String(x)); el.setAttribute('x2', String(x)); el.setAttribute('y1', String(-pad * 0.35)); el.setAttribute('y2', String(H)); }
+        knob.setAttribute('cx', String(x)); knob.setAttribute('cy', String(-pad * 0.35));
+        t.setAttribute('x', String(x + fs * 0.6)); t.setAttribute('y', String(-pad * 0.35 + fs * 0.3));
+        t.textContent = `центр ${Math.round(x * 10) / 10} мм`;
+      };
+      set();
+      let x0 = 0;
+      const mv = (dx: number) => { let x = clamp(x0 + dx, 0, W); if (Math.abs(x - W / 2) < W * 0.015) x = W / 2; pc.centerlineX = Math.round(x * 2) / 2; set(); };
+      for (const el of [hit, knob]) drag(el, () => { x0 = pc.centerlineX!; }, (dx) => mv(dx), () => renderFields(pc));
+      inner.append(hit, line, knob, t);
+    }
+    if (pc.necklineY !== undefined) {
+      const line = mk('line', {}, 'ctl'), hit = mk('line', {}, 'hit'), knob = mk('circle', { r: m * 0.02 }, 'knob'), t = cap('');
+      const set = () => {
+        const y = pc.necklineY!;
+        for (const el of [line, hit]) { el.setAttribute('y1', String(y)); el.setAttribute('y2', String(y)); el.setAttribute('x1', String(-pad * 0.35)); el.setAttribute('x2', String(W)); }
+        knob.setAttribute('cx', String(-pad * 0.35)); knob.setAttribute('cy', String(y));
+        t.setAttribute('x', String(W * 0.02)); t.setAttribute('y', String(y - fs * 0.35));
+        t.textContent = `горловина ${Math.round(y * 10) / 10} мм от верха`;
+      };
+      set();
+      let y0 = 0;
+      for (const el of [hit, knob]) drag(el, () => { y0 = pc.necklineY!; }, (_dx, dy) => { pc.necklineY = Math.round(clamp(y0 + dy, 0, H) * 2) / 2; set(); }, () => renderFields(pc));
+      inner.append(hit, line, knob, t);
+    }
+
+    // --- масштаб всей детали: тянем за правый нижний угол ---
+    const corner = mk('rect', { width: m * 0.035, height: m * 0.035, x: W - m * 0.0175, y: H - m * 0.0175 }, 'scale-h');
+    const title = mk('title'); title.textContent = 'Потяните, чтобы изменить реальный размер детали (пропорции сохраняются)';
+    corner.append(title);
+    let f = 1;
+    drag(corner, () => { f = 1; }, (_dx, _dy, x, y) => {
+      f = clamp((x * W + y * H) / (W * W + H * H), 0.1, 5);
+      inner.setAttribute('transform', `scale(${f})`);
+      setDims(f);
+    }, () => {
+      inner.removeAttribute('transform');
+      setDims(1);
+      if (Math.abs(f - 1) > 0.005) resizePiece(pc.id, f);
+    });
+    svg.append(corner);
     view2d.replaceChildren(svg);
+  }
+
+  // --- операции над деталями: всё сохраняется на сервере, затем детали обновляются из ответа ---
+  function applyServerPieces(p: AdminProduct, select?: string) {
+    ed.pieces = p.pieces;
+    ed.updatedAt = p.updatedAt;
+    if (select) cur = select;
+    if (!ed.pieces.some((x) => x.id === cur)) cur = ed.pieces[0]?.id ?? '';
+    selZone = 0;
+    renderPiece();
+    renderBindings();
+    update3d();
+  }
+  async function pieceOp(fn: () => Promise<AdminProduct>, select?: (p: AdminProduct) => string | undefined) {
+    try {
+      await save();
+      const p = await fn();
+      applyServerPieces(p, select?.(p));
+    } catch (e) {
+      toast(msg(e), true);
+    }
+  }
+  const resizePiece = (id: string, factor: number) => pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${id}/resize`, { method: 'POST', admin: true, json: { factor } }));
+  const rescaleAll = (factor: number) => pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/rescale`, { method: 'POST', admin: true, json: { factor } }));
+  async function duplicate(pc: Piece, mirror: boolean) {
+    const before = new Set(ed.pieces.map((x) => x.id));
+    await pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${pc.id}/duplicate`, { method: 'POST', admin: true, json: { mirror } }), (p) => p.pieces.find((x) => !before.has(x.id))?.id);
+    if (ed.glbUrl) await autoMatch(true); // копии рукава сразу находят свободный меш модели
+  }
+  function removePiece(pc: Piece) {
+    if (ed.pieces.length <= 1) return;
+    ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
+    ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
+    cur = ed.pieces[0].id;
+    selZone = 0;
+    renderPiece();
+    renderBindings();
+    update3d();
+  }
+
+  // --- привязка мешей 3D-модели ---
+  const bindBox = h('div', { class: 'card' });
+  let report: ModelReport | null = null;
+  const reload3d = () => preview?.setProduct(ed, true);
+  let scaleHint: { factor: number } | null = null;
+
+  /** Сервер сопоставляет меши модели с деталями по форме развёртки; onlyFree — не трогать уже заданное. */
+  async function autoMatch(onlyFree = false) {
+    if (!ed.glbUrl) return toast('Сначала загрузите GLB-модель.', true);
+    try {
+      const r = await api<{ bindings: NonNullable<Product['glbBindings']>; matches: Array<{ mesh: string; pieceId: string; score: number }>; scale?: { factor: number }; suggestions: Array<{ pieceId: string; name?: string; side?: Piece['side'] }> }>(`/api/admin/products/${ed.id}/automatch`, { method: 'POST', admin: true, json: { glbUrl: ed.glbUrl } });
+      const list = ed.glbBindings ?? [];
+      if (!onlyFree) ed.glbBindings = r.bindings.map((b) => ({ ...b }));
+      else {
+        for (const b of r.bindings) {
+          if (b.role !== 'print') continue;
+          const ex = list.find((x) => x.mesh === b.mesh);
+          if (ex?.role === 'print' && ed.pieces.some((p) => p.id === ex.pieceId)) continue;
+          if (list.some((x) => x.role === 'print' && x.pieceId === b.pieceId)) continue;
+          if (ex) Object.assign(ex, b); else list.push({ ...b });
+        }
+        ed.glbBindings = list;
+      }
+      if (!onlyFree) {
+        for (const sg of r.suggestions) {
+          const pc = ed.pieces.find((p) => p.id === sg.pieceId);
+          if (pc && /^(Слой|Деталь|Layer|Piece)/i.test(pc.name)) { if (sg.name) pc.name = sg.name; if (sg.side) pc.side = sg.side; }
+        }
+      }
+      scaleHint = r.scale ?? null;
+      renderPiece();
+      reload3d();
+      toast(r.matches.length ? `Привязано деталей по форме: ${r.matches.length} из ${ed.pieces.length}.` : 'Не удалось сопоставить детали по форме: привяжите вручную.', !r.matches.length);
+    } catch (e) {
+      toast(msg(e), true);
+    }
+  }
+
+  function setBinding(info: MeshInfo, patch: Partial<MeshInfo['binding']>) {
+    const list = ed.glbBindings ?? (ed.glbBindings = []);
+    let b = list.find((x) => x.mesh === info.key);
+    if (!b) { b = { ...info.binding }; list.push(b); }
+    Object.assign(b, patch);
+    if (b.role !== 'print') { delete b.pieceId; delete b.flipU; delete b.flipV; delete b.rotate; }
+    else if (!b.pieceId) b.pieceId = ed.pieces.find((p) => !list.some((x) => x.role === 'print' && x.pieceId === p.id))?.id ?? ed.pieces[0]?.id;
+    reload3d();
+  }
+
+  function renderBindings() {
+    if (!ed.glbUrl) { bindBox.replaceChildren(h('h2', {}, 'Привязка мешей 3D-модели'), h('div', { class: 'muted small-t' }, 'Сначала загрузите GLB-модель.')); return; }
+    const calib = h('input', { type: 'checkbox', 'aria-label': 'Калибровочная сетка' });
+    calib.addEventListener('change', () => preview?.setCalibration(calib.checked));
+    const rot = h('select', { 'aria-label': 'Поворот модели' }, ...([0, 90, 180, 270] as const).map((d) => h('option', { value: String(d), selected: (ed.glbRotateY ?? 0) === d }, `${d}°`)));
+    rot.addEventListener('change', () => { ed.glbRotateY = Number(rot.value) as 0 | 90 | 180 | 270; reload3d(); });
+    const rows = (report?.meshes ?? []).map((m) => {
+      const b = m.binding;
+      const role = h('select', { 'aria-label': `Роль меша ${m.name}` }, ...MESH_ROLES.map(([v, n]) => h('option', { value: v, selected: v === b.role }, n)));
+      role.addEventListener('change', () => setBinding(m, { role: role.value as typeof b.role }));
+      const piece = h('select', { 'aria-label': `Деталь для меша ${m.name}`, disabled: b.role !== 'print' }, ...ed.pieces.map((p) => h('option', { value: p.id, selected: p.id === b.pieceId }, p.name)));
+      piece.addEventListener('change', () => setBinding(m, { pieceId: piece.value }));
+      const flip = (label: string, key: 'flipU' | 'flipV') => { const c = h('input', { type: 'checkbox', checked: !!b[key], disabled: b.role !== 'print', 'aria-label': label }); c.addEventListener('change', () => setBinding(m, { [key]: c.checked })); return h('label', { class: 'row small-t' }, c, label); };
+      const rotate = h('select', { 'aria-label': 'Поворот развёртки', disabled: b.role !== 'print' }, ...([0, 90, 180, 270] as const).map((d) => h('option', { value: String(d), selected: (b.rotate ?? 0) === d }, `${d}°`)));
+      rotate.addEventListener('change', () => setBinding(m, { rotate: Number(rotate.value) as 0 | 90 | 180 | 270 }));
+      const row = h('tr', { onmouseenter: () => preview?.highlightMesh(m.key), onmouseleave: () => preview?.highlightMesh(null) },
+        h('td', { class: 'thumbs' }, ...(m.thumb ? [h('img', { src: m.thumb, alt: `Развёртка ${m.name}`, width: 48, height: 48 })] : []), ...(b.role === 'print' && b.pieceId ? [h('span', { class: 'muted' }, '→'), pieceThumb(ed.pieces.find((p) => p.id === b.pieceId))] : [])),
+        h('td', {}, h('b', {}, m.name), h('div', { class: 'muted small-t' }, `${m.materialName || 'без материала'} · ${m.triangles} треуг.${m.hasUv ? '' : ' · нет UV'}`), ...(m.warning ? [h('div', { class: 'warn small-t' }, m.warning)] : [])),
+        h('td', {}, role), h('td', {}, piece), h('td', {}, flip('зеркало ↔', 'flipU'), flip('зеркало ↕', 'flipV')), h('td', {}, rotate));
+      return row;
+    });
+    const oneMesh = (report?.meshes.length ?? 0) <= 1 && ed.pieces.length > 1;
+    bindBox.replaceChildren(
+      h('h2', {}, 'Привязка мешей 3D-модели'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Модель не нужно готовить под сервис: загрузите GLB из CLO 3D, Blender и т.п. Каждый меш (деталь модели) привяжите к детали выкройки, остальное — цвет ткани, фурнитура или скрыть (манекен). Развёртку сервис приводит к выкройке сам. Если принт на модели повёрнут или зеркален, переключите «зеркало»/«поворот» и сверьтесь с калибровочной сеткой: красная полоса должна быть сверху детали.'),
+      ...(oneMesh ? [h('div', { class: 'warn small-t' }, 'В модели один меш, а деталей выкройки несколько. Экспортируйте из CLO отдельные детали (без объединения в один объект), иначе принт нельзя разложить по деталям.')] : []),
+      ...(report?.missingPieces.length ? [h('div', { class: 'warn small-t' }, `Не привязаны детали: ${report.missingPieces.join(', ')}.`)] : []),
+      h('div', { class: 'row' }, h('button', { class: 'primary small', onclick: () => autoMatch(false) }, '✨ Авто-привязка по форме'), h('span', { class: 'muted small-t' }, 'Сервис сравнит силуэты развёрток модели и деталей и сам подберёт поворот и отражение.')),
+      ...(scaleHint ? [h('div', { class: 'warn small-t' }, `Размеры развёрток модели отличаются от лекал в ${Math.round(scaleHint.factor * 1000) / 1000} раза (развёртки CLO в метрах, у всех деталей одинаковое отношение). Скорее всего, при загрузке лекал выбраны не те единицы. `, h('button', { class: 'small', onclick: () => { const f = scaleHint!.factor; scaleHint = null; rescaleAll(f); } }, `Подогнать размеры деталей под модель (×${Math.round(scaleHint.factor * 1000) / 1000})`))] : []),
+      h('div', { class: 'row' }, h('label', { class: 'row' }, calib, 'Калибровочная сетка на 3D'), h('span', { class: 'grow' }), h('label', { class: 'row small-t' }, 'Повернуть модель', rot)),
+      rows.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Развёртка → деталь', 'Меш модели', 'Роль', 'Деталь выкройки', 'Ориентация', 'Поворот'].map((t) => h('th', {}, t)))), h('tbody', {}, ...rows))) : h('div', { class: 'muted small-t' }, 'Загрузка модели…'));
   }
 
   // --- сохранение и публикация ---
   const payload = () => ({
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
-    glbUrl: ed.glbUrl,
+    glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
     pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
@@ -427,8 +685,9 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ...(ed.problems.length ? [h('div', { class: 'warn small-t' }, 'Перед публикацией: ' + ed.problems.join(' '))] : []),
     status);
 
-  main.replaceChildren(bar, general, sizesBox, colorsBox, pieceBox);
+  main.replaceChildren(bar, general, sizesBox, colorsBox, pieceBox, bindBox);
   renderPiece();
+  renderBindings();
 }
 
 // ================= цены =================

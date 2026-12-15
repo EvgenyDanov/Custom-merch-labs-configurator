@@ -11,12 +11,15 @@ import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
 import { validateProductGlb } from './lib/glb';
+import { readGlbGeometry } from './lib/glbGeometry';
+import { matchMeshesToPieces } from './lib/shapeMatch';
+import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
 import { buildExport, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { HttpError, limiter, rateLimit } from './lib/guards';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
-import { contentKey, HEX, nowIso, num, publishProblems, sanitizeColors, sanitizeNames, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
+import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
@@ -295,17 +298,40 @@ export function createApp(opts: AppOptions) {
     res.json(db.listPatterns());
   });
 
-  app.post('/api/admin/patterns', ...adminGuard, upload.single('file'), (req, res) => {
+  /** Разбор SVG из запроса; масштаб можно задать числом (мм в единице SVG). */
+  function parseUploadedPattern(req: express.Request) {
     if (!req.file) throw new HttpError(400, 'Файл не передан.');
     if (sniffImage(req.file.buffer) !== 'svg') throw new HttpError(400, 'Нужен файл SVG.');
     const mm = req.body?.mmPerUnit ? Number(req.body.mmPerUnit) : undefined;
     if (mm !== undefined && !(mm > 0 && mm < 1000)) throw new HttpError(400, 'Некорректный масштаб.');
-    let parsed;
     try {
-      parsed = parsePatternSvg(req.file.buffer.toString('utf8'), { mmPerUnit: mm });
+      return { file: req.file, parsed: parsePatternSvg(req.file.buffer.toString('utf8'), { mmPerUnit: mm }) };
     } catch (e) {
       throw new HttpError(422, (e as Error).message);
     }
+  }
+
+  /** Типичные разрешения/единицы: какой масштаб даёт правдоподобные размеры одежды (самая большая деталь ≈ 0,3–1,3 м). */
+  function scaleHints(parsed: { mmPerUnit: number; pieces: Array<{ width: number; height: number }> }) {
+    const biggest = Math.max(0, ...parsed.pieces.map((p) => Math.max(p.width, p.height)));
+    if (!biggest || (biggest >= 300 && biggest <= 1300)) return [];
+    const cands: Array<[string, number]> = [['мм', 1], ['см', 10], ['дюймы', 25.4], ['72 dpi', 25.4 / 72], ['96 dpi', 25.4 / 96], ['150 dpi', 25.4 / 150], ['200 dpi', 25.4 / 200], ['300 dpi', 25.4 / 300], ['600 dpi', 25.4 / 600]];
+    return cands
+      .map(([label, mm]) => ({ label, mmPerUnit: mm, biggestMm: Math.round((biggest / parsed.mmPerUnit) * mm) }))
+      .filter((c) => c.biggestMm >= 300 && c.biggestMm <= 1300 && Math.abs(c.mmPerUnit - parsed.mmPerUnit) > 1e-9)
+      .sort((a, b) => Math.abs(a.biggestMm - 800) - Math.abs(b.biggestMm - 800))
+      .slice(0, 3);
+  }
+
+  /** Предпросмотр без сохранения: админ сверяет размеры деталей с реальными и подбирает масштаб. */
+  app.post('/api/admin/patterns/preview', ...adminGuard, upload.single('file'), (req, res) => {
+    const { file, parsed } = parseUploadedPattern(req);
+    res.json({ originalName: path.basename(String(file.originalname ?? 'pattern.svg')).slice(0, 120), ...parsed, hints: scaleHints(parsed) });
+  });
+
+  app.post('/api/admin/patterns', ...adminGuard, upload.single('file'), (req, res) => {
+    const { parsed } = parseUploadedPattern(req);
+    req.file = req.file!;
     const pattern: Pattern = {
       id: uuid(),
       originalName: path.basename(String(req.file.originalname ?? 'pattern.svg')).slice(0, 120),
@@ -422,6 +448,65 @@ export function createApp(opts: AppOptions) {
       if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
       product.pieces = next;
     }
+    if (b.glbBindings !== undefined) product.glbBindings = sanitizeBindings(b.glbBindings, product.pieces);
+    else if (b.glbUrl !== undefined && product.glbBindings) product.glbBindings = sanitizeBindings(product.glbBindings, product.pieces);
+    if (b.glbRotateY !== undefined) product.glbRotateY = ([90, 180, 270].includes(Number(b.glbRotateY)) ? Number(b.glbRotateY) : 0) as 0 | 90 | 180 | 270;
+    product.updatedAt = nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
+  /** Автопривязка мешей GLB к деталям по форме развёртки + подсказки по масштабу и названиям. */
+  app.post('/api/admin/products/:id/automatch', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    // Модель могла быть только что загружена и ещё не сохранена в изделии.
+    const url = typeof req.body?.glbUrl === 'string' && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(req.body.glbUrl) ? req.body.glbUrl : product.glbUrl;
+    if (!url) throw new HttpError(400, 'Сначала загрузите GLB-модель.');
+    const file = path.join(db.uploadsDir, path.basename(url));
+    if (!fs.existsSync(file)) throw new HttpError(404, 'Файл GLB не найден на сервере.');
+    let meshes;
+    try {
+      meshes = readGlbGeometry(fs.readFileSync(file));
+    } catch (e) {
+      throw new HttpError(422, `Не удалось прочитать GLB: ${(e as Error).message}`);
+    }
+    res.json(matchMeshesToPieces(meshes, product.pieces));
+  });
+
+  /** Масштаб всех деталей (исправить ошибочные единицы лекал). */
+  app.post('/api/admin/products/:id/rescale', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const f = Number(req.body?.factor);
+    if (!(f >= 0.02 && f <= 50)) throw new HttpError(400, 'Коэффициент масштаба должен быть от 0,02 до 50.');
+    product.pieces = product.pieces.map((p) => scalePiece(p, f));
+    product.updatedAt = nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
+  /** Масштаб одной детали (поправить реальный размер, например рукава). */
+  app.post('/api/admin/products/:id/pieces/:pid/resize', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const f = Number(req.body?.factor);
+    if (!(f >= 0.02 && f <= 50)) throw new HttpError(400, 'Коэффициент масштаба должен быть от 0,02 до 50.');
+    if (!product.pieces.some((p) => p.id === req.params.pid)) throw new HttpError(404, 'Деталь не найдена.');
+    product.pieces = product.pieces.map((p) => (p.id === req.params.pid ? scalePiece(p, f) : p));
+    product.updatedAt = nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
+  /** Копия детали, при mirror — зеркальная (второй рукав из первого). */
+  app.post('/api/admin/products/:id/pieces/:pid/duplicate', ...adminGuard, (req, res) => {
+    const product = db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404, 'Изделие не найдено.');
+    const src = product.pieces.find((p) => p.id === req.params.pid);
+    if (!src) throw new HttpError(404, 'Деталь не найдена.');
+    if (product.pieces.length >= 40) throw new HttpError(409, 'Слишком много деталей.');
+    product.pieces.push(duplicatePiece(src, product.pieces, req.body?.mirror === true));
     product.updatedAt = nowIso();
     db.saveProduct(product);
     res.json(adminView(product));

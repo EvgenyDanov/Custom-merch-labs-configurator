@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ColorOption, Piece, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
+import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -70,7 +70,6 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
       if (piece.centerlineX === undefined) out.push(`Для детали «${piece.name}» не задана центральная линия.`);
       if (piece.necklineY === undefined) out.push(`Для детали «${piece.name}» не задана контрольная линия горловины.`);
     }
-    if (!piece.glbKey) out.push(`Для детали «${piece.name}» не задан ключ GLB.`);
   }
   if (!p.colors.length) out.push('Не задано ни одного цвета.');
   if (!p.sizes.length) out.push('Не задано ни одного размера.');
@@ -81,4 +80,30 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
+
+const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
+
+/** Привязки мешей из админки: только известные роли и существующие детали. */
+export function sanitizeBindings(raw: unknown, pieces: Piece[]): GlbBinding[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: GlbBinding[] = [];
+  for (const b of raw.slice(0, 300) as any[]) {
+    const mesh = str(b?.mesh, 120);
+    if (!mesh || seen.has(mesh)) continue;
+    seen.add(mesh);
+    let role: MeshRole = ROLES.includes(b?.role) ? b.role : 'fabric';
+    const pieceId = pieces.some((p) => p.id === b?.pieceId) ? String(b.pieceId) : undefined;
+    if (role === 'print' && !pieceId) role = 'fabric';
+    const item: GlbBinding = { mesh, role };
+    if (role === 'print') {
+      item.pieceId = pieceId;
+      if (b.flipU === true) item.flipU = true;
+      if (b.flipV === true) item.flipV = true;
+      if ([90, 180, 270].includes(Number(b.rotate))) item.rotate = Number(b.rotate) as 90 | 180 | 270;
+    }
+    out.push(item);
+  }
+  return out;
+}

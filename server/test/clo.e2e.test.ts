@@ -1,0 +1,79 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../app';
+
+const TOKEN = 'test-token-123456';
+const admin = { 'x-admin-token': TOKEN };
+const JSON_H = { 'content-type': 'application/json' };
+const SVG = path.join(import.meta.dirname, '..', '..', 'fixtures', 'clo-tshirt-300dpi.svg');
+const GLB = process.env.CLO_GLB ?? '/tmp/model.glb';
+
+async function j(r: Response) {
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → публикация; зеркальный рукав и масштаб', { skip: !fs.existsSync(GLB) }, async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'labs-clo-'));
+  const { app, close } = createApp({ dataDir, adminToken: TOKEN });
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(() => { server.close(); close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const svg = new Blob([fs.readFileSync(SVG)], { type: 'image/svg+xml' });
+
+  // 1. без указания единиц размеры неправдоподобны, сервис подсказывает 300 dpi
+  const f1 = new FormData();
+  f1.append('file', svg, 'p.svg');
+  const prev = await j(await fetch(`${base}/api/admin/patterns/preview`, { method: 'POST', headers: admin, body: f1 }));
+  assert.equal(prev.status, 200);
+  assert.ok(prev.body.hints.length > 0);
+  assert.equal(prev.body.hints[0].label, '300 dpi');
+  assert.ok(Math.abs(prev.body.hints[0].biggestMm - 809) < 3);
+
+  // 2. сохраняем лекала с верным масштабом
+  const f2 = new FormData();
+  f2.append('file', svg, 'p.svg');
+  f2.append('mmPerUnit', String(25.4 / 300));
+  const pat = await j(await fetch(`${base}/api/admin/patterns`, { method: 'POST', headers: admin, body: f2 }));
+  assert.equal(pat.status, 201, JSON.stringify(pat.body));
+  const prod = await j(await fetch(`${base}/api/admin/products`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ patternId: pat.body.id, name: 'CLO футболка' }) }));
+  assert.equal(prod.status, 201, JSON.stringify(prod.body));
+
+  // 3. модель из CLO загружается как есть
+  const fd = new FormData();
+  fd.append('file', new Blob([fs.readFileSync(GLB)]), 'clo.glb');
+  const glb = await j(await fetch(`${base}/api/uploads/glb`, { method: 'POST', headers: admin, body: fd }));
+  assert.equal(glb.status, 200, JSON.stringify(glb.body));
+
+  // 4. автопривязка по форме
+  const am = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/automatch`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url }) }));
+  assert.equal(am.status, 200, JSON.stringify(am.body));
+  assert.equal(am.body.matches.length, 5);
+  assert.equal(am.body.scale, undefined);
+
+  // 5. сохраняем привязки и публикуем: подготовка модели не требуется
+  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({
+    glbUrl: glb.body.url, glbBindings: am.body.bindings, sizes: [{ name: 'M', scale: 1 }],
+    pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.width / 2 })),
+  }) }));
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(put.body.glbBindings.length, 5);
+  const pub = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/publish`, { method: 'POST', headers: admin }));
+  assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+  // 6. зеркальная копия рукава, затем масштаб одной детали и всех
+  const sleeve = pub.body.pieces.find((p: any) => p.width < 300 && p.height > 400);
+  const dup = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/pieces/${sleeve.id}/duplicate`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ mirror: true }) }));
+  assert.equal(dup.status, 200);
+  assert.equal(dup.body.pieces.length, 6);
+  const copy = dup.body.pieces[5];
+  assert.match(copy.name, /зеркально/);
+  const rs = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/pieces/${copy.id}/resize`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ factor: 2 }) }));
+  assert.ok(Math.abs(rs.body.pieces[5].width - copy.width * 2) < 1e-6);
+  const all = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/rescale`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ factor: 0.5 }) }));
+  assert.ok(Math.abs(all.body.pieces[0].width - rs.body.pieces[0].width * 0.5) < 1e-6);
+  assert.equal((await j(await fetch(`${base}/api/admin/products/${prod.body.id}/rescale`, { method: 'POST', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ factor: 1000 }) }))).status, 400);
+});
