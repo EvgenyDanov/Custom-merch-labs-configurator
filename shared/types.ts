@@ -58,6 +58,10 @@ export interface Product {
   fabric: string;
 
   glbUrl?: string;
+  /** Как меши GLB связаны с деталями выкройки. Пусто — привязка определяется автоматически по именам. */
+  glbBindings?: GlbBinding[];
+  /** Поворот модели вокруг вертикали, чтобы перед смотрел на камеру. */
+  glbRotateY?: 0 | 90 | 180 | 270;
 
   createdAt: string;
   updatedAt: string;
@@ -214,4 +218,19 @@ export interface Order {
   webhook: 'none' | 'sent' | 'failed';
   webhookError: string;
   createdAt: string;
+}
+
+/** Роль меша в 3D: печать на детали, цвет ткани, оставить как есть (пуговицы, бирки) или скрыть (манекен). */
+export type MeshRole = 'print' | 'fabric' | 'static' | 'hidden';
+
+export interface GlbBinding {
+  /** Ключ меша: имя, для одинаковых имён с суффиксом #N. См. shared/glbBinding.ts. */
+  mesh: string;
+  role: MeshRole;
+  /** Деталь выкройки, на которую ложится принт (для role = print). */
+  pieceId?: string;
+  /** Поправки ориентации развёртки меша относительно выкройки. */
+  flipU?: boolean;
+  flipV?: boolean;
+  rotate?: 0 | 90 | 180 | 270;
 }

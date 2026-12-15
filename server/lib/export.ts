@@ -8,6 +8,7 @@ import { createCanvas, GlobalFonts, loadImage, type Image } from '@napi-rs/canva
 import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
+import { printMetrics } from '../../shared/measure';
 import { printPalette } from '../../shared/colors';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -267,15 +268,12 @@ async function buildTechCard(product: Product, project: Project, prints: PrintFi
       const px = (p.x / scale) * kk, pw = (p.w / scale) * kk, ph = (p.h / scale) * kk, py = (p.y / scale) * kk;
       pg.drawRectangle({ x: ox + px, y: oyTop - py - ph, width: pw, height: ph, borderColor: accent, borderWidth: 1.2, color: accent, opacity: 0.08 });
       text(pg, `${Math.round(p.w)} × ${Math.round(p.h)} мм`, ox + px + 3, oyTop - py - ph + 3, 8, accent);
+      // Те же расчёты, что на холсте и в левой панели клиента (shared/measure.ts).
       const notes: string[] = [];
-      const topMm = p.y / scale;
-      const leftMm = p.x / scale;
-      const rightMm = leftMm + p.w / scale;
-      if (piece.necklineY !== undefined) notes.push(`От горловины: ${Math.round(Math.abs(topMm - piece.necklineY) * scale)} мм`);
-      if (piece.centerlineX !== undefined) {
-        const edge = piece.centerlineX < (leftMm + rightMm) / 2 ? leftMm : rightMm;
-        notes.push(`От центра: ${Math.round(Math.abs(edge - piece.centerlineX) * scale)} мм`);
-      }
+      const m = printMetrics(piece, { cx: (p.x + p.w / 2) / scale, cy: (p.y + p.h / 2) / scale, width: p.w / scale, height: p.h / scale, rotation: 0 });
+      const mm = (v: number) => `${Math.round(Math.abs(v) * scale)} мм`;
+      if (m.neckline) notes.push(`От горловины: ${mm(m.neckline.distance)}${m.neckline.distance < -0.05 ? ' (выше линии)' : ''}`);
+      if (m.center) notes.push(m.center.straddles ? `От центра: слева ${mm(m.center.toLeft)}, справа ${mm(m.center.toRight)}` : `От центра: ${mm(m.center.nearest)}`);
       if (notes.length) text(pg, notes.join('  |  '), ox + px + 3, oyTop - py - ph - 10, 7, accent);
     }
   }

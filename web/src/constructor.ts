@@ -1,8 +1,9 @@
 import type { Layer, PriceResponse, Product } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
+import { printMetrics } from '../../shared/measure';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, download, h, uuid } from './api';
-import { Editor2D } from './editor2d';
+import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
 
 interface State {
@@ -29,6 +30,8 @@ let editor: Editor2D;
 let preview: Preview3D;
 let priceTimer = 0;
 let priceSeq = 0;
+let lastView: ViewState | undefined;
+const RULER_LEFT = 32, RULER_TOP = 26;
 
 // ---------- вспомогательное ----------
 function toast(msg: string, bad = false) {
@@ -277,7 +280,7 @@ function renderSide() {
         h('span', { class: 'muted small-t' }, p.colors.find((c) => c.hex.toLowerCase() === state.color.toLowerCase())?.name ?? state.color.toUpperCase()))),
     h('div', { class: 'grid2' },
       section('Размер', h('div', { class: 'chips', role: 'group', 'aria-label': 'Размер' }, ...p.sizes.map((s) =>
-        h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; editor.setGarmentScale(scale()); sync(); renderSide(); } }, s.name)))),
+        h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; editor.setGarmentScale(scale()); sync(); renderSide(); redrawRulers(); } }, s.name)))),
       section('Тираж, шт', h('input', { type: 'number', min: 1, max: 100000, step: 1, value: String(state.quantity), 'aria-label': 'Тираж', oninput: (e: Event) => { state.quantity = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value) || 1)); schedulePrice(); } }))),
     section('Техника печати', h('select', { 'aria-label': 'Техника', onchange: (e: Event) => { state.technique = (e.target as HTMLSelectElement).value; schedulePrice(); } }, ...p.techniques.map((t) => h('option', { value: t, selected: t === state.technique }, t)))),
     layersSection(),
@@ -331,8 +334,21 @@ function renderLayers() {
 let propInputs: Partial<Record<'w' | 'h' | 'rot' | 'x' | 'y', HTMLInputElement>> = {};
 let dpiBadge: HTMLElement | null = null;
 let displayUnit: 'mm' | 'cm' | 'in' = 'mm';
+let redrawRulers: (view?: ViewState) => void = () => {};
 const unitFactor = () => displayUnit === 'cm' ? 10 : displayUnit === 'in' ? 25.4 : 1;
 const unitLabel = () => displayUnit === 'mm' ? 'мм' : displayUnit === 'cm' ? 'см' : 'дюйм';
+const unitDigits = () => (displayUnit === 'mm' ? 1 : 2);
+/** Значение в реальных мм изделия → строка в выбранных единицах. */
+const fmtU = (mmReal: number) => `${Number((mmReal / unitFactor()).toFixed(unitDigits()))} ${unitLabel()}`;
+
+/** Единицы общие для панели, размерных линий и линеек. */
+function setDisplayUnit(u: 'mm' | 'cm' | 'in') {
+  displayUnit = u;
+  document.querySelectorAll<HTMLSelectElement>('select[data-unit]').forEach((sel) => { sel.value = u; });
+  editor.setMeasurementUnit(u, unitFactor());
+  renderProps();
+  redrawRulers();
+}
 
 function renderProps() {
   const box = document.getElementById('props');
@@ -341,17 +357,21 @@ function renderProps() {
   propInputs = {};
   dpiBadge = null;
   const l = state.layers.find((x) => x.id === editor.selectedId);
-  if (!l || !product) return;
+  if (!product) return;
+  if (!l) {
+    box.append(pieceInfo());
+    return;
+  }
   const k = scale();
   const piece = product.pieces.find((p) => p.id === l.pieceId)!;
   const ratio = l.height / l.width;
   const num = (key: 'w' | 'h' | 'rot' | 'x' | 'y', label: string, on: (v: number) => void) => {
-    const input = h('input', { type: 'number', step: key === 'rot' ? 1 : displayUnit === 'mm' ? 0.5 : 0.1, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(key === 'rot' ? v : v * unitFactor()); } });
+    const input = h('input', { type: 'number', step: key === 'rot' ? 1 : displayUnit === 'mm' ? 0.5 : 0.05, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(key === 'rot' ? v : v * unitFactor()); } });
     propInputs[key] = input;
     return h('label', { class: 'f' }, h('span', {}, label), input);
   };
   const apply = () => { editor.refresh(); sync(false); };
-  const unitSelect = h('select', { 'aria-label': 'Единицы измерения', onchange: (e: Event) => { displayUnit = (e.target as HTMLSelectElement).value as typeof displayUnit; editor.setMeasurementUnit(displayUnit, unitFactor()); renderProps(); } },
+  const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
   box.append(h('div', { class: 'props' },
     h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
@@ -365,6 +385,7 @@ function renderProps() {
       num('x', `Центр от края детали, ${unitLabel()}`, (v) => { l.cx = v / k; apply(); }),
       num('y', `Центр от верха детали, ${unitLabel()}`, (v) => { l.cy = v / k; apply(); })),
     h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { l.rotation = v; apply(); })),
+    h('div', { id: 'metrics', class: 'metrics', 'aria-live': 'polite' }),
     h('div', { class: 'row' },
       h('button', { class: 'small grow', onclick: () => { const z = piece.zones.find((q) => l.cx >= q.x && l.cx <= q.x + q.w && l.cy >= q.y && l.cy <= q.y + q.h) ?? piece.zones[0]; if (z) { l.cx = z.x + z.w / 2; apply(); renderPropsValues(); } } }, 'По центру зоны ↔'),
       h('button', { class: 'small grow', onclick: () => { const z = piece.zones[0]; if (z) { l.cx = z.x + z.w / 2; l.cy = z.y + z.h / 2; apply(); renderPropsValues(); } } }, 'В центр зоны'))));
@@ -375,13 +396,14 @@ function renderPropsValues() {
   const l = state.layers.find((x) => x.id === editor.selectedId);
   if (!l) return;
   const k = scale();
-  const set = (i: HTMLInputElement | undefined, v: number) => { if (i && document.activeElement !== i) i.value = String(Math.round(v * 10) / 10); };
+  const set = (i: HTMLInputElement | undefined, v: number) => { if (i && document.activeElement !== i) i.value = String(Number(v.toFixed(unitDigits()))); };
   const display = (mm: number) => mm / unitFactor();
   set(propInputs.w, display(l.width * k));
   set(propInputs.h, display(l.height * k));
   set(propInputs.x, display(l.cx * k));
   set(propInputs.y, display(l.cy * k));
   set(propInputs.rot, l.rotation);
+  renderMetrics(l);
   if (dpiBadge) {
     if (l.type === 'image' && l.srcWidthPx && !/\.svg$/.test(l.file ?? '')) {
       const dpi = effectiveDpi(l.srcWidthPx, l.width * k);
@@ -393,6 +415,49 @@ function renderPropsValues() {
       dpiBadge.className = 'badge good';
     }
   }
+}
+
+/** Сведения о детали, пока принт не выбран: реальные габариты и зоны печати. */
+function pieceInfo(): HTMLElement {
+  const piece = product?.pieces.find((p) => p.id === editor.activePieceId) ?? product?.pieces[0];
+  if (!piece) return h('div');
+  const k = scale();
+  return h('div', { class: 'props' },
+    h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelectEl()),
+    h('b', {}, `Деталь «${piece.name}», размер ${state.size}`),
+    h('div', { class: 'metrics' },
+      metricRow('Габарит детали', `${fmtU(piece.width * k)} × ${fmtU(piece.height * k)}`),
+      ...piece.zones.map((z) => metricRow(`Зона «${z.label}»`, `${fmtU(z.w * k)} × ${fmtU(z.h * k)}, от левого края ${fmtU(z.x * k)}, от верха ${fmtU(z.y * k)}`)),
+      ...(piece.centerlineX === undefined && piece.necklineY === undefined ? [] : [metricRow('Контрольные линии', [piece.necklineY !== undefined ? `горловина на ${fmtU(piece.necklineY * k)} от верха` : '', piece.centerlineX !== undefined ? `центр на ${fmtU(piece.centerlineX * k)} от края` : ''].filter(Boolean).join('; '))])),
+    h('div', { class: 'muted small-t' }, 'Выберите принт, чтобы увидеть его размеры и отступы.'));
+}
+function unitSelectEl() {
+  return h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
+    ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
+}
+const metricRow = (name: string, value: string, cls = '') => h('div', { class: 'mrow ' + cls }, h('span', { class: 'muted' }, name), h('b', {}, value));
+
+/** Размеры и отступы выбранного принта: всегда в реальных мм изделия выбранного размера. */
+function renderMetrics(l: Layer) {
+  const box = document.getElementById('metrics');
+  if (!box || !product) return;
+  const piece = product.pieces.find((p) => p.id === l.pieceId);
+  if (!piece) return;
+  const k = scale();
+  const m = printMetrics(piece, l);
+  const rows: HTMLElement[] = [metricRow('Размер принта', `${fmtU(l.width * k)} × ${fmtU(l.height * k)}`)];
+  if (Math.abs(l.rotation % 90) > 0.01) rows.push(metricRow('Габарит с поворотом', `${fmtU(m.width * k)} × ${fmtU(m.height * k)}`));
+  if (m.neckline) rows.push(metricRow('От линии горловины до верха', `${fmtU(Math.abs(m.neckline.distance) * k)}${m.neckline.distance < -0.05 ? ' (выше линии)' : m.neckline.distance > 0.05 ? ' (ниже линии)' : ' (на линии)'}`));
+  if (m.center) {
+    rows.push(m.center.straddles
+      ? metricRow('От центра детали', `слева ${fmtU(m.center.toLeft * k)}, справа ${fmtU(m.center.toRight * k)}${Math.abs(m.center.offset) < 0.05 ? ' — по центру' : ''}`)
+      : metricRow('От центра до края принта', `${fmtU(m.center.nearest * k)} (${m.center.side === 'right' ? 'правее' : 'левее'} центра)`));
+  }
+  rows.push(metricRow('До краёв детали', `слева ${fmtU(m.gaps.left * k)}, сверху ${fmtU(m.gaps.top * k)}, справа ${fmtU(m.gaps.right * k)}, снизу ${fmtU(m.gaps.bottom * k)}`));
+  if (m.overflow === null) rows.push(metricRow('Зона печати', 'центр принта вне зон печати', 'bad'));
+  else if (m.overflow > 0) rows.push(metricRow('Зона печати', `принт выходит за зону на ${fmtU(m.overflow * k)}`, 'bad'));
+  else rows.push(metricRow('Зона печати', `в пределах зоны «${m.zone?.label}»`, 'good'));
+  box.replaceChildren(...rows);
 }
 
 function renderPrice() {
@@ -488,8 +553,7 @@ async function boot() {
   // Линейки и панель инструментов 2D-редактора.
   const ruler = h('canvas', { class: 'ruler-overlay', 'aria-hidden': 'true' }) as HTMLCanvasElement;
   $('pane2d').append(ruler);
-  let rulerUnit: 'mm' | 'cm' | 'in' = 'cm';
-  const drawRulers = (view?: { x: number; y: number; scale: number; pxPerMm: number }) => {
+  const drawRulers = (view?: ViewState) => {
     const pane = $('pane2d');
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = pane.clientWidth, hh = pane.clientHeight;
@@ -499,43 +563,45 @@ async function boot() {
     const ctx = ruler.getContext('2d'); if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, hh);
-    const left = 32, top = 26;
+    const left = RULER_LEFT, top = RULER_TOP;
     ctx.fillStyle = 'rgba(25,28,32,.94)'; ctx.fillRect(0, 0, w, top); ctx.fillRect(0, 0, left, hh);
     ctx.fillStyle = '#9aa0aa'; ctx.font = '10px system-ui'; ctx.strokeStyle = '#626a75'; ctx.lineWidth = 1;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    const stateView = view ?? { x: 0, y: 0, scale: 1, pxPerMm: editor.pxPerMm() };
-    const pxmm = Math.max(.001, stateView.pxPerMm);
-    const mmPerUnit = rulerUnit === 'mm' ? 1 : rulerUnit === 'cm' ? 10 : 25.4;
-    const unitLabel = rulerUnit === 'in' ? 'дюйм' : rulerUnit;
-    const rawStep = 58 / (pxmm * mmPerUnit);
-    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, .0001))));
+    // Ноль линеек стоит в левом верхнем углу активной детали; цифры — реальные размеры изделия выбранного размера.
+    const v = view ?? lastView;
+    if (!v) return;
+    lastView = v;
+    const pxPerUnit = Math.max(0.001, v.pxPerRealMm * unitFactor());
+    const rawStep = 58 / pxPerUnit;
+    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.0001))));
     const norm = rawStep / mag;
     const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
-    const stepPx = step * mmPerUnit * pxmm;
-    const startX = stateView.x + left;
-    const startY = stateView.y + top;
+    const fmtTick = (n: number) => String(Number((n * step).toFixed(3)));
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.beginPath();
-    for (let x = left + ((startX % stepPx) + stepPx) % stepPx; x < w; x += stepPx) {
+    for (let i = Math.ceil((left - v.ox) / pxPerUnit / step); v.ox + i * step * pxPerUnit < w; i++) {
+      const x = v.ox + i * step * pxPerUnit;
+      if (x < left) continue;
       ctx.moveTo(Math.round(x) + .5, top - 7); ctx.lineTo(Math.round(x) + .5, top);
-      const val = Math.round(((x - stateView.x - left) / pxmm / mmPerUnit) / step) * step;
-      ctx.fillText(String(Number(val.toFixed(3))), x, 5);
+      ctx.fillText(fmtTick(i), x, 5);
     }
-    for (let y = top + ((startY % stepPx) + stepPx) % stepPx; y < hh; y += stepPx) {
+    for (let i = Math.ceil((top - v.oy) / pxPerUnit / step); v.oy + i * step * pxPerUnit < hh; i++) {
+      const y = v.oy + i * step * pxPerUnit;
+      if (y < top) continue;
       ctx.moveTo(left - 7, Math.round(y) + .5); ctx.lineTo(left, Math.round(y) + .5);
-      const val = Math.round(((y - stateView.y - top) / pxmm / mmPerUnit) / step) * step;
-      ctx.save(); ctx.translate(4, y); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.fillText(String(Number(val.toFixed(3))), 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(4, y); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.fillText(fmtTick(i), 0, 0); ctx.restore();
     }
     ctx.stroke();
-    ctx.fillStyle = '#c6ccd4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(unitLabel, left / 2, top / 2);
+    ctx.fillStyle = '#c6ccd4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(unitLabel(), left / 2, top / 2);
   };
+  redrawRulers = drawRulers;
   const toolBar = h('div', { class: 'editor-tools', 'aria-label': 'Инструменты рабочей области' });
   const selectTool = h('button', { type: 'button', class: 'small active', title: 'Выбор и редактирование', 'aria-label': 'Выбор' }, '↖');
   const panTool = h('button', { type: 'button', class: 'small', title: 'Перемещение рабочей области', 'aria-label': 'Рука' }, '✋');
-  const unitSelect = h('select', { class: 'ruler-unit', 'aria-label': 'Единицы измерения' },
-    h('option', { value: 'mm' }, 'мм'), h('option', { value: 'cm', selected: true }, 'см'), h('option', { value: 'in' }, 'дюйм')) as HTMLSelectElement;
+  const unitSelect = h('select', { class: 'ruler-unit', 'aria-label': 'Единицы измерения', 'data-unit': '1' },
+    h('option', { value: 'mm', selected: true }, 'мм'), h('option', { value: 'cm' }, 'см'), h('option', { value: 'in' }, 'дюйм')) as HTMLSelectElement;
   selectTool.addEventListener('click', () => { editor.setTool('select'); selectTool.classList.add('active'); panTool.classList.remove('active'); });
   panTool.addEventListener('click', () => { editor.setTool('pan'); panTool.classList.add('active'); selectTool.classList.remove('active'); });
-  unitSelect.addEventListener('change', () => { rulerUnit = unitSelect.value as typeof rulerUnit; drawRulers(); });
+  unitSelect.addEventListener('change', () => setDisplayUnit(unitSelect.value as typeof displayUnit));
   toolBar.append(selectTool, panTool, unitSelect);
   $('pane2d').append(toolBar);
 
@@ -552,6 +618,7 @@ async function boot() {
   editor.onViewChange = (zoom, view) => { zoomLabel.textContent = `${Math.round(zoom * 100)}%`; drawRulers(view); };
   new ResizeObserver(() => drawRulers()).observe($('pane2d'));
   drawRulers();
+  editor.setInsets(RULER_LEFT, RULER_TOP + 44); // ниже панели инструментов
   editor.onChange = (final) => sync(final);
   editor.onSelect = () => { renderLayers(); renderProps(); };
   $('face-front').onclick = () => preview.face('front');

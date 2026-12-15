@@ -2,16 +2,43 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import type { Layer, Product } from '../../shared/types';
-import { onImageLoaded } from './api';
+import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
+import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
+import { drawLayerMm, onImageLoaded } from './api';
 
 interface PrintZone {
-  materialName: string;
+  key: string;
   pieceId: string;
-  mesh: THREE.Mesh;
+  meshes: THREE.Mesh[];
   canvas: HTMLCanvasElement;
   tex: THREE.CanvasTexture;
 }
+
+/** Описание меша загруженной модели: админка строит по нему таблицу привязки. */
+export interface MeshInfo {
+  key: string;
+  name: string;
+  materialName: string;
+  hasUv: boolean;
+  /** Размах UV-развёртки меша. */
+  uvW: number;
+  uvH: number;
+  triangles: number;
+  binding: GlbBinding;
+  /** Силуэт развёртки меша (PNG data URL) для визуального сопоставления с деталью. */
+  thumb: string;
+  /** Пояснение, если пропорции развёртки не совпадают с выкройкой. */
+  warning?: string;
+}
+
+export interface ModelReport {
+  meshes: MeshInfo[];
+  /** Детали с зонами печати, которым не нашёлся меш. */
+  missingPieces: string[];
+}
+
+const MAX_TEX = 1536;
+const TARGET_SIZE = 70;
 
 export class Preview3D {
   private renderer: THREE.WebGLRenderer;
@@ -31,8 +58,14 @@ export class Preview3D {
   private glbUrl: string | null = null;
   private fabricBump: THREE.Texture | null = null;
   private product: Product | null = null;
-  private imageCache = new Map<string, HTMLImageElement>();
   private errorEl: HTMLDivElement;
+  private fabricMats: THREE.MeshPhysicalMaterial[] = [];
+  private unitMaterials = new Map<string, THREE.MeshStandardMaterial[]>();
+  private unitMeshes = new Map<string, THREE.Mesh[]>();
+  private calibration = false;
+  private bindingsKey = '';
+  /** Вызывается после загрузки модели: список мешей и выбранные роли. */
+  onModelLoaded: (r: ModelReport) => void = () => {};
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -127,162 +160,255 @@ export class Preview3D {
     if (this.glbUrl === glbUrl && this.garmentModel) return;
     this.clearGarmentModel();
     this.glbUrl = glbUrl;
-
-    const loader = new GLTFLoader();
-    let candidate: THREE.Group | null = null;
+    let model: THREE.Group | null = null;
     try {
-      const gltf = await new Promise<any>((resolve, reject) =>
-        loader.load(glbUrl, resolve, undefined, reject),
-      );
-      const model = gltf.scene as THREE.Group;
-      candidate = model;
-      // Не позволяем медленной загрузке предыдущего изделия затереть уже выбранное.
+      const gltf = await new GLTFLoader().loadAsync(glbUrl);
+      model = gltf.scene as THREE.Group;
+      // Медленная загрузка прежнего изделия не должна затереть выбранное теперь.
       if (this.glbUrl !== glbUrl || this.product?.glbUrl !== glbUrl) {
-        model.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.geometry.dispose();
-            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-            else child.material.dispose();
-          }
-        });
+        disposeModel(model);
         return;
       }
+      const product = this.product!;
+      // Единица привязки — меш glTF. CLO экспортирует деталь тремя примитивами (три Mesh в Three.js): это одна деталь.
+      const json = gltf.parser.json as { meshes?: Array<{ name?: string }> };
+      const keys = glbMeshKeys((json.meshes ?? []).map((m) => m.name));
+      const assoc = (gltf.parser as unknown as { associations?: Map<unknown, { meshes?: number }> }).associations;
+      const units = new Map<string, { index: number; name: string; meshes: THREE.Mesh[] }>();
+      const byPosition = new Map<unknown, string>();
+      model.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const idx = assoc?.get(m)?.meshes;
+        let key: string, name: string;
+        if (idx !== undefined) {
+          key = keys[idx];
+          name = json.meshes?.[idx]?.name || `mesh_${idx}`;
+        } else {
+          // запасной путь: примитивы одного меша делят один буфер позиций
+          const pos = m.geometry.getAttribute('position');
+          key = byPosition.get(pos) ?? m.name;
+          byPosition.set(pos, key);
+          name = m.name;
+        }
+        const u = units.get(key) ?? { index: idx ?? -1, name, meshes: [] };
+        u.meshes.push(m);
+        units.set(key, u);
+      });
+      if (!units.size) throw new Error('в файле нет ни одного меша.');
 
-      const requiredKeys = new Set((this.product?.pieces ?? []).map((p) => p.glbKey || p.id));
-      const foundKeys = new Set<string>();
-      let hasFabric = false;
-      model.traverse((child: THREE.Object3D) => {
-        if (child instanceof THREE.Mesh) {
-          if (Array.isArray(child.material)) throw new Error(`Меш ${child.name || child.uuid} использует несколько материалов. По стандарту CM-GLB v1.0 требуется один материал на меш.`);
-          const matName = child.material?.name ?? '';
-          if (matName === 'fabric') hasFabric = true;
-          if (matName.startsWith('print_')) {
-            const glbKey = matName.slice('print_'.length);
-            const piece = this.product?.pieces.find((p) => p.glbKey === glbKey || p.id === glbKey);
-            if (!piece) throw new Error(`Материал ${matName} не сопоставлен ни с одной деталью изделия.`);
-            foundKeys.add(glbKey);
-            const pieceId = piece.id;
-            const canvas = document.createElement('canvas');
-            canvas.width = 1024;
-            canvas.height = 1024;
-            const tex = new THREE.CanvasTexture(canvas);
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-
-            const newMat = new THREE.MeshPhysicalMaterial({
-              name: matName,
-              map: tex,
-              bumpMap: this.fabricBump,
-              bumpScale: 0.04,
-              roughness: 0.92,
-              metalness: 0.0,
-              sheen: 0.35,
-              sheenColor: new THREE.Color(0xffffff),
-              sheenRoughness: 0.9,
-              clearcoat: 0.0,
-              side: THREE.DoubleSide,
-            });
-            child.material = newMat;
-            child.castShadow = true;
-            child.receiveShadow = true;
-
-            this.printZones.push({
-              materialName: matName,
-              pieceId,
-              mesh: child,
-              canvas,
-              tex,
-            });
-          } else {
-            const mat = child.material as THREE.MeshPhysicalMaterial;
-            if (matName === 'fabric' && mat) {
-              mat.color = new THREE.Color(this.color);
-              mat.roughness = 0.95;
-              mat.metalness = 0.0;
-              mat.bumpMap = this.fabricBump;
-              mat.bumpScale = 0.04;
-              mat.sheen = 0.3;
-              mat.sheenColor = new THREE.Color(0xffffff);
-              mat.sheenRoughness = 0.9;
-            }
-            child.castShadow = true;
-            child.receiveShadow = true;
+      const taken = new Set<string>();
+      const infos: MeshInfo[] = [];
+      for (const [key, unit] of units) {
+        const mats = unit.meshes.flatMap((m) => (Array.isArray(m.material) ? m.material : [m.material]));
+        const matName = mats[0]?.name ?? '';
+        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+        let triangles = 0;
+        const seen = new Set<unknown>();
+        for (const m of unit.meshes) {
+          const idx = m.geometry.getIndex();
+          triangles += Math.round((idx ? idx.count : (m.geometry.getAttribute('position')?.count ?? 0)) / 3);
+          const uv = m.geometry.getAttribute('uv');
+          if (!uv || seen.has(uv)) continue;
+          seen.add(uv);
+          for (let i = 0; i < uv.count; i++) {
+            const u = uv.getX(i), v = uv.getY(i);
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
           }
         }
-      });
-      if (!hasFabric) throw new Error('В GLB отсутствует обязательный материал fabric.');
-      const missing = [...requiredKeys].filter((key) => !foundKeys.has(key));
-      if (missing.length) throw new Error(`В GLB отсутствуют зоны печати: ${missing.map((key) => `print_${key}`).join(', ')}.`);
+        const hasUv = seen.size > 0 && maxU - minU > 1e-9 && maxV - minV > 1e-9;
+        const binding = resolveBinding(product.glbBindings, key, unit.name, matName, product.pieces, taken);
+        const info: MeshInfo = { key, name: unit.name, materialName: matName, hasUv, uvW: hasUv ? maxU - minU : 0, uvH: hasUv ? maxV - minV : 0, triangles, binding, thumb: hasUv ? uvThumb(unit.meshes, { minU, maxU, minV, maxV }) : '' };
+        const piece = binding.role === 'print' ? product.pieces.find((p) => p.id === binding.pieceId) : undefined;
+        if (piece && hasUv) {
+          const mism = aspectMismatch(info.uvW, info.uvH, piece, binding.rotate);
+          if (mism > 0.08) info.warning = `Пропорции развёртки отличаются от выкройки «${piece.name}» на ${Math.round(mism * 100)}%. Возможно, нужен поворот на 90° или привязана не та деталь.`;
+        }
+        infos.push(info);
+        this.unitMeshes.set(key, unit.meshes);
+        this.applyRole(key, unit.meshes, info, piece, { minU, maxU, minV, maxV });
+      }
 
+      const bound = new Set(infos.filter((i) => i.binding.role === 'print' && this.printZones.some((z) => z.key === i.key)).map((i) => i.binding.pieceId));
+      const missingPieces = product.pieces.filter((p) => p.zones.length && !bound.has(p.id)).map((p) => p.name);
+      model.rotation.y = THREE.MathUtils.degToRad(product.glbRotateY ?? 0);
+      this.normalizeModel(model, [...this.unitMeshes.values()].flat());
       this.garmentModel = model;
-      this.errorEl.hidden = true;
       this.group.add(model);
+      this.bindingsKey = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0]);
+      if (missingPieces.length) {
+        this.errorEl.textContent = `К деталям не привязаны меши модели: ${missingPieces.join(', ')}.`;
+        this.errorEl.hidden = false;
+      } else this.errorEl.hidden = true;
       this.redrawTextures();
       this.frame();
+      this.onModelLoaded({ meshes: infos, missingPieces });
     } catch (err) {
       console.error('Не удалось загрузить GLB:', err);
       if (this.product?.glbUrl === glbUrl && this.glbUrl === glbUrl) {
         this.clearGarmentModel();
-        candidate?.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.geometry.dispose();
-            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-            else child.material.dispose();
-          }
-        });
-        this.errorEl.textContent = err instanceof Error ? `Ошибка 3D-модели: ${err.message}` : 'Не удалось загрузить 3D-модель.';
+        if (model) disposeModel(model);
+        this.errorEl.textContent = `Ошибка 3D-модели: ${err instanceof Error ? err.message : 'не удалось загрузить файл.'}`;
         this.errorEl.hidden = false;
         this.dirty = true;
       }
     }
   }
 
+  /**
+   * Приводит любую модель к рабочему размеру сцены (≈ 70 единиц по большей стороне) и ставит в начало координат.
+   * CLO отдаёт метры и оставляет изделие на высоте манекена; без этого камера и тени работают неверно.
+   */
+  private normalizeModel(model: THREE.Group, meshes: THREE.Mesh[]) {
+    const bounds = () => {
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      for (const m of meshes) if (m.visible) box.expandByObject(m);
+      return box;
+    };
+    let box = bounds();
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (!(maxDim > 0)) return;
+    model.scale.multiplyScalar(TARGET_SIZE / maxDim);
+    box = bounds();
+    model.position.sub(box.getCenter(new THREE.Vector3()));
+    model.updateMatrixWorld(true);
+  }
+
+  /** Применяет роль к мешу glTF (всем его примитивам): печать, цвет ткани, без изменений или скрыть. */
+  private applyRole(key: string, meshes: THREE.Mesh[], info: MeshInfo, piece: Product['pieces'][number] | undefined, uvBox: { minU: number; maxU: number; minV: number; maxV: number }) {
+    const role: MeshRole = info.binding.role === 'print' && (!piece || !info.hasUv) ? 'fabric' : info.binding.role;
+    for (const m of meshes) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+    if (role === 'hidden') {
+      for (const m of meshes) m.visible = false;
+      return;
+    }
+    if (role === 'static') {
+      this.unitMaterials.set(key, meshes.flatMap((m) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]));
+      return;
+    }
+    const first = meshes[0];
+    const old = Array.isArray(first.material) ? first.material[0] : first.material;
+    const oldStd = old as THREE.MeshStandardMaterial;
+    const common = {
+      roughness: 0.92,
+      metalness: 0,
+      sheen: 0.35,
+      sheenColor: new THREE.Color(0xffffff),
+      sheenRoughness: 0.9,
+      side: THREE.DoubleSide,
+      // Нормали ткани из CLO сохраняем, иначе добавляем лёгкую фактуру.
+      normalMap: oldStd?.normalMap ?? null,
+      bumpMap: oldStd?.normalMap ? null : this.fabricBump,
+      bumpScale: 0.04,
+    };
+    if (role === 'fabric') {
+      const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color) });
+      this.fabricMats.push(mat);
+      for (const m of meshes) m.material = mat;
+      this.unitMaterials.set(key, [mat]);
+      return;
+    }
+    // role === 'print': UV меша приводим к прямоугольнику выкройки, чтобы не требовать подготовки модели.
+    const du = uvBox.maxU - uvBox.minU, dv = uvBox.maxV - uvBox.minV;
+    const remapped = new Map<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, THREE.BufferAttribute>();
+    for (const m of meshes) {
+      const src = m.geometry.getAttribute('uv');
+      if (!src) continue;
+      let dstAttr = remapped.get(src);
+      if (!dstAttr) {
+        const dst = new Float32Array(src.count * 2);
+        for (let i = 0; i < src.count; i++) {
+          const [u, v] = mapUv((src.getX(i) - uvBox.minU) / du, (src.getY(i) - uvBox.minV) / dv, info.binding);
+          dst[i * 2] = u;
+          dst[i * 2 + 1] = v;
+        }
+        dstAttr = new THREE.BufferAttribute(dst, 2);
+        remapped.set(src, dstAttr);
+      }
+      const geom = m.geometry.clone();
+      geom.setAttribute('uv', dstAttr);
+      m.geometry = geom;
+    }
+    const k = Math.min(1, MAX_TEX / Math.max(piece!.width, piece!.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(64, Math.round(piece!.width * k * 1.5));
+    canvas.height = Math.max(64, Math.round(piece!.height * k * 1.5));
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false; // v = 0 — верх детали, как в glTF
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: tex });
+    for (const m of meshes) m.material = mat;
+    this.unitMaterials.set(key, [mat]);
+    this.printZones.push({ key, pieceId: piece!.id, meshes, canvas, tex });
+  }
+
+  /** Подсветка меша в 3D при наведении на строку таблицы привязки. */
+  highlightMesh(key: string | null) {
+    for (const [k, mats] of this.unitMaterials) {
+      for (const m of mats) {
+        if (!m.emissive) continue;
+        m.emissive.set(k === key ? 0xff7a00 : 0x000000);
+        m.emissiveIntensity = k === key ? 0.55 : 1;
+      }
+    }
+    this.dirty = true;
+  }
+
   clearGarmentModel() {
     if (this.garmentModel) {
       this.group.remove(this.garmentModel);
-      this.garmentModel.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-          else child.material.dispose();
-        }
-      });
+      disposeModel(this.garmentModel);
       this.garmentModel = null;
     }
     for (const zone of this.printZones) zone.tex.dispose();
     this.printZones = [];
+    this.fabricMats = [];
+    this.unitMaterials.clear();
+    this.unitMeshes.clear();
     this.glbUrl = null;
   }
 
-setProduct(product: Product, keepCamera = false) {
-  this.product = product;
-  this.clearGarmentModel();
-  this.errorEl.hidden = false;
-  if (!product.glbUrl) {
-    this.errorEl.textContent = 'Для изделия не загружена GLB-модель.';
+  setProduct(product: Product, keepCamera = false) {
+    const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0]);
+    // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
+    if (this.garmentModel && product.glbUrl && this.glbUrl === product.glbUrl && this.bindingsKey === key) {
+      this.product = product;
+      this.redrawTextures();
+      return;
+    }
+    this.product = product;
+    this.clearGarmentModel();
     this.errorEl.hidden = false;
-  } else {
-    this.errorEl.textContent = 'Загрузка 3D-модели…';
-    this.loadGarmentModel(product.glbUrl);
+    if (!product.glbUrl) {
+      this.errorEl.textContent = 'Для изделия не загружена GLB-модель.';
+    } else {
+      this.errorEl.textContent = 'Загрузка 3D-модели…';
+      this.loadGarmentModel(product.glbUrl);
+    }
+    if (!keepCamera) this.frame();
   }
-  if (!keepCamera) this.frame();
-}
 
   setColor(hex: string) {
     this.color = hex;
-    if (this.garmentModel) {
-      this.garmentModel.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          const matName = child.material?.name ?? '';
-          if (matName === 'fabric') {
-            const mat = child.material as THREE.MeshPhysicalMaterial;
-            if (mat) mat.color = new THREE.Color(hex);
-          }
-        }
-      });
-    }
+    for (const m of this.fabricMats) m.color = new THREE.Color(hex);
     this.redrawTextures();
     this.dirty = true;
+  }
+
+  /** Калибровочная сетка вместо макета: помогает подобрать отражение/поворот развёртки. */
+  setCalibration(v: boolean) {
+    this.calibration = v;
+    this.redrawTextures();
   }
 
   setShowZones(v: boolean) {
@@ -311,76 +437,56 @@ setProduct(product: Product, keepCamera = false) {
   private drawPrintZone(zone: PrintZone) {
     const { canvas, tex } = zone;
     const ctx = canvas.getContext('2d')!;
-    const size = canvas.width;
-
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, size, size);
-
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = this.color;
-    ctx.fillRect(0, 0, size, size);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     if (!piece) {
       tex.needsUpdate = true;
       return;
     }
-
-    const scaleX = size / piece.width;
-    const scaleY = size / piece.height;
-
-    for (const l of this.layers) {
-      if (l.pieceId !== zone.pieceId || !l.visible) continue;
-      ctx.save();
-      ctx.translate(l.cx * scaleX, l.cy * scaleY);
-      ctx.rotate(THREE.MathUtils.degToRad(l.rotation));
-      ctx.translate(-l.cx * scaleX, -l.cy * scaleY);
-
-      if (l.type === 'text' && l.text) {
-        const fontSizePx = Math.max(8, (l.height ?? 20) * scaleY);
-        ctx.font = `${fontSizePx}px "DejaVu Sans", system-ui, sans-serif`;
-        ctx.fillStyle = l.color ?? '#000000';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(l.text, l.cx * scaleX, l.cy * scaleY);
-      } else if (l.type === 'image' && l.file) {
-        const img = this.getCachedImage(l.file);
-        if (img) {
-          const w = (l.width ?? 100) * scaleX;
-          const h = (l.height ?? 100) * scaleY;
-          ctx.drawImage(img, (l.cx - l.width / 2) * scaleX, (l.cy - l.height / 2) * scaleY, w, h);
-        }
-      }
-      ctx.restore();
-    }
-
-    if (this.showZones && piece.zones.length) {
-      ctx.save();
+    // Рисуем в мм выкройки, так же как в 2D-редакторе и в экспорте: текст, повороты и пропорции совпадают.
+    const sx = canvas.width / piece.width, sy = canvas.height / piece.height;
+    ctx.save();
+    ctx.scale(sx, sy);
+    if (this.calibration) this.drawCalibration(ctx, piece);
+    else for (const l of this.layers) if (l.pieceId === zone.pieceId && l.visible) drawLayerMm(ctx, l);
+    if (this.showZones && !this.calibration) {
       ctx.strokeStyle = '#ff8000';
       ctx.fillStyle = 'rgba(255,128,0,0.14)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([12, 8]);
+      ctx.lineWidth = 3 / Math.min(sx, sy);
+      ctx.setLineDash([12 / sx, 8 / sx]);
       for (const z of piece.zones) {
-        ctx.fillRect(z.x * scaleX, z.y * scaleY, z.w * scaleX, z.h * scaleY);
-        ctx.strokeRect(z.x * scaleX, z.y * scaleY, z.w * scaleX, z.h * scaleY);
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.strokeRect(z.x, z.y, z.w, z.h);
       }
-      ctx.restore();
     }
-
+    ctx.restore();
     tex.needsUpdate = true;
   }
 
-  private getCachedImage(file: string): HTMLImageElement | null {
-    if (this.imageCache.has(file)) return this.imageCache.get(file)!;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = `/uploads/${file}`;
-    img.onload = () => {
-      this.imageCache.set(file, img);
-      this.redrawTextures();
-    };
-    return null;
+  /** Сетка 50 мм, красная полоса сверху, зелёная слева и буква F: по ним видно отражение и поворот. */
+  private drawCalibration(ctx: CanvasRenderingContext2D, piece: { width: number; height: number; name: string }) {
+    const w = piece.width, h = piece.height;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = Math.max(w, h) / 600;
+    for (let x = 0; x <= w; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y <= h; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    const band = Math.min(w, h) * 0.06;
+    ctx.fillStyle = '#e03131'; ctx.fillRect(0, 0, w, band);
+    ctx.fillStyle = '#2f9e44'; ctx.fillRect(0, 0, band, h);
+    ctx.fillStyle = '#1c7ed6'; ctx.fillRect(w - band, 0, band, h);
+    ctx.fillStyle = '#111';
+    ctx.font = `bold ${Math.min(w, h) * 0.3}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('F', w / 2, h / 2);
+    ctx.font = `bold ${Math.min(w, h) * 0.07}px sans-serif`;
+    ctx.fillText(`${piece.name}: верх ▲ (красный)`, w / 2, band * 2.2);
   }
-
 
   private createFabricBump(): THREE.Texture {
     const size = 512;
@@ -466,4 +572,52 @@ setProduct(product: Product, keepCamera = false) {
     this.renderer.domElement.remove();
     this.errorEl.remove();
   }
+}
+function disposeModel(model: THREE.Object3D) {
+  model.traverse((child) => {
+    const m = child as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry.dispose();
+    if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
+    else m.material.dispose();
+  });
+}
+
+/** Силуэт UV-развёртки меша для миниатюры (аспект сохраняется). */
+function uvThumb(meshes: THREE.Mesh[], box: { minU: number; maxU: number; minV: number; maxV: number }): string {
+  const S = 72;
+  const du = box.maxU - box.minU, dv = box.maxV - box.minV;
+  const k = (S - 6) / Math.max(du, dv);
+  const ox = (S - du * k) / 2, oy = (S - dv * k) / 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  ctx.fillStyle = '#8aa4c8';
+  ctx.strokeStyle = '#8aa4c8';
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  const seen = new Set<unknown>();
+  for (const m of meshes) {
+    const uv = m.geometry.getAttribute('uv');
+    if (!uv) continue;
+    const idx = m.geometry.getIndex();
+    const key = idx ? idx : uv;
+    if (seen.has(key) && seen.size > 1) continue;
+    seen.add(key);
+    const n = idx ? idx.count : uv.count;
+    const step = Math.max(3, Math.floor(n / 3 / 4000) * 3); // не больше ~4000 треугольников на примитив
+    for (let i = 0; i + 2 < n; i += step) {
+      for (let j = 0; j < 3; j++) {
+        const vi = idx ? idx.getX(i + j) : i + j;
+        const x = ox + (uv.getX(vi) - box.minU) * k, y = oy + (uv.getY(vi) - box.minV) * k;
+        if (j === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+  }
+  ctx.fill();
+  ctx.stroke();
+  return c.toDataURL('image/png');
 }
