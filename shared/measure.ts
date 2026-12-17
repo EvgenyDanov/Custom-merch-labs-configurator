@@ -1,5 +1,5 @@
 import type { Layer, Piece } from './types';
-import { layerExtent } from './prints';
+import { layerExtent, outsideContourRatio } from './prints';
 
 /** Всё, что показываем клиенту про выбранный принт. Единицы — мм лекала (до умножения на коэффициент размера). */
 export interface PrintMetrics {
@@ -28,10 +28,10 @@ export interface PrintMetrics {
     nearest: number;
     side: 'left' | 'right' | 'both';
   };
-  /** Зона печати, в которой лежит центр принта. */
-  zone?: { id: string; label: string };
-  /** Насколько габарит выходит за зону печати (мм), 0 — не выходит. null — центр вне зон. */
-  overflow: number | null;
+  /** Насколько габарит выходит за прямоугольник детали, мм (0 — не выходит). */
+  overhang: number;
+  /** Доля принта вне контура детали, 0..1. */
+  outsideRatio: number;
 }
 
 export function printMetrics(piece: Piece, l: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>): PrintMetrics {
@@ -42,7 +42,8 @@ export function printMetrics(piece: Piece, l: Pick<Layer, 'cx' | 'cy' | 'width' 
     width: right - left,
     height: bottom - top,
     gaps: { left, top, right: piece.width - right, bottom: piece.height - bottom },
-    overflow: null,
+    overhang: 0,
+    outsideRatio: 0,
   };
   if (piece.necklineY !== undefined) m.neckline = { y: piece.necklineY, distance: top - piece.necklineY };
   if (piece.centerlineX !== undefined) {
@@ -58,11 +59,8 @@ export function printMetrics(piece: Piece, l: Pick<Layer, 'cx' | 'cy' | 'width' 
       side: straddles ? 'both' : left >= x ? 'right' : 'left',
     };
   }
-  const zone = piece.zones.find((z) => l.cx >= z.x && l.cx <= z.x + z.w && l.cy >= z.y && l.cy <= z.y + z.h);
-  if (zone) {
-    m.zone = { id: zone.id, label: zone.label };
-    m.overflow = Math.max(0, zone.x - left, zone.y - top, right - (zone.x + zone.w), bottom - (zone.y + zone.h));
-    if (m.overflow < 0.05) m.overflow = 0;
-  }
+  m.overhang = Math.max(0, -left, -top, right - piece.width, bottom - piece.height);
+  if (m.overhang < 0.05) m.overhang = 0;
+  m.outsideRatio = outsideContourRatio(piece, l);
   return m;
 }

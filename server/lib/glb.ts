@@ -86,7 +86,7 @@ function validateBindings(json: GlbJson, product: Product): string[] {
     return i < 0 ? undefined : hasUv(i);
   };
   for (const piece of product.pieces) {
-    if (!piece.zones.length) continue;
+    if (piece.printable === false) continue;
     const b = product.glbBindings!.filter((x) => x.role === 'print' && x.pieceId === piece.id);
     if (!b.length) errors.push(`Деталь «${piece.name}» не привязана к мешу GLB (раздел «Привязка мешей»).`);
     for (const x of b) {

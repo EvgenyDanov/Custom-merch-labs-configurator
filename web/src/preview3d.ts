@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
 import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
 import { drawLayerMm, onImageLoaded } from './api';
@@ -12,6 +12,12 @@ interface PrintZone {
   meshes: THREE.Mesh[];
   canvas: HTMLCanvasElement;
   tex: THREE.CanvasTexture;
+  mat: THREE.MeshPhysicalMaterial;
+  /** Облегчённая текстура на время перетаскивания: в 10–20 раз меньше данных на кадр. */
+  lowCanvas: HTMLCanvasElement;
+  lowTex: THREE.CanvasTexture;
+  fullSig?: string;
+  lowSig?: string;
 }
 
 /** Описание меша загруженной модели: админка строит по нему таблицу привязки. */
@@ -49,32 +55,35 @@ export class Preview3D {
   private printZones: PrintZone[] = [];
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
-  private showZones = false;
   private layers: Layer[] = [];
   private raf = 0;
   private dirty = true;
   private ro: ResizeObserver;
   private offImage: () => void;
   private glbUrl: string | null = null;
-  private fabricBump: THREE.Texture | null = null;
   private product: Product | null = null;
   private errorEl: HTMLDivElement;
   private fabricMats: THREE.MeshPhysicalMaterial[] = [];
   private unitMaterials = new Map<string, THREE.MeshStandardMaterial[]>();
   private unitMeshes = new Map<string, THREE.Mesh[]>();
   private calibration = false;
+  private interacting = false;
+  private imageEpoch = 0;
+  private garmentMats: THREE.MeshPhysicalMaterial[] = [];
   private bindingsKey = '';
   /** Вызывается после загрузки модели: список мешей и выбранные роли. */
   onModelLoaded: (r: ModelReport) => void = () => {};
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    this.renderer.setClearColor(0x000000, 0); // фон даёт страница, снимки рисуются на светлой подложке
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    // Тени отключены: самозатенение многослойной модели из CLO давало полосы, а проход теней удваивал стоимость кадра.
+    this.renderer.shadowMap.enabled = false;
+    // Нейтральная тонемапинг-кривая не поднимает чёрный и не обесцвечивает ткань (ACES делал чёрную футболку серой).
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1;
     container.append(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
     this.errorEl = document.createElement('div');
@@ -82,39 +91,23 @@ export class Preview3D {
     this.errorEl.hidden = true;
     container.append(this.errorEl);
 
-    this.scene.background = new THREE.Color(0xf5f5f7);
+    // Окружение «студия» строится в браузере: без загрузки HDR из сети, работает офлайн.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
 
-    // HDRLoader вместо RGBELoader
-    new HDRLoader()
-      .setPath('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/')
-      .load('studio_small_09_1k.hdr', (texture) => {
-        texture.mapping = THREE.EquirectangularReflectionMapping;
-        this.scene.environment = texture;
-        this.dirty = true;
-      });
-
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    // Мягкая студийная схема: ключевой свет спереди сверху, слабый заполняющий слева, контровой сзади.
+    const key = new THREE.DirectionalLight(0xfff4ea, 1.6);
     key.position.set(60, 90, 120);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.near = 1;
-    key.shadow.camera.far = 500;
-    key.shadow.camera.left = -100;
-    key.shadow.camera.right = 100;
-    key.shadow.camera.top = 100;
-    key.shadow.camera.bottom = -100;
-    key.shadow.bias = -0.0005;
     this.scene.add(key);
-
-    const fill = new THREE.DirectionalLight(0xffffff, 0.9);
-    fill.position.set(-70, 30, 80);
+    const fill = new THREE.DirectionalLight(0xe8f0ff, 0.45);
+    fill.position.set(-80, 20, 70);
     this.scene.add(fill);
-
-    const rim = new THREE.DirectionalLight(0xffffff, 1.2);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.8);
     rim.position.set(-40, 60, -100);
     this.scene.add(rim);
-
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9a9aa5, 1.3));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8f95a3, 0.25));
 
     this.scene.add(this.group);
 
@@ -128,10 +121,12 @@ export class Preview3D {
     // Исправлено: стрелочная функция сохраняет контекст this
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
-    this.offImage = onImageLoaded(() => this.redrawTextures());
+    this.offImage = onImageLoaded(() => {
+      this.imageEpoch++;
+      this.redrawTextures();
+    });
     this.resize();
 
-    this.fabricBump = this.createFabricBump();
 
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
@@ -233,7 +228,7 @@ export class Preview3D {
       }
 
       const bound = new Set(infos.filter((i) => i.binding.role === 'print' && this.printZones.some((z) => z.key === i.key)).map((i) => i.binding.pieceId));
-      const missingPieces = product.pieces.filter((p) => p.zones.length && !bound.has(p.id)).map((p) => p.name);
+      const missingPieces = product.pieces.filter((p) => p.printable !== false && !bound.has(p.id)).map((p) => p.name);
       model.rotation.y = THREE.MathUtils.degToRad(product.glbRotateY ?? 0);
       this.normalizeModel(model, [...this.unitMeshes.values()].flat());
       this.garmentModel = model;
@@ -299,20 +294,18 @@ export class Preview3D {
     const old = Array.isArray(first.material) ? first.material[0] : first.material;
     const oldStd = old as THREE.MeshStandardMaterial;
     const common = {
-      roughness: 0.92,
+      roughness: 0.9,
       metalness: 0,
-      sheen: 0.35,
-      sheenColor: new THREE.Color(0xffffff),
-      sheenRoughness: 0.9,
+      sheen: 0.3,
+      sheenColor: this.sheenFor(this.color),
+      sheenRoughness: 0.85,
       side: THREE.DoubleSide,
-      // Нормали ткани из CLO сохраняем, иначе добавляем лёгкую фактуру.
-      normalMap: oldStd?.normalMap ?? null,
-      bumpMap: oldStd?.normalMap ? null : this.fabricBump,
-      bumpScale: 0.04,
     };
     if (role === 'fabric') {
-      const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color) });
+      // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.
+      const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color), normalMap: oldStd?.normalMap ?? null });
       this.fabricMats.push(mat);
+      this.garmentMats.push(mat);
       for (const m of meshes) m.material = mat;
       this.unitMaterials.set(key, [mat]);
       return;
@@ -338,18 +331,35 @@ export class Preview3D {
       geom.setAttribute('uv', dstAttr);
       m.geometry = geom;
     }
+    // Нормали и цветовой атлас CLO содержат контуры всех деталей в исходных UV; на растянутой развёртке они
+    // давали «выдавленные лекала», поэтому для печатных деталей не используются.
     const k = Math.min(1, MAX_TEX / Math.max(piece!.width, piece!.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(64, Math.round(piece!.width * k * 1.5));
-    canvas.height = Math.max(64, Math.round(piece!.height * k * 1.5));
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = false; // v = 0 — верх детали, как в glTF
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: tex });
+    const make = (scale: number, mip: boolean) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(32, Math.round(piece!.width * k * scale));
+      canvas.height = Math.max(32, Math.round(piece!.height * k * scale));
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = false; // v = 0 — верх детали, как в glTF
+      tex.anisotropy = mip ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+      if (!mip) {
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+      }
+      return { canvas, tex };
+    };
+    const full = make(1.5, true);
+    const low = make(0.5, false);
+    const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: full.tex });
+    this.garmentMats.push(mat);
     for (const m of meshes) m.material = mat;
     this.unitMaterials.set(key, [mat]);
-    this.printZones.push({ key, pieceId: piece!.id, meshes, canvas, tex });
+    this.printZones.push({ key, pieceId: piece!.id, meshes, canvas: full.canvas, tex: full.tex, mat, lowCanvas: low.canvas, lowTex: low.tex });
+  }
+
+  /** Цвет блеска ткани: тёмная ткань не должна «седеть» от белого глянца. */
+  private sheenFor(hex: string): THREE.Color {
+    return new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.22);
   }
 
   /** Подсветка меша в 3D при наведении на строку таблицы привязки. */
@@ -370,9 +380,13 @@ export class Preview3D {
       disposeModel(this.garmentModel);
       this.garmentModel = null;
     }
-    for (const zone of this.printZones) zone.tex.dispose();
+    for (const zone of this.printZones) {
+      zone.tex.dispose();
+      zone.lowTex.dispose();
+    }
     this.printZones = [];
     this.fabricMats = [];
+    this.garmentMats = [];
     this.unitMaterials.clear();
     this.unitMeshes.clear();
     this.glbUrl = null;
@@ -401,6 +415,7 @@ export class Preview3D {
   setColor(hex: string) {
     this.color = hex;
     for (const m of this.fabricMats) m.color = new THREE.Color(hex);
+    for (const m of this.garmentMats) m.sheenColor = this.sheenFor(hex);
     this.redrawTextures();
     this.dirty = true;
   }
@@ -411,14 +426,17 @@ export class Preview3D {
     this.redrawTextures();
   }
 
-  setShowZones(v: boolean) {
-    this.showZones = v;
-    this.redrawTextures();
-  }
 
   setLayers(layers: Layer[]) {
     this.layers = layers;
     this.redrawTextures();
+  }
+
+  /** Режим перетаскивания: пока тянут принт, текстуры рисуются в низком разрешении, по отпусканию — в полном. */
+  setInteracting(v: boolean) {
+    if (this.interacting === v) return;
+    this.interacting = v;
+    if (!v) this.redrawTextures();
   }
 
   private pending = false;
@@ -427,15 +445,38 @@ export class Preview3D {
     this.pending = true;
     requestAnimationFrame(() => {
       this.pending = false;
-      if (this.garmentModel) {
-        for (const zone of this.printZones) this.drawPrintZone(zone);
-      }
+      if (this.garmentModel) for (const zone of this.printZones) this.updateZone(zone);
       this.dirty = true;
     });
   }
 
-  private drawPrintZone(zone: PrintZone) {
-    const { canvas, tex } = zone;
+  /** Подпись содержимого детали: перерисовываем только те детали, где что-то изменилось. */
+  private zoneSignature(zone: PrintZone): string {
+    const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
+    const ls = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible).map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch]);
+  }
+
+  private updateZone(zone: PrintZone) {
+    const sig = this.zoneSignature(zone);
+    if (this.interacting) {
+      if (zone.lowSig !== sig) {
+        this.drawPrintZone(zone, zone.lowCanvas, zone.lowTex);
+        zone.lowSig = sig;
+        zone.fullSig = undefined;
+      }
+      zone.mat.map = zone.lowTex;
+    } else {
+      if (zone.fullSig !== sig) {
+        this.drawPrintZone(zone, zone.canvas, zone.tex);
+        zone.fullSig = sig;
+        zone.lowSig = undefined;
+      }
+      zone.mat.map = zone.tex;
+    }
+  }
+
+  private drawPrintZone(zone: PrintZone, canvas: HTMLCanvasElement, tex: THREE.CanvasTexture) {
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -453,16 +494,6 @@ export class Preview3D {
     ctx.scale(sx, sy);
     if (this.calibration) this.drawCalibration(ctx, piece);
     else for (const l of this.layers) if (l.pieceId === zone.pieceId && l.visible) drawLayerMm(ctx, l);
-    if (this.showZones && !this.calibration) {
-      ctx.strokeStyle = '#ff8000';
-      ctx.fillStyle = 'rgba(255,128,0,0.14)';
-      ctx.lineWidth = 3 / Math.min(sx, sy);
-      ctx.setLineDash([12 / sx, 8 / sx]);
-      for (const z of piece.zones) {
-        ctx.fillRect(z.x, z.y, z.w, z.h);
-        ctx.strokeRect(z.x, z.y, z.w, z.h);
-      }
-    }
     ctx.restore();
     tex.needsUpdate = true;
   }
@@ -488,26 +519,6 @@ export class Preview3D {
     ctx.fillText(`${piece.name}: верх ▲ (красный)`, w / 2, band * 2.2);
   }
 
-  private createFabricBump(): THREE.Texture {
-    const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-    const img = ctx.createImageData(size, size);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const v = 128 + (Math.random() - 0.5) * 30;
-      img.data[i] = v;
-      img.data[i + 1] = v;
-      img.data[i + 2] = v;
-      img.data[i + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(8, 8);
-    return tex;
-  }
 
   private frame() {
     this.group.updateMatrixWorld(true);
@@ -538,7 +549,21 @@ export class Preview3D {
     this.dirty = true;
   }
 
+  /** Снимок рисуется на светлой подложке, а не на прозрачном фоне. */
+  private withBackdrop<T>(fn: () => T): T {
+    this.scene.background = new THREE.Color(0xf3f4f8);
+    try {
+      return fn();
+    } finally {
+      this.scene.background = null;
+    }
+  }
+
   snapshotHD(resolution = 2000): string {
+    return this.withBackdrop(() => this.snapshotHDRaw(resolution));
+  }
+
+  private snapshotHDRaw(resolution: number): string {
     // WebGLRenderer.setSize принимает CSS-пиксели, а не физический размер canvas.
     const oldSize = this.renderer.getSize(new THREE.Vector2());
     const oldPixelRatio = this.renderer.getPixelRatio();
@@ -560,8 +585,10 @@ export class Preview3D {
   }
 
   snapshot(): string {
-    this.renderer.render(this.scene, this.camera);
-    return this.renderer.domElement.toDataURL('image/png');
+    return this.withBackdrop(() => {
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL('image/png');
+    });
   }
 
   dispose() {

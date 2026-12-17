@@ -1,4 +1,4 @@
-import type { Pt, PrintZone } from './types';
+import type { Pt } from './types';
 
 export function polygonArea(points: Pt[]): number {
   let a = 0;
@@ -21,8 +21,13 @@ export function bbox(points: Pt[]): { minX: number; minY: number; maxX: number; 
   return { minX, minY, maxX, maxY };
 }
 
-export function pointInZone(x: number, y: number, z: Pick<PrintZone, 'x' | 'y' | 'w' | 'h'>): boolean {
-  return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h;
+export function pointInPolygon(x: number, y: number, pts: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 export function round1(n: number): number {

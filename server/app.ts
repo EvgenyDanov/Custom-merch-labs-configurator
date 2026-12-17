@@ -19,7 +19,7 @@ import { buildExport, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { HttpError, limiter, rateLimit } from './lib/guards';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
-import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, sanitizeZones, str, uuid } from './lib/sanitize';
+import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
@@ -388,7 +388,8 @@ export function createApp(opts: AppOptions) {
         contour: src.contour,
         width: src.width,
         height: src.height,
-        zones: [{ id: uuid(), label: 'Основная зона', x: Math.round(src.width * 0.1), y: Math.round(src.height * 0.12), w: Math.round(src.width * 0.8), h: Math.round(src.height * 0.68) }],
+        // Узкие полоски (кант, резинка) по умолчанию без печати; включается в админке.
+        ...(Math.min(src.width, src.height) < 80 ? { printable: false } : {}),
       };
     });
     const pricing = db.getPricing();
@@ -440,7 +441,7 @@ export function createApp(opts: AppOptions) {
           contour: cur.contour,
           width: cur.width,
           height: cur.height,
-          zones: sanitizeZones(raw.zones, cur),
+          ...(raw.printable === false ? { printable: false } : {}),
           centerlineX: raw.centerlineX === null || raw.centerlineX === undefined ? undefined : num(raw.centerlineX, 0, cur.width, cur.width / 2),
           necklineY: raw.necklineY === null || raw.necklineY === undefined ? undefined : num(raw.necklineY, 0, cur.height, 0),
         });

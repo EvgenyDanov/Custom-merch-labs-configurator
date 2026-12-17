@@ -5,15 +5,6 @@ export type Pt = [number, number];
 
 export type Side = 'front' | 'back' | 'left' | 'right' | 'other';
 
-export interface PrintZone {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 export interface Piece {
   id: string;
   name: string;
@@ -23,7 +14,8 @@ export interface Piece {
   contour: Pt[];
   width: number;
   height: number;
-  zones: PrintZone[];
+  /** Можно ли печатать на детали. По умолчанию да; кант и подобные узкие детали отключают. */
+  printable?: boolean;
   /** Контрольные линии лекала в миллиметрах; используются для производственных размеров. */
   centerlineX?: number;
   necklineY?: number;

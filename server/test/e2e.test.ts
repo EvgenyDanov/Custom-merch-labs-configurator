@@ -71,10 +71,9 @@ test('parser: мусор и единицы', () => {
 
 
 // ---------- цена ----------
-const zoneFor = (w: number, h: number) => ({ id: 'z', label: 'Зона', x: 0, y: 0, w, h });
 const mkProduct = (over: Partial<Product> = {}): Product => ({
   id: 'prod', name: 'Тест', status: 'published', version: 1, patternId: 'pat',
-  pieces: [{ id: 'p1', name: 'Перед', side: 'front', glbKey: 'front-1', centerlineX: 200, necklineY: 0, contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500, zones: [zoneFor(400, 500)] }],
+  pieces: [{ id: 'p1', name: 'Перед', side: 'front', glbKey: 'front-1', centerlineX: 200, necklineY: 0, contour: [[0, 0], [400, 0], [400, 500], [0, 500]], width: 400, height: 500 }],
   colors: [{ name: 'Белый', hex: '#ffffff', dark: false }, { name: 'Чёрный', hex: '#111111', dark: true }],
   sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }],
   techniques: DEFAULT_PRICING.techniques.map((t) => t.name), fabric: 'Футболка, хлопок', createdAt: '', updatedAt: '', ...over,
@@ -178,7 +177,7 @@ async function makePublished(base: string) {
   assert.equal(prod.status, 201);
   const glb = await upGlb(base, prod.body);
   assert.equal(glb.status, 200);
-  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url, sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }], pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.width / 2, necklineY: 0 })) }) }));
+  const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ glbUrl: glb.body.url, sizes: [{ name: 'M', scale: 1 }, { name: 'L', scale: 1.1 }], pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, centerlineX: p.width / 2, necklineY: 0 })) }) }));
   assert.equal(put.status, 200);
   return { pat: pat.body, product: put.body };
 }
@@ -212,12 +211,12 @@ test('e2e: лекало → изделие → версии → проект →
   assert.equal(up.body.widthPx, 1500);
   assert.equal(up.body.palette.length, 2);
 
-  const zone = front.zones[0];
+  const mid = front.width / 2;
   const body = {
     productId: product.id, color: '#1a1a1a', size: 'L', technique: product.techniques[0], quantity: 100,
     layers: [
-      { pieceId: front.id, type: 'image', file: up.body.file, cx: zone.x + zone.w / 2, cy: zone.y + 120, width: 250, height: 167, rotation: 0, palette: ['#000000'] },
-      { pieceId: front.id, type: 'text', text: 'Тест привет', color: '#112233', cx: zone.x + zone.w / 2, cy: zone.y + 300, width: 200, height: 30, rotation: 0 },
+      { pieceId: front.id, type: 'image', file: up.body.file, cx: mid, cy: 120, width: 250, height: 167, rotation: 0, palette: ['#000000'] },
+      { pieceId: front.id, type: 'text', text: 'Тест привет', color: '#112233', cx: mid, cy: 230, width: 200, height: 30, rotation: 0 },
       { pieceId: front.id, type: 'image', file: up.body.file, cx: 5000, cy: 5000, width: 50, height: 50, rotation: 0 },
     ],
   };
@@ -227,7 +226,7 @@ test('e2e: лекало → изделие → версии → проект →
   assert.ok(price && price.total > 0, JSON.stringify(created.body.problems));
   // палитра слоя берётся с сервера, а не от клиента: у картинки 2 цвета + надпись + подложка
   assert.equal(price.lines[0].colors, 4);
-  assert.ok(created.body.warnings.some((w: string) => /вне зон/.test(w)));
+  assert.ok(created.body.warnings.some((w: string) => /за её пределами/.test(w)));
   // «живая» цена без сохранения совпадает
   const live = await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }));
   assert.equal(live.body.price.total, price.total);
@@ -250,11 +249,11 @@ test('e2e: лекало → изделие → версии → проект →
   const pngs = files.filter((f) => f.startsWith('prints/') && f.endsWith('.png'));
   assert.equal(pngs.length, 1, files.join(', '));
   assert.ok(files.includes('techcard.pdf'));
-  assert.match(await zip.file('warnings.txt')!.async('string'), /вне зон/);
+  assert.match(await zip.file('warnings.txt')!.async('string'), /за её пределами/);
   const png = await zip.file(pngs[0])!.async('nodebuffer');
   const m = /_(\d+)x(\d+)mm\.png$/.exec(pngs[0])!;
   assert.ok(Math.abs(Number(m[1]) - 275) <= 1, `ширина ${m[1]} мм`);
-  assert.ok(Math.abs(Number(m[2]) - 306) <= 1.5, `высота ${m[2]} мм`);
+  assert.ok(Math.abs(Number(m[2]) - 229) <= 1.5, `высота ${m[2]} мм`);
   assert.ok(Math.abs(png.readUInt32BE(16) - Number(m[1]) * (300 / 25.4)) <= 6.5);
   assert.ok(Math.abs(png.readUInt32BE(20) - Number(m[2]) * (300 / 25.4)) <= 6.5);
   const phys = png.indexOf(Buffer.from('pHYs'));
@@ -264,11 +263,11 @@ test('e2e: лекало → изделие → версии → проект →
 
   // правка изделия: админ видит неопубликованные изменения, клиенты — прежнюю версию
   const edit = JSON.parse(JSON.stringify(product));
-  edit.pieces[0].zones[0].w = 50;
+  edit.pieces[0].centerlineX = 123;
   const put = await j(await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify(edit) }));
   assert.equal(put.body.dirty, true);
   const pubList = (await j(await fetch(`${base}/api/products`))).body;
-  assert.notEqual(pubList[0].pieces[0].zones[0].w, 50);
+  assert.notEqual(pubList[0].pieces[0].centerlineX, 123);
   const pub2 = await j(await fetch(`${base}/api/admin/products/${product.id}/publish`, { method: 'POST', headers: admin }));
   assert.equal(pub2.body.version, 2);
   // старый проект остаётся на версии 1 и считается как раньше

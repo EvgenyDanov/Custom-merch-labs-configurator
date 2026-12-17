@@ -25,7 +25,7 @@ function glb(json: object): string {
 const product = (bindings: Product['glbBindings']): Product => ({
   id: 'p', name: 'Футболка', status: 'draft', version: 0, patternId: 'x', colors: [], sizes: [], techniques: [], fabric: 'x',
   createdAt: '', updatedAt: '', glbBindings: bindings,
-  pieces: [{ id: 'f', name: 'Перед', side: 'front', glbKey: 'front-1', contour: [], width: 400, height: 500, zones: [{ id: 'z', label: 'з', x: 0, y: 0, w: 100, h: 100 }] }],
+  pieces: [{ id: 'f', name: 'Перед', side: 'front', glbKey: 'front-1', contour: [], width: 400, height: 500, }],
 });
 
 // Как после экспорта из CLO: имена мешей — названия деталей, материалы — ткани, в имени есть пробел.

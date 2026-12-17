@@ -13,6 +13,7 @@ interface View {
 const GAP_MM = 40;
 /** Минимальная ширина места под деталь в раскладке: чтобы подписи узких деталей не налезали друг на друга. */
 const footprint = (p: { width: number }) => Math.max(p.width, 170);
+const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 export interface ViewState {
   x: number;
@@ -54,6 +55,10 @@ export class Editor2D {
   private insetL = 0;
   private insetT = 0;
   private measureGroup: Konva.Group | null = null;
+  private measureRaf = 0;
+  private measureOverride: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'> | undefined;
+  /** Начало и конец перетаскивания/трансформации: 3D переходит в облегчённый режим. */
+  onInteract: (active: boolean) => void = () => {};
   private readonly minZoom = 0.25;
   private readonly maxZoom = 4;
   onViewChange: (zoom: number, view?: ViewState) => void = () => {};
@@ -295,7 +300,8 @@ export class Editor2D {
         points: piece.contour.flat(),
         closed: true,
         fill: this.color,
-        stroke: active ? '#d6402c' : '#555',
+        opacity: piece.printable === false ? 0.55 : 1,
+        stroke: active ? '#d6402c' : cssVar('--ruler-line', '#555'),
         strokeWidth: active ? 2 : 1,
         strokeScaleEnabled: false,
       });
@@ -306,22 +312,6 @@ export class Editor2D {
         this.build();
       });
       group.add(poly);
-      for (const z of piece.zones) {
-        group.add(
-          new Konva.Rect({
-            x: z.x,
-            y: z.y,
-            width: z.w,
-            height: z.h,
-            stroke: active ? '#d6402c' : '#8a8a8a',
-            strokeWidth: 1,
-            dash: [6, 5],
-            strokeScaleEnabled: false,
-            listening: false,
-            opacity: 0.8,
-          }),
-        );
-      }
       // Контрольные линии видны всегда, не только при выделенном принте.
       if (piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       if (piece.centerlineX !== undefined) group.add(new Konva.Line({ points: [piece.centerlineX, 0, piece.centerlineX, piece.height], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
@@ -333,9 +323,9 @@ export class Editor2D {
           width: footprint(piece) * k,
           wrap: 'none',
           ellipsis: true,
-          text: `${piece.name}\n${this.fmtLen(piece.width)} × ${this.fmtLen(piece.height)}`,
+          text: `${piece.name}${piece.printable === false ? ' · без печати' : ''}\n${this.fmtLen(piece.width)} × ${this.fmtLen(piece.height)}`,
           fontSize: 12,
-          fill: active ? '#d6402c' : '#6a6a6a',
+          fill: active ? '#d6402c' : cssVar('--muted', '#6a6a6a'),
           listening: false,
           fontFamily: 'system-ui, sans-serif',
         }),
@@ -371,21 +361,34 @@ export class Editor2D {
       this.activePieceId = l.pieceId;
       this.select(l.id);
     });
+    /** Центр принта остаётся в пределах детали; рядом с центральной линией принт прилипает к ней. */
+    const constrain = () => {
+      const piece = this.views.find((v) => v.piece.id === l.pieceId)?.piece;
+      let x = node.x(), y = node.y();
+      if (piece) {
+        x = Math.min(piece.width, Math.max(0, x));
+        y = Math.min(piece.height, Math.max(0, y));
+        if (piece.centerlineX !== undefined && Math.abs(x - piece.centerlineX) < 5 / Math.max(this.k * this.zoom, 0.001)) x = piece.centerlineX;
+      }
+      node.position({ x, y });
+      l.cx = x;
+      l.cy = y;
+    };
+    node.on('dragstart transformstart', () => this.onInteract(true));
     node.on('dragmove', () => {
-      l.cx = node.x();
-      l.cy = node.y();
-      this.updateMeasurements();
+      constrain();
+      this.scheduleMeasurements();
       this.onChange(false);
     });
     node.on('dragend', () => {
-      l.cx = node.x();
-      l.cy = node.y();
+      constrain();
       this.updateMeasurements();
       this.onChange(true);
+      this.onInteract(false);
     });
     node.on('transform', () => {
       // Пока тянут рамку, слой ещё не обновлён: берём размеры прямо с узла.
-      this.updateMeasurements({ cx: node.x(), cy: node.y(), width: Math.max(1, node.width() * Math.abs(node.scaleX())), height: Math.max(1, node.height() * Math.abs(node.scaleY())), rotation: node.rotation() });
+      this.scheduleMeasurements({ cx: node.x(), cy: node.y(), width: Math.max(1, node.width() * Math.abs(node.scaleX())), height: Math.max(1, node.height() * Math.abs(node.scaleY())), rotation: node.rotation() });
     });
     node.on('transformend', () => {
       const w = Math.max(1, node.width() * node.scaleX());
@@ -398,13 +401,30 @@ export class Editor2D {
       l.cy = node.y();
       this.onChange(true);
       this.build();
+      this.onInteract(false);
     });
     return node;
   }
 
 
+  /** Размерные линии не чаще одного раза за кадр: на быстрых движениях мыши событий больше, чем кадров. */
+  private scheduleMeasurements(override?: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>) {
+    this.measureOverride = override;
+    if (this.measureRaf) return;
+    this.measureRaf = requestAnimationFrame(() => {
+      this.measureRaf = 0;
+      const o = this.measureOverride;
+      this.measureOverride = undefined;
+      this.updateMeasurements(o);
+    });
+  }
+
   /** Пересоздаёт размерные линии выбранного принта. Дёшево, поэтому вызывается при каждом движении, повороте, зуме. */
   private updateMeasurements(override?: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>) {
+    if (this.measureRaf) {
+      cancelAnimationFrame(this.measureRaf);
+      this.measureRaf = 0;
+    }
     this.measureGroup?.destroy();
     this.measureGroup = null;
     const l = this.selectedId ? this.layers.find((x) => x.id === this.selectedId) : undefined;
@@ -502,12 +522,28 @@ export class Editor2D {
     this.layer.batchDraw();
   }
 
-  /** Центр и размер зоны активной детали (мм), чтобы поставить новый слой. */
-  activeZone(): { piece: Piece; x: number; y: number; w: number; h: number } | null {
-    const piece = this.product?.pieces.find((p) => p.id === this.activePieceId) ?? this.product?.pieces[0];
+  /** Экранные координаты центра слоя (для тестов и подсказок). */
+  screenPointOf(id: string): { x: number; y: number } | null {
+    const node = this.nodes.get(id);
+    if (!node) return null;
+    const r = this.stage.container().getBoundingClientRect();
+    const p = node.getAbsolutePosition();
+    return { x: r.left + p.x, y: r.top + p.y };
+  }
+
+  /**
+   * Область для первого размещения нового слоя: центр по центральной линии (или детали), ниже горловины.
+   * Это только стартовая точка: принт потом можно поставить в любое место детали.
+   */
+  placementArea(): { piece: Piece; x: number; y: number; w: number; h: number } | null {
+    const printable = (this.product?.pieces ?? []).filter((p) => p.printable !== false);
+    const piece = printable.find((p) => p.id === this.activePieceId) ?? printable[0];
     if (!piece) return null;
-    const z = piece.zones[0] ?? { x: 0, y: 0, w: piece.width, h: piece.height };
-    return { piece, x: z.x, y: z.y, w: z.w, h: z.h };
+    const top = piece.necklineY !== undefined ? piece.necklineY + piece.height * 0.04 : piece.height * 0.1;
+    const w = piece.width * 0.8;
+    const h = Math.max(piece.height * 0.2, (piece.height - top) * 0.6);
+    const cx = piece.centerlineX ?? piece.width / 2;
+    return { piece, x: cx - w / 2, y: top, w, h };
   }
 
   dispose() {

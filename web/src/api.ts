@@ -104,18 +104,32 @@ export function onImageLoaded(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-export function getImage(file: string): HTMLImageElement | null {
+/** Самая длинная сторона копии для экрана: 3D-текстура и холст всё равно мельче оригинала. */
+const PREVIEW_MAX = 1600;
+const proxies = new Map<string, HTMLCanvasElement>();
+
+/** Изображение для отрисовки на экране: большие картинки (4000+ px) заменяются уменьшенной копией, это заметно быстрее. */
+export function getImage(file: string): CanvasImageSource | null {
   let img = imgCache.get(file);
   if (!img) {
     img = new Image();
     img.onload = () => {
+      const m = Math.max(img!.naturalWidth, img!.naturalHeight);
+      if (m > PREVIEW_MAX) {
+        const k = PREVIEW_MAX / m;
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img!.naturalWidth * k));
+        c.height = Math.max(1, Math.round(img!.naturalHeight * k));
+        c.getContext('2d')?.drawImage(img!, 0, 0, c.width, c.height);
+        proxies.set(file, c);
+      }
       imgLoaded.add(file);
       listeners.forEach((f) => f());
     };
     img.src = `/uploads/${encodeURIComponent(file)}`;
     imgCache.set(file, img);
   }
-  return imgLoaded.has(file) ? img : null;
+  return imgLoaded.has(file) ? (proxies.get(file) ?? img) : null;
 }
 
 export const FONT_FAMILY = '"DejaVu Sans", sans-serif';
