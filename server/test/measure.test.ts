@@ -4,8 +4,7 @@ import { printMetrics } from '../../shared/measure';
 import type { Piece } from '../../shared/types';
 
 const piece: Piece = {
-  id: 'p', name: 'Перед', side: 'front', glbKey: 'front-1', contour: [], width: 500, height: 700,
-  zones: [{ id: 'z', label: 'Грудь', x: 100, y: 100, w: 300, h: 400 }],
+  id: 'p', name: 'Перед', side: 'front', glbKey: 'front-1', contour: [[0, 0], [500, 0], [500, 700], [0, 700]], width: 500, height: 700,
   centerlineX: 250, necklineY: 80,
 };
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -17,7 +16,8 @@ test('measure: центрированный принт — линия прохо
   close(m.center!.toLeft, 50); close(m.center!.toRight, 50); close(m.center!.offset, 0);
   close(m.neckline!.distance, 170 - 80);
   close(m.gaps.left, 200); close(m.gaps.right, 200); close(m.gaps.top, 170); close(m.gaps.bottom, 700 - 230);
-  assert.equal(m.overflow, 0);
+  assert.equal(m.overhang, 0);
+  assert.equal(m.outsideRatio, 0);
 });
 
 test('measure: принт сбоку от центра — расстояние до ближайшего края', () => {
@@ -41,12 +41,10 @@ test('measure: верх принта выше линии горловины — 
   close(m.neckline!.distance, 70 - 80);
 });
 
-test('measure: выход за зону и центр вне зоны', () => {
-  const out = printMetrics(piece, { cx: 380, cy: 200, width: 100, height: 50, rotation: 0 });
-  close(out.overflow!, 30);
-  const none = printMetrics(piece, { cx: 20, cy: 20, width: 10, height: 10, rotation: 0 });
-  assert.equal(none.overflow, null);
-  assert.equal(none.zone, undefined);
+test('measure: принт выступает за деталь — выход в мм и доля вне контура', () => {
+  const out = printMetrics(piece, { cx: 470, cy: 200, width: 100, height: 50, rotation: 0 });
+  close(out.overhang, 20);
+  assert.ok(out.outsideRatio > 0.1 && out.outsideRatio < 0.25, String(out.outsideRatio));
 });
 
 import { aspectMismatch, guessPiece, mapUv, meshKey, resolveBinding } from '../../shared/glbBinding';
@@ -91,4 +89,28 @@ test('glb: сверка пропорций развёртки и выкройк�
   close(aspectMismatch(0.4, 0.56, { width: 500, height: 700 }), 0.0, );
   assert.ok(aspectMismatch(0.7, 0.5, { width: 500, height: 700 }) > 0.5);
   close(aspectMismatch(0.7, 0.5, { width: 500, height: 700 }, 90), 0.0);
+});
+
+import { groupPrints } from '../../shared/prints';
+import type { Layer } from '../../shared/types';
+
+const layer = (o: Partial<Layer>): Layer => ({ id: Math.random().toString(), pieceId: 'p', type: 'text', text: 'x', cx: 250, cy: 200, width: 100, height: 40, rotation: 0, visible: true, ...o }) as Layer;
+
+test('prints: соседние слои — одна форма, далёкие — разные, вне детали и на детали без печати не печатаются', () => {
+  const near = groupPrints({ pieces: [piece] }, { layers: [layer({ cy: 200 }), layer({ cy: 250 })] });
+  assert.equal(near.prints.length, 1);
+  assert.equal(near.prints[0].label, 'Перед');
+  close(near.prints[0].y0, 180); close(near.prints[0].y1, 270);
+
+  const far = groupPrints({ pieces: [piece] }, { layers: [layer({ cy: 100 }), layer({ cy: 500 })] });
+  assert.equal(far.prints.length, 2);
+  assert.deepEqual(far.prints.map((p) => p.label), ['Перед, принт 1', 'Перед, принт 2']);
+
+  const off = groupPrints({ pieces: [piece] }, { layers: [layer({ cx: 5000 })] });
+  assert.equal(off.prints.length, 0);
+  assert.equal(off.outside[0].reason, 'off-piece');
+
+  const np = groupPrints({ pieces: [{ ...piece, printable: false }] }, { layers: [layer({})] });
+  assert.equal(np.prints.length, 0);
+  assert.equal(np.outside[0].reason, 'not-printable');
 });

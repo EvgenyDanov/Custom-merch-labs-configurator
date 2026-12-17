@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, PrintZone, Product, SizeOption } from '../../shared/types';
+import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, Product, SizeOption } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -10,22 +10,6 @@ export const num = (v: unknown, min: number, max: number, def: number): number =
 export const str = (v: unknown, max: number, def = ''): string => (typeof v === 'string' ? v.trim().slice(0, max) : def);
 export const uuid = () => crypto.randomUUID();
 export const nowIso = () => new Date().toISOString();
-
-export function sanitizeZones(raw: unknown, piece: Pick<Piece, 'width' | 'height'>): PrintZone[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 10).map((z: any, i) => {
-    const x = num(z?.x, 0, piece.width - 5, 0);
-    const y = num(z?.y, 0, piece.height - 5, 0);
-    return {
-      id: str(z?.id, 64) || uuid(),
-      label: str(z?.label, 80) || `Зона ${i + 1}`,
-      x,
-      y,
-      w: num(z?.w, 5, piece.width - x, piece.width - x),
-      h: num(z?.h, 5, piece.height - y, piece.height - y),
-    };
-  });
-}
 
 export function sanitizeColors(raw: unknown): ColorOption[] {
   if (!Array.isArray(raw)) return [];
@@ -64,8 +48,8 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
   const out: string[] = [];
   if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
+  else if (!p.pieces.some((x) => x.printable !== false)) out.push('Нет деталей, на которые можно печатать.');
   for (const piece of p.pieces) {
-    if (!piece.zones.length) out.push(`У детали «${piece.name}» нет зоны печати.`);
     if (piece.side === 'front' || piece.side === 'back') {
       if (piece.centerlineX === undefined) out.push(`Для детали «${piece.name}» не задана центральная линия.`);
       if (piece.necklineY === undefined) out.push(`Для детали «${piece.name}» не задана контрольная линия горловины.`);

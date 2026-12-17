@@ -34,9 +34,9 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
 
   const scale = sizeScale(product, project.size);
   const { prints, outside } = groupPrints(product, project);
-  for (const o of outside) warnings.push(`Слой на детали «${o.piece.name}» стоит вне зон печати: он не напечатается и в цену не входит.`);
-  for (const p of prints) if (p.clipped) warnings.push(`Принт на детали «${p.piece.name}» выходит за зону печати и будет обрезан по ней.`);
-  if (!prints.length) problems.push('В макете нет принтов внутри зон печати.');
+  for (const o of outside) warnings.push(o.reason === 'not-printable' ? `На детали «${o.piece.name}» печать не предусмотрена: слой не напечатается и в цену не входит.` : `Слой на детали «${o.piece.name}» стоит за её пределами: он не напечатается и в цену не входит.`);
+  for (const p of prints) if (p.outsideRatio > 0.05) warnings.push(`Принт на детали «${p.piece.name}» частично выходит за контур детали (${Math.round(p.outsideRatio * 100)}%).`);
+  if (!prints.length) problems.push('В макете нет принтов.');
   if (!tech || !fabric || !prints.length) return { price: null, problems, warnings };
 
   const dark = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.dark ?? isDarkColor(project.color);
@@ -44,7 +44,7 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
   const lines: PriceLine[] = [];
   for (const p of prints) {
     const areaMm2 = (p.x1 - p.x0) * scale * (p.y1 - p.y0) * scale;
-    const label = `${p.piece.name}, ${p.zone.label}`;
+    const label = p.label;
     if (tech.mode === 'full') {
       lines.push({ label, areaMm2: Math.round(areaMm2), colors: 0, perItemRub: rub2(areaMm2 * pricing.baseRubPerMm2 * m * tech.coef * fabric.coef), setupRub: 0 });
       continue;

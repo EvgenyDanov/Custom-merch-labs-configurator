@@ -86,7 +86,7 @@ export function uploadPath(uploadsDir: string, file: string): string | null {
 export interface PrintFile {
   name: string;
   pieceName: string;
-  zoneLabel: string;
+  label: string;
   /** Положение и размер принта на изделии выбранного размера, мм. */
   x: number;
   y: number;
@@ -153,7 +153,7 @@ async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, img
 
   const png = withDpi(canvas.toBuffer('image/png'), DPI);
   const name = `${g.piece.side}_${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
-  return { name, pieceName: g.piece.name, zoneLabel: g.zone.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png };
+  return { name, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png };
 }
 
 async function buildTechCard(product: Product, project: Project, prints: PrintFile[], warnings: string[], priceResp: PriceResponse, scale: number): Promise<Uint8Array> {
@@ -261,9 +261,6 @@ async function buildTechCard(product: Product, project: Project, prints: PrintFi
       pg.drawLine({ start: { x: ox, y }, end: { x: ox + piece.width * kk, y }, color: rgb(0.12, 0.42, 0.72), thickness: 0.7, dashArray: [3, 3] });
       text(pg, 'Линия горловины', ox + 3, y + 3, 7, rgb(0.12, 0.42, 0.72));
     }
-    for (const z of piece.zones) {
-      pg.drawRectangle({ x: ox + z.x * kk, y: oyTop - (z.y + z.h) * kk, width: z.w * kk, height: z.h * kk, borderColor: grey, borderWidth: 0.6, borderDashArray: [3, 3] });
-    }
     for (const p of list) {
       const px = (p.x / scale) * kk, pw = (p.w / scale) * kk, ph = (p.h / scale) * kk, py = (p.y / scale) * kk;
       pg.drawRectangle({ x: ox + px, y: oyTop - py - ph, width: pw, height: ph, borderColor: accent, borderWidth: 1.2, color: accent, opacity: 0.08 });
@@ -295,7 +292,7 @@ export async function buildExport(opts: { product: Product; project: Project; pr
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
   }
 
-  // Одинаковые имена файлов (две зоны с одним размером) различаем суффиксом.
+  // Одинаковые имена файлов (два принта одного размера) различаем суффиксом.
   const used = new Map<string, number>();
   for (const p of prints) {
     const n = (used.get(p.name) ?? 0) + 1;

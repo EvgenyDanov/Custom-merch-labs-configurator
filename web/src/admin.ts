@@ -242,7 +242,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   preview?.dispose();
   preview = null;
   let cur = ed.pieces[0]?.id ?? '';
-  let selZone = 0;
   const status = h('div');
   let redraw3d = 0;
   const update3d = () => {
@@ -319,10 +318,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   // --- детали ---
   const pieceBox = h('div', { class: 'card' });
   const view2d = h('div', { class: 'view' });
-  const view3d = h('div', { class: 'view' });
+  const view3d = h('div', { class: 'view v3' });
   const fieldsBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } });
 
-  const renderPieceTabs = () => h('div', { class: 'chips', role: 'tablist' }, ...ed.pieces.map((p) => h('button', { class: 'chip', role: 'tab', 'aria-pressed': String(p.id === cur), onclick: () => { cur = p.id; selZone = 0; renderPiece(); } }, p.name)));
+  const renderPieceTabs = () => h('div', { class: 'chips', role: 'tablist' }, ...ed.pieces.map((p) => h('button', { class: 'chip', role: 'tab', 'aria-pressed': String(p.id === cur), onclick: () => { cur = p.id; renderPiece(); } }, p.name)));
 
   /** Числовое поле, которое применяется по Enter или уходу из поля (а не на каждый символ). */
   function commitNum(value: number, on: (v: number) => void, label: string) {
@@ -334,7 +333,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function renderPiece() {
   const pc = piece();
   pieceBox.replaceChildren(
-    h('h2', {}, 'Детали, зоны печати и 3D'),
+    h('h2', {}, 'Детали и 3D'),
     renderPieceTabs(),
     h('div', { class: 'pe' },
   h('div', {}, view2d),
@@ -361,7 +360,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ),
     fieldsBox
   );
-  drawZones(pc);
+  drawPieceSchema(pc);
   renderFields(pc);
   if (!preview) {
     preview = new Preview3D(view3d);
@@ -371,7 +370,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       if (!ed.glbBindings?.length) ed.glbBindings = r.meshes.map((m) => ({ ...m.binding }));
       renderBindings();
     };
-    preview.setShowZones(true);
     preview.setProduct(ed);
   }
 }
@@ -380,25 +378,14 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
     side.addEventListener('change', () => { pc.side = side.value as Piece['side']; });
-    const zone = pc.zones[selZone];
-    const zonesTable = h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Зона', 'x, мм', 'y, мм', 'ширина', 'высота', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...pc.zones.map((z, i) => {
-      const refresh = () => { drawZones(pc); update3d(); };
-      return h('tr', { class: i === selZone ? 'sel' : '', onclick: () => { selZone = i; drawZones(pc); } },
-        h('td', {}, textInput(z.label, (v) => (z.label = v), 'Название зоны', 80)),
-        h('td', {}, numInput(Math.round(z.x), (v) => { z.x = v; refresh(); }, { label: 'x' })),
-        h('td', {}, numInput(Math.round(z.y), (v) => { z.y = v; refresh(); }, { label: 'y' })),
-        h('td', {}, numInput(Math.round(z.w), (v) => { z.w = v; refresh(); }, { label: 'ширина' })),
-        h('td', {}, numInput(Math.round(z.h), (v) => { z.h = v; refresh(); }, { label: 'высота' })),
-        h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить зону', onclick: (e: Event) => { e.stopPropagation(); pc.zones.splice(i, 1); selZone = 0; renderFields(pc); drawZones(pc); update3d(); } }, '✕')));
-    })));
     fieldsBox.replaceChildren(
       h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => (pc.name = v), 'Название детали', 80)), field('Сторона', side)),
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: () => duplicate(pc, false) }, '⧉ Дублировать'),
-        h('button', { class: 'small', title: 'Левый рукав → правый: контур, зоны и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
+        h('button', { class: 'small', title: 'Левый рукав → правый: контур и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
         h('button', { class: 'small danger', disabled: ed.pieces.length <= 1, onclick: () => removePiece(pc) }, '✕ Удалить деталь')),
       h('h3', {}, 'Реальный размер детали'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Потяните синий квадрат в правом нижнем углу схемы или введите размер: пропорции сохраняются, зоны и линии пересчитываются.'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Потяните синий квадрат в правом нижнем углу схемы или введите размер: пропорции сохраняются, линии пересчитываются.'),
       h('div', { class: 'grid2' },
         field('Ширина, мм', commitNum(pc.width, (v) => resizePiece(pc.id, v / pc.width), 'Ширина детали, мм')),
         field('Высота, мм', commitNum(pc.height, (v) => resizePiece(pc.id, v / pc.height), 'Высота детали, мм'))),
@@ -406,18 +393,18 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Линии центра детали и горловины задаются прямо на схеме: добавьте и перетащите. Центральная линия прилипает к середине детали. От них клиент видит отступы принта.'),
       h('div', { class: 'row' },
         pc.centerlineX === undefined
-          ? h('button', { class: 'small', onclick: () => { pc.centerlineX = Math.round(pc.width) / 2; drawZones(pc); renderFields(pc); } }, '＋ Центральная линия')
-          : h('button', { class: 'small', onclick: () => { pc.centerlineX = undefined; drawZones(pc); renderFields(pc); } }, '✕ Убрать центральную линию'),
+          ? h('button', { class: 'small', onclick: () => { pc.centerlineX = Math.round(pc.width) / 2; drawPieceSchema(pc); renderFields(pc); } }, '＋ Центральная линия')
+          : h('button', { class: 'small', onclick: () => { pc.centerlineX = undefined; drawPieceSchema(pc); renderFields(pc); } }, '✕ Убрать центральную линию'),
         pc.necklineY === undefined
-          ? h('button', { class: 'small', onclick: () => { pc.necklineY = Math.round(pc.height * 0.12 * 2) / 2; drawZones(pc); renderFields(pc); } }, '＋ Линия горловины')
-          : h('button', { class: 'small', onclick: () => { pc.necklineY = undefined; drawZones(pc); renderFields(pc); } }, '✕ Убрать линию горловины')),
-      h('div', { class: 'scroll-x' }, zonesTable),
-      h('div', {}, h('button', { class: 'small', disabled: pc.zones.length >= 10, onclick: () => { pc.zones.push({ id: uuid(), label: `Зона ${pc.zones.length + 1}`, x: Math.round(pc.width * 0.2), y: Math.round(pc.height * 0.2), w: Math.round(pc.width * 0.6), h: Math.round(pc.height * 0.4) }); selZone = pc.zones.length - 1; renderFields(pc); drawZones(pc); update3d(); } }, '＋ Зона')),
-      ...(zone ? [] : [h('div', { class: 'warn small-t' }, 'У детали нет зон печати.')]));
+          ? h('button', { class: 'small', onclick: () => { pc.necklineY = Math.round(pc.height * 0.12 * 2) / 2; drawPieceSchema(pc); renderFields(pc); } }, '＋ Линия горловины')
+          : h('button', { class: 'small', onclick: () => { pc.necklineY = undefined; drawPieceSchema(pc); renderFields(pc); } }, '✕ Убрать линию горловины')),
+      h('h3', {}, 'Печать'),
+      h('label', { class: 'row' }, (() => { const c = h('input', { type: 'checkbox', checked: pc.printable !== false, 'aria-label': 'Печать разрешена' }); c.addEventListener('change', () => { pc.printable = c.checked ? undefined : false; update3d(); }); return c; })(), 'На деталь можно ставить принты'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Зон печати нет: клиент свободно ставит принт в любое место детали. Отключите печать для кантов и других деталей, которые не печатают.'));
   }
 
   /** Схема детали: зоны, линии центра и горловины двигаются мышью/пальцем, размеры видны стрелками, за угол детали меняется масштаб. */
-  function drawZones(pc: Piece) {
+  function drawPieceSchema(pc: Piece) {
     const ns = 'http://www.w3.org/2000/svg';
     const W = pc.width, H = pc.height, m = Math.max(W, H);
     const pad = m * 0.14;
@@ -468,21 +455,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     };
     setDims(1);
     svg.append(dimW, dimH, tW, tH);
-
-    // --- зоны печати ---
-    pc.zones.forEach((z, i) => {
-      const rect = mk('rect', {}, 'zone' + (i === selZone ? ' on' : ''));
-      const hr = m * 0.018;
-      const handle = mk('circle', { r: hr }, 'handle');
-      const set = () => { rect.setAttribute('x', String(z.x)); rect.setAttribute('y', String(z.y)); rect.setAttribute('width', String(z.w)); rect.setAttribute('height', String(z.h)); handle.setAttribute('cx', String(z.x + z.w)); handle.setAttribute('cy', String(z.y + z.h)); };
-      set();
-      let start = { x: 0, y: 0, w: 0, h: 0 };
-      const begin = () => { selZone = i; svg.querySelectorAll('.zone').forEach((r, k) => r.classList.toggle('on', k === i)); start = { x: z.x, y: z.y, w: z.w, h: z.h }; };
-      const end = () => renderFields(pc);
-      drag(rect, begin, (dx, dy) => { z.x = Math.round(clamp(start.x + dx, 0, W - z.w)); z.y = Math.round(clamp(start.y + dy, 0, H - z.h)); set(); update3d(); }, end);
-      drag(handle, begin, (dx, dy) => { z.w = Math.round(clamp(start.w + dx, 5, W - z.x)); z.h = Math.round(clamp(start.h + dy, 5, H - z.y)); set(); update3d(); }, end);
-      inner.append(rect, handle);
-    });
 
     // --- контрольные линии: тянутся мышью, у центра есть прилипание к середине детали ---
     const cap = (txt: string) => { const t = mk('text', { 'font-size': fs }, 'ctl-t'); t.textContent = txt; return t; };
@@ -540,7 +512,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ed.updatedAt = p.updatedAt;
     if (select) cur = select;
     if (!ed.pieces.some((x) => x.id === cur)) cur = ed.pieces[0]?.id ?? '';
-    selZone = 0;
     renderPiece();
     renderBindings();
     update3d();
@@ -566,7 +537,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
     ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
     cur = ed.pieces[0].id;
-    selZone = 0;
     renderPiece();
     renderBindings();
     update3d();
@@ -657,7 +627,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const payload = () => ({
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
-    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.centerlineX, necklineY: p.necklineY })),
+    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
   const act = async (fn: () => Promise<AdminProduct | null>, done: string) => {

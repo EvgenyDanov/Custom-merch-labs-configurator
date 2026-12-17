@@ -57,7 +57,7 @@ test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → 
   // 5. сохраняем привязки и публикуем: подготовка модели не требуется
   const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({
     glbUrl: glb.body.url, glbBindings: am.body.bindings, sizes: [{ name: 'M', scale: 1 }],
-    pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, zones: p.zones, centerlineX: p.width / 2 })),
+    pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, ...(p.printable === false ? { printable: false } : {}), centerlineX: p.width / 2 })),
   }) }));
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.glbBindings.length, 5);

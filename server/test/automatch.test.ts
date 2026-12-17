@@ -9,7 +9,7 @@ import { mapUv } from '../../shared/glbBinding';
 import type { Piece } from '../../shared/types';
 
 const svg = fs.readFileSync(new URL('../../fixtures/clo-tshirt-300dpi.svg', import.meta.url), 'utf8');
-const toPieces = (mm?: number): Piece[] => parsePatternSvg(svg, { mmPerUnit: mm }).pieces.map((p, i) => ({ ...p, id: `p${i + 1}`, side: 'other', glbKey: `k${i}`, zones: [] }) as Piece);
+const toPieces = (mm?: number): Piece[] => parsePatternSvg(svg, { mmPerUnit: mm }).pieces.map((p, i) => ({ ...p, id: `p${i + 1}`, side: 'other', glbKey: `k${i}` }) as Piece);
 
 /** Синтетический меш: контур детали, повёрнутый/отражённый как у CLO, веером из центра. UV в метрах. */
 function fakeMesh(piece: Piece, key: string, flipU: boolean, rotate: 0 | 90 | 180 | 270): GlbMeshGeometry {
@@ -37,7 +37,7 @@ function fakeMesh(piece: Piece, key: string, flipU: boolean, rotate: 0 | 90 | 18
 }
 
 test('automatch: несимметричная деталь — все 8 ориентаций восстанавливаются', () => {
-  const L: Piece = { id: 'L', name: 'L', side: 'other', glbKey: 'L', contour: [[0, 0], [60, 0], [60, 40], [30, 40], [30, 100], [0, 100]], width: 60, height: 100, zones: [] };
+  const L: Piece = { id: 'L', name: 'L', side: 'other', glbKey: 'L', contour: [[0, 0], [60, 0], [60, 40], [30, 40], [30, 100], [0, 100]], width: 60, height: 100, };
   const decoy: Piece = { ...L, id: 'D', contour: [[0, 0], [60, 0], [60, 100], [0, 100]] };
   for (const rotate of [0, 90, 180, 270] as const) for (const flipU of [false, true]) {
     const res = matchMeshesToPieces([fakeMesh(L, 'm', flipU, rotate)], [L, decoy]);
@@ -82,15 +82,14 @@ test('automatch: реальный GLB из CLO (если файл лежит р�
 });
 
 test('pieces: зеркало рукава отражает контур, зоны и стороны; масштаб и копия', () => {
-  const p: Piece = { id: 'a', name: 'Рукав', side: 'left', glbKey: 'left-1', contour: [[0, 0], [100, 0], [100, 50], [20, 50]], width: 100, height: 50, zones: [{ id: 'z', label: 'з', x: 10, y: 5, w: 30, h: 20 }], centerlineX: 30 };
+  const p: Piece = { id: 'a', name: 'Рукав', side: 'left', glbKey: 'left-1', contour: [[0, 0], [100, 0], [100, 50], [20, 50]], width: 100, height: 50, centerlineX: 30 };
   const m = mirrorPiece(p);
   assert.equal(m.side, 'right');
-  assert.deepEqual(m.zones[0].x, 60);
   assert.equal(m.centerlineX, 70);
   assert.deepEqual(m.contour.map((q) => q[0]).sort((a, b) => a - b), [0, 0, 80, 100]);
   const s = scalePiece(p, 2);
   assert.equal(s.width, 200);
-  assert.equal(s.zones[0].w, 60);
+  assert.equal(s.centerlineX, 60);
   const d = duplicatePiece(p, [p], true);
   assert.notEqual(d.id, p.id);
   assert.match(d.name, /зеркально/);
