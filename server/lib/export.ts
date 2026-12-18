@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { buildTechCard } from './techCard';
 import { garmentViews } from './garmentViews';
+import { orderPreview } from './orderPreview';
 import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
@@ -100,6 +101,7 @@ export interface PrintFile {
 export interface ExportResult {
   zip: Buffer;
   pdf: Uint8Array;
+  preview?: Buffer;
   prints: PrintFile[];
   warnings: string[];
 }
@@ -162,6 +164,7 @@ async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, img
 }
 
 interface ExportOptions {
+  includePreview?: boolean;
   product: Product;
   project: Project;
   pricing: Pricing;
@@ -217,19 +220,27 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   }
   if (!views.length) warnings.push('3D-превью недоступно. Проверьте файл модели и привязки деталей.');
   const pdf = await buildTechCard({ product, project, prints, warnings, priceResp, scale, textures, views, order: opts.order, fontPath: FONT_PATH });
-  return { prints, pdf, warnings };
+  let preview: Buffer | undefined;
+  if (opts.includePreview && opts.order) {
+    try {
+      preview = await orderPreview(opts.order.id, product, project.color, textures, views);
+    } catch {
+      console.warn('Не удалось собрать фото заявки №', opts.order.id);
+    }
+  }
+  return { prints, pdf, warnings, preview };
 }
 
-export async function buildPdf(opts: ExportOptions) {
+export async function buildPdf(opts: ExportOptions): Promise<Omit<ExportResult, 'zip'>> {
   return prepare(opts, true);
 }
 
 export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
-  const { prints, pdf, warnings } = await prepare(opts, false);
+  const { prints, pdf, warnings, preview } = await prepare(opts, false);
   const zip = new JSZip();
   for (const p of prints) zip.file(`prints/${p.name}`, p.png);
   zip.file('techcard.pdf', pdf);
   if (warnings.length) zip.file('warnings.txt', warnings.join('\n') + '\n');
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  return { zip: buf, pdf, prints, warnings };
+  return { zip: buf, pdf, prints, warnings, preview };
 }

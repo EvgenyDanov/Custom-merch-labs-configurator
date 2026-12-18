@@ -7,6 +7,9 @@ import multer from 'multer';
 import { loadImage } from '@napi-rs/canvas';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
+import { parseNotice } from '../shared/notice';
+import { iconPath } from '../shared/branding';
+import { defaultIcon, getBranding, saveBranding } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { groupPrints } from '../shared/prints';
@@ -142,6 +145,21 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true });
   });
 
+  app.get('/api/branding', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json(getBranding(db));
+  });
+  app.get([iconPath, '/favicon.ico'], (req, res) => {
+    const png = req.query.default === '1' ? null : db.getSetting('branding-logo');
+    res.set({ 'Cache-Control':'no-cache', 'X-Content-Type-Options':'nosniff' });
+    if (png) res.type('image/png').send(Buffer.from(png, 'base64'));
+    else res.type('image/svg+xml').send(defaultIcon);
+  });
+
+  app.get('/api/notice', (_req, res) => {
+    const notice = db.getNotice();
+    res.set('Cache-Control', 'no-store').json(notice?.enabled ? notice : null);
+  });
+
   app.get('/api/products', (_req, res) => {
     res.json(db.listPublished());
   });
@@ -242,8 +260,8 @@ export function createApp(opts: AppOptions) {
       try {
         const order = db.getOrder(id)!;
         await telegram.deliver(order, () => exportSlot(async () => {
-          const { pdf, zip } = await buildExport(exportOptions(order));
-          return { pdf, zip, basename: exportName(order) };
+          const { pdf, zip, preview } = await buildExport({ ...exportOptions(order), includePreview: true });
+          return { pdf, zip, preview, basename: exportName(order) };
         }));
         if (!closed) db.finishTelegram(id);
       } catch (e) {
@@ -292,6 +310,25 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
   });
 
+  app.put('/api/admin/branding', ...adminGuard, upload.single('logo'), async (req, res) => {
+    res.json(await saveBranding(db, req.body ?? {}, req.file?.buffer));
+  });
+
+  app.get('/api/admin/notice', ...adminGuard, (_req, res) => {
+    res.set('Cache-Control', 'no-store').json(db.getNotice());
+  });
+  app.put('/api/admin/notice', ...adminGuard, (req, res) => {
+    let notice;
+    try { notice = parseNotice(req.body); }
+    catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'Проверьте поля окна.'); }
+    db.setNotice(notice);
+    res.json(notice);
+  });
+  app.delete('/api/admin/notice', ...adminGuard, (_req, res) => {
+    db.setNotice(null);
+    res.json(null);
+  });
+
   const telegramLimit = rateLimit({ windowMs: 60_000, max: 10, message: 'Повторите попытку через минуту.' });
   app.get('/api/admin/telegram', ...adminGuard, (_req, res) => {
     res.set('Cache-Control', 'no-store').json(telegram.settings());
@@ -308,7 +345,7 @@ export function createApp(opts: AppOptions) {
   app.post('/api/admin/orders/:id/telegram', ...adminGuard, telegramLimit, async (req, res) => {
     const order = db.getOrder(Number(req.params.id));
     if (!order) throw new HttpError(404, 'Заявка не найдена.');
-    if (!telegram.settings().connected) throw new HttpError(409, 'Подключите бота в разделе Telegram.');
+    if (!telegram.settings().connected) throw new HttpError(409, 'Откройте «Настройки» → «Telegram» и подключите бота.');
     if (!['none','failed'].includes(order.telegram)) throw new HttpError(409, 'Заявка уже отправлена или отправляется.');
     await deliverTelegram(order.id);
     res.json(db.getOrder(order.id));

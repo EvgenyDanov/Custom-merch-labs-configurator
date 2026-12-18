@@ -20,7 +20,49 @@ interface Update {
 interface Files {
   pdf: Uint8Array;
   zip: Buffer;
+  preview?: Buffer;
   basename: string;
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const short = (s: string, n: number) => s.length <= n ? s : s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+const rub = (amount: number) => amount.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
+// Отдельный фрагмент на каждое значение, чтобы при нажатии не копировалась подпись поля.
+const copyable = (s: string) => '<code>' + escapeHtml(s) + '</code>';
+
+export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
+  const { customer: c, price } = order;
+  const value = (s: string, max: number) => escapeHtml(short(s, max));
+  const hex = order.color.toUpperCase();
+  const color = order.colorName && order.colorName.toUpperCase() !== hex ? value(order.colorName, 55) + ' ' : '';
+  const calculation = price
+    ? '<b>Предварительный расчёт</b>\n<b>' + rub(price.total) + '</b> за тираж' +
+      (order.quantity > 1 ? ' · ' + rub(price.perItem) + '/шт.' : '')
+    : '<b>Стоимость по запросу</b>';
+  const details = [
+    `<b>Заявка №${order.id} · ${value(order.productName, 100)}</b>`,
+    `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,
+    'Цвет · ' + color + copyable(hex),
+    'Печать · ' + value(order.technique, 90),
+    '',
+    calculation,
+    '',
+    '<b>Клиент</b>',
+    'Имя · ' + copyable(c.name),
+    'Телефон · ' + copyable(c.phone),
+    ...(c.telegram ? ['Telegram · ' + copyable(c.telegram)] : []),
+    ...(c.vk ? ['VK · ' + copyable(c.vk)] : []),
+    ...(c.email ? ['Почта · ' + copyable(c.email)] : []),
+  ].join('\n');
+  if (!c.comment) return details;
+  const text = details + '\n\n<b>Комментарий</b>\n';
+  // В текстовое сообщение без файлов помещается весь комментарий формы (до 2000 символов).
+  if (target === 'text') return text + copyable(c.comment);
+  // Лимит подписи Telegram считается после разбора HTML, в UTF-16.
+  const room = 1024 - text.replace(/<\/?(?:b|code)>/g, '').replace(/&(?:amp|lt|gt);/g, 'x').length;
+  if (c.comment.length <= room) return text + copyable(c.comment);
+  const suffix = '\nПолностью в ТЗ.';
+  return text + copyable(short(c.comment, room - suffix.length)) + suffix;
 }
 
 const key = 'telegram';
@@ -130,7 +172,8 @@ export class Telegram {
         throw new HttpError(409,'Настройки изменились. Повторите тест.');
     };
     current();
-    await this.call(token,'sendMessage',{ chat_id: chatId, text: 'Тестовое сообщение · Custom Merch Labs\nБот подключён. Сюда будут поступать заявки с ТЗ в PDF и архивом ZIP.' });
+    await this.call(token,'sendMessage',{ chat_id: chatId, parse_mode:'HTML',
+      text: '<b>Custom Merch Labs · Бот подключён</b>\n\nЗдесь будут появляться превью заказов, контакты клиентов, ТЗ в PDF и архивы ZIP.' });
     current();
     this.db.setSetting(key, JSON.stringify({ ...cfg, chatId }));
     return this.settings();
@@ -140,14 +183,6 @@ export class Telegram {
     const cfg = this.config();
     if (!cfg?.chatId) throw new HttpError(409,'Подключите бота и отправьте тестовое сообщение.');
     const token = this.open(cfg.secret);
-    const c = order.customer;
-    const caption = [
-      `Заявка №${order.id} · ${order.productName}`,
-      `Размер ${order.size} · ${order.quantity} шт. · ${order.color}`,
-      order.technique, order.price ? `Ориентировочно ${order.price.total} ₽` : 'Цена уточняется',
-      `Имя: ${c.name}`, `Телефон: ${c.phone}`, c.telegram && 'Telegram: '+c.telegram,
-      c.vk && 'ВКонтакте: '+c.vk, c.email && 'Почта: '+c.email,
-    ].filter(Boolean).join('\n');
     const check = () => {
       const active = this.config();
       if (active?.chatId !== cfg.chatId || active?.secret !== cfg.secret) throw new HttpError(409,'Подключение изменилось. Повторите отправку.');
@@ -158,16 +193,37 @@ export class Telegram {
       if (Math.max(files.pdf.length, files.zip.length) > 50_000_000) throw new HttpError(413,failure(413));
     } catch (e) {
       check();
-      await this.call(token, 'sendMessage', { chat_id: cfg.chatId, text: caption+'\nФайлы недоступны. Проверьте заявку в админке.' });
+      await this.call(token, 'sendMessage', { chat_id: cfg.chatId, parse_mode: 'HTML',
+        text: orderCaption(order, 'text')+'\n\n<b>Файлы недоступны.</b> Проверьте заявку в админке.' });
       throw new HttpError(502, e instanceof HttpError ? e.message : 'Не удалось сформировать файлы. Контакты отправлены.');
     }
     check();
-    const note = c.comment ? '\nКомментарий: '+c.comment : '';
-    const summary = caption.length + note.length > 1024 ? caption+'\nКомментарий в ТЗ.' : caption+note;
+    const caption = orderCaption(order);
+    const previous = this.db.getTelegramPreview(order.id);
+    let messageId = previous?.bot === cfg.bot && previous.chatId === cfg.chatId ? previous.messageId : undefined;
+    if (!messageId && files.preview) {
+      const photo = new FormData();
+      photo.set('chat_id', String(cfg.chatId));
+      photo.set('photo', new Blob([new Uint8Array(files.preview)], {type:'image/jpeg'}), files.basename + '.jpg');
+      photo.set('caption', caption);
+      photo.set('parse_mode', 'HTML');
+      photo.set('show_caption_above_media', 'true');
+      try {
+        const result = await this.call<{message_id:number}>(token, 'sendPhoto', photo);
+        messageId = result.message_id;
+      } catch {
+        // Если Telegram отклонил фото, передаём карточку в подписи к PDF.
+        console.warn('Фото заявки не отправлено, отправляем данные с документами. Заявка №', order.id);
+      }
+      check();
+      if (messageId) this.db.setTelegramPreview(order.id, cfg.bot, cfg.chatId, messageId);
+    }
     const form = new FormData();
     form.set('chat_id',String(cfg.chatId));
+    if (messageId) form.set('reply_parameters', JSON.stringify({message_id: messageId, allow_sending_without_reply:true}));
     form.set('media',JSON.stringify([
-      { type: 'document', media: 'attach://pdf', caption: summary },
+      { type: 'document', media: 'attach://pdf', parse_mode:'HTML',
+        caption: messageId ? `<b>Заявка №${order.id}</b> · ТЗ и файлы для печати` : caption },
       { type: 'document', media: 'attach://zip' },
     ]));
     form.set('pdf',new Blob([new Uint8Array(files.pdf)],{type:'application/pdf'}),files.basename+'.pdf');

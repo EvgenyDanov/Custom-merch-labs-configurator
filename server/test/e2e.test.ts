@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import JSZip from 'jszip';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { orderPreview } from '../lib/orderPreview';
+import { defaultBranding, iconPath } from '../../shared/branding';
 import { PDFDocument } from 'pdf-lib';
 import { createApp } from '../app';
 import { parsePatternSvg } from '../lib/svgPattern';
@@ -421,8 +423,111 @@ test('Telegram: привязка по полной ссылке, сохране�
   assert.deepEqual((await j(await fetch(settings, {headers:admin}))).body, connected.body);
 });
 
-test('Telegram: привязка получателя, доставка контактов, PDF и ZIP, повтор после ошибки', async t => {
+test('Оформление: SVG, favicon, растровая замена, сохранение текста и возврат к стандартным настройкам', async t => {
+  const {base, db, close, housekeeping, dataDir} = startServer();
+  t.after(close);
+  const url = base + '/api/admin/branding';
+  const read = () => fetch(base + '/api/branding').then(r=>r.json());
+  const put = (body: object) => fetch(url,{method:'PUT', headers:{...admin,...JSON_H}, body:JSON.stringify(body)});
+  const upload = (bytes: Buffer, ext = 'svg') => {
+    const body = new FormData();
+    body.set('title','  Моя студия  ');
+    body.set('subtitle','Макет\nна ткани');
+    body.set('logo',new Blob([new Uint8Array(bytes)]), 'logo.' + ext);
+    return fetch(url,{method:'PUT', headers:admin, body});
+  };
+  assert.deepEqual(await read(),defaultBranding);
+  assert.equal((await fetch(url, {method:'PUT'})).status,401);
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32" fill="#ff0000"/></svg>');
+  const saved = await j(await upload(svg));
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  assert.equal(saved.body.title,'Моя студия');
+  assert.equal(saved.body.subtitle,'Макет\nна ткани');
+  assert.ok(saved.body.logoUrl.startsWith(iconPath+'?v='));
+  assert.deepEqual(await read(),saved.body);
+  const logo = await fetch(base + saved.body.logoUrl);
+  assert.equal(logo.headers.get('content-type'),'image/png');
+  const bytes = Buffer.from(await logo.arrayBuffer());
+  assert.deepEqual(Buffer.from(await (await fetch(base+'/favicon.ico')).arrayBuffer()),bytes);
+  const img = await loadImage(bytes);
+  assert.deepEqual([img.width,img.height],[256,256]);
+  const ctx = createCanvas(256,256).getContext('2d');
+  ctx.drawImage(img,0,0);
+  assert.equal(ctx.getImageData(128,12,1,1).data[3],0);
+  assert.deepEqual([...ctx.getImageData(128,128,1,1).data],[255,0,0,255]);
+  const reopened = createApp({dataDir, adminToken:TOKEN});
+  try {
+    assert.deepEqual(JSON.parse(reopened.db.getSetting('branding')!),saved.body);
+    assert.deepEqual(Buffer.from(reopened.db.getSetting('branding-logo')!, 'base64'),bytes);
+  } finally { reopened.close(); }
+  assert.equal((await put({title:'x'.repeat(61),subtitle:''})).status,400);
+  assert.equal((await upload(Buffer.from('не картинка'),'png')).status,400);
+  assert.equal((await upload(Buffer.from('<svg><script>alert(1)</script></svg>'))).status,400);
+  assert.equal((await upload(createCanvas(10,10).toBuffer('image/png'),'png')).status,400);
+  assert.deepEqual(await read(),saved.body);
+  const textOnly = await j(await put({title:'Студия',subtitle:'',logoUrl:'https://example.org/untrusted'}));
+  assert.equal(textOnly.body.logoUrl,saved.body.logoUrl);
+  const png = await j(await upload(testPng(128,128),'png'));
+  assert.equal(png.status,200);
+  assert.notEqual(png.body.logoUrl,saved.body.logoUrl);
+  assert.ok(db.getSetting('branding-logo'));
+  housekeeping();
+  assert.deepEqual(await read(),png.body);
+  const source = createCanvas(64,64);
+  source.getContext('2d').fillRect(0,0,64,64);
+  for (const type of ['jpeg','webp','avif'] as const) {
+    const bytes = type === 'avif' ? await source.encode('avif') : await source.encode(type);
+    assert.equal((await upload(bytes,type)).status,200,type);
+  }
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64');
+  assert.equal((await upload(gif,'gif')).status,200);
+  assert.equal((await put({...defaultBranding,removeLogo:true})).status,200);
+  assert.deepEqual(await read(),defaultBranding);
+  assert.match((await fetch(base+iconPath)).headers.get('content-type')!,/image\/svg/);
+});
+
+test('Инфоокно: только админ редактирует, публично доступна только включённая версия', async t => {
+  const {base, close} = startServer();
+  t.after(close);
+  const url = base + '/api/admin/notice';
+  const read = () => fetch(base + '/api/notice').then(r => r.json());
+  const put = (notice: unknown) => fetch(url, {method:'PUT', headers:{...admin,...JSON_H}, body:JSON.stringify(notice)});
+  assert.equal(await read(), null);
+  for (const method of ['GET','PUT','DELETE']) assert.equal((await fetch(url,{method})).status,401);
+  const data = {enabled:true, title:'Условия', body:'**Тираж**\n- От 10 штук\n- До 500 штук', linkUrl:'https://example.org/help'};
+  for (const invalid of [{body:'   '}, {body:'A'.repeat(5001)}, {enabled:'yes'}, {linkUrl:'javascript:alert(1)'}, {linkUrl:'https://user@host.ru/'}]) {
+    assert.equal((await put({...data, ...invalid})).status, 400);
+  }
+  const published = await j(await put({...data, secret:'not a public field'}));
+  assert.deepEqual(published.body, {...data, linkText:'Подробнее', closeText:'Понятно'});
+  assert.deepEqual(await read(), published.body);
+  const hidden = await j(await put({...data, enabled:false, body:'Черновик'}));
+  assert.equal(await read(), null);
+  assert.deepEqual((await j(await fetch(url,{headers:admin}))).body,hidden.body);
+  assert.equal((await fetch(url, {method:'DELETE', headers:admin})).status,200);
+  assert.equal((await j(await fetch(url, {headers:admin}))).body,null);
+  assert.equal(await read(), null);
+});
+
+test('Превью без 3D: изображение нанесения попадает на лекало', async t => {
+  const { base, close } = startServer();
+  t.after(close);
+  const {product} = await makePublished(base);
+  const texture = createCanvas(64,64);
+  const print = texture.getContext('2d');
+  print.fillStyle = '#ff00ff';
+  print.fillRect(0,0,64,64);
+  const jpg = await orderPreview(12,product,'#ffffff',new Map([[product.pieces[0].id,texture]]),[]);
+  const image = await loadImage(jpg);
+  const ctx = createCanvas(144,88).getContext('2d');
+  ctx.drawImage(image,0,0,144,88);
+  const {data} = ctx.getImageData(0,0,144,88);
+  assert.ok(data.some((r,i) => i%4===0 && r>220 && data[i+1]<40 && data[i+2]>220));
+});
+
+test('Telegram: превью, контакты, PDF и ZIP, повтор без дублирования фото и резервная подпись', async t => {
   const sent: FormData[] = [];
+  const photos: FormData[] = [];
   let started = false;
   const telegramFetch: typeof fetch = async (url, opts) => {
     const method = String(url).split('/').pop();
@@ -435,6 +540,11 @@ test('Telegram: привязка получателя, доставка конт
     if (method === 'sendMessage') {
       assert.equal(JSON.parse(String(opts?.body)).chat_id,123456);
       return Response.json({ok:true,result:{}});
+    }
+    if (method === 'sendPhoto' && opts?.body instanceof FormData) {
+      photos.push(opts.body);
+      if (photos.length > 1) return Response.json({ok:false,error_code:400}, {status:400});
+      return Response.json({ok:true,result:{message_id:99}});
     }
     if (method === 'sendMediaGroup' && opts?.body instanceof FormData) {
       sent.push(opts.body);
@@ -468,7 +578,7 @@ test('Telegram: привязка получателя, доставка конт
     cx:200,cy:200,width:80,height:20}];
   const project = (await j(await fetch(base+'/api/projects',{method:'POST',headers:JSON_H,body:JSON.stringify({productId:product.id,layers})}))).body.project;
   const submit = (body:unknown) => fetch(`${base}/api/projects/${project.id}/order`,{method:'POST',headers:JSON_H,body:JSON.stringify(body)});
-  const contacts = {name:'Алексей',phone:'+79001234567',telegram:'@alex_test',comment:'Срочно'};
+  const contacts = {name:'Алексей',phone:'89001234567',telegram:'https://t.me/Alex_test',comment:'Срочно <b>текст</b> & тираж'};
   assert.equal((await submit({...contacts,phone:''})).status,400);
   assert.equal((await submit({...contacts,telegram:'alex@example.org'})).status,400);
   assert.equal((await submit({...contacts,telegram:undefined,vk:contacts.telegram})).status,400);
@@ -478,6 +588,7 @@ test('Telegram: привязка получателя, доставка конт
   const id = created.body.orderId;
   for (let n=0; n<150 && db.getOrder(id)?.telegram !== 'failed'; n++) await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(db.getOrder(id)?.telegram,'failed');
+  assert.equal(db.getTelegramPreview(id)?.messageId,99);
   assert.ok(!db.getOrder(id)!.telegramError.includes(token));
   const retryUrl = `${base}/api/admin/orders/${id}/telegram`;
   assert.equal((await fetch(retryUrl,{method:'POST'})).status,401);
@@ -485,17 +596,49 @@ test('Telegram: привязка получателя, доставка конт
   assert.equal((await j(await retry())).body.telegram,'sent');
   assert.equal((await retry()).status,409);
   assert.equal(sent.length,2);
+  assert.equal(photos.length,1);
+  assert.equal(db.getTelegramPreview(id),null);
+  const photo = photos[0];
+  assert.equal(photo.get('chat_id'),'123456');
+  assert.equal(photo.get('parse_mode'),'HTML');
+  assert.equal(photo.get('show_caption_above_media'),'true');
+  assert.equal(photo.has('reply_markup'),false);
+  const caption = String(photo.get('caption'));
+  assert.ok(caption.startsWith('<b>Заявка №' + id));
+  assert.ok(caption.endsWith([
+    '', '', '<b>Клиент</b>',
+    'Имя · <code>Алексей</code>',
+    'Телефон · <code>+7 (900) 123-45-67</code>',
+    'Telegram · <code>@alex_test</code>',
+    '', '<b>Комментарий</b>',
+    '<code>Срочно &lt;b&gt;текст&lt;/b&gt; &amp; тираж</code>',
+  ].join('\n')));
+  const jpeg = photo.get('photo') as File;
+  assert.equal(jpeg.type,'image/jpeg');
+  const preview = await loadImage(Buffer.from(await jpeg.arrayBuffer()));
+  assert.equal(preview.width,1440);
+  assert.equal(preview.height,880);
   const files = sent[1];
   assert.equal(files.get('chat_id'),'123456');
+  assert.equal(JSON.parse(String(files.get('reply_parameters'))).message_id,99);
   const [pdfMsg,zipMsg] = JSON.parse(String(files.get('media')));
-  for (const value of Object.values(contacts)) assert.ok(pdfMsg.caption.includes(value));
-  assert.doesNotMatch(pdfMsg.caption, /ВКонтакте:|Почта:/);
+  assert.ok(pdfMsg.caption.includes('Заявка №' + id));
   assert.equal(pdfMsg.media,'attach://pdf');
   assert.equal(zipMsg.media,'attach://zip');
   const pdf = Buffer.from(await (files.get('pdf') as Blob).arrayBuffer());
   const zip = await JSZip.loadAsync(await (files.get('zip') as Blob).arrayBuffer());
   assert.deepEqual(pdf,await zip.file('techcard.pdf')!.async('nodebuffer'));
   assert.ok(Object.keys(zip.files).some(key=>key.endsWith('.png')));
+  const next = await j(await submit({...contacts,telegram:undefined,email:'test@example.com'}));
+  assert.equal(next.status,201);
+  for (let i=0; i<150 && db.getOrder(next.body.orderId)?.telegram !== 'sent'; i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(db.getOrder(next.body.orderId)?.telegram,'sent');
+  assert.equal(photos.length,2);
+  assert.equal(sent.length,3);
+  const fallback = JSON.parse(String(sent[2].get('media')))[0];
+  assert.ok(fallback.caption.includes('Почта · <code>test@example.com</code>'));
+  assert.equal(fallback.caption,photos[1].get('caption'));
+  assert.equal(fallback.parse_mode,'HTML');
   assert.equal((await j(await put({...prefs,account:'other_user'}))).body.connected,false);
   assert.equal((await j(await fetch(settings,{method:'DELETE',headers:admin}))).body.hasToken,false);
 });

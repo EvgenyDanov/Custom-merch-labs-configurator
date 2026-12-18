@@ -220,6 +220,7 @@ export interface Order {
   productName: string;
   size: string;
   color: string;
+  colorName?: string;
   technique: string;
   quantity: number;
   price: PriceResult | null;
