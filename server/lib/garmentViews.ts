@@ -1,0 +1,162 @@
+import { createCanvas, type Canvas } from '@napi-rs/canvas';
+import { Box3, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
+import { glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
+import type { Product } from '../../shared/types';
+import { glbReader } from './glbGeometry';
+
+type Texture = ReturnType<ReturnType<Canvas['getContext']>['getImageData']>;
+interface Surface {
+  base?: number[];
+  pos: Float64Array;
+  normals?: Float64Array;
+  uv?: Float64Array;
+  indices?: Float64Array;
+  texture?: Texture;
+}
+
+/** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
+export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>) {
+  const { json, read } = glbReader(glb);
+  const keys = glbMeshKeys((json.meshes ?? []).map(m => m.name));
+  const taken = new Set<string>();
+  const mapped = new Set<string>();
+  const surfaces: Surface[] = [];
+  const bounds = new Box3();
+  const vertex = new Vector3();
+  const seen = new Set<number>();
+  let total = 0;
+  function visit(id: number, parent: Matrix4) {
+    const node = json.nodes?.[id];
+    if (!node || seen.has(id)) return;
+    seen.add(id);
+    const world = node.matrix ? new Matrix4().fromArray(node.matrix) : new Matrix4().compose(
+      new Vector3().fromArray(node.translation ?? [0,0,0]),
+      new Quaternion().fromArray(node.rotation ?? [0,0,0,1]),
+      new Vector3().fromArray(node.scale ?? [1,1,1]));
+    world.premultiply(parent);
+    for (const child of node.children ?? []) visit(child, world);
+    if (node.mesh === undefined) return;
+    const mesh = json.meshes?.[node.mesh];
+    if (!mesh?.primitives) return;
+    const key = keys[node.mesh];
+    const material = json.materials?.[mesh.primitives[0]?.material ?? -1]?.name ?? '';
+    const meshBinding = resolveBinding(product.glbBindings, key, mesh.name ?? '', material, product.pieces, taken);
+    if (meshBinding.role === 'hidden') return;
+    const normalMatrix = new Matrix3().getNormalMatrix(world);
+    // В ранних GLB один меш мог содержать сразу несколько материалов print_<ключ>.
+    const legacy = !product.glbBindings?.length && mesh.primitives.some(p =>
+      json.materials?.[p.material ?? -1]?.name?.startsWith('print_'));
+    const batches = legacy ? mesh.primitives.map(p => [p]) : [mesh.primitives];
+    for (const primitives of batches) {
+      const binding = legacy ? resolveBinding(undefined, key, '', json.materials?.[primitives[0].material ?? -1]?.name ?? '', product.pieces, new Set()) : meshBinding;
+      const batch: Surface[] = [];
+      let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
+      for (const prim of primitives) {
+        const attr = prim.attributes;
+        if (!attr || attr.POSITION === undefined || (prim.mode ?? 4) !== 4) continue;
+        const pos = read(attr.POSITION)?.data;
+        if (!pos) continue;
+        const indices = prim.indices === undefined ? undefined : read(prim.indices)?.data;
+        total += indices?.length ?? pos.length / 3;
+        if (total > 6000000) throw new Error('Слишком много треугольников для ТЗ.');
+        const normals = attr.NORMAL === undefined ? undefined : read(attr.NORMAL)?.data;
+        const uv = attr.TEXCOORD_0 === undefined ? undefined : read(attr.TEXCOORD_0)?.data;
+        for (let i = 0; i < pos.length; i += 3) {
+          vertex.fromArray(pos, i).applyMatrix4(world).toArray(pos, i);
+          bounds.expandByPoint(vertex);
+          if (normals) vertex.fromArray(normals, i).applyNormalMatrix(normalMatrix).toArray(normals, i);
+        }
+        if (uv) for (let i = 0; i < uv.length; i += 2) {
+          u0 = Math.min(u0, uv[i]); u1 = Math.max(u1, uv[i]);
+          v0 = Math.min(v0, uv[i+1]); v1 = Math.max(v1, uv[i+1]);
+        }
+        const base = binding.role === 'static' ? (json.materials?.[prim.material ?? -1]?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1])
+          .map(n => Math.pow(n,1/2.2)*255) : undefined;
+        batch.push({ pos, normals, uv, indices, base });
+      }
+      const canvas = binding.role === 'print' && binding.pieceId ? textures.get(binding.pieceId) : undefined;
+      if (canvas && u1 > u0 && v1 > v0) {
+        const texture = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        for (const s of batch) {
+          const uv = s.uv;
+          if (!uv) continue;
+          s.texture = texture;
+          mapped.add(binding.pieceId!);
+          for (let i = 0; i < uv.length; i += 2) {
+            const [u,v] = mapUv((uv[i]-u0)/(u1-u0), (uv[i+1]-v0)/(v1-v0), binding);
+            uv[i] = u * (canvas.width - 1);
+            uv[i+1] = v * (canvas.height - 1);
+          }
+        }
+      }
+      surfaces.push(...batch);
+    }
+  }
+  const rotation = new Matrix4().makeRotationY((product.glbRotateY ?? 0) * Math.PI / 180);
+  for (const root of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(root, rotation);
+  if ([...textures.keys()].some(id => !mapped.has(id))) throw new Error('В модели нет привязки для нанесения.');
+  const size = bounds.getSize(new Vector3());
+  if (!(size.x > 0 && size.y > 0)) throw new Error('Нет объёмной модели.');
+  const k = 1200 / Math.max(size.x, size.y);
+  const width = Math.ceil(size.x * k) + 8, height = Math.ceil(size.y * k) + 8;
+  const fabric = [1,3,5].map(i => parseInt(color.slice(i,i+2),16));
+  for (const {pos} of surfaces) {
+    for (let i = 0; i < pos.length; i += 3) {
+      pos[i] = (pos[i] - bounds.min.x) * k + 4;
+      pos[i+1] = (bounds.max.y - pos[i+1]) * k + 4;
+    }
+  }
+
+  // Буфер глубины оставляет только ближайшую к камере часть каждой складки.
+  function render(side: 1 | -1) {
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d'), frame = ctx.createImageData(width, height);
+    const depth = new Float64Array(width * height).fill(-Infinity);
+    let pixels = 0, budget = 100000000;
+    for (const {pos, normals, indices, uv, texture, base} of surfaces) {
+      const light = new Float32Array(pos.length / 3).fill(0.9);
+      if (normals) for (let i = 0; i < normals.length; i += 3) {
+        const dot = -0.35 * side * normals[i] + 0.53 * normals[i+1] + 0.77 * side * normals[i+2];
+        light[i/3] = 0.64 + 0.39 * Math.max(0, dot);
+      }
+      const count = indices?.length ?? pos.length / 3;
+      for (let i = 0; i + 2 < count; i += 3) {
+        const a = indices?.[i] ?? i, b = indices?.[i+1] ?? i+1, c = indices?.[i+2] ?? i+2;
+        const ax = pos[3*a], ay = pos[3*a+1], bx = pos[3*b], by = pos[3*b+1], cx = pos[3*c], cy = pos[3*c+1];
+        const det = (by-cy)*(ax-cx) + (cx-bx)*(ay-cy);
+        if (Math.abs(det) < 1e-8) continue;
+        const x0 = Math.ceil(Math.min(ax,bx,cx)), x1 = Math.floor(Math.max(ax,bx,cx));
+        const y0 = Math.ceil(Math.min(ay,by,cy)), y1 = Math.floor(Math.max(ay,by,cy));
+        budget -= (x1-x0+1)*(y1-y0+1);
+        if (budget < 0) throw new Error('Слишком сложная геометрия для ТЗ.');
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const wa = ((by-cy)*(x-cx) + (cx-bx)*(y-cy)) / det;
+          const wb = ((cy-ay)*(x-cx) + (ax-cx)*(y-cy)) / det;
+          const wc = 1-wa-wb;
+          if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
+          const z = side * (wa*pos[3*a+2] + wb*pos[3*b+2] + wc*pos[3*c+2]);
+          const dst = y * width + (side === 1 ? x : width-1-x);
+          if (z <= depth[dst]) continue;
+          depth[dst] = z;
+          pixels++;
+          const shade = wa*light[a] + wb*light[b] + wc*light[c];
+          let src = 0;
+          if (texture && uv) {
+            const u = Math.round(wa*uv[2*a] + wb*uv[2*b] + wc*uv[2*c]);
+            const v = Math.round(wa*uv[2*a+1] + wb*uv[2*b+1] + wc*uv[2*c+1]);
+            src = (v * texture.width + u) * 4;
+          }
+          for (let ch = 0; ch < 3; ch++) {
+            const value = texture?.data[src+ch] ?? base?.[ch] ?? fabric[ch];
+            frame.data[dst*4+ch] = value * shade + (shade - 0.62) * 32 * (1 - value / 255);
+          }
+          frame.data[dst*4+3] = 255;
+        }
+      }
+    }
+    if (!pixels) throw new Error('Пустой ракурс.');
+    ctx.putImageData(frame, 0, 0);
+    return canvas.toBuffer('image/png');
+  }
+  return [render(1), render(-1)];
+}

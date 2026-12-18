@@ -64,7 +64,7 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

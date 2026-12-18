@@ -19,3 +19,8 @@
 | typescript | 7.0.2 | Apache-2.0 | сборка |
 
 JSZip выбран под лицензией MIT (пакет предлагает MIT или GPLv3 на выбор).
+
+Иконки для формы заявки получены через [Iconify](https://iconify.design/) и включены в сборку локально.
+
+- [Telegram](https://api.iconify.design/simple-icons/telegram.svg) и [VK](https://api.iconify.design/simple-icons/vk.svg) из Simple Icons, CC0 1.0.
+- [Конверт](https://api.iconify.design/bi/envelope-fill.svg) из Bootstrap Icons, [MIT](web/public/licenses/bootstrap-icons.txt).

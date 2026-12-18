@@ -1,6 +1,7 @@
 import Konva from 'konva';
 import type { Layer, Piece, Product } from '../../shared/types';
 import { printMetrics } from '../../shared/measure';
+import { arrange } from '../../shared/layout';
 import { getImage, onImageLoaded, renderTextCanvas } from './api';
 
 interface View {
@@ -10,9 +11,6 @@ interface View {
   gy: number;
 }
 
-const GAP_MM = 40;
-/** Минимальная ширина места под деталь в раскладке: чтобы подписи узких деталей не налезали друг на друга. */
-const footprint = (p: { width: number }) => Math.max(p.width, 170);
 const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 export interface ViewState {
@@ -140,7 +138,8 @@ export class Editor2D {
 
   setProduct(p: Product) {
     this.product = p;
-    this.activePieceId = p.pieces[0]?.id ?? null;
+    this.activePieceId = (p.pieces.find(t => t.side === 'front' && t.printable !== false)
+      ?? p.pieces.find(t => t.printable !== false) ?? p.pieces[0])?.id ?? null;
     this.selectedId = null;
     this.build();
   }
@@ -243,35 +242,6 @@ export class Editor2D {
     this.onViewChange(this.zoom, this.viewState());
   }
 
-  private computeLayout(): { k: number; pos: Array<[number, number]> } {
-    const pieces = this.product?.pieces ?? [];
-    const W = this.stage.width() - this.insetL - 24, H = this.stage.height() - this.insetT - 46;
-    const place = (k: number) => {
-      const maxW = W / k;
-      let x = 0, y = 0, rowH = 0, tot = 0;
-      const pos: Array<[number, number]> = [];
-      for (const p of pieces) {
-        if (x > 0 && x + footprint(p) > maxW) {
-          x = 0;
-          y += rowH + GAP_MM;
-          rowH = 0;
-        }
-        pos.push([x, y]);
-        x += footprint(p) + GAP_MM;
-        rowH = Math.max(rowH, p.height);
-        tot = y + rowH;
-      }
-      return { pos, height: tot };
-    };
-    let k = 1.5;
-    let r = place(k);
-    for (let i = 0; i < 80 && (r.height * k > H || pieces.some((p) => p.width * k > W)); i++) {
-      k *= 0.93;
-      r = place(k);
-    }
-    return { k, pos: r.pos };
-  }
-
   private build() {
     this.tr.nodes([]);
     this.layer.destroyChildren();
@@ -279,22 +249,16 @@ export class Editor2D {
     this.views = [];
     this.nodes.clear();
     if (!this.product) return this.layer.draw();
-    const { k, pos } = this.computeLayout();
-    this.k = k;
+    const layout = arrange(this.product.pieces);
+    const W = Math.max(1, this.stage.width() - this.insetL - 24);
+    const H = Math.max(1, this.stage.height() - this.insetT - 46);
+    const k = this.k = Math.min(W / layout.width, H / layout.height);
     this.layer.scale({ x: this.zoom, y: this.zoom });
-    const mmToPx = k;
-    // Сдвиг, чтобы раскладка стояла по центру холста.
-    let totW = 0, totH = 0;
-    this.product.pieces.forEach((p, i) => {
-      totW = Math.max(totW, pos[i][0] + p.width);
-      totH = Math.max(totH, pos[i][1] + p.height);
-    });
-    const offX = this.insetL + Math.max(12, (this.stage.width() - this.insetL - totW * mmToPx) / 2);
-    const offY = this.insetT + Math.max(36, (this.stage.height() - this.insetT - totH * mmToPx) / 2);
-
-    this.product.pieces.forEach((piece, i) => {
-      const gx = offX + pos[i][0] * mmToPx, gy = offY + pos[i][1] * mmToPx;
-      const group = new Konva.Group({ x: gx, y: gy, scaleX: k, scaleY: k });
+    const offX = this.insetL + 12 + (W - layout.width * k) / 2;
+    const offY = this.insetT + 34 + (H - layout.height * k) / 2;
+    layout.items.forEach(({ piece, x, y, w, h, dx, dy, rotation }) => {
+      const gx = offX + (x - layout.left) * k, gy = offY + (y - layout.top) * k;
+      const group = new Konva.Group({ x: gx + dx * k, y: gy + dy * k, rotation, scaleX: k, scaleY: k });
       const active = piece.id === this.activePieceId;
       const poly = new Konva.Line({
         points: piece.contour.flat(),
@@ -316,15 +280,20 @@ export class Editor2D {
       if (piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       if (piece.centerlineX !== undefined) group.add(new Konva.Line({ points: [piece.centerlineX, 0, piece.centerlineX, piece.height], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       this.layer.add(group);
-      this.layer.add(
+      const gap = Math.min(34, ...layout.items.filter(t => t.x < x+w && t.x+t.w > x && t.y < y)
+        .map(t => (y-t.y-t.h)*k));
+      const full = gap >= 29 && k * layout.width >= 345;
+      if (gap >= 14) this.layer.add(
         new Konva.Text({
           x: gx,
-          y: gy - 30,
-          width: footprint(piece) * k,
+          y: gy - (full ? 27 : 14),
+          width: w * k,
+          align: 'center',
           wrap: 'none',
           ellipsis: true,
-          text: `${piece.name}${piece.printable === false ? ' · без печати' : ''}\n${this.fmtLen(piece.width)} × ${this.fmtLen(piece.height)}`,
-          fontSize: 12,
+          text: `${piece.name}${piece.printable === false ? ' · без печати' : ''}` +
+            (full ? `\n${this.fmtLen(w)} × ${this.fmtLen(h)}` : ''),
+          fontSize: 11,
           fill: active ? '#d6402c' : cssVar('--muted', '#6a6a6a'),
           listening: false,
           fontFamily: 'system-ui, sans-serif',
@@ -450,7 +419,7 @@ export class Editor2D {
     const RED = '#c92d20', BLUE = '#2476c7';
 
     const label = (text: string, x: number, y: number, color = RED) => {
-      const lab = new Konva.Label({ x, y, listening: false });
+      const lab = new Konva.Label({ x, y, rotation: -g.getAbsoluteRotation(), listening: false });
       lab.add(new Konva.Tag({ fill: 'rgba(255,255,255,0.94)', stroke: color, strokeWidth: 0.8 * inv, cornerRadius: 3 * inv }));
       const t = new Konva.Text({ text, fontSize: font, fill: color, fontStyle: 'bold', padding: 3 * inv, fontFamily: 'system-ui, sans-serif' });
       lab.add(t);

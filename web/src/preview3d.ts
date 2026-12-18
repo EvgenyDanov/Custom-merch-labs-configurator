@@ -81,9 +81,9 @@ export class Preview3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // Тени отключены: самозатенение многослойной модели из CLO давало полосы, а проход теней удваивал стоимость кадра.
     this.renderer.shadowMap.enabled = false;
-    // Нейтральная тонемапинг-кривая не поднимает чёрный и не обесцвечивает ткань (ACES делал чёрную футболку серой).
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1;
+    // Сохраняем детали тёмной ткани, оставляя запас по яркости для белой.
+    this.renderer.toneMapping = THREE.LinearToneMapping;
+    this.renderer.toneMappingExposure = 0.73;
     container.append(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
     this.errorEl = document.createElement('div');
@@ -94,11 +94,11 @@ export class Preview3D {
     // Окружение «студия» строится в браузере: без загрузки HDR из сети, работает офлайн.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.25;
     pmrem.dispose();
 
     // Мягкая студийная схема: ключевой свет спереди сверху, слабый заполняющий слева, контровой сзади.
-    const key = new THREE.DirectionalLight(0xfff4ea, 1.6);
+    const key = new THREE.DirectionalLight(0xfff4ea, 1.35);
     key.position.set(60, 90, 120);
     this.scene.add(key);
     const fill = new THREE.DirectionalLight(0xe8f0ff, 0.45);
@@ -107,7 +107,7 @@ export class Preview3D {
     const rim = new THREE.DirectionalLight(0xffffff, 0.8);
     rim.position.set(-40, 60, -100);
     this.scene.add(rim);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8f95a3, 0.25));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xbfc2ca, 0.75));
 
     this.scene.add(this.group);
 
@@ -294,11 +294,13 @@ export class Preview3D {
     const old = Array.isArray(first.material) ? first.material[0] : first.material;
     const oldStd = old as THREE.MeshStandardMaterial;
     const common = {
-      roughness: 0.9,
+      // Матовый хлопок: слабое отражение и лёгкий ворс на скользящих углах.
+      roughness: 0.98,
       metalness: 0,
-      sheen: 0.3,
+      specularIntensity: 0.14,
+      sheen: 0.025,
       sheenColor: this.sheenFor(this.color),
-      sheenRoughness: 0.85,
+      sheenRoughness: 1,
       side: THREE.DoubleSide,
     };
     if (role === 'fabric') {
@@ -359,7 +361,7 @@ export class Preview3D {
 
   /** Цвет блеска ткани: тёмная ткань не должна «седеть» от белого глянца. */
   private sheenFor(hex: string): THREE.Color {
-    return new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.22);
+    return new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.06);
   }
 
   /** Подсветка меша в 3D при наведении на строку таблицы привязки. */

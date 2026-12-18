@@ -34,5 +34,5 @@ export function duplicatePiece(src: Piece, all: Piece[], mirror: boolean): Piece
   for (let n = 2; taken.has(name); n++) name = `${stem} (${mirror ? 'зеркально' : 'копия'} ${n})`;
   const side = base.side;
   const n = all.filter((x) => x.side === side).length + 1;
-  return { ...base, id: uuid(), name, glbKey: `${side}-${n}` };
+  return { ...base, layout: undefined, id: uuid(), name, glbKey: `${side}-${n}` };
 }

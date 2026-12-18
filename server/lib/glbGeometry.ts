@@ -19,11 +19,14 @@ export interface GlbMeshGeometry {
 }
 
 type Json = {
+  scene?: number;
+  scenes?: Array<{ nodes?: number[] }>;
+  nodes?: Array<{ mesh?: number; children?: number[]; matrix?: number[]; translation?: number[]; rotation?: number[]; scale?: number[] }>;
   buffers?: Array<{ uri?: string; byteLength: number }>;
   bufferViews?: Array<{ buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }>;
   accessors?: Array<{ bufferView?: number; byteOffset?: number; componentType: number; normalized?: boolean; count: number; type: string; sparse?: unknown }>;
   meshes?: Array<{ name?: string; primitives?: Array<{ attributes?: Record<string, number>; indices?: number; material?: number; mode?: number }> }>;
-  materials?: Array<{ name?: string }>;
+  materials?: Array<{ name?: string; pbrMetallicRoughness?: { baseColorFactor?: number[] } }>;
 };
 
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
@@ -46,7 +49,7 @@ export function splitGlb(buf: Buffer): { json: Json; bin: Buffer | null } {
   return { json, bin };
 }
 
-export function readGlbGeometry(buf: Buffer): GlbMeshGeometry[] {
+export function glbReader(buf: Buffer) {
   const { json, bin } = splitGlb(buf);
   const buffers: Array<Buffer | null> = (json.buffers ?? []).map((b, i) => {
     if (!b.uri) return i === 0 ? bin : null;
@@ -65,6 +68,8 @@ export function readGlbGeometry(buf: Buffer): GlbMeshGeometry[] {
     if (!n || !size) return null;
     const stride = bv.byteStride || n * size;
     const base = (bv.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    if (!Number.isSafeInteger(a.count) || a.count < 0 || stride < n * size || base < 0 ||
+      base + (a.count - 1) * stride + n * size > src.length) throw new Error('Неверные границы массива GLB.');
     const out = new Float64Array(a.count * n);
     for (let i = 0; i < a.count; i++) {
       for (let c = 0; c < n; c++) {
@@ -84,6 +89,11 @@ export function readGlbGeometry(buf: Buffer): GlbMeshGeometry[] {
     return { data: out, n };
   };
 
+  return { json, read };
+}
+
+export function readGlbGeometry(buf: Buffer): GlbMeshGeometry[] {
+  const { json, read } = glbReader(buf);
   const keys = glbMeshKeys((json.meshes ?? []).map((m) => m.name));
   const result: GlbMeshGeometry[] = [];
   (json.meshes ?? []).forEach((mesh, index) => {
