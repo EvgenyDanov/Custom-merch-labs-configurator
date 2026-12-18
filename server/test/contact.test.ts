@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseContacts, telegramProfile } from '../../shared/contact';
+import { parseContacts, telegramProfile, formatPhone, contactProblem } from '../../shared/contact';
 
 test('Telegram в админке: из ссылки извлекается полный ник, даже если ссылка длиннее 33 символов', () => {
   const username = 'sample_sample_merch_merch';
@@ -39,12 +39,35 @@ test('Контакты: имя и телефон обязательны даже
 test('Контакты: проверка каждого канала и нормализация ссылок', () => {
   for (const bad of [{ email: '@handle' }, { email: 'x@host' }, { email: 'a..b@mail.ru' }, { email: 'user@domain..ru' },
     { vk: 'https://vk.com.evil.example/user' }, { vk: 'https://vk.com/feed' }, { vk: 'https://vk.com/' },
-    { vk: '@handle' }, { telegram: 'https://t.me/handle' }, { telegram: 'name@example.com' }, { telegram: 'Юлия' }]) {
+    { vk: '@handle' }, { telegram: 'https://t.me/handle/14' }, { telegram: 'name@example.com' }, { telegram: 'Юлия' }]) {
     assert.throws(() => parseContacts({ ...client, ...bad }));
   }
   assert.equal(parseContacts({...client, telegram:'user_name'}).telegram, '@user_name');
   assert.equal(parseContacts({...client, vk:'vk.com/id1234'}).vk, 'https://vk.com/id1234');
   assert.equal(parseContacts({...client, email:'a.test+shirt@example.ru'}).email, 'a.test+shirt@example.ru');
+});
+
+test('Контакты клиента: ссылка, @ник и ник сохраняются в одном формате', () => {
+  for (const telegram of ['https://t.me/Long_Sample_Name_Merch_Merch', 't.me/long_sample_name_merch_merch/',
+    '@long_sample_name_merch_merch', 'long_sample_name_merch_merch']) {
+    assert.equal(contactProblem('telegram', telegram), '');
+    assert.equal(parseContacts({...client, telegram}).telegram, '@long_sample_name_merch_merch');
+  }
+  assert.match(contactProblem('telegram','@long_sample_name_'), /обрезан/);
+  assert.throws(() => parseContacts({...client, telegram: 'https://t.me.evil.org/username'}));
+});
+
+test('Маска телефона: набор, вставка, лишние цифры и международные коды', () => {
+  for (const phone of ['+79001234567','89001234567', '9001234567', '8 (900) 123 45 67', client.phone]) {
+    assert.equal(formatPhone(phone), client.phone);
+    assert.equal(parseContacts({...client, phone}).phone, client.phone);
+  }
+  let number = '';
+  for (const ch of '89001234567') number = formatPhone(number + ch);
+  assert.equal(number, client.phone);
+  assert.equal(formatPhone('+44 7700 900123'), '+447700900123');
+  assert.throws(() => parseContacts({...client, phone:'890012345678'}));
+  assert.throws(() => parseContacts({...client, phone:'8 999 120'}));
 });
 
 test('Контакты: только один дополнительный способ связи, пустые поля игнорируются', () => {

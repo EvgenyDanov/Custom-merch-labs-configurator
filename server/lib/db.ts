@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
 import { DEFAULT_PRICING } from './defaultPricing';
+import type { Notice } from '../../shared/notice';
 
 /** Миграции применяются по порядку; номер = PRAGMA user_version. Менять уже выпущенные нельзя, только добавлять. */
 const MIGRATIONS: string[] = [
@@ -62,6 +63,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE orders ADD COLUMN telegram TEXT NOT NULL DEFAULT 'none';
   ALTER TABLE orders ADD COLUMN telegram_error TEXT NOT NULL DEFAULT '';
   `,
+  `ALTER TABLE orders ADD COLUMN telegram_preview TEXT;`,
 ];
 
 export interface UploadRow {
@@ -110,6 +112,14 @@ export class Db {
   }
   setSetting(key: string, value: string) {
     this.db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+  getNotice(): Notice | null {
+    const raw = this.getSetting('notice');
+    return raw ? JSON.parse(raw) : null;
+  }
+  setNotice(notice: Notice | null) {
+    if (notice) this.setSetting('notice', JSON.stringify(notice));
+    else this.db.prepare("DELETE FROM settings WHERE key='notice'").run();
   }
   getPricing(): Pricing {
     return JSON.parse(this.getSetting('pricing')!) as Pricing;
@@ -235,6 +245,7 @@ export class Db {
       productName: s.product.name,
       size: s.project.size,
       color: s.project.color,
+      colorName: s.product.colors.find(c => c.hex.toLowerCase() === s.project.color.toLowerCase())?.name,
       technique: s.project.technique,
       quantity: s.project.quantity,
       price: s.price.price,
@@ -272,8 +283,17 @@ export class Db {
   claimTelegram(id: number) {
     return this.db.prepare("UPDATE orders SET telegram='sending', telegram_error='' WHERE id=? AND telegram IN ('pending','none','failed')").run(id).changes > 0;
   }
+  // Если после отправки фото не дошёл архив, повторяем только отправку документов.
+  getTelegramPreview(id: number): { bot: string; chatId: number; messageId: number } | null {
+    const row = this.db.prepare('SELECT telegram_preview FROM orders WHERE id=?').get(id) as { telegram_preview: string | null } | undefined;
+    return row?.telegram_preview ? JSON.parse(row.telegram_preview) : null;
+  }
+  setTelegramPreview(id: number, bot: string, chatId: number, messageId: number) {
+    this.db.prepare('UPDATE orders SET telegram_preview=? WHERE id=?').run(JSON.stringify({bot, chatId, messageId}), id);
+  }
   finishTelegram(id: number, error = '') {
-    this.db.prepare('UPDATE orders SET telegram=?, telegram_error=? WHERE id=?').run(error ? 'failed' : 'sent', error, id);
+    this.db.prepare("UPDATE orders SET telegram=?, telegram_error=?, telegram_preview=CASE WHEN ?='' THEN NULL ELSE telegram_preview END WHERE id=?")
+      .run(error ? 'failed' : 'sent', error, error, id);
   }
 
   // ---- уборка ----

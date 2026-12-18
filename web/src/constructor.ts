@@ -4,9 +4,12 @@ import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, h, uuid } from './api';
-import { channels, channelKeys, contactProblem, type Channel } from '../../shared/contact';
+import { channels, channelKeys, contactProblem, formatPhone, telegramProfile, type Channel } from '../../shared/contact';
 import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
+import { showNotice } from './notice';
+import { watchBranding } from './branding';
+import type { Notice } from '../../shared/notice';
 
 interface State {
   color: string;
@@ -17,6 +20,7 @@ interface State {
 }
 
 const DRAFT_KEY = 'labs-draft-v1';
+const brand = h('header', {});
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let products: Product[] = [];
@@ -216,13 +220,44 @@ async function copyLink() {
   }
 }
 
+function phoneField() {
+  const phone = h('input', { type: 'tel', name: 'phone', required: true, autocomplete: 'tel', inputMode: 'tel', placeholder: '+7 (900) 123-45-67' });
+  // При удалении рядом с разделителем захватываем цифру, иначе маска вернёт разделитель на место.
+  phone.onbeforeinput = e => {
+    const pos = phone.selectionStart;
+    if (pos == null || pos !== phone.selectionEnd || !phone.value.startsWith('+7')) return;
+    if (e.inputType === 'deleteContentBackward') {
+      const start = phone.value.slice(0, pos).search(/\d\D*$/);
+      if (start >= 0) phone.setSelectionRange(start === 1 ? 0 : start, pos);
+    } else if (e.inputType === 'deleteContentForward') {
+      const next = phone.value.slice(pos).search(/\d/);
+      if (next >= 0) phone.setSelectionRange(pos, pos + next + 1);
+    }
+  };
+  phone.oninput = () => {
+    const raw = phone.value, formatted = formatPhone(raw);
+    if (formatted === raw) return;
+    let remaining = raw.slice(phone.selectionStart ?? raw.length).replace(/\D/g, '').length;
+    let pos = formatted.length;
+    while (pos && remaining) if (/\d/.test(formatted[--pos])) remaining--;
+    phone.value = formatted;
+    phone.setSelectionRange(pos, pos);
+  };
+  return phone;
+}
+
 function orderDialog() {
   const err = h('div', { class: 'err small-t', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', required: true, autocomplete: 'name', maxLength: 100, placeholder: 'Как к вам обращаться' });
-  const phone = h('input', { type: 'tel', name: 'phone', required: true, autocomplete: 'tel', maxLength: 30, placeholder: '+7 900 123-45-67' });
+  const phone = phoneField();
   let selected: Channel = 'telegram';
   const drafts = new Map<Channel, string>();
-  const contact = h('input', { maxLength: 120, spellcheck: false, autocapitalize: 'none' });
+  const contact = h('input', { spellcheck: false, autocapitalize: 'none' });
+  contact.onchange = () => {
+    if (selected !== 'telegram') return;
+    const profile = telegramProfile(contact.value, 'customer');
+    if ('username' in profile) contact.value = '@' + profile.username;
+  };
   const hint = h('span', {});
   function selectChannel(key: Channel) {
     drafts.set(selected, contact.value);
@@ -317,7 +352,7 @@ function renderSide() {
   const p = product;
 
   side.append(
-    h('div', { class: 'brand' }, h('b', {}, 'Конструктор'), h('span', { class: 'muted small-t' }, 'макет на выкройке, принты в реальном размере')),
+    brand,
     section('Изделие', products.length > 1
       ? h('select', { 'aria-label': 'Изделие', onchange: (e: Event) => switchProduct((e.target as HTMLSelectElement).value) }, ...products.map((x) => h('option', { value: x.id, selected: x.id === p.id }, x.name)))
       : h('div', {}, p.name)),
@@ -675,6 +710,7 @@ async function boot() {
   pane2d.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; pane2d.classList.remove('dragging'); const f = e.dataTransfer?.files?.[0]; if (f) addImage(f); });
 
   window.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId) { e.preventDefault(); removeLayer(editor.selectedId); }
@@ -696,7 +732,7 @@ async function boot() {
     }
     products = await api<Product[]>('/api/products');
     if (!products.length) {
-      side.replaceChildren(h('p', {}, 'Пока нет доступных изделий. Загляните позже.'));
+      side.replaceChildren(brand, h('p', {}, 'Пока нет доступных изделий. Загляните позже.'));
       return;
     }
     const draft = loadDraft();
@@ -710,8 +746,13 @@ async function boot() {
       setProduct(p, { color: p.colors[0]?.hex ?? '#ffffff', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 100, layers: [] });
     }
   } catch (e) {
-    side.replaceChildren(h('p', { class: 'err' }, e instanceof ApiError ? e.message : 'Не удалось загрузить конструктор.'), h('p', {}, h('a', { href: location.pathname }, 'Начать заново')));
+    side.replaceChildren(brand, h('p', { class: 'err' }, e instanceof ApiError ? e.message : 'Не удалось загрузить конструктор.'), h('p', {}, h('a', { href: location.pathname }, 'Начать заново')));
   }
 }
 
+// Окно не блокирует загрузку модели, в том числе при открытии сохранённого макета.
+void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
+  if (notice?.enabled && !document.querySelector('dialog[open]')) showNotice(notice);
+}).catch(() => console.warn('Не удалось загрузить информационное окно.'));
+watchBranding(brand);
 boot();

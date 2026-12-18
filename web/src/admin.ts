@@ -5,6 +5,10 @@ import { ApiError, api, download, h, setAdminToken, uuid } from './api';
 import { Preview3D, type MeshInfo, type ModelReport } from './preview3d';
 import { MESH_ROLES } from '../../shared/glbBinding';
 import { layoutEditor } from './layoutEditor';
+import { limits, parseNotice, type Notice } from '../../shared/notice';
+import { showNotice } from './notice';
+import { watchBranding } from './branding';
+import { renderBrandingSettings } from './brandingSettings';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -12,7 +16,7 @@ type PatternFull = PatternInfo & { mmPerUnit: number; warnings: string[]; pieces
 
 const root = document.getElementById('root')!;
 const TOKEN_KEY = 'labs-admin-token';
-let tab: 'products' | 'patterns' | 'pricing' | 'orders' | 'telegram' = 'products';
+let tab: 'products' | 'patterns' | 'pricing' | 'orders' | 'settings' = 'products';
 let preview: Preview3D | null = null;
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-то пошло не так.');
@@ -70,7 +74,7 @@ function loginView(error = '') {
 
 // ================= каркас =================
 function shell() {
-  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['patterns', 'Лекала'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['telegram', 'Telegram']];
+  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['patterns', 'Лекала'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['settings', 'Настройки']];
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' }, ...names.map(([k, n]) => h('button', { 'aria-current': String(k === tab), onclick: () => { tab = k; shell(); } }, n)));
   const main = h('main', { id: 'main' });
   root.replaceChildren(h('header', {}, h('h1', { style: { fontSize: '18px' } }, 'Конструктор: админка'), nav, h('span', { class: 'grow' }), h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Открыть конструктор'), h('button', { class: 'small', onclick: () => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ничего */ } setAdminToken(''); loginView(); } }, 'Выйти')), main);
@@ -79,7 +83,7 @@ function shell() {
   if (tab === 'products') productsView(main);
   else if (tab === 'patterns') patternsView(main);
   else if (tab === 'pricing') pricingView(main);
-  else if (tab === 'telegram') telegramView(main);
+  else if (tab === 'settings') settingsView(main);
   else ordersView(main);
 }
 
@@ -709,6 +713,98 @@ function pricingView(main: HTMLElement) {
   });
 }
 
+// Новые системные настройки регистрируются в одном меню.
+const settingsSections = [
+  { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
+  { title:'Telegram', render:telegramView },
+  { title:'Инфоокно', render:noticeView },
+];
+let activeSettings = settingsSections[0];
+
+function settingsView(main: HTMLElement) {
+  const menu = h('nav', { class:'settings-nav', 'aria-label':'Системные настройки' });
+  const content = h('div', { class:'settings-content' });
+  function select(section: typeof activeSettings) {
+    activeSettings = section;
+    buttons.forEach((b, i) => b.setAttribute('aria-current', String(settingsSections[i] === section)));
+    // Медленный ответ предыдущего раздела не должен заменять текущее содержимое.
+    const panel = h('section', { 'aria-label':section.title }, h('div', { class:'muted' }, 'Загрузка…'));
+    content.replaceChildren(panel);
+    section.render(panel);
+  }
+  const buttons = settingsSections.map(section => h('button', { type:'button', onclick:() => {
+    if (section !== activeSettings) select(section);
+  } }, section.title));
+  menu.append(h('h3', {}, 'Системные настройки'), ...buttons);
+  main.replaceChildren(h('div', { class:'settings-layout' }, menu, content));
+  select(activeSettings);
+}
+
+function noticeView(main: HTMLElement) {
+  guarded(main, async () => {
+    const url = '/api/admin/notice';
+    const initial = await api<Notice | null>(url, { admin:true });
+    const enabled = h('input', { type:'checkbox' });
+    const title = h('input', { type:'text', maxLength:limits.title, placeholder:'Информация' });
+    const body = h('textarea', { required:true, rows:6, maxLength:limits.body, placeholder:'Что важно знать перед созданием макета?' });
+    const linkUrl = h('input', { type:'text', inputMode:'url', maxLength:limits.linkUrl, placeholder:'https://…' });
+    const linkText = h('input', { type:'text', maxLength:limits.linkText, placeholder:'Подробнее' });
+    const closeText = h('input', { type:'text', maxLength:limits.closeText, placeholder:'Понятно' });
+    const state = h('span', { class:'muted small-t' });
+    const status = h('div', { role:'status', class:'small-t' });
+    const preview = h('button', { type:'button' }, 'Предпросмотр');
+    const save = h('button', { type:'submit', class:'primary' }, 'Сохранить');
+    const remove = h('button', { type:'button', class:'danger ghost' }, 'Удалить окно');
+    function load(saved: Notice | null) {
+      enabled.checked = saved?.enabled ?? true;
+      title.value = saved?.title ?? '';
+      body.value = saved?.body ?? '';
+      linkUrl.value = saved?.linkUrl ?? '';
+      linkText.value = saved?.linkText ?? '';
+      closeText.value = saved?.closeText ?? '';
+      state.textContent = saved?.enabled ? 'Показывается' : saved ? 'Скрыто' : 'Не создано';
+      state.className = saved?.enabled ? 'ok small-t' : 'muted small-t';
+      remove.hidden = !saved;
+    }
+    const form = h('form', { class:'card notice-settings' },
+      h('header', {}, h('h2', {}, 'Информационное окно'), state),
+      h('label', { class:'row' }, enabled, 'Показывать при каждой загрузке конструктора'),
+      field('Заголовок', title), field('Текст *', body),
+      h('div', { class:'muted small-t' }, 'Выделите важное **двумя звёздочками**. Для списка начните каждую строку с дефиса и пробела.'),
+      field('Ссылка (необязательно)', linkUrl),
+      h('div', { class:'grid2' }, field('Подпись ссылки', linkText), field('Текст кнопки закрытия', closeText)),
+      h('div', { class:'row' }, save, preview, h('span',{class:'grow'}), remove), status);
+    const read = () => parseNotice({ enabled:enabled.checked, title:title.value, body:body.value,
+      linkUrl:linkUrl.value, linkText:linkText.value, closeText:closeText.value });
+    function error(e: unknown) {
+      status.className = 'err small-t';
+      status.textContent = e instanceof Error ? e.message : 'Не удалось сохранить окно.';
+    }
+    async function update(deleting: boolean) {
+      if (save.disabled) return;
+      if (deleting && !confirm('Удалить информационное окно вместе с текстом?')) return;
+      const inputs = [save, remove, preview, enabled, title, body, linkUrl, linkText, closeText];
+      try {
+        const json = deleting ? undefined : read();
+        inputs.forEach(input => input.disabled = true);
+        const saved = await api<Notice | null>(url, { admin:true, method:deleting ? 'DELETE' : 'PUT', json });
+        load(saved);
+        status.className = 'ok small-t';
+        status.textContent = !saved ? 'Окно удалено.' : saved.enabled ? 'Окно опубликовано.' : 'Текст сохранён. Окно скрыто.';
+      } catch (e) { error(e); }
+      finally { inputs.forEach(input => input.disabled = false); }
+    }
+    form.oninput = () => { status.textContent = ''; };
+    form.onsubmit = e => { e.preventDefault(); void update(false); };
+    remove.onclick = () => void update(true);
+    preview.onclick = () => {
+      try { showNotice(read()); } catch (e) { error(e); }
+    };
+    load(initial);
+    main.replaceChildren(form);
+  });
+}
+
 function telegramView(main: HTMLElement) {
   guarded(main, async () => {
     const url = '/api/admin/telegram';
@@ -856,6 +952,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
 }
 
 // ================= запуск =================
+watchBranding();
 (async () => {
   let t = '';
   try { t = sessionStorage.getItem(TOKEN_KEY) ?? ''; } catch { /* нет хранилища */ }
