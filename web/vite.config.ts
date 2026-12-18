@@ -15,7 +15,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    fs: { allow: [path.join(root, '..')] },
+    fs: { allow: [root, path.join(root, '../shared'), path.join(root, '../node_modules')] },
     proxy: { '/api': api, '/uploads': api, '/fonts': api },
   },
 });

@@ -5,7 +5,15 @@ export type Pt = [number, number];
 
 export type Side = 'front' | 'back' | 'left' | 'right' | 'other';
 
+/** Положение габарита на общем холсте в мм. Не меняет локальные координаты детали. */
+export interface Placement {
+  x: number;
+  y: number;
+  rotation: 0 | 90 | 180 | 270;
+}
+
 export interface Piece {
+  layout?: Placement;
   id: string;
   name: string;
   side: Side;
@@ -35,6 +43,7 @@ export interface SizeOption {
 }
 
 export interface Product {
+  description?: string;
   id: string;
   name: string;
   status: 'draft' | 'published';
@@ -182,7 +191,16 @@ export interface Customer {
   name: string;
   phone: string;
   email: string;
+  telegram?: string;
+  vk?: string;
   comment: string;
+}
+
+export interface TelegramSettings {
+  bot: string;
+  account: string;
+  hasToken: boolean;
+  connected: boolean;
 }
 
 export type OrderStatus = 'new' | 'in_work' | 'done' | 'cancelled';
@@ -209,6 +227,8 @@ export interface Order {
   warnings: string[];
   webhook: 'none' | 'sent' | 'failed';
   webhookError: string;
+  telegram: 'none' | 'pending' | 'sending' | 'sent' | 'failed';
+  telegramError: string;
   createdAt: string;
 }
 

@@ -58,6 +58,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+  `
+  ALTER TABLE orders ADD COLUMN telegram TEXT NOT NULL DEFAULT 'none';
+  ALTER TABLE orders ADD COLUMN telegram_error TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export interface UploadRow {
@@ -214,11 +218,11 @@ export class Db {
   }
 
   // ---- заявки ----
-  insertOrder(projectId: string, customer: Customer, snapshot: OrderSnapshot, at: string): number {
+  insertOrder(projectId: string, customer: Customer, snapshot: OrderSnapshot, at: string, queueTelegram = false): number {
     return Number(
       this.db
-        .prepare("INSERT INTO orders(project_id, status, customer, snapshot, webhook, webhook_error, created_at) VALUES(?, 'new', ?, ?, 'none', '', ?)")
-        .run(projectId, JSON.stringify(customer), JSON.stringify(snapshot), at).lastInsertRowid,
+        .prepare("INSERT INTO orders(project_id, status, customer, snapshot, webhook, webhook_error, created_at, telegram) VALUES(?, 'new', ?, ?, 'none', '', ?, ?)")
+        .run(projectId, JSON.stringify(customer), JSON.stringify(snapshot), at, queueTelegram ? 'pending' : 'none').lastInsertRowid,
     );
   }
   private orderRow(r: any): Order {
@@ -238,6 +242,8 @@ export class Db {
       warnings: s.price.warnings,
       webhook: r.webhook,
       webhookError: r.webhook_error,
+      telegram: r.telegram,
+      telegramError: r.telegram_error,
       createdAt: r.created_at,
     };
   }
@@ -257,6 +263,17 @@ export class Db {
   }
   setOrderWebhook(id: number, state: 'sent' | 'failed', error: string) {
     this.db.prepare('UPDATE orders SET webhook = ?, webhook_error = ? WHERE id = ?').run(state, error.slice(0, 300), id);
+  }
+
+  recoverTelegram() {
+    this.db.prepare("UPDATE orders SET telegram='failed', telegram_error='Отправка прервана. Проверьте чат перед повтором.' WHERE telegram='sending'").run();
+    return (this.db.prepare("SELECT id FROM orders WHERE telegram='pending' ORDER BY id").all() as { id: number }[]).map(r => r.id);
+  }
+  claimTelegram(id: number) {
+    return this.db.prepare("UPDATE orders SET telegram='sending', telegram_error='' WHERE id=? AND telegram IN ('pending','none','failed')").run(id).changes > 0;
+  }
+  finishTelegram(id: number, error = '') {
+    this.db.prepare('UPDATE orders SET telegram=?, telegram_error=? WHERE id=?').run(error ? 'failed' : 'sent', error, id);
   }
 
   // ---- уборка ----

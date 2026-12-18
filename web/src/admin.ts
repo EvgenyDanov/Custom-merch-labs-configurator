@@ -1,8 +1,10 @@
-import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption } from '../../shared/types';
+import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption, TelegramSettings } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
+import { telegramProfile } from '../../shared/contact';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
 import { Preview3D, type MeshInfo, type ModelReport } from './preview3d';
 import { MESH_ROLES } from '../../shared/glbBinding';
+import { layoutEditor } from './layoutEditor';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -10,7 +12,7 @@ type PatternFull = PatternInfo & { mmPerUnit: number; warnings: string[]; pieces
 
 const root = document.getElementById('root')!;
 const TOKEN_KEY = 'labs-admin-token';
-let tab: 'products' | 'patterns' | 'pricing' | 'orders' = 'products';
+let tab: 'products' | 'patterns' | 'pricing' | 'orders' | 'telegram' = 'products';
 let preview: Preview3D | null = null;
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-то пошло не так.');
@@ -68,7 +70,7 @@ function loginView(error = '') {
 
 // ================= каркас =================
 function shell() {
-  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['patterns', 'Лекала'], ['pricing', 'Цены'], ['orders', 'Заявки']];
+  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['patterns', 'Лекала'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['telegram', 'Telegram']];
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' }, ...names.map(([k, n]) => h('button', { 'aria-current': String(k === tab), onclick: () => { tab = k; shell(); } }, n)));
   const main = h('main', { id: 'main' });
   root.replaceChildren(h('header', {}, h('h1', { style: { fontSize: '18px' } }, 'Конструктор: админка'), nav, h('span', { class: 'grow' }), h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Открыть конструктор'), h('button', { class: 'small', onclick: () => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ничего */ } setAdminToken(''); loginView(); } }, 'Выйти')), main);
@@ -77,6 +79,7 @@ function shell() {
   if (tab === 'products') productsView(main);
   else if (tab === 'patterns') patternsView(main);
   else if (tab === 'pricing') pricingView(main);
+  else if (tab === 'telegram') telegramView(main);
   else ordersView(main);
 }
 
@@ -251,12 +254,16 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   const piece = () => ed.pieces.find((p) => p.id === cur)!;
   const frontOf = () => ed.pieces.find((p) => p.side === 'front') ?? ed.pieces[0];
+  const layout = layoutEditor(ed);
 
     // --- общие свойства ---
   const general = h('div', { class: 'card' },
     h('h2', {}, 'Изделие'),
     h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
       field('Ткань (из прайса)', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, `${f.name} (×${f.coef})`))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
+    field('Описание бланка для ТЗ', h('textarea', { value: ed.description ?? '', rows: 3, maxLength: 1000,
+      placeholder: 'Крой, состав и плотность ткани, обработка горловины, бирки…',
+      oninput: (e: Event) => { ed.description = (e.target as HTMLTextAreaElement).value; } })),
     // Загрузка пользовательской 3D-модели
     h('div', { class: 'field' },
       h('span', {}, '3D-модель (GLB)'),
@@ -377,9 +384,9 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function renderFields(pc: Piece) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
-    side.addEventListener('change', () => { pc.side = side.value as Piece['side']; });
+    side.addEventListener('change', () => { pc.side = side.value as Piece['side']; layout.refresh(); });
     fieldsBox.replaceChildren(
-      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => (pc.name = v), 'Название детали', 80)), field('Сторона', side)),
+      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; layout.refresh(); }, 'Название детали', 80)), field('Сторона', side)),
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: () => duplicate(pc, false) }, '⧉ Дублировать'),
         h('button', { class: 'small', title: 'Левый рукав → правый: контур и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
@@ -509,6 +516,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   // --- операции над деталями: всё сохраняется на сервере, затем детали обновляются из ответа ---
   function applyServerPieces(p: AdminProduct, select?: string) {
     ed.pieces = p.pieces;
+    layout.reset();
     ed.updatedAt = p.updatedAt;
     if (select) cur = select;
     if (!ed.pieces.some((x) => x.id === cur)) cur = ed.pieces[0]?.id ?? '';
@@ -535,6 +543,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function removePiece(pc: Piece) {
     if (ed.pieces.length <= 1) return;
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
+    layout.reset();
     ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
     cur = ed.pieces[0].id;
     renderPiece();
@@ -572,6 +581,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
         }
       }
       scaleHint = r.scale ?? null;
+      layout.refresh();
       renderPiece();
       reload3d();
       toast(r.matches.length ? `Привязано деталей по форме: ${r.matches.length} из ${ed.pieces.length}.` : 'Не удалось сопоставить детали по форме: привяжите вручную.', !r.matches.length);
@@ -625,9 +635,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   // --- сохранение и публикация ---
   const payload = () => ({
+    description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
-    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
+    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, layout: p.layout ?? null, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
   const act = async (fn: () => Promise<AdminProduct | null>, done: string) => {
@@ -655,7 +666,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ...(ed.problems.length ? [h('div', { class: 'warn small-t' }, 'Перед публикацией: ' + ed.problems.join(' '))] : []),
     status);
 
-  main.replaceChildren(bar, general, sizesBox, colorsBox, pieceBox, bindBox);
+  main.replaceChildren(bar, general, sizesBox, colorsBox, layout.panel, pieceBox, bindBox);
   renderPiece();
   renderBindings();
 }
@@ -698,6 +709,83 @@ function pricingView(main: HTMLElement) {
   });
 }
 
+function telegramView(main: HTMLElement) {
+  guarded(main, async () => {
+    const url = '/api/admin/telegram';
+    const initial = await api<TelegramSettings>(url, { admin: true });
+    // Проверяем длину самого ника, чтобы при вставке ссылки браузер не отрезал её конец.
+    const profileField = (kind: 'bot' | 'account', placeholder: string) => {
+      const input = h('input', { type: 'text', required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder });
+      input.oninput = () => input.setCustomValidity('');
+      input.onchange = () => {
+        const parsed = telegramProfile(input.value, kind);
+        if ('error' in parsed) input.setCustomValidity(parsed.error);
+        else input.value = '@' + parsed.username;
+      };
+      return input;
+    };
+    const bot = profileField('bot', '@example_bot или https://t.me/example_bot');
+    const account = profileField('account', '@username или https://t.me/username');
+    const token = h('input', { type: 'password', autocomplete: 'new-password', spellcheck: false, maxLength: 117 });
+    const state = h('div', { role: 'status' });
+    const status = h('div', { class: 'small-t', 'aria-live': 'polite' });
+    const hint = h('div', { class: 'small-t muted hint' });
+    const save = h('button', { type: 'submit', class: 'primary' }, 'Сохранить');
+    const test = h('button', { type: 'button' }, 'Отправить тестовое сообщение');
+    const reset = h('button', { type: 'button', class: 'danger small' }, 'Отключить бота');
+    function show(cfg: TelegramSettings) {
+      bot.setCustomValidity('');
+      account.setCustomValidity('');
+      bot.value = cfg.bot ? '@' + cfg.bot : '';
+      account.value = cfg.account ? '@' + cfg.account : '';
+      token.value = '';
+      token.placeholder = cfg.hasToken ? '••••••••••••  Сохранён' : 'Токен от BotFather';
+      token.required = !cfg.hasToken;
+      state.className = cfg.connected ? 'ok' : 'muted';
+      state.textContent = cfg.connected ? 'Подключён · @' + cfg.account : cfg.hasToken ? 'Ожидает проверки' : 'Не подключён';
+      reset.hidden = !cfg.hasToken;
+      hint.replaceChildren('Сохраните настройки, затем отправьте /start в личный чат с ',
+        cfg.bot ? h('a', { href: 'https://t.me/' + cfg.bot, target: '_blank', rel: 'noopener noreferrer' }, '@' + cfg.bot) : 'ботом',
+        ' с аккаунта получателя и нажмите кнопку теста. После успешного теста новые заявки будут приходить с ТЗ и ZIP.');
+    }
+    const form = h('form', { class: 'card telegram-settings' },
+      h('header', {}, h('h2', {}, 'Уведомления в Telegram'), state),
+      field('Ник или ссылка на бота', bot), field('Ник или ссылка на личный аккаунт получателя', account), field('Токен бота', token),
+      h('div', { class: 'muted small-t' }, 'Оставьте поле токена пустым, чтобы сохранить действующий токен.'),
+      h('div', { class: 'row' }, save, test), hint, status, h('div', {}, reset));
+    const run = async (action: 'save' | 'test' | 'reset') => {
+      if (save.disabled) return;
+      if (action !== 'reset' && !form.reportValidity()) return;
+      if (action === 'reset' && !confirm('Удалить настройки бота и отключить отправку новых заявок?')) return;
+      const inputs = [save, test, reset, bot, account, token];
+      inputs.forEach(i => i.disabled = true);
+      status.textContent = action === 'test' ? 'Проверяем подключение…' : 'Сохраняем…';
+      try {
+        if (action === 'reset') {
+          show(await api<TelegramSettings>(url, { admin: true, method: 'DELETE' }));
+        } else {
+          show(await api<TelegramSettings>(url, { admin: true, method: 'PUT', json: {
+            bot: bot.value, account: account.value, token: token.value,
+          } }));
+          if (action === 'test') show(await api<TelegramSettings>(url + '/test', { admin: true, method: 'POST' }));
+        }
+        status.className = 'ok small-t';
+        status.textContent = action === 'test' ? 'Тестовое сообщение отправлено.' : action === 'reset' ? 'Бот отключён.' : 'Настройки сохранены.';
+      } catch (e) {
+        status.className = 'err small-t';
+        status.textContent = msg(e);
+      } finally {
+        inputs.forEach(i => i.disabled = false);
+      }
+    };
+    form.onsubmit = e => { e.preventDefault(); void run('save'); };
+    test.onclick = () => void run('test');
+    reset.onclick = () => void run('reset');
+    show(initial);
+    main.replaceChildren(form);
+  });
+}
+
 // ================= заявки =================
 const STATUS: Record<OrderStatus, string> = { new: 'Новая', in_work: 'В работе', done: 'Готово', cancelled: 'Отменена' };
 
@@ -705,23 +793,66 @@ function ordersView(main: HTMLElement) {
   guarded(main, async () => {
     const orders = await api<Order[]>('/api/admin/orders', { admin: true });
     const focus = Number(/order=(\d+)/.exec(location.hash)?.[1] ?? 0);
-    main.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Заявки'),
-      orders.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['№', 'Дата', 'Клиент', 'Изделие', 'Цена', 'Статус', 'Уведомление', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...orders.map((o) => orderRow(o, main, o.id === focus))))) : h('div', { class: 'muted' }, 'Заявок пока нет.')));
+    const card = h('div', { class: 'card' }, h('header', {}, h('h2', {}, 'Заявки'),
+      h('button', { class: 'small', onclick: () => ordersView(main) }, 'Обновить')),
+      orders.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {},
+        ...['№', 'Дата', 'Клиент', 'Изделие', 'Цена', 'Статус', 'Уведомления', 'Документы'].map(t => h('th', {}, t)))),
+        h('tbody', {}, ...orders.map(o => orderRow(o, main, o.id === focus))))) : h('div', { class: 'muted' }, 'Заявок пока нет.'));
+    main.replaceChildren(card);
+    if (orders.some(o => o.telegram === 'pending' || o.telegram === 'sending')) {
+      window.setTimeout(() => { if (card.isConnected) ordersView(main); }, 4000);
+    }
   });
 }
 
 function orderRow(o: Order, main: HTMLElement, focused: boolean) {
   const sel = h('select', { 'aria-label': 'Статус' }, ...(Object.keys(STATUS) as OrderStatus[]).map((s) => h('option', { value: s, selected: s === o.status }, STATUS[s])));
   sel.addEventListener('change', async () => { try { await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', admin: true, json: { status: sel.value } }); toast('Статус обновлён'); } catch (e) { toast(msg(e), true); } });
-  const hook = o.webhook === 'sent' ? h('span', { class: 'ok' }, 'отправлено') : o.webhook === 'failed' ? h('span', { class: 'err', title: o.webhookError }, 'ошибка') : h('span', { class: 'muted' }, '—');
+  const notice = h('div', { class: 'order-notice small-t' });
+  const result = { none: 'не отправлено', pending: 'в очереди', sending: 'отправляется', sent: 'отправлено', failed: 'ошибка' };
+  const retry = (channel: 'telegram' | 'resend', label: string) => {
+    const button = h('button', { class: 'small', onclick: async () => {
+      button.disabled = true;
+      try {
+        const updated = await api<Order>(`/api/admin/orders/${o.id}/${channel}`, { method: 'POST', admin: true });
+        const error = channel === 'telegram' ? updated.telegramError : updated.webhookError;
+        toast(error || 'Отправлено', !!error);
+        ordersView(main);
+      } catch (e) { toast(msg(e), true); }
+      finally { button.disabled = false; }
+    } }, label);
+    return button;
+  };
+  notice.append(h('span', { class: o.telegram === 'sent' ? 'ok' : 'muted' }, 'Telegram · ' + result[o.telegram]));
+  if (o.telegramError) notice.append(h('div', { class: 'err' }, o.telegramError));
+  if (o.telegram === 'failed' || o.telegram === 'none') notice.append(retry('telegram', o.telegram === 'failed' ? 'Повторить отправку' : 'В Telegram'));
+  if (o.webhook !== 'none') notice.append(h('span', { class: o.webhook === 'sent' ? 'ok' : 'err' }, 'Webhook · ' + result[o.webhook]));
+  if (o.webhook === 'failed') notice.append(h('div', { class: 'err' }, o.webhookError), retry('resend','Повторить webhook'));
+  const c = o.customer;
+  const contact = h('td', { class: 'order-contact' }, h('b', {}, c.name));
+  for (const [label, value, href] of [
+    ['Тел.', c.phone, 'tel:' + c.phone.replace(/[^0-9+]/g, '')],
+    ['Telegram', c.telegram, 'https://t.me/' + c.telegram?.slice(1)],
+    ['VK', c.vk, c.vk],
+    ['Почта', c.email, 'mailto:' + c.email],
+  ]) {
+    if (value) contact.append(h('div', { class: 'small-t' }, label + ' ', h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, value)));
+  }
+  if (c.comment) contact.append(h('div', { class: 'muted small-t' }, c.comment));
   return h('tr', { class: focused ? 'sel' : '' },
     h('td', {}, String(o.id)), h('td', {}, fmtDate(o.createdAt)),
-    h('td', {}, h('b', {}, o.customer.name), h('div', { class: 'small-t' }, [o.customer.phone, o.customer.email].filter(Boolean).join(', ')), ...(o.customer.comment ? [h('div', { class: 'muted small-t' }, o.customer.comment)] : [])),
+    contact,
     h('td', {}, o.productName, h('div', { class: 'muted small-t' }, `${o.technique}, ${o.size}, ${o.quantity} шт.`)),
     h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'), ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
     h('td', {}, sel),
-    h('td', {}, hook, ...(o.webhook === 'failed' ? [h('div', { class: 'small-t err' }, o.webhookError), h('button', { class: 'small', onclick: async () => { try { await api(`/api/admin/orders/${o.id}/resend`, { method: 'POST', admin: true }); toast('Отправлено повторно'); ordersView(main); } catch (e) { toast(msg(e), true); } } }, 'Повторить')] : [])),
-    h('td', {}, h('button', { class: 'small', onclick: async () => { try { await download(`/api/admin/orders/${o.id}/export`, true); } catch (e) { toast(msg(e), true); } } }, 'Файлы')));
+    h('td', {}, notice),
+    h('td', {}, h('div', { class: 'order-files' }, ...['ТЗ (PDF)', 'Файлы (ZIP)'].map((label, i) => h('button', { class: 'small', onclick: async (e: Event) => {
+      const button = e.currentTarget as HTMLButtonElement;
+      button.disabled = true;
+      try { await download(`/api/admin/orders/${o.id}/export${i ? '' : '?format=pdf'}`, true); }
+      catch (e) { toast(msg(e), true); }
+      finally { button.disabled = false; }
+    } }, label)))));
 }
 
 // ================= запуск =================

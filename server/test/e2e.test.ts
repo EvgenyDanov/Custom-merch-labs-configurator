@@ -242,7 +242,14 @@ test('e2e: лекало → изделие → версии → проект →
   assert.equal((await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify(evil) })).status, 400);
 
   // экспорт размера L: размеры в мм = лекало × 1.1
-  const ex = await fetch(`${base}/api/projects/${created.body.project.id}/export`);
+  const projectUrl = `${base}/api/projects/${created.body.project.id}`;
+  for (const suffix of ['/export','/export?format=pdf']) assert.equal((await fetch(projectUrl+suffix)).status,404);
+  const submission = await j(await fetch(projectUrl+'/order', { method:'POST', headers:JSON_H,
+    body:JSON.stringify({name:'Иван',phone:'+7 900 123-45-67'}) }));
+  assert.equal(submission.status,201);
+  const exportUrl = `${base}/api/admin/orders/${submission.body.orderId}/export`;
+  assert.equal((await fetch(exportUrl)).status,401);
+  const ex = await fetch(exportUrl, {headers:admin});
   assert.equal(ex.status, 200);
   const zip = await JSZip.loadAsync(Buffer.from(await ex.arrayBuffer()));
   const files = Object.keys(zip.files);
@@ -259,22 +266,34 @@ test('e2e: лекало → изделие → версии → проект →
   const phys = png.indexOf(Buffer.from('pHYs'));
   assert.ok(phys > 0 && png.readUInt32BE(phys + 4) === Math.round(300 / 0.0254));
   const pdf = await PDFDocument.load(await zip.file('techcard.pdf')!.async('nodebuffer'));
-  assert.ok(pdf.getPageCount() >= 2);
+  assert.ok(pdf.getPageCount() >= 3);
+  assert.ok(pdf.getPage(0).getWidth() > pdf.getPage(0).getHeight());
+  assert.ok(pdf.getPage(1).node.Resources()?.toString().includes('/Image'));
+  const direct = await fetch(exportUrl+'?format=pdf', {headers:admin});
+  assert.match(direct.headers.get('content-type')!, /application\/pdf/);
+  assert.equal((await PDFDocument.load(await direct.arrayBuffer())).getPageCount(), pdf.getPageCount());
 
   // правка изделия: админ видит неопубликованные изменения, клиенты — прежнюю версию
   const edit = JSON.parse(JSON.stringify(product));
   edit.pieces[0].centerlineX = 123;
+  edit.description = 'Хлопок, 240 г/м²';
+  edit.pieces[0].layout = { x: -110, y: 30, rotation: 90 };
   const put = await j(await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify(edit) }));
   assert.equal(put.body.dirty, true);
   const pubList = (await j(await fetch(`${base}/api/products`))).body;
   assert.notEqual(pubList[0].pieces[0].centerlineX, 123);
   const pub2 = await j(await fetch(`${base}/api/admin/products/${product.id}/publish`, { method: 'POST', headers: admin }));
   assert.equal(pub2.body.version, 2);
+  assert.deepEqual(pub2.body.pieces[0].layout,edit.pieces[0].layout);
+  assert.equal(pub2.body.description,edit.description);
+  edit.pieces[0].layout.rotation = 12;
+  assert.equal((await fetch(`${base}/api/admin/products/${product.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify(edit) })).status,400);
   // старый проект остаётся на версии 1 и считается как раньше
   const again = await j(await fetch(`${base}/api/projects/${created.body.project.id}`));
   assert.equal(again.body.project.productVersion, 1);
+  assert.equal(again.body.product.pieces[0].layout, undefined);
   assert.equal(again.body.price.total, price.total);
-  assert.equal((await fetch(`${base}/api/projects/${created.body.project.id}/export`)).status, 200);
+  assert.equal((await fetch(exportUrl, {headers:admin})).status, 200);
   const fresh = await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ ...body, layers: [] }) }));
   assert.equal(fresh.body.project.productVersion, 2);
 });
@@ -364,7 +383,121 @@ test('e2e: заявка, вебхук, повторная отправка, эк
   assert.equal(st.body.status, 'in_work');
   const ex = await fetch(`${base}/api/admin/orders/${ok.body.orderId}/export`, { headers: admin });
   assert.equal(ex.status, 200);
+  const urlPdf = `${base}/api/admin/orders/${ok.body.orderId}/export?format=pdf`;
+  assert.equal((await fetch(urlPdf)).status,401);
+  const orderPdf = await fetch(urlPdf, { headers: admin });
+  assert.match(orderPdf.headers.get('content-disposition')!,/order-\d+\.pdf/);
+  assert.ok((await PDFDocument.load(await orderPdf.arrayBuffer())).getPageCount() >= 3);
   assert.ok(Object.keys((await JSZip.loadAsync(Buffer.from(await ex.arrayBuffer()))).files).some((f) => f.endsWith('.png')));
+});
+
+test('Telegram: привязка по полной ссылке, сохранение привязки и защита от обрезанного ника', async t => {
+  const account = 'sample_sample_merch_merch';
+  const link = 'https://t.me/' + account;
+  const { base, close } = startServer({telegramFetch: async (url, opts) => {
+    const method = String(url).split('/').pop();
+    if (method === 'getMe') return Response.json({ok:true, result:{username:'Example_bot'}});
+    if (method === 'getUpdates') return Response.json({ok:true, result:[{message:{
+      text:'/start', chat:{id:123456, type:'private'}, from:{id:123456, username:account, is_bot:false},
+    }}]});
+    assert.equal(method, 'sendMessage');
+    assert.equal(JSON.parse(String(opts?.body)).chat_id, 123456);
+    return Response.json({ok:true, result:{}});
+  }});
+  t.after(close);
+  const settings = base + '/api/admin/telegram';
+  const put = (body:unknown) => fetch(settings, {method:'PUT', headers:{...admin,...JSON_H}, body:JSON.stringify(body)});
+  const bot = 'https://t.me/Example_bot';
+  const saved = await j(await put({bot, account:link, token:'123456:' + 'X'.repeat(35)}));
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body, {bot:'example_bot', account, hasToken:true, connected:false});
+  const connected = await j(await fetch(settings + '/test', {method:'POST', headers:admin}));
+  assert.equal(connected.body.connected, true);
+  assert.deepEqual((await j(await put({bot:'@example_bot', account:'@'+account, token:''}))).body, connected.body);
+  const short = await j(await put({bot, account:link.slice(0,33)}));
+  assert.equal(short.status, 400);
+  assert.match(short.body.error, /обрезан/);
+  assert.equal((await put({bot, account:'@example_bot'})).status, 400);
+  assert.deepEqual((await j(await fetch(settings, {headers:admin}))).body, connected.body);
+});
+
+test('Telegram: привязка получателя, доставка контактов, PDF и ZIP, повтор после ошибки', async t => {
+  const sent: FormData[] = [];
+  let started = false;
+  const telegramFetch: typeof fetch = async (url, opts) => {
+    const method = String(url).split('/').pop();
+    const start = (username: string, type = 'private') => ({
+      message: { text:'/start', chat:{id:123456, type}, from:{id:123456, username, is_bot:false} },
+    });
+    if (method === 'getMe') return Response.json({ok:true,result:{username:'Example_bot'}});
+    if (method === 'getUpdates') return Response.json({ok:true,result:started
+      ? [start('Owner_test')] : [start('wrong_user'),start('owner_test','group')]});
+    if (method === 'sendMessage') {
+      assert.equal(JSON.parse(String(opts?.body)).chat_id,123456);
+      return Response.json({ok:true,result:{}});
+    }
+    if (method === 'sendMediaGroup' && opts?.body instanceof FormData) {
+      sent.push(opts.body);
+      if (sent.length === 1) throw new Error('test network error ' + url);
+      return Response.json({ok:true,result:[{},{}]});
+    }
+    throw new Error('Неожиданный запрос');
+  };
+  const { base, close, db } = startServer({telegramFetch});
+  t.after(close);
+  const settings = base + '/api/admin/telegram';
+  const put = (body: unknown) => fetch(settings,{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify(body)});
+  const testBot = () => fetch(settings+'/test',{method:'POST',headers:admin});
+  for (const method of ['GET','PUT','DELETE']) assert.equal((await fetch(settings,{method})).status,401);
+  assert.equal((await fetch(settings+'/test',{method:'POST'})).status,401);
+  const token = '123456:' + 'X'.repeat(35);
+  const prefs = {bot:'@example_bot',account:'owner_test'};
+  const saved = await j(await put({...prefs,token}));
+  assert.equal(saved.body.hasToken,true);
+  assert.equal(saved.body.connected,false);
+  assert.ok(!JSON.stringify(saved.body).includes(token));
+  assert.ok(!db.getSetting('telegram')!.includes(token));
+  assert.equal((await testBot()).status,409);
+  started = true;
+  assert.equal((await j(await testBot())).body.connected,true);
+  assert.equal((await j(await put({...prefs,token:''}))).body.connected,true);
+  assert.ok(!(await (await fetch(settings,{headers:admin})).text()).includes(token));
+  const {product:draft} = await makePublished(base);
+  const product = (await j(await fetch(`${base}/api/admin/products/${draft.id}/publish`,{method:'POST',headers:admin}))).body;
+  const layers = [{type:'text',text:'TEST',pieceId:product.pieces.find((p:any)=>p.side==='front').id,
+    cx:200,cy:200,width:80,height:20}];
+  const project = (await j(await fetch(base+'/api/projects',{method:'POST',headers:JSON_H,body:JSON.stringify({productId:product.id,layers})}))).body.project;
+  const submit = (body:unknown) => fetch(`${base}/api/projects/${project.id}/order`,{method:'POST',headers:JSON_H,body:JSON.stringify(body)});
+  const contacts = {name:'Алексей',phone:'+79001234567',telegram:'@alex_test',comment:'Срочно'};
+  assert.equal((await submit({...contacts,phone:''})).status,400);
+  assert.equal((await submit({...contacts,telegram:'alex@example.org'})).status,400);
+  assert.equal((await submit({...contacts,telegram:undefined,vk:contacts.telegram})).status,400);
+  assert.equal((await submit({...contacts,vk:'https://vk.com/alex_test'})).status,400);
+  const created = await j(await submit(contacts));
+  assert.equal(created.status,201);
+  const id = created.body.orderId;
+  for (let n=0; n<150 && db.getOrder(id)?.telegram !== 'failed'; n++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(db.getOrder(id)?.telegram,'failed');
+  assert.ok(!db.getOrder(id)!.telegramError.includes(token));
+  const retryUrl = `${base}/api/admin/orders/${id}/telegram`;
+  assert.equal((await fetch(retryUrl,{method:'POST'})).status,401);
+  const retry = () => fetch(retryUrl,{method:'POST',headers:admin});
+  assert.equal((await j(await retry())).body.telegram,'sent');
+  assert.equal((await retry()).status,409);
+  assert.equal(sent.length,2);
+  const files = sent[1];
+  assert.equal(files.get('chat_id'),'123456');
+  const [pdfMsg,zipMsg] = JSON.parse(String(files.get('media')));
+  for (const value of Object.values(contacts)) assert.ok(pdfMsg.caption.includes(value));
+  assert.doesNotMatch(pdfMsg.caption, /ВКонтакте:|Почта:/);
+  assert.equal(pdfMsg.media,'attach://pdf');
+  assert.equal(zipMsg.media,'attach://zip');
+  const pdf = Buffer.from(await (files.get('pdf') as Blob).arrayBuffer());
+  const zip = await JSZip.loadAsync(await (files.get('zip') as Blob).arrayBuffer());
+  assert.deepEqual(pdf,await zip.file('techcard.pdf')!.async('nodebuffer'));
+  assert.ok(Object.keys(zip.files).some(key=>key.endsWith('.png')));
+  assert.equal((await j(await put({...prefs,account:'other_user'}))).body.connected,false);
+  assert.equal((await j(await fetch(settings,{method:'DELETE',headers:admin}))).body.hasToken,false);
 });
 
 test('e2e: перебор токена блокируется', async (t) => {
@@ -385,7 +518,7 @@ test('уборка: старые неиспользуемые загрузки �
   const mk = async (file: string) => (await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ productId: product.id, layers: [lay(file)] }) }))).body.project.id;
   const keepProject = await mk(a.body.file);
   const orderedProject = await mk(b.body.file);
-  await fetch(`${base}/api/projects/${orderedProject}/order`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван', email: 'a@b.ru' }) });
+  await fetch(`${base}/api/projects/${orderedProject}/order`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name: 'Иван', phone: '+79001234567', email: 'a@b.ru' }) });
   const old = '2020-01-01T00:00:00.000Z';
   db.db.prepare('UPDATE uploads SET created_at = ?').run(old);
   db.db.prepare('UPDATE projects SET updated_at = ?').run(old);

@@ -1,5 +1,18 @@
 @font-face { font-family: "DejaVu Sans"; src: url("/fonts/DejaVuSans.ttf") format("truetype"); font-display: block; }
 
+.layout-tools { flex-wrap: wrap; }
+.layout-tools select { width: auto; max-width: 100%; }
+.layout-board {
+  display: block; width: 100%; height: clamp(340px, 58vh, 640px); margin: 12px 0;
+  background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) center / 18px 18px var(--canvas-bg);
+  border: 1px solid var(--line); border-radius: 12px; touch-action: none; user-select: none;
+}
+.layout-board g { cursor: grab; }
+.layout-board g:active { cursor: grabbing; }
+.layout-board polygon { fill: var(--blue); fill-opacity: .13; stroke: var(--blue); vector-effect: non-scaling-stroke; }
+.layout-board .picked polygon { fill: var(--accent); fill-opacity: .24; stroke: var(--accent); stroke-width: 2; }
+.layout-board text { text-anchor: middle; fill: var(--text); }
+
 /* =====================================================================
    Дизайн-система: мягкое «стекло» (полупрозрачные размытые панели) и мягкий неоморфизм
    (выпуклые кнопки и вдавленные поля). Эффекты намеренно приглушены.
@@ -212,7 +225,47 @@ label.f > span { display: block; color: var(--muted); font-size: 12px; margin-bo
 
 dialog { background: var(--panel); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); color: var(--text); border: 1px solid var(--glass-border); border-radius: 22px; padding: 22px; width: min(460px, 92vw); box-shadow: var(--glass-shadow), 0 30px 80px rgba(20, 24, 50, .25); }
 dialog::backdrop { background: rgba(30, 36, 70, .28); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
-dialog form { display: flex; flex-direction: column; gap: 12px; }
+dialog:has(.order-required) { background: color-mix(in srgb, var(--canvas-bg) 96%, transparent); }
+dialog form { display: flex; flex-direction: column; gap: 10px; }
+dialog form p { margin: 0; }
+dialog textarea { min-height: 54px; }
+@media (max-width: 430px) {
+  .order-required { grid-template-columns: 1fr; }
+  dialog:has(.order-required) { padding: 16px; }
+}
+.contact-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.contact-options label {
+  position: relative; display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 6px 8px;
+  cursor: pointer; border: 1px solid transparent; border-radius: 4px;
+  transition: background-color .16s, border-color .16s;
+}
+.contact-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.contact-options label::before {
+  content: ''; width: 18px; height: 18px; border-radius: 50%; background: #fff center / contain no-repeat;
+}
+.contact-options [data-channel="telegram"]::before { background-image: url('./icons/telegram.svg'); }
+.contact-options [data-channel="vk"]::before {
+  border-radius: 0; background: url('./icons/vk.svg') center / contain no-repeat, radial-gradient(#fff 57%, transparent 58%);
+}
+.contact-options [data-channel="email"]::before { background: #e75d40 url('./icons/email.svg') center / 12px no-repeat; }
+.contact-options label:hover { background-color: var(--line); }
+.contact-options label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.contact-options label:has(:checked) {
+  background-color: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+@media (max-width: 360px) {
+  .contact-options { gap: 2px; }
+  .contact-options label { padding-inline: 5px; gap: 4px; font-size: 13px; }
+}
+.privacy-note { line-height: 1.5; }
+.privacy-note a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+dialog .err:empty { display: none; }
+dialog .row, .telegram-settings .row { flex-wrap: wrap; }
+.telegram-settings { max-width: 650px; margin-inline: auto; }
+.telegram-settings .hint { line-height: 1.55; }
+.order-contact { overflow-wrap: anywhere; min-width: 160px; }
+.order-files { display: grid; gap: 6px; min-width: 108px; }
+.order-notice { min-width: 135px; display: grid; gap: 6px; }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--panel); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); border: 1px solid var(--glass-border); border-radius: 14px; padding: 11px 18px; z-index: 50; max-width: 90vw; box-shadow: var(--glass-shadow), 0 12px 30px rgba(20, 24, 50, .18); animation: rise .28s var(--ease); }
 .toast.bad { border-color: var(--danger); }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }

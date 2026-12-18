@@ -73,8 +73,9 @@ test('automatch: перед определяется по более глубо�
   assert.equal(s.find((x) => x.name === 'Спинка')?.pieceId, 'p1');
 });
 
-test('automatch: реальный GLB из CLO (если файл лежит рядом)', { skip: !fs.existsSync('/tmp/model.glb') }, () => {
-  const meshes = readGlbGeometry(fs.readFileSync('/tmp/model.glb'));
+const glbPath = process.env.CLO_GLB ?? '/tmp/model.glb';
+test('automatch: реальный GLB из CLO (если файл лежит рядом)', { skip: !fs.existsSync(glbPath) }, () => {
+  const meshes = readGlbGeometry(fs.readFileSync(glbPath));
   assert.equal(meshes.length, 5);
   const res = matchMeshesToPieces(meshes, toPieces(25.4 / 300));
   assert.equal(res.matches.length, 5);

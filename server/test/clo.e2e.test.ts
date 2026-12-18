@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../app';
+import { PDFDocument } from 'pdf-lib';
 
 const TOKEN = 'test-token-123456';
 const admin = { 'x-admin-token': TOKEN };
@@ -63,6 +64,24 @@ test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → 
   assert.equal(put.body.glbBindings.length, 5);
   const pub = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/publish`, { method: 'POST', headers: admin }));
   assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+  // PDF строится сервером из модели и печатных слоёв без клиентских скриншотов.
+  const bodyPiece = pub.body.pieces.find((p: any) => p.width > 500 && p.height > 700);
+  const project = await j(await fetch(`${base}/api/projects`, { method: 'POST', headers: JSON_H, body: JSON.stringify({
+    productId: pub.body.id, color: '#245245', size: 'M', quantity: 100,
+    layers: [{ type: 'text', text: 'CM', color: '#ffffff', pieceId: bodyPiece.id, cx: 300, cy: 245, width: 120, height: 50 }],
+  }) }));
+  assert.equal(project.status, 201);
+  const order = await j(await fetch(`${base}/api/projects/${project.body.project.id}/order`, {method: 'POST',headers: JSON_H,
+    body: JSON.stringify({name: 'Иван', phone: '+79001234567'})}));
+  assert.equal(order.status,201);
+  const card = await fetch(`${base}/api/admin/orders/${order.body.orderId}/export?format=pdf`, {headers:admin});
+  assert.equal(card.status, 200);
+  const pdf = await PDFDocument.load(await card.arrayBuffer());
+  const imageCount = (i: number) => pdf.getPage(i).node.Resources()?.toString().match(/\/Image-/g)?.length ?? 0;
+  assert.equal(imageCount(0), 2);
+  assert.equal(imageCount(1), 1);
+  assert.equal(imageCount(2), 1);
 
   // 6. зеркальная копия рукава, затем масштаб одной детали и всех
   const sleeve = pub.body.pieces.find((p: any) => p.width < 300 && p.height > 400);

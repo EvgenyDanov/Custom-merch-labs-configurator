@@ -1,8 +1,10 @@
 import type { Layer, PriceResponse, Product } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { printMetrics } from '../../shared/measure';
+import { defaultRotation } from '../../shared/layout';
 import { isDarkColor } from '../../shared/colors';
-import { ApiError, api, download, h, uuid } from './api';
+import { ApiError, api, h, uuid } from './api';
+import { channels, channelKeys, contactProblem, type Channel } from '../../shared/contact';
 import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
 
@@ -79,7 +81,7 @@ function schedulePrice() {
   priceTimer = window.setTimeout(refreshPrice, 350);
 }
 
-async function refreshPrice() {
+async function refreshPrice(requireSave = false) {
   if (!product) return;
   const seq = ++priceSeq;
   try {
@@ -91,6 +93,7 @@ async function refreshPrice() {
     priceResp = r;
     priceError = '';
   } catch (e) {
+    if (requireSave) throw e;
     if (seq !== priceSeq) return;
     priceResp = null;
     priceError = e instanceof ApiError ? e.message : 'Не удалось посчитать цену.';
@@ -105,6 +108,7 @@ function sync(final = true) {
   if (final) {
     renderLayers();
     renderProps();
+    renderActions();
   } else if (!propsRaf) {
     // при перетаскивании панель обновляется не чаще одного раза за кадр
     propsRaf = requestAnimationFrame(() => {
@@ -119,7 +123,9 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
   // Новые слои чуть сдвигаются, чтобы не ложиться ровно друг на друга.
   const n = state.layers.filter((x) => x.pieceId === l.pieceId).length % 6;
   l = { ...l, cx: l.cx + n * 10, cy: l.cy + n * 10 };
-  const layer: Layer = { id: uuid(), visible: true, rotation: 0, ...l } as Layer;
+  const piece = product?.pieces.find(p => p.id === l.pieceId);
+  const angle = piece ? piece.layout?.rotation ?? defaultRotation(piece) : 0;
+  const layer: Layer = { id: uuid(), visible: true, rotation: angle === 270 ? 90 : -angle, ...l } as Layer;
   state.layers.push(layer);
   editor.setLayers(state.layers);
   editor.select(layer.id);
@@ -135,8 +141,8 @@ async function addImage(file: File) {
     const up = await api<{ file: string; widthPx: number; heightPx: number }>('/api/uploads', { method: 'POST', body: fd });
     const z = editor.placementArea()!;
     const ratio = up.heightPx / up.widthPx;
-    let w = z.w * 0.7;
-    if (w * ratio > z.h * 0.9) w = (z.h * 0.9) / ratio;
+    const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
+    const w = Math.min((sideways ? z.h : z.w)*0.7, (sideways ? z.w : z.h)*0.9/ratio);
     labels.set(up.file, file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Изображение');
     addLayer({ pieceId: z.piece.id, type: 'image', file: up.file, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: w, height: w * ratio, srcWidthPx: up.widthPx, srcHeightPx: up.heightPx });
   } catch (e) {
@@ -148,9 +154,10 @@ function addText(text: string, color: string) {
   const z = editor.placementArea();
   if (!z || !text.trim()) return;
   const c = document.createElement('canvas').getContext('2d')!;
-  const hMm = Math.min(30, z.h * 0.2);
+  const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
+  const hMm = Math.min(30, (sideways ? z.w : z.h) * 0.2);
   c.font = `${hMm}px "DejaVu Sans"`;
-  const wMm = Math.min(Math.max(c.measureText(text).width, 5), z.w * 0.9);
+  const wMm = Math.min(Math.max(c.measureText(text).width, 5), (sideways ? z.h : z.w) * 0.9);
   addLayer({ pieceId: z.piece.id, type: 'text', text: text.trim(), color, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: wMm, height: hMm });
 }
 
@@ -171,7 +178,8 @@ function moveLayer(id: string, dir: -1 | 1) {
 
 async function ensureSaved(): Promise<string> {
   if (projectId) {
-    await refreshPriceNow();
+    clearTimeout(priceTimer);
+    await refreshPrice(true);
     return projectId;
   }
   const r = await api<{ project: { id: string } } & PriceResponse>('/api/projects', { method: 'POST', json: body() });
@@ -181,10 +189,6 @@ async function ensureSaved(): Promise<string> {
   priceResp = r;
   renderAll();
   return projectId;
-}
-async function refreshPriceNow() {
-  clearTimeout(priceTimer);
-  await refreshPrice();
 }
 
 async function guard(fn: () => Promise<void>) {
@@ -212,17 +216,31 @@ async function copyLink() {
   }
 }
 
-async function exportZip() {
-  const id = await ensureSaved();
-  await download(`/api/projects/${id}/export`);
-  toast('Архив с принтами 300 dpi и техкартой скачан.');
-}
-
 function orderDialog() {
   const err = h('div', { class: 'err small-t', role: 'alert' });
-  const name = h('input', { type: 'text', name: 'name', required: true, autocomplete: 'name', maxLength: 100 });
-  const phone = h('input', { type: 'tel', name: 'phone', autocomplete: 'tel', placeholder: '+7 …' });
-  const email = h('input', { type: 'email', name: 'email', autocomplete: 'email' });
+  const name = h('input', { type: 'text', name: 'name', required: true, autocomplete: 'name', maxLength: 100, placeholder: 'Как к вам обращаться' });
+  const phone = h('input', { type: 'tel', name: 'phone', required: true, autocomplete: 'tel', maxLength: 30, placeholder: '+7 900 123-45-67' });
+  let selected: Channel = 'telegram';
+  const drafts = new Map<Channel, string>();
+  const contact = h('input', { maxLength: 120, spellcheck: false, autocapitalize: 'none' });
+  const hint = h('span', {});
+  function selectChannel(key: Channel) {
+    drafts.set(selected, contact.value);
+    selected = key;
+    hint.textContent = channels[key].hint;
+    contact.name = key;
+    contact.type = key === 'email' ? 'email' : 'text';
+    contact.inputMode = key === 'vk' ? 'url' : contact.type;
+    contact.autocomplete = key === 'email' ? 'email' : 'off';
+    contact.placeholder = channels[key].example;
+    contact.value = drafts.get(key) ?? '';
+    err.textContent = '';
+  }
+  selectChannel(selected);
+  const contacts = channelKeys.map(key => h('label', { 'data-channel': key },
+    h('input', { type: 'radio', name: 'channel', value: key, checked: key === selected, onchange: () => selectChannel(key) }),
+    channels[key].label,
+  ));
   const comment = h('textarea', { name: 'comment', maxLength: 2000, placeholder: 'Сроки, пожелания, вопросы' });
   const send = h('button', { type: 'submit', class: 'primary' }, 'Отправить заявку');
   const dlg = h(
@@ -231,16 +249,30 @@ function orderDialog() {
     h(
       'form',
       {
-        method: 'dialog',
+        method: 'dialog', noValidate: true,
+        oninput: () => { err.textContent = ''; },
         onsubmit: async (e: Event) => {
           e.preventDefault();
+          if (send.disabled) return;
+          const values: Record<string,string> = {};
+          for (const [key, input] of [['name', name], ['phone', phone], [selected, contact]] as const) {
+            if (input === contact && !input.value.trim()) continue;
+            const error = contactProblem(key,input.value);
+            if (error) {
+              input.focus();
+              err.textContent = error;
+              return;
+            }
+            values[key] = input.value.trim();
+          }
           send.disabled = true;
+          send.textContent = 'Отправляем…';
           err.textContent = '';
           try {
             const id = await ensureSaved();
             const r = await api<{ orderId: number; price: { total: number } | null }>(`/api/projects/${id}/order`, {
               method: 'POST',
-              json: { ...body(), name: name.value, phone: phone.value, email: email.value, comment: comment.value },
+              json: { ...body(), ...values, comment: comment.value },
             });
             dlg.close();
             dlg.remove();
@@ -248,18 +280,27 @@ function orderDialog() {
           } catch (ex) {
             err.textContent = ex instanceof ApiError ? ex.message : 'Не удалось отправить заявку.';
             send.disabled = false;
+            send.textContent = 'Отправить заявку';
           }
         },
       },
-      h('h2', {}, 'Оформить заявку'),
+      h('h2', {}, 'Оставить заявку'),
       h('p', { class: 'muted small-t' }, `${product!.name}, размер ${state.size}, ${state.quantity} шт.${priceResp?.price ? ' Ориентировочно ' + rub(priceResp.price.total) : ''}`),
-      h('label', { class: 'f' }, h('span', {}, 'Имя'), name),
-      h('div', { class: 'grid2' }, h('label', { class: 'f' }, h('span', {}, 'Телефон'), phone), h('label', { class: 'f' }, h('span', {}, 'Почта'), email)),
+      h('div', { class: 'grid2 order-required' },
+        h('label', { class: 'f' }, h('span', {}, 'Имя *'), name),
+        h('label', { class: 'f' }, h('span', {}, 'Телефон *'), phone)),
+      h('div', { class: 'muted small-t', id: 'channel-title' }, 'Как вам удобнее получить ответ?'),
+      h('div', { class: 'contact-options', role: 'radiogroup', 'aria-labelledby': 'channel-title' }, ...contacts),
+      h('label', { class: 'f' }, hint, contact),
       h('label', { class: 'f' }, h('span', {}, 'Комментарий'), comment),
+      h('div', { class: 'muted small-t privacy-note' }, 'Заполняя форму, вы даете согласие на ',
+        h('a', { href: 'https://custom-merch.ru/privacy-policy', target: '_blank', rel: 'noopener noreferrer' },
+          h('strong', {}, 'обработку персональных данных и соглашаетесь с политикой конфиденциальности'))),
       err,
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { dlg.close(); dlg.remove(); } }, 'Отмена'), h('span', { class: 'grow' }), send),
     ),
   );
+  dlg.addEventListener('close', () => dlg.remove(), { once: true });
   document.body.append(dlg);
   dlg.showModal();
 }
@@ -496,23 +537,9 @@ function renderActions() {
   if (!box) return;
   const hasPrints = state.layers.some((l) => l.visible);
   box.replaceChildren(
-    h('button', { class: 'primary', disabled: busy || !hasPrints, onclick: () => guard(async () => orderDialog()) }, 'Оформить заявку'),
-    h('div', { class: 'grid2' },
-      h('button', { disabled: busy || !hasPrints, onclick: () => guard(exportZip) }, 'Скачать файлы'),
-      h('button', { disabled: busy, onclick: () => guard(copyLink) }, projectId ? 'Скопировать ссылку' : 'Сохранить по ссылке')),
-    h('button', { disabled: busy || !hasPrints, onclick: () => exportMockupHD() }, 'Скачать HD-мокап (2000×2000)'),
-    h('div', { class: 'muted small-t' }, 'Файлы: принты в натуральную величину, 300 dpi, и техкарта в PDF.')
+    h('button', { class: 'primary', disabled: busy || !hasPrints, onclick: orderDialog }, 'Оставить заявку'),
+    h('button', { disabled: busy, onclick: () => guard(copyLink) }, 'Скопировать ссылку'),
   );
-}
-
-async function exportMockupHD() {
-  const id = await ensureSaved();
-  const dataUrl = preview.snapshotHD(2000);
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = `mockup-${id}.png`;
-  a.click();
-  toast('HD-мокап скачан (2000×2000px).');
 }
 
 // ---------- загрузка ----------
@@ -529,7 +556,7 @@ async function switchProduct(id: string) {
 function setProduct(p: Product, s: State) {
   product = p;
   state = s;
-  if (!p.colors.some((c) => c.hex.toLowerCase() === state.color.toLowerCase())) state.color = p.colors[0]?.hex ?? '#ffffff';
+  if (!/^#[a-f0-9]{6}$/i.test(state.color)) state.color = p.colors[0]?.hex ?? '#ffffff';
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
   if (!p.techniques.includes(state.technique)) state.technique = p.techniques[0] ?? '';
   editor.setProduct(p);

@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
-import { createCanvas, GlobalFonts, loadImage, type Image } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
+import { buildTechCard } from './techCard';
+import { garmentViews } from './garmentViews';
 import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
-import { printMetrics } from '../../shared/measure';
 import { printPalette } from '../../shared/colors';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -84,6 +83,7 @@ export function uploadPath(uploadsDir: string, file: string): string | null {
 }
 
 export interface PrintFile {
+  pieceId: string;
   name: string;
   pieceName: string;
   label: string;
@@ -99,13 +99,15 @@ export interface PrintFile {
 
 export interface ExportResult {
   zip: Buffer;
+  pdf: Uint8Array;
   prints: PrintFile[];
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[]): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas, pdfOnly: boolean): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
-  const wPx = Math.round(w * PX_PER_MM), hPx = Math.round(h * PX_PER_MM);
+  const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
+  const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
   if (wPx > MAX_SIDE_PX || hPx > MAX_SIDE_PX) {
     throw new Error(`Принт на детали «${g.piece.name}» слишком большой для экспорта (${Math.round(w)}×${Math.round(h)} мм).`);
   }
@@ -115,7 +117,7 @@ async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, img
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   // Дальше рисуем в миллиметрах лекала; scale переводит их в размер выбранного изделия.
-  const k = PX_PER_MM * scale;
+  const k = density * scale;
   let minDpi: number | null = null;
 
   for (const l of g.layers) {
@@ -151,142 +153,46 @@ async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, img
     ctx.restore();
   }
 
-  const png = withDpi(canvas.toBuffer('image/png'), DPI);
+  // В ТЗ и на модели показываем тот же отрисованный принт, включая поворот и прозрачность.
+  const sx = texture.width / g.piece.width, sy = texture.height / g.piece.height;
+  texture.getContext('2d').drawImage(canvas, g.x0 * sx, g.y0 * sy, (g.x1 - g.x0) * sx, (g.y1 - g.y0) * sy);
+  const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), DPI);
   const name = `${g.piece.side}_${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
-  return { name, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png };
+  return { name, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png };
 }
 
-async function buildTechCard(product: Product, project: Project, prints: PrintFile[], warnings: string[], priceResp: PriceResponse, scale: number): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
-  pdf.registerFontkit(fontkit);
-  const font = await pdf.embedFont(fs.readFileSync(FONT_PATH), { subset: true });
-  const charset = new Set(font.getCharacterSet());
-  const safe = (s: string) => [...s].map((c) => (charset.has(c.codePointAt(0)!) ? c : '?')).join('');
-  const W = 595.28, H = 841.89, M = 40;
-  const ink = rgb(0.1, 0.1, 0.12), accent = rgb(0.85, 0.2, 0.15), grey = rgb(0.5, 0.5, 0.55);
-  type Page = ReturnType<PDFDocument['addPage']>;
-  const text = (page: Page, s: string, x: number, y: number, size = 10, color = ink) => page.drawText(safe(s), { x, y, size, font, color });
-
-  let page = pdf.addPage([W, H]);
-  let y = H - M;
-  const room = (need: number) => {
-    if (y < M + need) {
-      page = pdf.addPage([W, H]);
-      y = H - M;
-    }
-  };
-  text(page, 'Техкарта печати', M, y, 20);
-  y -= 26;
-  text(page, product.name, M, y, 14);
-  y -= 22;
-  const colorName = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.name ?? project.color;
-  const price = priceResp.price;
-  const rows: Array<[string, string]> = [
-    ['Изделие', product.name],
-    ['Цвет изделия', `${colorName} (${project.color})`],
-    ['Размер', project.size],
-    ['Тираж', `${project.quantity} шт.`],
-    ['Техника печати', project.technique],
-    ['Ткань', product.fabric],
-    ['Цена', price ? `${price.total} руб. (${price.perItem} руб./шт.)` : 'не рассчитана: ' + priceResp.problems.join(' ')],
-    ['Дата', new Date().toISOString().slice(0, 10)],
-  ];
-  for (const [kk, v] of rows) {
-    room(30);
-    text(page, kk, M, y, 10, grey);
-    text(page, v.length > 80 ? v.slice(0, 80) + '…' : v, M + 150, y, 10);
-    y -= 16;
-  }
-  y -= 10;
-  text(page, 'Принты', M, y, 12);
-  y -= 18;
-  for (const p of prints) {
-    room(70);
-    text(page, p.name, M, y, 9);
-    y -= 12;
-    text(page, `${p.pieceName}: ${Math.round(p.w)} × ${Math.round(p.h)} мм, от левого края детали ${Math.round(p.x)} мм, от верха ${Math.round(p.y)} мм${p.minDpi ? `, ${p.minDpi} dpi` : ''}`, M + 10, y, 9, grey);
-    y -= 12;
-    text(page, `Цвета (${p.palette.length}): ${p.palette.join(' ')}`, M + 10, y, 9, grey);
-    y -= 16;
-  }
-  if (price) {
-    y -= 4;
-    room(60);
-    text(page, 'Состав цены', M, y, 12);
-    y -= 18;
-    for (const l of price.lines) {
-      room(30);
-      text(page, `${l.label}: ${Math.round(l.areaMm2 / 100)} см², ${l.colors || 'полноцвет'}${l.colors ? ' цв.' : ''}, ${l.perItemRub} руб./шт.${l.setupRub ? `, формы ${l.setupRub} руб.` : ''}`, M, y, 9);
-      y -= 13;
-    }
-    for (const n of price.notes) {
-      room(30);
-      text(page, n, M, y, 9, grey);
-      y -= 13;
-    }
-  }
-  if (warnings.length) {
-    y -= 8;
-    room(60);
-    text(page, 'Предупреждения', M, y, 12, accent);
-    y -= 16;
-    for (const w of warnings) {
-      room(30);
-      text(page, '• ' + (w.length > 110 ? w.slice(0, 110) + '…' : w), M, y, 9, accent);
-      y -= 13;
-    }
-  }
-
-  // По странице на деталь с принтами: контур в масштабе, зоны, габариты принтов.
-  for (const piece of product.pieces) {
-    const list = prints.filter((p) => p.pieceName === piece.name);
-    if (!list.length) continue;
-    const pg = pdf.addPage([W, H]);
-    text(pg, `Деталь: ${piece.name}`, M, H - M, 14);
-    text(pg, `Габарит детали ${Math.round(piece.width * scale)} × ${Math.round(piece.height * scale)} мм`, M, H - M - 18, 9, grey);
-    const availW = W - 2 * M, availH = H - 2 * M - 80;
-    const kk = Math.min(availW / piece.width, availH / piece.height);
-    const ox = M + (availW - piece.width * kk) / 2;
-    const oyTop = H - M - 50;
-    const d = 'M' + piece.contour.map(([px, py]) => `${(px * kk).toFixed(2)} ${(py * kk).toFixed(2)}`).join('L') + 'Z';
-    pg.moveTo(ox, oyTop);
-    pg.drawSvgPath(d, { borderColor: ink, borderWidth: 1 });
-    if (piece.centerlineX !== undefined) {
-      const x = ox + piece.centerlineX * kk;
-      pg.drawLine({ start: { x, y: oyTop }, end: { x, y: oyTop - piece.height * kk }, color: rgb(0.12, 0.42, 0.72), thickness: 0.7, dashArray: [3, 3] });
-      text(pg, 'Центр', x + 3, oyTop - 12, 7, rgb(0.12, 0.42, 0.72));
-    }
-    if (piece.necklineY !== undefined) {
-      const y = oyTop - piece.necklineY * kk;
-      pg.drawLine({ start: { x: ox, y }, end: { x: ox + piece.width * kk, y }, color: rgb(0.12, 0.42, 0.72), thickness: 0.7, dashArray: [3, 3] });
-      text(pg, 'Линия горловины', ox + 3, y + 3, 7, rgb(0.12, 0.42, 0.72));
-    }
-    for (const p of list) {
-      const px = (p.x / scale) * kk, pw = (p.w / scale) * kk, ph = (p.h / scale) * kk, py = (p.y / scale) * kk;
-      pg.drawRectangle({ x: ox + px, y: oyTop - py - ph, width: pw, height: ph, borderColor: accent, borderWidth: 1.2, color: accent, opacity: 0.08 });
-      text(pg, `${Math.round(p.w)} × ${Math.round(p.h)} мм`, ox + px + 3, oyTop - py - ph + 3, 8, accent);
-      // Те же расчёты, что на холсте и в левой панели клиента (shared/measure.ts).
-      const notes: string[] = [];
-      const m = printMetrics(piece, { cx: (p.x + p.w / 2) / scale, cy: (p.y + p.h / 2) / scale, width: p.w / scale, height: p.h / scale, rotation: 0 });
-      const mm = (v: number) => `${Math.round(Math.abs(v) * scale)} мм`;
-      if (m.neckline) notes.push(`От горловины: ${mm(m.neckline.distance)}${m.neckline.distance < -0.05 ? ' (выше линии)' : ''}`);
-      if (m.center) notes.push(m.center.straddles ? `От центра: слева ${mm(m.center.toLeft)}, справа ${mm(m.center.toRight)}` : `От центра: ${mm(m.center.nearest)}`);
-      if (notes.length) text(pg, notes.join('  |  '), ox + px + 3, oyTop - py - ph - 10, 7, accent);
-    }
-  }
-  return pdf.save();
+interface ExportOptions {
+  product: Product;
+  project: Project;
+  pricing: Pricing;
+  uploadsDir: string;
+  price?: PriceResponse;
+  order?: { id: number; comment: string; date: string };
 }
 
-export async function buildExport(opts: { product: Product; project: Project; pricing: Pricing; uploadsDir: string }): Promise<ExportResult> {
+async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   const { product, project, pricing, uploadsDir } = opts;
   const scale = sizeScale(product, project.size);
-  const priceResp = calcPrice({ project, product, pricing });
+  const priceResp = opts.price ?? calcPrice({ project, product, pricing });
   const warnings: string[] = [...priceResp.warnings];
   const prints: PrintFile[] = [];
   const imgCache = new Map<string, Image>();
 
-  for (const g of groupPrints(product, project).prints) {
-    const pf = await renderPrint(g, scale, uploadsDir, imgCache, warnings);
+  const textures = new Map<string, Canvas>();
+  const groups = groupPrints(product, project).prints;
+  const resolution = Math.min(1400, Math.floor(4000 / Math.sqrt(new Set(groups.map(g => g.piece.id)).size)));
+  for (const g of groups) {
+    const piece = g.piece;
+    let texture = textures.get(piece.id);
+    if (!texture) {
+      const k = resolution / Math.max(piece.width, piece.height);
+      texture = createCanvas(Math.max(1, Math.round(piece.width * k)), Math.max(1, Math.round(piece.height * k)));
+      const ctx = texture.getContext('2d');
+      ctx.fillStyle = project.color;
+      ctx.fillRect(0, 0, texture.width, texture.height);
+      textures.set(piece.id, texture);
+    }
+    const pf = await renderPrint(g, scale, uploadsDir, imgCache, warnings, texture, pdfOnly);
     prints.push(pf);
     if (pf.minDpi !== null && pf.minDpi < 150) warnings.push(`Низкое разрешение у принта «${pf.name}»: ${pf.minDpi} dpi (нужно не меньше 150, лучше 300).`);
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
@@ -300,10 +206,30 @@ export async function buildExport(opts: { product: Product; project: Project; pr
     if (n > 1) p.name = p.name.replace(/\.png$/, `_${n}.png`);
   }
 
+  let views: Buffer[] = [];
+  if (product.glbUrl && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(product.glbUrl)) {
+    try {
+      const file = path.join(uploadsDir, path.basename(product.glbUrl));
+      views = garmentViews(await fs.promises.readFile(file), product, project.color, textures);
+    } catch (e) {
+      console.warn('Не удалось построить 3D-превью для ТЗ:', e);
+    }
+  }
+  if (!views.length) warnings.push('3D-превью недоступно. Проверьте файл модели и привязки деталей.');
+  const pdf = await buildTechCard({ product, project, prints, warnings, priceResp, scale, textures, views, order: opts.order, fontPath: FONT_PATH });
+  return { prints, pdf, warnings };
+}
+
+export async function buildPdf(opts: ExportOptions) {
+  return prepare(opts, true);
+}
+
+export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
+  const { prints, pdf, warnings } = await prepare(opts, false);
   const zip = new JSZip();
   for (const p of prints) zip.file(`prints/${p.name}`, p.png);
-  zip.file('techcard.pdf', await buildTechCard(product, project, prints, warnings, priceResp, scale));
+  zip.file('techcard.pdf', pdf);
   if (warnings.length) zip.file('warnings.txt', warnings.join('\n') + '\n');
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  return { zip: buf, prints, warnings };
+  return { zip: buf, pdf, prints, warnings };
 }

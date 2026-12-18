@@ -6,6 +6,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import { loadImage } from '@napi-rs/canvas';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
+import { parseContacts } from '../shared/contact';
+import { Telegram } from './lib/telegram';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
@@ -15,7 +17,7 @@ import { readGlbGeometry } from './lib/glbGeometry';
 import { matchMeshesToPieces } from './lib/shapeMatch';
 import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
-import { buildExport, slug, uploadPath } from './lib/export';
+import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { HttpError, limiter, rateLimit } from './lib/guards';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
@@ -28,6 +30,7 @@ export interface AppOptions {
   dataDir: string;
   adminToken: string;
   orderWebhook?: WebhookConfig;
+  telegramFetch?: typeof fetch;
   /** Сколько дней хранить проекты без заявок. */
   projectTtlDays?: number;
   /** Значение express «trust proxy», если сервис стоит за nginx. */
@@ -50,6 +53,9 @@ export function createApp(opts: AppOptions) {
   const db = new Db(opts.dataDir);
   const app = express();
   const exportSlot = limiter(2);
+  const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
+  const deliverySlot = limiter(1);
+  let closed = false;
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
   const ttlDays = opts.projectTtlDays ?? 180;
 
@@ -220,33 +226,36 @@ export function createApp(opts: AppOptions) {
     res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
 
-  app.get('/api/projects/:id/export', rateLimit({ windowMs: 60_000, max: 10, message: 'Слишком много запросов на экспорт.' }), async (req, res) => {
-    const project = db.getProject(String(req.params.id));
-    if (!project) throw new HttpError(404, 'Проект не найден.');
-    const product = projectProduct(project);
-    await sendExport(res, product, project);
-  });
+  // Производственные файлы строятся только по неизменяемому снимку заявки.
+  function exportOptions(order: Order) {
+    const snap = db.getOrderSnapshot(order.id);
+    if (!snap) throw new HttpError(404, 'Заявка не найдена.');
+    if (!groupPrints(snap.product, snap.project).prints.length) throw new HttpError(422, 'В заявке нет принтов.');
+    return { ...snap, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
+      order: { id: order.id, date: order.createdAt, comment: order.customer.comment } };
+  }
+  const exportName = (order: Order) => `labs-${slug(order.productName)}-order-${order.id}`;
 
-  async function sendExport(res: Response, product: Product, project: Project) {
-    if (!groupPrints(product, project).prints.length) throw new HttpError(422, 'В проекте нет принтов внутри зон печати.');
-    const result = await exportSlot(() => buildExport({ product, project, pricing: db.getPricing(), uploadsDir: db.uploadsDir }));
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="labs-${slug(product.name)}-${project.id.slice(0, 8)}.zip"`);
-    res.setHeader('X-Export-Warnings', String(result.warnings.length));
-    res.send(result.zip);
+  function deliverTelegram(id: number) {
+    return deliverySlot(async () => {
+      if (closed || !db.claimTelegram(id)) return;
+      try {
+        const order = db.getOrder(id)!;
+        await telegram.deliver(order, () => exportSlot(async () => {
+          const { pdf, zip } = await buildExport(exportOptions(order));
+          return { pdf, zip, basename: exportName(order) };
+        }));
+        if (!closed) db.finishTelegram(id);
+      } catch (e) {
+        if (!closed) db.finishTelegram(id, e instanceof HttpError ? e.message : 'Не удалось отправить заявку в Telegram.');
+      }
+    });
   }
 
-  function parseCustomer(b: any): Customer {
-    const name = str(b?.name, 100);
-    const phone = str(b?.phone, 30);
-    const email = str(b?.email, 120);
-    const comment = str(b?.comment, 2000);
-    if (!name) throw new HttpError(400, 'Укажите имя.');
-    if (phone && phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Телефон указан неверно.');
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, 'Почта указана неверно.');
-    if (!phone && !email) throw new HttpError(400, 'Укажите телефон или почту, чтобы с вами связаться.');
-    return { name, phone, email, comment };
+  function enqueue(id: number) {
+    setImmediate(() => void deliverTelegram(id).catch(() => console.error('Ошибка очереди Telegram, заявка №', id)));
   }
+  for (const id of db.recoverTelegram()) enqueue(id);
 
   async function deliverWebhook(order: Order) {
     if (!opts.orderWebhook) return;
@@ -257,7 +266,12 @@ export function createApp(opts: AppOptions) {
   app.post('/api/projects/:id/order', rateLimit({ windowMs: 3600_000, max: 10, message: 'Слишком много заявок с вашего адреса.' }), async (req, res) => {
     const cur = db.getProject(String(req.params.id));
     if (!cur) throw new HttpError(404, 'Проект не найден.');
-    const customer = parseCustomer(req.body);
+    let customer: Customer;
+    try {
+      customer = parseContacts(req.body ?? {});
+    } catch (e) {
+      throw new HttpError(400, e instanceof Error ? e.message : 'Проверьте контактные данные.');
+    }
     const product = projectProduct(cur);
     // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
     const project = req.body?.layers ? buildProject(req.body, product, cur) : cur;
@@ -265,7 +279,9 @@ export function createApp(opts: AppOptions) {
     project.orderedAt = nowIso();
     db.saveProject(project);
     const price = calcPrice({ project, product, pricing: db.getPricing() });
-    const id = db.insertOrder(project.id, customer, { project, product, price }, nowIso());
+    const notify = telegram.settings().connected;
+    const id = db.insertOrder(project.id, customer, { project, product, price }, nowIso(), notify);
+    if (notify) enqueue(id);
     const order = db.getOrder(id)!;
     await deliverWebhook(order);
     res.status(201).json({ orderId: id, price: price.price, problems: price.problems });
@@ -274,6 +290,28 @@ export function createApp(opts: AppOptions) {
   // ================= админ API =================
   app.get('/api/admin/check', ...adminGuard, (_req, res) => {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
+  });
+
+  const telegramLimit = rateLimit({ windowMs: 60_000, max: 10, message: 'Повторите попытку через минуту.' });
+  app.get('/api/admin/telegram', ...adminGuard, (_req, res) => {
+    res.set('Cache-Control', 'no-store').json(telegram.settings());
+  });
+  app.put('/api/admin/telegram', ...adminGuard, telegramLimit, (req, res) => {
+    res.json(telegram.save(req.body ?? {}));
+  });
+  app.delete('/api/admin/telegram', ...adminGuard, (_req, res) => {
+    res.json(telegram.disconnect());
+  });
+  app.post('/api/admin/telegram/test', ...adminGuard, telegramLimit, async (_req, res) => {
+    res.json(await telegram.test());
+  });
+  app.post('/api/admin/orders/:id/telegram', ...adminGuard, telegramLimit, async (req, res) => {
+    const order = db.getOrder(Number(req.params.id));
+    if (!order) throw new HttpError(404, 'Заявка не найдена.');
+    if (!telegram.settings().connected) throw new HttpError(409, 'Подключите бота в разделе Telegram.');
+    if (!['none','failed'].includes(order.telegram)) throw new HttpError(409, 'Заявка уже отправлена или отправляется.');
+    await deliverTelegram(order.id);
+    res.json(db.getOrder(order.id));
   });
 
   app.get('/api/admin/pricing', ...adminGuard, (_req, res) => {
@@ -417,6 +455,7 @@ export function createApp(opts: AppOptions) {
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const b = req.body ?? {};
     product.name = str(b.name, 120) || product.name;
+    if (b.description !== undefined) product.description = str(b.description, 1000) || undefined;
     product.fabric = str(b.fabric, 60) || product.fabric;
     if (b.glbUrl !== undefined) {
       const modelUrl = str(b.glbUrl, 200);
@@ -433,8 +472,13 @@ export function createApp(opts: AppOptions) {
       for (const raw of b.pieces) {
         const cur = product.pieces.find((p) => p.id === raw?.id);
         if (!cur) continue;
+        if (next.some((p) => p.id === cur.id)) throw new HttpError(400, 'Деталь повторяется.');
+        const layout = raw.layout === undefined ? cur.layout : raw.layout;
+        if (layout != null && (![layout.x, layout.y].every((v) => Number.isFinite(v) && Math.abs(v) <= 100000) ||
+          ![0, 90, 180, 270].includes(layout.rotation))) throw new HttpError(400, 'Некорректная расстановка лекал.');
         next.push({
           id: cur.id,
+          layout: layout ? { x: layout.x, y: layout.y, rotation: layout.rotation } : undefined,
           name: str(raw.name, 80) || cur.name,
           side: ['front', 'back', 'left', 'right', 'other'].includes(raw.side) ? raw.side : cur.side,
           glbKey: str(raw.glbKey, 64) || cur.glbKey,
@@ -481,7 +525,10 @@ export function createApp(opts: AppOptions) {
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const f = Number(req.body?.factor);
     if (!(f >= 0.02 && f <= 50)) throw new HttpError(400, 'Коэффициент масштаба должен быть от 0,02 до 50.');
-    product.pieces = product.pieces.map((p) => scalePiece(p, f));
+    product.pieces = product.pieces.map((p) => ({
+      ...scalePiece(p, f),
+      layout: p.layout && { ...p.layout, x: p.layout.x * f, y: p.layout.y * f },
+    }));
     product.updatedAt = nowIso();
     db.saveProduct(product);
     res.json(adminView(product));
@@ -570,9 +617,15 @@ export function createApp(opts: AppOptions) {
   });
 
   app.get('/api/admin/orders/:id/export', ...adminGuard, rateLimit({ windowMs: 60_000, max: 20, message: 'Слишком много запросов на экспорт.' }), async (req, res) => {
-    const snap = db.getOrderSnapshot(Number(String(req.params.id)));
-    if (!snap) throw new HttpError(404, 'Заявка не найдена.');
-    await sendExport(res, snap.product, snap.project);
+    const order = db.getOrder(Number(req.params.id));
+    if (!order) throw new HttpError(404, 'Заявка не найдена.');
+    const pdfOnly = req.query.format === 'pdf';
+    const result = await exportSlot(() => pdfOnly ? buildPdf(exportOptions(order)) : buildExport(exportOptions(order)));
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Type', pdfOnly ? 'application/pdf' : 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${exportName(order)}.${pdfOnly ? 'pdf' : 'zip'}"`);
+    res.setHeader('X-Export-Warnings', String(result.warnings.length));
+    res.send('zip' in result ? result.zip : Buffer.from(result.pdf));
   });
 
   // Шрифт, которым сервер рисует надписи в принтах: тот же отдаём в превью, чтобы совпадала ширина.
@@ -634,6 +687,7 @@ export function createApp(opts: AppOptions) {
     db,
     housekeeping,
     close() {
+      closed = true;
       clearInterval(timer);
       db.close();
     },
