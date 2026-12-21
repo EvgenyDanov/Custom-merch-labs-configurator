@@ -24,6 +24,8 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
         quantity: order.quantity,
         total: order.price?.total ?? null,
         perItem: order.price?.perItem ?? null,
+        printTotal: order.price?.printTotal,
+        garmentTotal: order.price?.garmentTotal,
         problems: order.problems,
         warnings: order.warnings,
         adminUrl: cfg.publicUrl ? `${cfg.publicUrl.replace(/\/$/, '')}/admin.html#order=${order.id}` : null,

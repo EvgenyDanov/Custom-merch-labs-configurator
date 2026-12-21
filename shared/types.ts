@@ -142,6 +142,8 @@ export interface FormTier {
 }
 
 export interface Pricing {
+  dtf?: import('./dtf').DtfRates;
+  garments?: import('./dtf').GarmentRates;
   /** Цена 1 мм² печати пластизолью на белой ткани до наценки, руб. */
   baseRubPerMm2: number;
   /** Наценка зависит от тиража: markupShape / тираж + markupFloor. */
@@ -161,6 +163,9 @@ export interface Pricing {
 }
 
 export interface PriceLine {
+  format?: string;
+  widthMm?: number;
+  heightMm?: number;
   label: string;
   areaMm2: number;
   colors: number;
@@ -171,6 +176,9 @@ export interface PriceLine {
 }
 
 export interface PriceResult {
+  /** Для ДТФ без цены бланка total и perItem относятся только к печати. */
+  printTotal?: number;
+  garmentTotal?: number | null;
   qty: number;
   perItem: number;
   total: number;

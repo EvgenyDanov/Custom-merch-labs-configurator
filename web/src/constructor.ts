@@ -82,6 +82,13 @@ function body() {
 function schedulePrice() {
   saveDraft();
   clearTimeout(priceTimer);
+  // Не показываем цену предыдущего тиража во время ожидания нового расчёта.
+  priceSeq++;
+  if (priceResp || priceError) {
+    priceResp = null;
+    priceError = '';
+    renderPrice();
+  }
   priceTimer = window.setTimeout(refreshPrice, 350);
 }
 
@@ -320,7 +327,10 @@ function orderDialog() {
         },
       },
       h('h2', {}, 'Оставить заявку'),
-      h('p', { class: 'muted small-t' }, `${product!.name}, размер ${state.size}, ${state.quantity} шт.${priceResp?.price ? ' Ориентировочно ' + rub(priceResp.price.total) : ''}`),
+      h('p', { class: 'muted small-t' }, `${product!.name}, размер ${state.size}, ${state.quantity} шт.`,
+        priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
+          ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
+          : 'Ориентировочно ' + rub(priceResp.price.total))),
       h('div', { class: 'grid2 order-required' },
         h('label', { class: 'f' }, h('span', {}, 'Имя *'), name),
         h('label', { class: 'f' }, h('span', {}, 'Телефон *'), phone)),
@@ -364,8 +374,10 @@ function renderSide() {
     h('div', { class: 'grid2' },
       section('Размер', h('div', { class: 'chips', role: 'group', 'aria-label': 'Размер' }, ...p.sizes.map((s) =>
         h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; editor.setGarmentScale(scale()); sync(); renderSide(); redrawRulers(); } }, s.name)))),
-      section('Тираж, шт', h('input', { type: 'number', min: 1, max: 100000, step: 1, value: String(state.quantity), 'aria-label': 'Тираж', oninput: (e: Event) => { state.quantity = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value) || 1)); schedulePrice(); } }))),
-    section('Техника печати', h('select', { 'aria-label': 'Техника', onchange: (e: Event) => { state.technique = (e.target as HTMLSelectElement).value; schedulePrice(); } }, ...p.techniques.map((t) => h('option', { value: t, selected: t === state.technique }, t)))),
+      section('Тираж, шт', h('input', { type: 'number', min: 1, max: 100000, step: 1, value: String(state.quantity), 'aria-label': 'Тираж',
+        oninput: (e: Event) => { state.quantity = Math.min(100000, Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value) || 1))); schedulePrice(); },
+        onchange: (e: Event) => { (e.target as HTMLInputElement).value = String(state.quantity); } }))),
+    section('Техника печати', h('strong', {}, state.technique)),
     layersSection(),
     h('div', { id: 'props' }),
     h('div', { id: 'price' }),
@@ -459,6 +471,7 @@ function renderProps() {
   box.append(h('div', { class: 'props' },
     h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
+    h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт.'),
     l.type === 'text' ? h('div', { class: 'row' },
       h('input', { type: 'text', value: l.text ?? '', maxLength: 100, 'aria-label': 'Текст', oninput: (e: Event) => { l.text = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } }),
       h('input', { type: 'color', value: l.color ?? '#000000', 'aria-label': 'Цвет', oninput: (e: Event) => { l.color = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } })) : null,
@@ -511,7 +524,7 @@ function pieceInfo(): HTMLElement {
     h('div', { class: 'metrics' },
       metricRow('Габарит детали', `${fmtU(piece.width * k)} × ${fmtU(piece.height * k)}`),
       ...(piece.centerlineX === undefined && piece.necklineY === undefined ? [] : [metricRow('Контрольные линии', [piece.necklineY !== undefined ? `горловина на ${fmtU(piece.necklineY * k)} от верха` : '', piece.centerlineX !== undefined ? `центр на ${fmtU(piece.centerlineX * k)} от края` : ''].filter(Boolean).join('; '))])),
-    h('div', { class: 'muted small-t' }, 'Перетащите принт на любое место детали. Выберите его, чтобы увидеть размеры и отступы.'));
+    h('div', { class: 'muted small-t' }, 'Нажмите на принт, чтобы изменить размер и угол поворота. Перетащите сам принт, чтобы переместить его.'));
 }
 function unitSelectEl() {
   return h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
@@ -552,13 +565,18 @@ function renderPrice() {
   else if (!r) card.append(h('div', { class: 'muted' }, 'Считаем…'));
   else if (r.price) {
     const p = r.price;
+    const printOnly = p.garmentTotal == null;
     card.append(
+      h('strong',{},printOnly ? 'Печать за тираж' : 'Итого за тираж'),
       h('div', { class: 'total' }, rub(p.total)),
-      h('div', { class: 'muted small-t' }, `${rub(p.perItem)} за изделие при тираже ${p.qty} шт.`),
-      h('table', {}, ...p.lines.map((l) => h('tr', {}, h('td', {}, `${l.label}, ${Math.round(l.areaMm2 / 100)} см², ${l.colors ? l.colors + ' цв.' : 'полноцвет'}`), h('td', {}, rub(l.perItemRub * p.qty + l.setupRub))))),
-      ...(p.lines.some((l) => l.setupRub) ? [h('div', { class: 'muted small-t' }, `В том числе формы: ${rub(p.lines.reduce((s, l) => s + l.setupRub, 0))}`)] : []),
+      h('div', { class: 'muted small-t' }, `${rub(p.perItem)} за шт. × ${p.qty} шт.`),
+      h('table', {class:'breakdown'}, h('tbody',{},
+        h('tr',{},h('td',{},'Изделия'),h('td',{},printOnly ? 'по запросу' : rub(p.garmentTotal!))),
+        h('tr',{},h('td',{},'ДТФ-печать'),h('td',{},rub(p.printTotal ?? p.total))),
+        ...p.lines.map(l=>h('tr',{class:'muted'},h('td',{},l.label+' · '+l.format,
+          h('div',{},fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см')), h('td',{},rub(l.perItemRub)+'/шт.'))))),
       ...p.notes.map((n) => h('div', { class: 'muted small-t' }, n)),
-      h('div', { class: 'muted small-t' }, 'Цена ориентировочная, окончательно подтверждает менеджер.'));
+      h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
     card.append(h('div', { class: 'muted' }, 'Цена не рассчитана'));
   }

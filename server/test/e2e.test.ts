@@ -13,6 +13,7 @@ import { createApp } from '../app';
 import { parsePatternSvg } from '../lib/svgPattern';
 import http from 'node:http';
 import { calcPrice } from '../../shared/pricing';
+import { DTF_NAME, dtfFormat, initialRates, validRates } from '../../shared/dtf';
 import { effectiveDpi } from '../../shared/prints';
 import { DEFAULT_PRICING } from '../lib/defaultPricing';
 import type { Layer, Product, Project } from '../../shared/types';
@@ -82,6 +83,51 @@ const mkProduct = (over: Partial<Product> = {}): Product => ({
 });
 const imgLayer = (over: Partial<Layer> = {}): Layer => ({ id: 'l', pieceId: 'p1', type: 'image', file: 'x', cx: 200, cy: 150, width: 210, height: 300, rotation: 0, visible: true, palette: ['#ff0000', '#00ff00', '#0000ff'], ...over });
 const mkProject = (layers: Layer[], over: Partial<Project> = {}): Project => ({ id: 'pr', productId: 'prod', productVersion: 1, color: '#111111', size: 'M', technique: 'Шелкография, пластизоль', quantity: 100, layers, createdAt: '', updatedAt: '', ...over });
+
+test('ДТФ: все 35 ставок калькулятора, обе границы каждого тиража и поворот', () => {
+  const product = mkProduct();
+  for (const [width, height, expected] of [
+    [100,150,[210,195,130,110,104,100,90]],
+    [150,200,[320,200,165,150,145,140,120]],
+    [200,300,[430,250,220,200,200,175,175]],
+    [300,420,[540,350,300,300,275,265,230]],
+    [380,480,[650,520,500,475,440,420,385]],
+  ] as const) {
+    for (const [i,quantity] of [1,9,10,26,27,50,51,100,101,300,301,500,501,1000].entries()) {
+      const project = mkProject([imgLayer({width,height,cy:250,rotation:i%2*90})],{quantity,technique:DTF_NAME});
+      const {price} = calcPrice({product,project,pricing:DEFAULT_PRICING});
+      assert.equal(price?.total,expected[Math.floor(i/2)]*quantity);
+      assert.equal(price?.garmentTotal,null);
+    }
+  }
+});
+
+test('ДТФ: формат по двум сторонам, масштаб изделия и нестандартный заказ', () => {
+  assert.equal(dtfFormat(160,210)?.name,'A4');
+  assert.equal(dtfFormat(151,50)?.name,'A5');
+  assert.equal(dtfFormat(480,380)?.name,'Макс.');
+  assert.equal(dtfFormat(481,10),undefined);
+  const quote = (width:number, quantity:number) => calcPrice({product:mkProduct(),
+    project:mkProject([imgLayer({width,height:100})],{quantity,size:'L',technique:DTF_NAME}),pricing:DEFAULT_PRICING});
+  assert.equal(quote(150,50).price?.total,165*50);
+  assert.equal(quote(120,1001).price,null);
+  assert.equal(quote(440,50).price,null);
+  assert.equal(validRates({...initialRates,A3:[0,1,1,1,1,1,1]}),false);
+  assert.equal(validRates({...initialRates,A4:[1.111,1,1,1,1,1,1]}),false);
+});
+
+test('ДТФ: два нанесения и одна футболка на изделие, без доплат за цвета, ткань и формы', () => {
+  const product = mkProduct({fabric:'Толстовка'});
+  const project = mkProject([imgLayer({width:160,height:210,cy:120}),imgLayer({width:100,height:150,cy:380})],
+    {quantity:50,technique:DTF_NAME});
+  const pricing = {...DEFAULT_PRICING,garments:{prod:[null,null,500,null,null,null,null]}};
+  const {price} = calcPrice({product,project,pricing});
+  assert.deepEqual(price?.lines.map(l=>l.format),['A4','A6']);
+  assert.equal(price?.printTotal,17500);
+  assert.equal(price?.garmentTotal,25000);
+  assert.equal(price?.perItem,850);
+  assert.equal(price?.total,42500);
+});
 
 test('price: контрольная точка прайса — 100 шт, А4, 3 цвета + подложка ≈ 133 руб/шт, формы 4×750', () => {
   const r = calcPrice({ project: mkProject([imgLayer()]), product: mkProduct(), pricing: DEFAULT_PRICING });
@@ -226,8 +272,12 @@ test('e2e: лекало → изделие → версии → проект →
   assert.equal(created.status, 201);
   const price = created.body.price;
   assert.ok(price && price.total > 0, JSON.stringify(created.body.problems));
-  // палитра слоя берётся с сервера, а не от клиента: у картинки 2 цвета + надпись + подложка
-  assert.equal(price.lines[0].colors, 4);
+  assert.deepEqual(created.body.product.techniques,['ДТФ-печать']);
+  assert.equal(price.lines[0].colors, 0);
+  assert.equal(price.lines[0].setupRub, 0);
+  assert.equal(price.garmentTotal,null);
+  assert.equal(price.printTotal,price.total);
+  assert.deepEqual(created.body.project.layers[0].palette,up.body.palette);
   assert.ok(created.body.warnings.some((w: string) => /за её пределами/.test(w)));
   // «живая» цена без сохранения совпадает
   const live = await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }));
@@ -327,9 +377,28 @@ test('e2e: прайс в админке, публикация проверяет
   const front = pub.body.pieces.find((p: any) => p.side === 'front');
   const body = { productId: product.id, quantity: 100, layers: [{ pieceId: front.id, type: 'image', file: up.body.file, cx: 200, cy: 200, width: 150, height: 100, rotation: 0 }] };
   const p1 = (await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }))).body.price.total;
-  await fetch(`${base}/api/admin/pricing`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({ ...pr.body, baseRubPerMm2: pr.body.baseRubPerMm2 * 2 }) });
+  assert.equal(p1,11000);
+  const putRates = (rates:unknown) => fetch(base+'/api/admin/pricing',{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify(rates)});
+  assert.equal((await putRates({...pr.body,dtf:{...pr.body.dtf,A6:[0]}})).status,422);
+  pr.body.dtf.A6[3] = 125.5;
+  assert.equal((await putRates(pr.body)).status,200);
   const p2 = (await j(await fetch(`${base}/api/price`, { method: 'POST', headers: JSON_H, body: JSON.stringify(body) }))).body.price.total;
-  assert.ok(p2 > p1);
+  assert.equal(p2,12550);
+  const garments = { [product.id]:[null,null,null,500,null,null,null] };
+  assert.equal((await putRates({...pr.body,garments})).status,200);
+  const withGarment = await j(await fetch(base+'/api/price',{method:'POST',headers:JSON_H,body:JSON.stringify({...body,technique:'Шелкография, пластизоль'})}));
+  assert.equal(withGarment.body.price.total,62550);
+  assert.equal(withGarment.body.price.garmentTotal,50000);
+  const post = (url:string, data:unknown) => fetch(base+url,{method:'POST',headers:JSON_H,body:JSON.stringify(data)}).then(j);
+  const project = (await post('/api/projects',body)).body.project;
+  const saved = await post('/api/projects/'+project.id+'/order',{name:'Иван',phone:'+79001234567'});
+  assert.equal(saved.body.price.total,62550);
+  pr.body.dtf.A6[3] = 150;
+  assert.equal((await putRates({...pr.body,garments})).status,200);
+  assert.equal((await post('/api/price',body)).body.price.total,65000);
+  const orders = (await j(await fetch(base+'/api/admin/orders',{headers:admin}))).body;
+  assert.equal(orders[0].price.total,62550);
+  assert.equal(orders[0].technique,DTF_NAME);
 });
 
 test('e2e: заявка, вебхук, повторная отправка, экспорт из снимка', async (t) => {

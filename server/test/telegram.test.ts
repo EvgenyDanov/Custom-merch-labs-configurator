@@ -11,6 +11,14 @@ const order: Order = {
   problems: [], warnings: [], webhook: 'none', webhookError: '', telegram: 'pending', telegramError: '', createdAt: '',
 };
 
+test('Telegram: печать без цены изделия и общий итог с ценой изделия', () => {
+  const price = {...order.price!, printTotal:11000, garmentTotal:null, total:11000, perItem:220};
+  const partial = orderCaption({...order,price}).replace(/\u00a0/g,' ');
+  assert.ok(partial.includes('Изделия · по запросу\nПечать · <b>11 000 ₽</b>'));
+  const full = orderCaption({...order,price:{...price,garmentTotal:25000,total:36000,perItem:720}}).replace(/\u00a0/g,' ');
+  assert.ok(full.includes('Изделия · 25 000 ₽\nПечать · 11 000 ₽\nИтого · <b>36 000 ₽</b>'));
+});
+
 test('Telegram: краткий расчёт за тираж и штуку, VK копируется отдельно, пустые поля скрыты', () => {
   const caption = orderCaption(order).replace(/\u00a0/g, ' ');
   assert.equal(caption, [

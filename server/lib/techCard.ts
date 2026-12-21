@@ -227,11 +227,14 @@ export async function buildTechCard(data: Card) {
     for (const warning of warnings) paragraph('• ' + warning);
   }
   const rub = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '\u00a0руб.';
-  paragraph('Расчёт стоимости печати', true);
+  paragraph(price?.garmentTotal != null ? 'Расчёт стоимости заказа' : 'Расчёт стоимости печати', true);
   if (price) {
+    if (price.garmentTotal === null) paragraph('Стоимость изделий не включена и уточняется отдельно.');
+    else if (price.garmentTotal !== undefined && price.printTotal !== undefined)
+      paragraph('Изделия — ' + rub(price.garmentTotal) + ' · Печать — ' + rub(price.printTotal));
     paragraph(`${rub(price.total)} за тираж · ${rub(price.perItem)}/шт.`);
     for (const l of price.lines) {
-      paragraph(`${l.label} · ${mm(l.areaMm2/100)} см² · ${l.colors ? l.colors+' цв.' : 'полноцвет'}`);
+      paragraph(`${l.label} · ${mm(l.areaMm2/100)} см² · ${l.format ?? (l.colors ? l.colors+' цв.' : 'полноцвет')}`);
       paragraph(`${rub(l.perItemRub)}/шт.${l.setupRub ? ' · формы '+rub(l.setupRub) : ''}`, false, muted);
     }
     for (const n of price.notes) paragraph(n, false, muted);

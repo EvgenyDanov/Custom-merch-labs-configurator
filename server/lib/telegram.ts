@@ -36,7 +36,11 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
   const hex = order.color.toUpperCase();
   const color = order.colorName && order.colorName.toUpperCase() !== hex ? value(order.colorName, 55) + ' ' : '';
   const calculation = price
-    ? '<b>Предварительный расчёт</b>\n<b>' + rub(price.total) + '</b> за тираж' +
+    ? '<b>Предварительный расчёт</b>\n' +
+      (price.garmentTotal === null ? 'Изделия · по запросу\nПечать · ' :
+        price.garmentTotal !== undefined && price.printTotal !== undefined
+          ? 'Изделия · ' + rub(price.garmentTotal) + '\nПечать · ' + rub(price.printTotal) + '\nИтого · ' : '') +
+      '<b>' + rub(price.total) + '</b> за тираж' +
       (order.quantity > 1 ? ' · ' + rub(price.perItem) + '/шт.' : '')
     : '<b>Стоимость по запросу</b>';
   const details = [

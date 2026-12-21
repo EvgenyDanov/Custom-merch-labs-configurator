@@ -1,5 +1,7 @@
 import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption, TelegramSettings } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
+import { DTF_NAME } from '../../shared/dtf';
+import { dtfEditor } from './dtfEditor';
 import { telegramProfile } from '../../shared/contact';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
 import { Preview3D, type MeshInfo, type ModelReport } from './preview3d';
@@ -264,7 +266,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const general = h('div', { class: 'card' },
     h('h2', {}, 'Изделие'),
     h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
-      field('Ткань (из прайса)', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, `${f.name} (×${f.coef})`))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
+      field('Ткань', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, f.name))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
     field('Описание бланка для ТЗ', h('textarea', { value: ed.description ?? '', rows: 3, maxLength: 1000,
       placeholder: 'Крой, состав и плотность ткани, обработка горловины, бирки…',
       oninput: (e: Event) => { ed.description = (e.target as HTMLTextAreaElement).value; } })),
@@ -300,9 +302,8 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
           return h('div', {}, fileInput, btn, status);
         })()),
     ),
-    h('h3', {}, 'Техники печати'),
-    h('div', { class: 'chips' }, ...pricing.techniques.map((t) => { const c = h('input', { type: 'checkbox', checked: ed.techniques.includes(t.name) }); c.addEventListener('change', () => { ed.techniques = c.checked ? [...ed.techniques, t.name] : ed.techniques.filter((x) => x !== t.name); }); return h('label', { class: 'row' }, c, t.name); })),
-    ...(ed.techniques.filter((t) => !pricing.techniques.some((x) => x.name === t)).length ? [h('div', { class: 'warn small-t' }, 'В изделии есть техники, которых нет в прайсе: они не пройдут публикацию.')] : []));
+    h('h3', {}, 'Техника печати'),
+    h('div', {}, DTF_NAME));
 
   // --- размеры ---
   const sizesBox = h('div');
@@ -678,38 +679,11 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 // ================= цены =================
 function pricingView(main: HTMLElement) {
   guarded(main, async () => {
-    const p = await api<Pricing>('/api/admin/pricing', { admin: true });
-    const status = h('div');
-    const n = (label: string, key: 'baseRubPerMm2' | 'markupShape' | 'markupFloor' | 'colorStep' | 'maxSpotColors' | 'minOrderRub' | 'minOrderBelowQty', hint: string, step: string | number = 'any') => {
-      const i = h('input', { type: 'number', step: String(step), value: String(p[key]), 'aria-label': label });
-      i.addEventListener('input', () => ((p as any)[key] = i.value === '' ? NaN : Number(i.value)));
-      return h('label', { class: 'f' }, h('span', {}, label), i, h('span', { class: 'muted small-t' }, hint));
-    };
-    const techBox = h('div'), fabBox = h('div'), formBox = h('div');
-    const renderTech = () => techBox.replaceChildren(h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Техника', 'Коэфф.', 'Печать', 'Подложка на тёмном', 'Доп. цвета', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...p.techniques.map((t, i) => {
-      const mode = h('select', { 'aria-label': 'Способ печати' }, h('option', { value: 'spot', selected: t.mode === 'spot' }, 'по цветам (формы)'), h('option', { value: 'full', selected: t.mode === 'full' }, 'полноцвет'));
-      mode.addEventListener('change', () => (t.mode = mode.value as 'spot' | 'full'));
-      const ub = h('input', { type: 'checkbox', checked: t.underbase, 'aria-label': 'Подложка' });
-      ub.addEventListener('change', () => (t.underbase = ub.checked));
-      return h('tr', {}, h('td', {}, textInput(t.name, (v) => (t.name = v), 'Техника', 60)), h('td', {}, numInput(t.coef, (v) => (t.coef = v), { step: 0.01, label: 'Коэффициент' })), h('td', {}, mode), h('td', {}, ub), h('td', {}, numInput(t.extraColors, (v) => (t.extraColors = v), { min: 0, max: 5, label: 'Доп. цвета' })), h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить', onclick: () => { p.techniques.splice(i, 1); renderTech(); } }, '✕')));
-    }))), h('div', {}, h('button', { class: 'small', onclick: () => { p.techniques.push({ name: '', coef: 1, mode: 'spot', underbase: false, extraColors: 0 }); renderTech(); } }, '＋ Техника')));
-    const renderFab = () => fabBox.replaceChildren(h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Ткань / изделие'), h('th', {}, 'Коэфф.'), h('th', {}))), h('tbody', {}, ...p.fabrics.map((f, i) => h('tr', {}, h('td', {}, textInput(f.name, (v) => (f.name = v), 'Ткань', 60)), h('td', {}, numInput(f.coef, (v) => (f.coef = v), { step: 0.01, label: 'Коэффициент' })), h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить', onclick: () => { p.fabrics.splice(i, 1); renderFab(); } }, '✕')))))), h('div', {}, h('button', { class: 'small', onclick: () => { p.fabrics.push({ name: '', coef: 1 }); renderFab(); } }, '＋ Ткань')));
-    const renderForm = () => formBox.replaceChildren(h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Принт до, мм²'), h('th', {}, 'Форма на 1 цвет, ₽'), h('th', {}))), h('tbody', {}, ...p.formTiers.map((t, i) => h('tr', {}, h('td', {}, numInput(t.maxAreaMm2, (v) => (t.maxAreaMm2 = v), { label: 'Площадь' })), h('td', {}, numInput(t.rub, (v) => (t.rub = v), { label: 'Цена формы' })), h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить', onclick: () => { p.formTiers.splice(i, 1); renderForm(); } }, '✕')))))), h('div', {}, h('button', { class: 'small', onclick: () => { p.formTiers.push({ maxAreaMm2: 100000, rub: 0 }); renderForm(); } }, '＋ Формат')));
-    renderTech(); renderFab(); renderForm();
-    main.replaceChildren(
-      h('div', { class: 'card' }, h('h2', {}, 'Формула цены'),
-        h('p', { class: 'muted small-t', style: { margin: 0 } }, 'На изделие = площадь принта × цена за мм² × (форма кривой ÷ тираж + пол) × коэфф. техники × коэфф. ткани × (1 + надбавка × (цветов − 1)). Формы — отдельно: цветов × цена формы формата. Цвета: краски принта, +1 подложка на тёмной ткани (если техника с подложкой), + доп. цвета техники.'),
-        h('div', { class: 'grid2' }, n('Цена за мм², ₽', 'baseRubPerMm2', 'пластизоль на белой ткани, до наценки'), n('Форма кривой тиража', 'markupShape', 'константа кривой (в таблице — 105.11)'), n('Пол наценки', 'markupFloor', 'наценка при очень большом тираже'), n('Надбавка за цвет', 'colorStep', '0.03 = +3% за каждый цвет сверх первого', 0.01), n('Максимум цветов красками', 'maxSpotColors', 'больше — только полноцвет', 1), n('Минимальный заказ, ₽', 'minOrderRub', '0 — не применять'), n('…для тиража меньше, шт', 'minOrderBelowQty', 'например 50', 1))),
-      h('div', { class: 'card' }, h('h2', {}, 'Техники'), techBox),
-      h('div', { class: 'card' }, h('h2', {}, 'Ткани и изделия'), fabBox),
-      h('div', { class: 'card' }, h('h2', {}, 'Формы'), h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Форма выбирается по площади принта (габарит принта на изделии, мм²; для справки: А4 ≈ 62 000, 28×41 см = 114 800, 38×48 см = 182 400). Принт больше последнего формата не рассчитывается.'), formBox),
-      h('div', { class: 'card' }, h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => {
-        status.replaceChildren();
-        try {
-          Object.assign(p, await api<Pricing>('/api/admin/pricing', { method: 'PUT', admin: true, json: p }));
-          toast('Прайс сохранён. Новые цены действуют сразу.');
-        } catch (e) { status.replaceChildren(errorBlock(e)); }
-      } }, 'Сохранить прайс')), status));
+    const [pricing, products] = await Promise.all([
+      api<Pricing>('/api/admin/pricing', { admin:true }),
+      api<Product[]>('/api/admin/products', { admin:true }),
+    ]);
+    main.replaceChildren(dtfEditor(pricing, products, errorBlock, toast));
   });
 }
 
@@ -939,7 +913,9 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
     h('td', {}, String(o.id)), h('td', {}, fmtDate(o.createdAt)),
     contact,
     h('td', {}, o.productName, h('div', { class: 'muted small-t' }, `${o.technique}, ${o.size}, ${o.quantity} шт.`)),
-    h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'), ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
+    h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
+      o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
+      ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
     h('td', {}, sel),
     h('td', {}, notice),
     h('td', {}, h('div', { class: 'order-files' }, ...['ТЗ (PDF)', 'Файлы (ZIP)'].map((label, i) => h('button', { class: 'small', onclick: async (e: Event) => {

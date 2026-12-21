@@ -30,14 +30,34 @@ export interface ViewState {
 export class Editor2D {
   private stage: Konva.Stage;
   private layer = new Konva.Layer();
+  // Рамка живёт в экранных координатах и не уничтожается при перестроении лекал.
+  private controls = new Konva.Layer();
   private tr = new Konva.Transformer({
     rotateEnabled: true,
     rotationSnaps: [0, 90, 180, 270],
     rotationSnapTolerance: 4,
-    anchorSize: 9,
-    borderStroke: '#d6402c',
-    anchorStroke: '#d6402c',
+    flipEnabled: false,
+    keepRatio: true,
+    anchorSize: 11,
+    anchorCornerRadius: 3,
+    anchorStrokeWidth: 2,
+    borderStroke: '#ef741a',
+    borderStrokeWidth: 1.5,
+    anchorStroke: '#ef741a',
     anchorFill: '#fff',
+    rotateAnchorOffset: 42,
+    rotateLineVisible: false,
+    anchorStyleFunc: (anchor) => {
+      anchor.hitStrokeWidth(10);
+      if (anchor.hasName('rotater')) {
+        anchor.setAttrs({ width:16, height:16, offsetX:8, offsetY:8, cornerRadius:8, fill:'#ff801f', stroke:'#fff' });
+      }
+    },
+    boundBoxFunc: (oldBox, next) => {
+      if (this.tr.getActiveAnchor() === 'rotater') return next;
+      const px = this.k * this.zoom;
+      return Math.min(next.width,next.height) < px || Math.max(next.width,next.height) > 3000 * px ? oldBox : next;
+    },
     ignoreStroke: true,
   });
   private views: View[] = [];
@@ -54,7 +74,6 @@ export class Editor2D {
   private insetT = 0;
   private measureGroup: Konva.Group | null = null;
   private measureRaf = 0;
-  private measureOverride: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'> | undefined;
   /** Начало и конец перетаскивания/трансформации: 3D переходит в облегчённый режим. */
   onInteract: (active: boolean) => void = () => {};
   private readonly minZoom = 0.25;
@@ -76,7 +95,8 @@ export class Editor2D {
 
   constructor(private container: HTMLElement) {
     this.stage = new Konva.Stage({ container: container as HTMLDivElement, width: Math.max(10, container.clientWidth), height: Math.max(10, container.clientHeight) });
-    this.stage.add(this.layer);
+    this.stage.add(this.layer, this.controls);
+    this.controls.add(this.tr);
     this.layer.on('dragmove dragend', () => this.onViewChange(this.zoom, this.viewState()));
     this.stage.on('mousedown touchstart', (e) => {
       if (this.tool === 'pan') {
@@ -185,6 +205,9 @@ export class Editor2D {
   setTool(tool: 'select' | 'pan') {
     this.tool = tool;
     this.panning = false;
+    this.layer.listening(tool === 'select');
+    this.controls.visible(tool === 'select');
+    this.updateMeasurements();
     this.stage.container().style.cursor = tool === 'pan' ? 'grab' : 'default';
   }
 
@@ -309,7 +332,6 @@ export class Editor2D {
         this.nodes.set(l.id, node);
       }
     });
-    this.layer.add(this.tr);
     this.attachTransformer();
     this.updateMeasurements();
     this.layer.batchDraw();
@@ -343,7 +365,15 @@ export class Editor2D {
       l.cx = x;
       l.cy = y;
     };
-    node.on('dragstart transformstart', () => this.onInteract(true));
+    node.on('dragstart transformstart', () => {
+      if (this.selectedId !== l.id) {
+        this.activePieceId = l.pieceId;
+        this.selectedId = l.id;
+        this.attachTransformer();
+        this.onSelect(l.id);
+      }
+      this.onInteract(true);
+    });
     node.on('dragmove', () => {
       constrain();
       this.scheduleMeasurements();
@@ -355,21 +385,23 @@ export class Editor2D {
       this.onChange(true);
       this.onInteract(false);
     });
-    node.on('transform', () => {
-      // Пока тянут рамку, слой ещё не обновлён: берём размеры прямо с узла.
-      this.scheduleMeasurements({ cx: node.x(), cy: node.y(), width: Math.max(1, node.width() * Math.abs(node.scaleX())), height: Math.max(1, node.height() * Math.abs(node.scaleY())), rotation: node.rotation() });
-    });
-    node.on('transformend', () => {
-      const w = Math.max(1, node.width() * node.scaleX());
-      const hh = Math.max(1, node.height() * node.scaleY());
-      node.scale({ x: 1, y: 1 });
-      l.width = w;
-      l.height = hh;
+    const readTransform = () => {
+      // Konva меняет масштаб узла. В проекте храним размеры в мм в координатах детали.
+      l.width = Math.max(1, node.width() * Math.abs(node.scaleX()));
+      l.height = Math.max(1, node.height() * Math.abs(node.scaleY()));
       l.rotation = node.rotation();
       l.cx = node.x();
       l.cy = node.y();
-      this.onChange(true);
+    };
+    node.on('transform', () => {
+      readTransform();
+      this.scheduleMeasurements();
+      this.onChange(false);
+    });
+    node.on('transformend', () => {
+      readTransform();
       this.build();
+      this.onChange(true);
       this.onInteract(false);
     });
     return node;
@@ -377,19 +409,16 @@ export class Editor2D {
 
 
   /** Размерные линии не чаще одного раза за кадр: на быстрых движениях мыши событий больше, чем кадров. */
-  private scheduleMeasurements(override?: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>) {
-    this.measureOverride = override;
+  private scheduleMeasurements() {
     if (this.measureRaf) return;
     this.measureRaf = requestAnimationFrame(() => {
       this.measureRaf = 0;
-      const o = this.measureOverride;
-      this.measureOverride = undefined;
-      this.updateMeasurements(o);
+      this.updateMeasurements();
     });
   }
 
   /** Пересоздаёт размерные линии выбранного принта. Дёшево, поэтому вызывается при каждом движении, повороте, зуме. */
-  private updateMeasurements(override?: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>) {
+  private updateMeasurements() {
     if (this.measureRaf) {
       cancelAnimationFrame(this.measureRaf);
       this.measureRaf = 0;
@@ -402,7 +431,7 @@ export class Editor2D {
       const g = new Konva.Group({ listening: false });
       view.group.add(g);
       this.measureGroup = g;
-      this.drawMeasurements(view.piece, override ? { ...l, ...override } : l, g);
+      this.drawMeasurements(view.piece, l, g);
     }
     this.layer.batchDraw();
   }
@@ -445,8 +474,15 @@ export class Editor2D {
       const nx = (dy / len) * offset, ny = (-dx / len) * offset;
       dim(a[0] + nx, a[1] + ny, b[0] + nx, b[1] + ny, text);
     };
-    side(corners[0], corners[1], 14 * inv, this.fmtLen(l.width));
-    side(corners[3], corners[0], 14 * inv, this.fmtLen(l.height));
+    // Рисуем соединитель под размерной подписью, чтобы не перечёркивать цифры.
+    if (this.tool === 'select') {
+      const x = (corners[0][0]+corners[1][0])/2, y = (corners[0][1]+corners[1][1])/2;
+      const length = this.tr.rotateAnchorOffset() * inv;
+      g.add(new Konva.Line({ points:[x,y,x+Math.sin(rad)*length,y-Math.cos(rad)*length],
+        stroke:this.tr.borderStroke(), strokeWidth:1.5*inv, listening:false }));
+    }
+    side(corners[0], corners[1], 18 * inv, this.fmtLen(l.width));
+    side(corners[3], corners[0], 37 * inv, this.fmtLen(l.height));
 
     // Отступ от линии горловины до верха принта.
     if (m.neckline) {
@@ -485,7 +521,6 @@ export class Editor2D {
     const l = this.layers.find((x) => x.id === this.selectedId);
     if (node && l) {
       this.tr.enabledAnchors(l.type === 'image' ? ['top-left', 'top-right', 'bottom-left', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'middle-left', 'middle-right', 'top-center', 'bottom-center']);
-      this.tr.keepRatio(l.type === 'image');
       this.tr.nodes([node]);
     } else this.tr.nodes([]);
     this.layer.batchDraw();
@@ -516,6 +551,7 @@ export class Editor2D {
   }
 
   dispose() {
+    cancelAnimationFrame(this.measureRaf);
     this.ro.disconnect();
     this.offImage();
     this.stage.destroy();

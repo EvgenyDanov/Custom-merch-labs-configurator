@@ -1,6 +1,7 @@
 import type { Pricing, PriceLine, PriceResponse, Product, Project } from './types';
 import { isDarkColor, printColorCount } from './colors';
 import { groupPrints, sizeScale } from './prints';
+import { DTF_NAME, dtfFormat, initialRates, tier, validRates, validGarments } from './dtf';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -28,15 +29,38 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
   const qty = Math.max(1, Math.floor(project.quantity || 1));
 
   const tech = pricing.techniques.find((t) => t.name === project.technique);
-  if (!tech) problems.push(`Техники «${project.technique}» нет в прайсе.`);
+  const dtf = project.technique === DTF_NAME;
+  if (!dtf && !tech) problems.push(`Техники «${project.technique}» нет в прайсе.`);
   const fabric = pricing.fabrics.find((f) => f.name === product.fabric);
-  if (!fabric) problems.push(`Ткани «${product.fabric}» нет в прайсе.`);
+  if (!dtf && !fabric) problems.push(`Ткани «${product.fabric}» нет в прайсе.`);
 
   const scale = sizeScale(product, project.size);
   const { prints, outside } = groupPrints(product, project);
   for (const o of outside) warnings.push(o.reason === 'not-printable' ? `На детали «${o.piece.name}» печать не предусмотрена: слой не напечатается и в цену не входит.` : `Слой на детали «${o.piece.name}» стоит за её пределами: он не напечатается и в цену не входит.`);
   for (const p of prints) if (p.outsideRatio > 0.05) warnings.push(`Принт на детали «${p.piece.name}» частично выходит за контур детали (${Math.round(p.outsideRatio * 100)}%).`);
   if (!prints.length) problems.push('В макете нет принтов.');
+  if (dtf && prints.length) {
+    const rates = pricing.dtf ?? initialRates;
+    const index = tier(qty);
+    const lines: PriceLine[] = [];
+    if (index < 0) return { price:null, problems:['Для тиража свыше 1000 шт. стоимость уточнит менеджер.'], warnings };
+    for (const p of prints) {
+      const widthMm = (p.x1 - p.x0) * scale, heightMm = (p.y1 - p.y0) * scale;
+      const format = dtfFormat(widthMm, heightMm);
+      if (!format) {
+        problems.push(`«${p.label}» не помещается в формат 38 × 48 см. Уменьшите принт или запросите расчёт.`);
+        continue;
+      }
+      lines.push({ label:p.label, format:format.name, widthMm, heightMm,
+        areaMm2:Math.round(widthMm * heightMm), colors:0, setupRub:0, perItemRub:rates[format.key][index] });
+    }
+    if (problems.length) return { price:null, problems, warnings };
+    const printUnit = rub2(lines.reduce((sum, line) => sum + line.perItemRub, 0));
+    const garment = pricing.garments?.[product.id]?.[index] ?? null;
+    const perItem = rub2(printUnit + (garment ?? 0));
+    const garmentTotal = garment === null ? null : rub2(garment * qty);
+    return { price:{ qty, perItem, total:rub2(perItem * qty), printTotal:rub2(printUnit * qty), garmentTotal, lines, notes:[] }, problems, warnings };
+  }
   if (!tech || !fabric || !prints.length) return { price: null, problems, warnings };
 
   const dark = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.dark ?? isDarkColor(project.color);
@@ -118,6 +142,8 @@ export function parsePricing(raw: any): { ok: true; pricing: Pricing } | { ok: f
     if (new Set(names).size !== names.length) errors.push(`${label}: названия повторяются.`);
   }
   const pricing: Pricing = {
+    dtf: raw?.dtf,
+    garments: raw?.garments,
     baseRubPerMm2: n(raw?.baseRubPerMm2, 'Цена за мм²', 0.000001, 1000),
     markupShape: n(raw?.markupShape, 'Форма кривой тиража', 0, 100000),
     markupFloor: n(raw?.markupFloor, 'Пол наценки', 0, 1000),
@@ -129,5 +155,7 @@ export function parsePricing(raw: any): { ok: true; pricing: Pricing } | { ok: f
     minOrderRub: n(raw?.minOrderRub, 'Минимальный заказ, руб', 0, 10_000_000),
     minOrderBelowQty: Math.round(n(raw?.minOrderBelowQty, 'Порог тиража для минимального заказа', 0, 1_000_000)),
   };
+  if (raw?.dtf !== undefined && !validRates(raw.dtf)) errors.push('Укажите все ставки ДТФ в рублях от 0,01 до 1 000 000 с точностью до копейки.');
+  if (raw?.garments !== undefined && !validGarments(raw.garments)) errors.push('Проверьте цены изделий. Неизвестные цены оставьте пустыми.');
   return errors.length ? { ok: false, errors } : { ok: true, pricing };
 }

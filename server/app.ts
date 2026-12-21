@@ -12,6 +12,7 @@ import { iconPath } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { calcPrice, parsePricing } from '../shared/pricing';
+import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
@@ -112,7 +113,7 @@ export function createApp(opts: AppOptions) {
     });
     const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : product.colors[0]?.hex ?? '#ffffff';
     const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
-    const technique = product.techniques.includes(body?.technique) ? body.technique : product.techniques[0] ?? '';
+    const technique = DTF_NAME;
     const t = nowIso();
     return {
       id: existing?.id ?? uuid(),
@@ -131,12 +132,12 @@ export function createApp(opts: AppOptions) {
   const latestProduct = (id: unknown): Product => {
     const p = db.getPublished(String(id ?? ''));
     if (!p) throw new HttpError(404, 'Изделие не найдено или снято с публикации.');
-    return p;
+    return forConstructor(p);
   };
   const projectProduct = (pr: Project): Product => {
     const p = db.getProductVersion(pr.productId, pr.productVersion);
     if (!p) throw new HttpError(404, 'Изделие проекта не найдено.');
-    return p;
+    return forConstructor(p);
   };
 
   // ================= публичный API =================
@@ -161,7 +162,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.get('/api/products', (_req, res) => {
-    res.json(db.listPublished());
+    res.json(db.listPublished().map(forConstructor));
   });
 
   app.get('/api/products/:id', (req, res) => {
@@ -240,6 +241,7 @@ export function createApp(opts: AppOptions) {
   app.get('/api/projects/:id', (req, res) => {
     const project = db.getProject(String(req.params.id));
     if (!project) throw new HttpError(404, 'Проект не найден.');
+    project.technique = DTF_NAME;
     const product = projectProduct(project);
     res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
   });
@@ -292,7 +294,7 @@ export function createApp(opts: AppOptions) {
     }
     const product = projectProduct(cur);
     // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
-    const project = req.body?.layers ? buildProject(req.body, product, cur) : cur;
+    const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: DTF_NAME };
     if (!groupPrints(product, project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати.');
     project.orderedAt = nowIso();
     db.saveProject(project);
@@ -365,6 +367,8 @@ export function createApp(opts: AppOptions) {
       if (!r.pricing.fabrics.some((f) => f.name === p.fabric)) broken.push(`Ткань «${p.fabric}» используется изделием «${p.name}».`);
     }
     if (broken.length) throw new HttpError(422, 'Сначала поправьте изделия, которые используют удаляемые позиции.', broken);
+    r.pricing.dtf ??= db.getPricing().dtf;
+    r.pricing.garments ??= db.getPricing().garments;
     db.setPricing(r.pricing);
     res.json(r.pricing);
   });

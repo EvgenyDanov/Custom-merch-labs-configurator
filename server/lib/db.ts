@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
 import { DEFAULT_PRICING } from './defaultPricing';
+import { DTF_NAME, initialRates } from '../../shared/dtf';
 import type { Notice } from '../../shared/notice';
 
 /** Миграции применяются по порядку; номер = PRAGMA user_version. Менять уже выпущенные нельзя, только добавлять. */
@@ -122,7 +123,14 @@ export class Db {
     else this.db.prepare("DELETE FROM settings WHERE key='notice'").run();
   }
   getPricing(): Pricing {
-    return JSON.parse(this.getSetting('pricing')!) as Pricing;
+    const pricing = JSON.parse(this.getSetting('pricing')!) as Pricing;
+    pricing.dtf ??= structuredClone(initialRates);
+    // Новые карточки начинают с ДТФ. Старые техники сохраняют ссылки на свои тарифы.
+    pricing.techniques = [
+      {name:DTF_NAME, mode:'full', coef:1, underbase:false, extraColors:0},
+      ...pricing.techniques.filter(t => t.name !== DTF_NAME),
+    ];
+    return pricing;
   }
   setPricing(p: Pricing) {
     this.setSetting('pricing', JSON.stringify(p));
