@@ -19,6 +19,7 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
         customer: order.customer,
         product: order.productName,
         size: order.size,
+        sizeQuantities: order.sizeQuantities,
         color: order.color,
         technique: order.technique,
         quantity: order.quantity,

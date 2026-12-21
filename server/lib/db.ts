@@ -207,11 +207,21 @@ export class Db {
     const p = this.getProduct(id);
     return p && p.status === 'published' ? this.getProductVersion(id, p.version) : null;
   }
-  deleteProduct(id: string) {
-    this.db.prepare('DELETE FROM products WHERE id = ?').run(id);
+  deleteProduct(id: string, includeProjects: boolean) {
+    return this.db.transaction(() => {
+      const order = this.db.prepare('SELECT o.id FROM orders o JOIN projects p ON p.id=o.project_id WHERE p.product_id=? LIMIT 1').get(id) as {id:number}|undefined;
+      if (order) return {error:'С изделием связана заявка №'+order.id+'. Сначала удалите её в разделе «Заявки».'};
+      if (!includeProjects && this.db.prepare('SELECT 1 FROM projects WHERE product_id=? LIMIT 1').get(id)) {
+        return {error:'Подтвердите удаление сохранённых макетов изделия.'};
+      }
+      this.db.prepare('DELETE FROM projects WHERE product_id=?').run(id);
+      this.db.prepare('DELETE FROM products WHERE id=?').run(id);
+      return {ok:true};
+    })();
   }
-  productHasProjects(id: string): boolean {
-    return !!this.db.prepare('SELECT 1 FROM projects WHERE product_id = ? LIMIT 1').get(id);
+
+  deleteOrder(id:number) {
+    return this.db.prepare("DELETE FROM orders WHERE id=? AND telegram!='sending'").run(id).changes;
   }
 
   // ---- проекты ----
@@ -252,6 +262,7 @@ export class Db {
       status: r.status,
       productName: s.product.name,
       size: s.project.size,
+      sizeQuantities: s.project.sizeQuantities,
       color: s.project.color,
       colorName: s.product.colors.find(c => c.hex.toLowerCase() === s.project.color.toLowerCase())?.name,
       technique: s.project.technique,

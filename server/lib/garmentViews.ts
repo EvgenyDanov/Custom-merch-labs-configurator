@@ -15,7 +15,7 @@ interface Surface {
 }
 
 /** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
-export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>) {
+export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false) {
   const { json, read } = glbReader(glb);
   const keys = glbMeshKeys((json.meshes ?? []).map(m => m.name));
   const taken = new Set<string>();
@@ -97,7 +97,7 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
   if ([...textures.keys()].some(id => !mapped.has(id))) throw new Error('В модели нет привязки для нанесения.');
   const size = bounds.getSize(new Vector3());
   if (!(size.x > 0 && size.y > 0)) throw new Error('Нет объёмной модели.');
-  const k = 1200 / Math.max(size.x, size.y);
+  const k = (thumbnail ? 180 : 1200) / Math.max(size.x, size.y);
   const width = Math.ceil(size.x * k) + 8, height = Math.ceil(size.y * k) + 8;
   const fabric = [1,3,5].map(i => parseInt(color.slice(i,i+2),16));
   for (const {pos} of surfaces) {
@@ -158,5 +158,5 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
     ctx.putImageData(frame, 0, 0);
     return canvas.toBuffer('image/png');
   }
-  return [render(1), render(-1)];
+  return thumbnail ? [render(1)] : [render(1), render(-1)];
 }

@@ -1,6 +1,8 @@
-import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, SizeOption, TelegramSettings } from '../../shared/types';
+import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
 import { isDarkColor } from '../../shared/colors';
 import { DTF_NAME } from '../../shared/dtf';
+import { isSleeve, sleeveAxis } from '../../shared/sizing';
+import { productGrid } from './productGrid';
 import { dtfEditor } from './dtfEditor';
 import { telegramProfile } from '../../shared/contact';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
@@ -18,7 +20,7 @@ type PatternFull = PatternInfo & { mmPerUnit: number; warnings: string[]; pieces
 
 const root = document.getElementById('root')!;
 const TOKEN_KEY = 'labs-admin-token';
-let tab: 'products' | 'patterns' | 'pricing' | 'orders' | 'settings' = 'products';
+let tab: 'products' | 'pricing' | 'orders' | 'settings' = 'products';
 let preview: Preview3D | null = null;
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-то пошло не так.');
@@ -76,14 +78,13 @@ function loginView(error = '') {
 
 // ================= каркас =================
 function shell() {
-  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['patterns', 'Лекала'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['settings', 'Настройки']];
+  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['settings', 'Настройки']];
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' }, ...names.map(([k, n]) => h('button', { 'aria-current': String(k === tab), onclick: () => { tab = k; shell(); } }, n)));
   const main = h('main', { id: 'main' });
   root.replaceChildren(h('header', {}, h('h1', { style: { fontSize: '18px' } }, 'Конструктор: админка'), nav, h('span', { class: 'grow' }), h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Открыть конструктор'), h('button', { class: 'small', onclick: () => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ничего */ } setAdminToken(''); loginView(); } }, 'Выйти')), main);
   preview?.dispose();
   preview = null;
   if (tab === 'products') productsView(main);
-  else if (tab === 'patterns') patternsView(main);
   else if (tab === 'pricing') pricingView(main);
   else if (tab === 'settings') settingsView(main);
   else ordersView(main);
@@ -117,7 +118,8 @@ function contourSvg(contour: Array<[number, number]>, w: number, h_: number) {
   return svg;
 }
 
-function patternsView(main: HTMLElement) {
+type Attach = (patternId:string, pieceIndexes:number[]) => Promise<void>;
+function patternsView(main: HTMLElement, attach: Attach) {
   const file = h('input', { type: 'file', accept: '.svg,image/svg+xml', 'aria-label': 'Файл лекал SVG' });
   const out = h('div');
   const list = h('div');
@@ -172,7 +174,7 @@ function patternsView(main: HTMLElement) {
         fd.append('mmPerUnit', String(r.mmPerUnit));
         try {
           const p = await api<PatternFull>('/api/admin/patterns', { method: 'POST', body: fd, admin: true });
-          out.replaceChildren(patternCard(p));
+          out.replaceChildren(patternCard(p,attach));
           file.value = '';
           loadList();
         } catch (e) {
@@ -193,15 +195,14 @@ function patternsView(main: HTMLElement) {
   async function loadList() {
     await guarded(main, async () => {
       const ps = await api<PatternInfo[]>('/api/admin/patterns', { admin: true });
-      list.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Загруженные лекала'), ps.length ? h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Файл'), h('th', {}, 'Деталей'), h('th', {}, 'Загружено'), h('th', {}))), h('tbody', {}, ...ps.map((p) => h('tr', {}, h('td', {}, p.originalName), h('td', {}, String(p.pieceCount)), h('td', {}, fmtDate(p.createdAt)), h('td', {}, h('button', { class: 'small', onclick: async () => { try { out.replaceChildren(patternCard(await api<PatternFull>(`/api/admin/patterns/${p.id}`, { admin: true }))); out.scrollIntoView({ behavior: 'smooth' }); } catch (e) { toast(msg(e), true); } } }, 'Создать изделие')))))) : h('div', { class: 'muted' }, 'Пока ничего не загружено.')));
+      list.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Загруженные лекала'), ps.length ? h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Файл'), h('th', {}, 'Деталей'), h('th', {}, 'Загружено'), h('th', {}))), h('tbody', {}, ...ps.map((p) => h('tr', {}, h('td', {}, p.originalName), h('td', {}, String(p.pieceCount)), h('td', {}, fmtDate(p.createdAt)), h('td', {}, h('button', { class: 'small', onclick: async () => { try { out.replaceChildren(patternCard(await api<PatternFull>(`/api/admin/patterns/${p.id}`, { admin: true }),attach)); out.scrollIntoView({ behavior: 'smooth' }); } catch (e) { toast(msg(e), true); } } }, 'Выбрать')))))) : h('div', { class: 'muted' }, 'Пока ничего не загружено.')));
     });
   }
   loadList();
 }
 
-function patternCard(p: PatternFull) {
+function patternCard(p: PatternFull, attach: Attach) {
   const checks: HTMLInputElement[] = [];
-  const name = h('input', { type: 'text', value: p.originalName.replace(/\.svg$/i, ''), maxLength: 120, 'aria-label': 'Название изделия' });
   const err = h('div');
   return h('div', { class: 'card', style: { background: 'var(--panel-2)' } },
     h('h2', {}, `Найдено деталей: ${p.pieces.length}, масштаб ${p.mmPerUnit} мм на единицу`),
@@ -211,17 +212,14 @@ function patternCard(p: PatternFull) {
       checks[i] = c;
       return h('label', { class: 'piece-card' }, contourSvg(pc.contour, pc.width, pc.height), h('span', { class: 'row' }, c, h('b', {}, pc.name)), h('span', { class: 'muted small-t' }, `${Math.round(pc.width)} × ${Math.round(pc.height)} мм`));
     })),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Название изделия', name)), h('button', { class: 'primary', style: { alignSelf: 'end' }, onclick: async () => {
+    h('div', { class: 'row' }, h('button', { class: 'primary', style: { alignSelf: 'end' }, onclick: async () => {
       const idx = checks.map((c, i) => (c.checked ? i : -1)).filter((i) => i >= 0);
       try {
-        const prod = await api<AdminProduct>('/api/admin/products', { method: 'POST', admin: true, json: { patternId: p.id, name: name.value, pieceIndexes: idx } });
-        tab = 'products';
-        shell();
-        openProduct(prod.id);
+        await attach(p.id,idx);
       } catch (e) {
         err.replaceChildren(errorBlock(e));
       }
-    } }, 'Создать изделие')),
+    } }, 'Применить к изделию и сохранить черновик')),
     err);
 }
 
@@ -229,13 +227,33 @@ function patternCard(p: PatternFull) {
 function productsView(main: HTMLElement) {
   guarded(main, async () => {
     const list = await api<AdminProduct[]>('/api/admin/products', { admin: true });
-    main.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Изделия'),
-      list.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Название', 'Статус', 'Версия', 'Замечания', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...list.map((p) => h('tr', {},
-        h('td', {}, h('b', {}, p.name)),
-        h('td', {}, p.status === 'published' ? h('span', { class: 'ok' }, 'опубликовано') : h('span', { class: 'muted' }, 'черновик'), ...(p.status === 'published' && p.dirty ? [h('div', { class: 'warn small-t' }, 'есть неопубликованные правки')] : [])),
-        h('td', {}, p.version ? String(p.version) : '—'),
-        h('td', { class: 'small-t' }, p.problems.length ? h('span', { class: 'warn' }, p.problems.join(' ')) : h('span', { class: 'muted' }, 'нет')),
-        h('td', {}, h('button', { class: 'small', onclick: () => openProduct(p.id) }, 'Открыть'))))))) : h('div', { class: 'muted' }, 'Изделий пока нет. Загрузите лекала на вкладке «Лекала» и создайте изделие.')));
+    const add = h('button',{class:'primary',onclick:()=>guarded(main,async()=>{
+      add.disabled = true;
+      const pricing = await api<Pricing>('/api/admin/pricing',{admin:true});
+      productEditor(main,{id:'',name:'',patternId:'',status:'draft',version:0,dirty:false,problems:[],pieces:[],
+        techniques:[DTF_NAME],fabric:pricing.fabrics[0]?.name ?? '',sizes:[{name:'M',scale:1}],
+        colors:[{name:'Белый',hex:'#ffffff',dark:false},{name:'Чёрный',hex:'#1a1a1a',dark:true}],
+        createdAt:'',updatedAt:''},pricing);
+    })},'＋ Добавить изделие');
+    const thumbs = new IntersectionObserver(entries=>{
+      for (const {target,isIntersecting} of entries) if (isIntersecting) {
+        thumbs.unobserve(target);
+        api<{src:string}>('/api/admin/products/'+target.getAttribute('data-product')+'/thumbnail',{admin:true})
+          .then(({src})=>target.replaceChildren(h('img',{src,width:96,height:96,alt:'Вид спереди',style:{objectFit:'contain'}}))).catch(()=>{});
+      }
+    });
+    main.replaceChildren(h('div',{class:'card'},
+      h('div',{class:'row'},h('h2',{class:'grow'},'Изделия · '+list.length),add),
+      ...list.map(p=>{
+        const thumb = h('div',{'data-product':p.id,style:{width:'104px',display:'grid',placeItems:'center'}},
+          p.pieces.length ? pieceThumb(p.pieces.find(x=>x.side==='front') ?? p.pieces[0]) : '—');
+        if (p.glbUrl) thumbs.observe(thumb);
+        return h('div',{class:'row',style:{padding:'12px 0',borderTop:'1px solid var(--line)',flexWrap:'wrap'}},thumb,
+          h('div',{class:'grow',style:{flexBasis:'180px'}},h('h3',{},p.name),
+            h('div',{class:'muted small-t'},[p.kind,p.sizes.map(s=>s.name).join(' · ')].filter(Boolean).join(' / ')),
+            h('div',{class:p.status==='published'?'ok':'muted'},p.status==='published'?'Опубликовано · v'+p.version+(p.dirty?' · есть правки':''):'Черновик')),
+          h('button',{onclick:()=>openProduct(p.id)},'Редактировать'));
+      }), !list.length && h('p',{class:'muted'},'Добавьте первое изделие. Лекала и модель можно загрузить позже.')));
   });
 }
 
@@ -260,11 +278,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   const piece = () => ed.pieces.find((p) => p.id === cur)!;
   const frontOf = () => ed.pieces.find((p) => p.side === 'front') ?? ed.pieces[0];
-  const layout = layoutEditor(ed);
+  const layout = ed.pieces.length ? layoutEditor(ed) : null;
 
     // --- общие свойства ---
   const general = h('div', { class: 'card' },
-    h('h2', {}, 'Изделие'),
+    h('h2', {}, ed.id ? 'Изделие' : 'Новое изделие'),
+    field('Тип изделия',h('input',{type:'text',value:ed.kind ?? '',placeholder:'Например, худи, шоппер или кружка',maxLength:60,oninput:(e:Event)=>ed.kind=(e.target as HTMLInputElement).value})),
     h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
       field('Ткань', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, f.name))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
     field('Описание бланка для ТЗ', h('textarea', { value: ed.description ?? '', rows: 3, maxLength: 1000,
@@ -290,6 +309,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
               status.textContent = `Загружено: ${res.url}`;
               status.style.color = 'var(--ok)';
               toast('GLB загружен. Проверьте привязку мешей ниже и сохраните изделие.');
+              if (!ed.pieces.length) return;
               renderPiece();
               preview?.setProduct(ed);
               await autoMatch(false);
@@ -303,15 +323,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
         })()),
     ),
     h('h3', {}, 'Техника печати'),
-    h('div', {}, DTF_NAME));
+    h('label',{class:'row'},h('input',{type:'checkbox',checked:ed.techniques.length>0,onchange:(e:Event)=>{
+      ed.techniques=(e.target as HTMLInputElement).checked?[DTF_NAME]:[];
+    }}), DTF_NAME));
 
   // --- размеры ---
-  const sizesBox = h('div');
-  const renderSizes = () => sizesBox.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Размеры'),
-    h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Коэффициент — во сколько раз изделие этого размера больше лекал. Для размера, на который нарисованы лекала, он равен 1. Он меняет габариты принтов, цену и файлы.'),
-    h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Размер'), h('th', {}, 'Коэффициент'), h('th', {}))), h('tbody', {}, ...ed.sizes.map((s, i) => h('tr', {}, h('td', {}, textInput(s.name, (v) => (s.name = v), 'Размер', 20)), h('td', {}, numInput(s.scale, (v) => (s.scale = v), { step: 0.01, min: 0.3, max: 3, label: 'Коэффициент' })), h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить размер', onclick: () => { ed.sizes.splice(i, 1); renderSizes(); } }, '✕')))))),
-    h('div', {}, h('button', { class: 'small', onclick: () => { ed.sizes.push({ name: '', scale: 1 } as SizeOption); renderSizes(); } }, '＋ Размер'))));
-  renderSizes();
+  const {sizesBox,ratesBox,validateGrid,refreshGrid} = productGrid(ed, pricing);
 
   // --- цвета ---
   const colorsBox = h('div');
@@ -343,6 +360,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   function renderPiece() {
+  refreshGrid();
   const pc = piece();
   pieceBox.replaceChildren(
     h('h2', {}, 'Детали и 3D'),
@@ -389,9 +407,17 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function renderFields(pc: Piece) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
-    side.addEventListener('change', () => { pc.side = side.value as Piece['side']; layout.refresh(); });
+    side.addEventListener('change', () => { pc.side = side.value as Piece['side']; layout?.refresh(); refreshGrid(); renderFields(pc); });
     fieldsBox.replaceChildren(
-      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; layout.refresh(); }, 'Название детали', 80)), field('Сторона', side)),
+      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; layout?.refresh(); refreshGrid(); }, 'Название детали', 80)), field('Сторона', side)),
+      ...(isSleeve(pc) ? [field('Направление длины рукава C на исходной детали',h('select',{
+        onchange:(e:Event)=>{
+          pc.sleeveAxis=((e.target as HTMLSelectElement).value || undefined) as Piece['sleeveAxis'];
+          refreshGrid();
+        }},
+        h('option',{value:''},'Авто · '+(sleeveAxis({...pc,sleeveAxis:undefined},ed.sizes.find(s=>s.name===ed.baseSize)?.sleeveCm)==='x'?'по ширине':'по высоте')),
+        h('option',{value:'x',selected:pc.sleeveAxis==='x'},'По ширине детали'),
+        h('option',{value:'y',selected:pc.sleeveAxis==='y'},'По высоте детали')))] : []),
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: () => duplicate(pc, false) }, '⧉ Дублировать'),
         h('button', { class: 'small', title: 'Левый рукав → правый: контур и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
@@ -521,7 +547,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   // --- операции над деталями: всё сохраняется на сервере, затем детали обновляются из ответа ---
   function applyServerPieces(p: AdminProduct, select?: string) {
     ed.pieces = p.pieces;
-    layout.reset();
+    layout?.reset();
     ed.updatedAt = p.updatedAt;
     if (select) cur = select;
     if (!ed.pieces.some((x) => x.id === cur)) cur = ed.pieces[0]?.id ?? '';
@@ -548,7 +574,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function removePiece(pc: Piece) {
     if (ed.pieces.length <= 1) return;
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
-    layout.reset();
+    layout?.reset();
     ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
     cur = ed.pieces[0].id;
     renderPiece();
@@ -586,7 +612,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
         }
       }
       scaleHint = r.scale ?? null;
-      layout.refresh();
+      layout?.refresh();
       renderPiece();
       reload3d();
       toast(r.matches.length ? `Привязано деталей по форме: ${r.matches.length} из ${ed.pieces.length}.` : 'Не удалось сопоставить детали по форме: привяжите вручную.', !r.matches.length);
@@ -640,10 +666,11 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   // --- сохранение и публикация ---
   const payload = () => ({
+    kind: ed.kind, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
-    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, layout: p.layout ?? null, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
+    pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, sleeveAxis:p.sleeveAxis ?? null, layout: p.layout ?? null, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
   const act = async (fn: () => Promise<AdminProduct | null>, done: string) => {
@@ -658,32 +685,51 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       status.scrollIntoView({ block: 'nearest' });
     }
   };
-  const save = () => api<AdminProduct>(`/api/admin/products/${ed.id}`, { method: 'PUT', admin: true, json: payload() });
+  const save = async (extra:object={}) => {
+    if (!ed.name.trim()) throw new ApiError('Введите название изделия.');
+    validateGrid();
+    if (!ed.id) {
+      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name}});
+      ed.id = blank.id;
+    }
+    return api<AdminProduct>('/api/admin/products/'+ed.id,{method:'PUT',admin:true,json:{...payload(),...extra}});
+  };
 
   const bar = h('div', { class: 'card' },
     h('div', { class: 'row', style: { flexWrap: 'wrap' } },
       h('button', { onclick: () => { tab = 'products'; shell(); } }, '← К списку'),
       h('span', { class: 'grow' }),
       h('span', { class: ed.status === 'published' ? 'ok' : 'muted' }, ed.status === 'published' ? `Опубликовано, версия ${ed.version}${ed.dirty ? ', есть неопубликованные правки' : ''}` : 'Черновик'),
-      h('button', { onclick: () => act(save, 'Сохранено') }, 'Сохранить'),
+      h('button', { onclick: () => act(save, 'Сохранено') }, 'Сохранить черновик'),
       h('button', { class: 'primary', onclick: () => act(async () => { await save(); return api<AdminProduct>(`/api/admin/products/${ed.id}/publish`, { method: 'POST', admin: true }); }, 'Опубликовано: клиенты видят новую версию') }, ed.status === 'published' ? 'Опубликовать правки' : 'Опубликовать'),
-      ...(ed.status === 'published' ? [h('button', { onclick: () => act(() => api<AdminProduct>(`/api/admin/products/${ed.id}/unpublish`, { method: 'POST', admin: true }), 'Снято с публикации') }, 'Снять с публикации')] : [h('button', { class: 'danger', onclick: async () => { if (!confirm(`Удалить изделие «${ed.name}»?`)) return; act(async () => { await api(`/api/admin/products/${ed.id}`, { method: 'DELETE', admin: true }); return null; }, 'Удалено'); } }, 'Удалить')])),
+      ...(ed.status === 'published' ? [h('button', { onclick: () => act(() => api<AdminProduct>(`/api/admin/products/${ed.id}/unpublish`, { method: 'POST', admin: true }), 'Снято с публикации') }, 'Снять с публикации')] : !ed.id ? [] : [h('button', { class: 'danger', onclick: async () => { if (!confirm(`Удалить изделие «${ed.name}» и все его сохранённые макеты? Ссылки на них перестанут работать. Действие необратимо.`)) return; act(async () => { await api(`/api/admin/products/${ed.id}?includeProjects=true`, { method: 'DELETE', admin: true }); return null; }, 'Удалено'); } }, 'Удалить')])),
     ...(ed.problems.length ? [h('div', { class: 'warn small-t' }, 'Перед публикацией: ' + ed.problems.join(' '))] : []),
     status);
 
-  main.replaceChildren(bar, general, sizesBox, colorsBox, layout.panel, pieceBox, bindBox);
-  renderPiece();
-  renderBindings();
+  const picker = h('div');
+  const patterns = h('details',{class:'card',open:!ed.pieces.length},
+    h('summary',{style:{cursor:'pointer'}},ed.pieces.length ? 'Лекала · деталей '+ed.pieces.length+' · Заменить' : 'Лекала базового размера'),picker);
+  patternsView(picker,async (patternId,pieceIndexes)=>{
+    if (!pieceIndexes.length) throw new ApiError('Отметьте хотя бы одну деталь.');
+    if (ed.pieces.length && !confirm('Заменить детали и сбросить их привязки к модели в черновике?')) return;
+    const updated = await save({patternId,pieceIndexes});
+    productEditor(main,updated,pricing);
+    toast('Лекала добавлены в черновик');
+  });
+  main.replaceChildren(bar, general, patterns, sizesBox, ratesBox, colorsBox);
+  if (layout) {
+    main.append(layout.panel,pieceBox,bindBox);
+    renderPiece();
+    renderBindings();
+    if (ed.glbUrl && !ed.glbBindings?.length) void autoMatch();
+  }
 }
 
 // ================= цены =================
 function pricingView(main: HTMLElement) {
   guarded(main, async () => {
-    const [pricing, products] = await Promise.all([
-      api<Pricing>('/api/admin/pricing', { admin:true }),
-      api<Product[]>('/api/admin/products', { admin:true }),
-    ]);
-    main.replaceChildren(dtfEditor(pricing, products, errorBlock, toast));
+    const pricing = await api<Pricing>('/api/admin/pricing', {admin:true});
+    main.replaceChildren(dtfEditor(pricing, errorBlock, toast));
   });
 }
 
@@ -912,7 +958,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
   return h('tr', { class: focused ? 'sel' : '' },
     h('td', {}, String(o.id)), h('td', {}, fmtDate(o.createdAt)),
     contact,
-    h('td', {}, o.productName, h('div', { class: 'muted small-t' }, `${o.technique}, ${o.size}, ${o.quantity} шт.`)),
+    h('td', {}, o.productName, h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт. · ${o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size}`)),
     h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
@@ -924,7 +970,15 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
       try { await download(`/api/admin/orders/${o.id}/export${i ? '' : '?format=pdf'}`, true); }
       catch (e) { toast(msg(e), true); }
       finally { button.disabled = false; }
-    } }, label)))));
+    } }, label)), h('button',{class:'small danger',onclick:async()=>{
+      if (!confirm('Удалить заявку №'+o.id+' на «'+o.productName+'» вместе с контактами и ТЗ? Действие необратимо. Ссылка на макет сохранится.')) return;
+      try {
+        await api('/api/admin/orders/'+o.id,{admin:true,method:'DELETE'});
+        if (focused) history.replaceState(null,'',location.pathname+location.search);
+        ordersView(main);
+        toast('Заявка удалена');
+      } catch (e) { toast(msg(e),true); }
+    }},'Удалить заявку'))));
 }
 
 // ================= запуск =================

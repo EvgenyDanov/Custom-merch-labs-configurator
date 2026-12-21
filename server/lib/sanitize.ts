@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, Product, SizeOption } from '../../shared/types';
+import { gridProblem } from '../../shared/sizing';
 import { isDarkColor } from '../../shared/colors';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -33,7 +34,8 @@ export function sanitizeSizes(raw: unknown): SizeOption[] {
     const name = str(s?.name, 20);
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    out.push({ name, scale: Math.round(num(s?.scale, 0.3, 3, 1) * 1000) / 1000 });
+    out.push({ name, sleeveCm:s.sleeveCm == null ? undefined : num(s.sleeveCm,0.1,1000,1), widthCm: s.widthCm == null ? undefined : num(s.widthCm,0.1,1000,1),
+      lengthCm: s.lengthCm == null ? undefined : num(s.lengthCm,0.1,1000,1), scale: Math.round(num(s?.scale, 0.3, 3, 1) * 1000) / 1000 });
   }
   return out;
 }
@@ -57,6 +59,11 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
   }
   if (!p.colors.length) out.push('Не задано ни одного цвета.');
   if (!p.sizes.length) out.push('Не задано ни одного размера.');
+  if (p.baseSize) {
+    const base=p.sizes.find(s=>s.name===p.baseSize);
+    const problem=base ? gridProblem(p,base,true) : 'Выберите базовый размер.';
+    if (problem) out.push(problem);
+  }
   if (!p.techniques.length) out.push('Не выбрано ни одной техники печати.');
   for (const t of p.techniques) if (!pricing.techniques.some((x) => x.name === t)) out.push(`Техники «${t}» нет в прайсе.`);
   if (!pricing.fabrics.some((f) => f.name === p.fabric)) out.push(`Ткани «${p.fabric}» нет в прайсе.`);
@@ -64,7 +71,7 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

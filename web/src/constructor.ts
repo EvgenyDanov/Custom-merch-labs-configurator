@@ -1,5 +1,6 @@
 import type { Layer, PriceResponse, Product } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
+import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
 import { isDarkColor } from '../../shared/colors';
@@ -16,16 +17,17 @@ interface State {
   size: string;
   technique: string;
   quantity: number;
+  sizeQuantities?: Record<string,number>;
   layers: Layer[];
 }
 
-const DRAFT_KEY = 'labs-draft-v1';
+const DRAFT_KEY = 'labs-draft-sizes';
 const brand = h('header', {});
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let products: Product[] = [];
 let product: Product | null = null;
-let state: State = { color: '', size: '', technique: '', quantity: 100, layers: [] };
+let state: State = { color: '', size: '', technique: '', quantity: 0, layers: [] };
 let projectId: string | null = null;
 let priceResp: PriceResponse | null = null;
 let priceError = '';
@@ -45,7 +47,6 @@ function toast(msg: string, bad = false) {
   document.body.append(t);
   setTimeout(() => t.remove(), bad ? 6000 : 3000);
 }
-const baseSize = (p: Product) => (p.sizes.find((x) => x.scale === 1) ?? p.sizes[0])?.name ?? '';
 const scale = () => (product ? sizeScale(product, state.size) : 1);
 const fmt = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
 const rub = (n: number) => `${fmt(n)} ₽`;
@@ -140,6 +141,7 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
   state.layers.push(layer);
   editor.setLayers(state.layers);
   editor.select(layer.id);
+  showPanel('design');
   sync();
 }
 
@@ -327,7 +329,7 @@ function orderDialog() {
         },
       },
       h('h2', {}, 'Оставить заявку'),
-      h('p', { class: 'muted small-t' }, `${product!.name}, размер ${state.size}, ${state.quantity} шт.`,
+      h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт. · ${sizeSummary()}`,
         priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
           : 'Ориентировочно ' + rub(priceResp.price.total))),
@@ -355,6 +357,72 @@ function renderAll() {
   renderSide();
 }
 
+function sizeSummary() {
+  return Object.entries(state.sizeQuantities ?? {}).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ');
+}
+
+function quantityTable(p:Product) {
+  const counts=state.sizeQuantities!;
+  const total=h('strong',{class:'qty-total','aria-live':'polite'});
+  const table=h('div',{class:'qty-table'});
+  function update() {
+    state.quantity=Object.values(counts).reduce((a,b)=>a+b,0);
+    total.textContent='Итого '+state.quantity.toLocaleString('ru-RU')+' шт.';
+    renderActions();
+    schedulePrice();
+    renderPrice();
+  }
+  const buttons=new Map<string,HTMLButtonElement>();
+  const base=p.sizes.find(s=>s.name===baseSize(p))!;
+  const ref=referenceMeasures(p,base);
+  const rows=p.sizes.map(s=>{
+    const input=h('input',{type:'number',min:0,max:100000,step:1,inputMode:'numeric',
+      value:counts[s.name] ?? 0,'aria-label':'Количество '+s.name});
+    input.onfocus=()=>input.select();
+    input.oninput=()=>{
+      const available=100000-state.quantity+(counts[s.name] ?? 0);
+      const n=Math.min(available,Math.max(0,Math.floor(Number(input.value)||0)));
+      if (input.value!=='' && Number(input.value)!==n) input.value=String(n);
+      counts[s.name]=n;
+      update();
+    };
+    input.onblur=()=>input.value=String(counts[s.name] ?? 0);
+    const button=h('button',{class:'chip','aria-pressed':String(s.name===state.size),
+      'aria-label':'Просмотреть макет в размере '+s.name,title:'Просмотреть макет в этом размере',
+      onclick:()=>{
+        if (s.name===state.size) return;
+        const selected=editor.selectedId, active=editor.activePieceId;
+        state.layers=moveLayers(p,state.layers,state.size,s.name);
+        state.size=s.name;
+        product=sizedProduct(p,s.name);
+        editor.setProduct(product);
+        editor.setLayers(state.layers);
+        if (active) editor.setActivePiece(active);
+        if (selected) editor.select(selected);
+        preview.setProduct(product,true);
+        for (const [name,b] of buttons) b.setAttribute('aria-pressed',String(name===state.size));
+        sync();
+        redrawRulers();
+      }},s.name);
+    buttons.set(s.name,button);
+    const dim = s===base && p.sizes.length>1 ? ref : s;
+    const label=(v?:number)=>v ? fmt(v) : '—';
+    return h('div',{class:'qty-row'},button,
+      h('span',{class:'small-t muted',style:{textAlign:'center'}},
+        (dim.widthCm || dim.lengthCm) ? label(dim.widthCm)+' × '+label(dim.lengthCm)+' см' : '',
+        !!dim.sleeveCm && h('div',{},'Рукав '+label(dim.sleeveCm)+' см')),input);
+  });
+  total.textContent='Итого '+state.quantity.toLocaleString('ru-RU')+' шт.';
+  table.append(h('div',{class:'qty-row small-t muted'},h('span',{},'Размер'),h('span',{},'Количество, шт.')),...rows,total);
+  return section('Параметры заказа',table,h('div',{class:'muted small-t'},'Нажмите на размер для просмотра макета. Габариты принта сохранятся.'));
+}
+
+function showPanel(panel:string) {
+  $('app').dataset.panel=panel;
+  $('panel-tabs').replaceChildren(...['order','design'].map(key=>h('button',{class:'chip',
+    'aria-pressed':String(key===panel),onclick:()=>showPanel(key)},key==='order'?'Изделие и заказ':'Дизайн')));
+}
+
 function renderSide() {
   const side = $('side');
   side.replaceChildren();
@@ -363,26 +431,19 @@ function renderSide() {
 
   side.append(
     brand,
-    section('Изделие', products.length > 1
-      ? h('select', { 'aria-label': 'Изделие', onchange: (e: Event) => switchProduct((e.target as HTMLSelectElement).value) }, ...products.map((x) => h('option', { value: x.id, selected: x.id === p.id }, x.name)))
-      : h('div', {}, p.name)),
+    section('Изделие', h('select', { 'aria-label': 'Изделие', onchange: (e: Event) => switchProduct((e.target as HTMLSelectElement).value) }, ...products.map((x) => h('option', { value: x.id, selected: x.id === p.id }, x.name)))),
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...p.colors.map((c) =>
         h('button', { class: 'sw', title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; editor.setColor(state.color); preview.setColor(state.color); schedulePrice(); } })),
         h('span', { class: 'muted small-t' }, p.colors.find((c) => c.hex.toLowerCase() === state.color.toLowerCase())?.name ?? state.color.toUpperCase()))),
-    h('div', { class: 'grid2' },
-      section('Размер', h('div', { class: 'chips', role: 'group', 'aria-label': 'Размер' }, ...p.sizes.map((s) =>
-        h('button', { class: 'chip', 'aria-pressed': String(s.name === state.size), onclick: () => { state.size = s.name; editor.setGarmentScale(scale()); sync(); renderSide(); redrawRulers(); } }, s.name)))),
-      section('Тираж, шт', h('input', { type: 'number', min: 1, max: 100000, step: 1, value: String(state.quantity), 'aria-label': 'Тираж',
-        oninput: (e: Event) => { state.quantity = Math.min(100000, Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value) || 1))); schedulePrice(); },
-        onchange: (e: Event) => { (e.target as HTMLInputElement).value = String(state.quantity); } }))),
-    section('Техника печати', h('strong', {}, state.technique)),
-    layersSection(),
-    h('div', { id: 'props' }),
+    quantityTable(products.find(x=>x.id===p.id)!),
+    h('div',{class:'row small-t'},h('span',{class:'muted grow'},'Техника печати'),h('strong',{},state.technique)),
     h('div', { id: 'price' }),
     h('div', { class: 'actions', id: 'actions' }),
   );
+  $('design').replaceChildren(layersSection(),h('div',{id:'props'}));
+  showPanel($('app').dataset.panel ?? 'order');
   renderLayers();
   renderProps();
   renderPrice();
@@ -561,7 +622,8 @@ function renderPrice() {
   box.replaceChildren();
   const r = priceResp;
   const card = h('div', { class: 'price', 'aria-live': 'polite' });
-  if (priceError) card.append(h('div', { class: 'err' }, priceError));
+  if (!state.quantity) card.append(h('div',{class:'muted'},'Укажите тираж по размерам для расчёта цены.'));
+  else if (priceError) card.append(h('div', { class: 'err' }, priceError));
   else if (!r) card.append(h('div', { class: 'muted' }, 'Считаем…'));
   else if (r.price) {
     const p = r.price;
@@ -569,7 +631,7 @@ function renderPrice() {
     card.append(
       h('strong',{},printOnly ? 'Печать за тираж' : 'Итого за тираж'),
       h('div', { class: 'total' }, rub(p.total)),
-      h('div', { class: 'muted small-t' }, `${rub(p.perItem)} за шт. × ${p.qty} шт.`),
+      h('div', { class: 'muted small-t' }, `В среднем ${rub(p.perItem)}/шт. · ${p.qty} шт.`),
       h('table', {class:'breakdown'}, h('tbody',{},
         h('tr',{},h('td',{},'Изделия'),h('td',{},printOnly ? 'по запросу' : rub(p.garmentTotal!))),
         h('tr',{},h('td',{},'ДТФ-печать'),h('td',{},rub(p.printTotal ?? p.total))),
@@ -590,7 +652,7 @@ function renderActions() {
   if (!box) return;
   const hasPrints = state.layers.some((l) => l.visible);
   box.replaceChildren(
-    h('button', { class: 'primary', disabled: busy || !hasPrints, onclick: orderDialog }, 'Оставить заявку'),
+    h('button', { class: 'primary', disabled: busy || !hasPrints || !state.quantity, onclick: orderDialog }, 'Оставить заявку'),
     h('button', { disabled: busy, onclick: () => guard(copyLink) }, 'Скопировать ссылку'),
   );
 }
@@ -603,7 +665,7 @@ async function switchProduct(id: string) {
     projectId = null;
     history.replaceState(null, '', location.pathname);
   }
-  setProduct(p, { color: p.colors[0]?.hex ?? '#ffffff', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: state.quantity, layers: [] });
+  setProduct(p, { color: p.colors[0]?.hex ?? '#ffffff', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 0, layers: [] });
 }
 
 function setProduct(p: Product, s: State) {
@@ -612,12 +674,15 @@ function setProduct(p: Product, s: State) {
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) state.color = p.colors[0]?.hex ?? '#ffffff';
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
   if (!p.techniques.includes(state.technique)) state.technique = p.techniques[0] ?? '';
-  editor.setProduct(p);
+  state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? 0]));
+  state.quantity=Object.values(state.sizeQuantities).reduce((a,b)=>a+b,0);
+  product=sizedProduct(p,state.size);
+  editor.setProduct(product);
   editor.setMeasurementUnit(displayUnit, unitFactor());
-  editor.setGarmentScale(sizeScale(p, state.size));
+  editor.setGarmentScale(1);
   editor.setColor(state.color);
   editor.setLayers(state.layers);
-  preview.setProduct(p);
+  preview.setProduct(product);
   preview.setColor(state.color);
   preview.setLayers(state.layers);
   priceResp = null;
@@ -717,7 +782,14 @@ async function boot() {
   // переключатель 2D/3D на телефоне
   const tabs = $('tabs-m');
   const panes = [['Выкройка', $('pane2d')], ['3D', $('pane3d')]] as const;
-  panes.forEach(([name, pane], i) => tabs.append(h('button', { class: 'small', onclick: () => { panes.forEach(([, p]) => p.classList.remove('on')); pane.classList.add('on'); if (i === 1) preview.setLayers(state.layers); } }, name)));
+  const viewButtons=panes.map(([name,pane],i)=>h('button',{class:'small chip','aria-pressed':String(i===0),onclick:()=>{
+    panes.forEach(([,p],index)=>{
+      p.classList.toggle('on',p===pane);
+      viewButtons[index].setAttribute('aria-pressed',String(i===index));
+    });
+    if (i===1) preview.setLayers(state.layers);
+  }},name));
+  tabs.append(...viewButtons);
 
   // перетаскивание файла на выкройку
   const pane2d = $('pane2d');
@@ -742,7 +814,7 @@ async function boot() {
       projectId = r.project.id;
       products = [r.product];
       const pr = r.project;
-      setProduct(r.product, { color: pr.color, size: pr.size, technique: pr.technique, quantity: pr.quantity, layers: pr.layers });
+      setProduct(r.product, { color: pr.color, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers });
       for (const l of pr.layers as Layer[]) if (l.file) labels.set(l.file, 'Изображение');
       priceResp = r;
       renderPrice();
@@ -761,7 +833,7 @@ async function boot() {
       for (const [f, n] of draft.labels ?? []) labels.set(f, n);
       setProduct(p, draft.state);
     } else {
-      setProduct(p, { color: p.colors[0]?.hex ?? '#ffffff', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 100, layers: [] });
+      setProduct(p, { color: p.colors[0]?.hex ?? '#ffffff', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 0, layers: [] });
     }
   } catch (e) {
     side.replaceChildren(brand, h('p', { class: 'err' }, e instanceof ApiError ? e.message : 'Не удалось загрузить конструктор.'), h('p', {}, h('a', { href: location.pathname }, 'Начать заново')));

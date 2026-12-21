@@ -43,8 +43,11 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
       '<b>' + rub(price.total) + '</b> за тираж' +
       (order.quantity > 1 ? ' · ' + rub(price.perItem) + '/шт.' : '')
     : '<b>Стоимость по запросу</b>';
+  const sizes = Object.entries(order.sizeQuantities ?? {}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
   const details = [
     `<b>Заявка №${order.id} · ${value(order.productName, 100)}</b>`,
+    order.sizeQuantities ? 'Тираж <b>' + order.quantity + ' шт.</b>\n' +
+      value(sizes,target==='text'?1200:160)+(sizes.length>160 && target==='media'?' (все размеры в ТЗ)':'') :
     `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,
     'Цвет · ' + color + copyable(hex),
     'Печать · ' + value(order.technique, 90),

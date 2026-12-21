@@ -11,8 +11,10 @@ import { parseNotice } from '../shared/notice';
 import { iconPath } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding } from './lib/branding';
 import { Telegram } from './lib/telegram';
+import { garmentViews } from './lib/garmentViews';
+import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { DTF_NAME, forConstructor } from '../shared/dtf';
+import { DTF_NAME, forConstructor, validGarments } from '../shared/dtf';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
@@ -113,6 +115,22 @@ export function createApp(opts: AppOptions) {
     });
     const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : product.colors[0]?.hex ?? '#ffffff';
     const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
+    let quantity = Math.round(num(body?.quantity, 1, 100000, 1));
+    let sizeQuantities: Record<string, number> | undefined;
+    const counts = body?.sizeQuantities;
+    if (counts !== undefined) {
+      if (!counts || typeof counts !== 'object' || Array.isArray(counts) ||
+          Object.keys(counts).some(key => !product.sizes.some(s => s.name === key))) {
+        throw new HttpError(400, 'Проверьте размеры изделия.');
+      }
+      sizeQuantities = Object.fromEntries(product.sizes.map(({name}) => {
+        const n = Object.hasOwn(counts, name) ? counts[name] : 0;
+        if (!Number.isInteger(n) || n < 0 || n > 100000) throw new HttpError(400, 'Количество должно быть целым числом от 0 до 100 000.');
+        return [name,n];
+      }));
+      quantity = Object.values(sizeQuantities).reduce((a,b) => a+b, 0);
+      if (quantity > 100000) throw new HttpError(400, 'Общий тираж не должен превышать 100 000 шт.');
+    }
     const technique = DTF_NAME;
     const t = nowIso();
     return {
@@ -122,7 +140,7 @@ export function createApp(opts: AppOptions) {
       color,
       size,
       technique,
-      quantity: Math.round(num(body?.quantity, 1, 100000, 1)),
+      quantity, sizeQuantities,
       layers,
       createdAt: existing?.createdAt ?? t,
       updatedAt: t,
@@ -250,7 +268,7 @@ export function createApp(opts: AppOptions) {
   function exportOptions(order: Order) {
     const snap = db.getOrderSnapshot(order.id);
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
-    if (!groupPrints(snap.product, snap.project).prints.length) throw new HttpError(422, 'В заявке нет принтов.');
+    if (!variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length)) throw new HttpError(422, 'В заявке нет принтов.');
     return { ...snap, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
       order: { id: order.id, date: order.createdAt, comment: order.customer.comment } };
   }
@@ -295,7 +313,10 @@ export function createApp(opts: AppOptions) {
     const product = projectProduct(cur);
     // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
     const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: DTF_NAME };
-    if (!groupPrints(product, project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати.');
+    if (!project.quantity) throw new HttpError(400, 'Укажите количество хотя бы для одного размера.');
+    for (const row of variants(product,project)) {
+      if (!groupPrints(row.product,row.project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати. Размер '+row.project.size);
+    }
     project.orderedAt = nowIso();
     db.saveProject(project);
     const price = calcPrice({ project, product, pricing: db.getPricing() });
@@ -446,12 +467,21 @@ export function createApp(opts: AppOptions) {
     res.json(adminView(p));
   });
 
-  app.post('/api/admin/products', ...adminGuard, (req, res) => {
-    const pattern = db.getPattern(String(req.body?.patternId ?? ''));
+  app.get('/api/admin/products/:id/thumbnail', ...adminGuard, async (req,res) => {
+    const p = db.getProduct(String(req.params.id));
+    if (!p?.glbUrl) throw new HttpError(404,'Нет модели');
+    const glb = await fs.promises.readFile(path.join(db.uploadsDir,path.basename(p.glbUrl)));
+    const [image] = garmentViews(glb,p,p.colors[0]?.hex ?? '#ffffff',new Map(),true);
+    res.json({src:'data:image/png;base64,'+image.toString('base64')});
+  });
+
+  function patternParts(body: any) {
+    const pattern = db.getPattern(String(body?.patternId ?? ''));
     if (!pattern) throw new HttpError(404, 'Лекало не найдено.');
-    const chosen: number[] = Array.isArray(req.body?.pieceIndexes)
-      ? req.body.pieceIndexes.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < pattern.pieces.length)
+    const chosen: number[] = Array.isArray(body?.pieceIndexes)
+      ? body.pieceIndexes.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < pattern.pieces.length)
       : pattern.pieces.map((_, i) => i);
+    if (chosen.length>40 || new Set(chosen).size!==chosen.length) throw new HttpError(400,'Выберите до 40 разных деталей.');
     if (!chosen.length) throw new HttpError(400, 'Не выбрано ни одной детали.');
     const sideCounts = new Map<string, number>();
     const pieces: Piece[] = chosen.map((pi) => {
@@ -471,14 +501,19 @@ export function createApp(opts: AppOptions) {
         ...(Math.min(src.width, src.height) < 80 ? { printable: false } : {}),
       };
     });
+    return {pattern, pieces};
+  }
+
+  app.post('/api/admin/products', ...adminGuard, (req, res) => {
+    const {pattern, pieces} = req.body?.blank === true ? {pattern:null, pieces:[]} : patternParts(req.body);
     const pricing = db.getPricing();
     const t = nowIso();
     const product: Product = {
       id: uuid(),
-      name: str(req.body?.name, 120) || pattern.originalName.replace(/\.svg$/i, '') || 'Новое изделие',
+      name: str(req.body?.name, 120) || pattern?.originalName.replace(/\.svg$/i, '') || 'Новое изделие',
       status: 'draft',
       version: 0,
-      patternId: pattern.id,
+      patternId: pattern?.id ?? '',
       pieces,
       colors: sanitizeColors([{ name: 'Белый', hex: '#ffffff' }, { name: 'Чёрный', hex: '#1a1a1a' }]),
       sizes: [{ name: 'M', scale: 1 }],
@@ -496,6 +531,11 @@ export function createApp(opts: AppOptions) {
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const b = req.body ?? {};
     product.name = str(b.name, 120) || product.name;
+    if (b.kind !== undefined) product.kind = str(b.kind, 60);
+    if (b.garmentRates !== undefined) {
+      if (!validGarments({[product.id]: b.garmentRates})) throw new HttpError(400, 'Проверьте цены изделия. Укажите положительные суммы с точностью до копейки.');
+      product.garmentRates = b.garmentRates;
+    }
     if (b.description !== undefined) product.description = str(b.description, 1000) || undefined;
     product.fabric = str(b.fabric, 60) || product.fabric;
     if (b.glbUrl !== undefined) {
@@ -506,9 +546,27 @@ export function createApp(opts: AppOptions) {
       product.glbUrl = modelUrl || undefined;
     }
     if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
-    if (b.sizes !== undefined) product.sizes = sanitizeSizes(b.sizes);
+    if (b.sizes !== undefined) {
+      if (Array.isArray(b.sizes)) for (const s of b.sizes) for (const key of measures) {
+        const n=s?.[key];
+        if (n!=null && (!Number.isFinite(n) || n<0.1 || n>1000)) throw new HttpError(400,'Мерки должны быть от 0,1 до 1000 см.');
+      }
+      product.sizes = sanitizeSizes(b.sizes);
+      if (!Array.isArray(b.sizes) || product.sizes.length!==b.sizes.length) throw new HttpError(400,'Проверьте названия и количество размеров.');
+    }
     if (b.techniques !== undefined) product.techniques = sanitizeNames(b.techniques);
-    if (Array.isArray(b.pieces)) {
+    if (b.baseSize !== undefined) product.baseSize = str(b.baseSize, 20);
+    if (product.baseSize || b.baseSize !== undefined) {
+      if (!product.sizes.some(s=>s.name===product.baseSize)) throw new HttpError(400,'Выберите базовый размер.');
+      for (const s of product.sizes) s.scale=1;
+    }
+    const replacing = b.patternId && (b.patternId !== product.patternId || Array.isArray(b.pieceIndexes));
+    if (replacing) {
+      const {pattern, pieces} = patternParts(b);
+      product.patternId = pattern.id;
+      product.pieces = pieces;
+      product.glbBindings = [];
+    } else if (Array.isArray(b.pieces) && product.pieces.length) {
       const next: Piece[] = [];
       for (const raw of b.pieces) {
         const cur = product.pieces.find((p) => p.id === raw?.id);
@@ -519,6 +577,7 @@ export function createApp(opts: AppOptions) {
           ![0, 90, 180, 270].includes(layout.rotation))) throw new HttpError(400, 'Некорректная расстановка лекал.');
         next.push({
           id: cur.id,
+          sleeveAxis: raw.sleeveAxis===undefined ? cur.sleeveAxis : raw.sleeveAxis==='x' || raw.sleeveAxis==='y' ? raw.sleeveAxis : undefined,
           layout: layout ? { x: layout.x, y: layout.y, rotation: layout.rotation } : undefined,
           name: str(raw.name, 80) || cur.name,
           side: ['front', 'back', 'left', 'right', 'other'].includes(raw.side) ? raw.side : cur.side,
@@ -534,7 +593,11 @@ export function createApp(opts: AppOptions) {
       if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
       product.pieces = next;
     }
-    if (b.glbBindings !== undefined) product.glbBindings = sanitizeBindings(b.glbBindings, product.pieces);
+    if (product.baseSize) {
+      const problem=gridProblem(product,product.sizes.find(s=>s.name===product.baseSize)!);
+      if (problem) throw new HttpError(400,problem);
+    }
+    if (!replacing && b.glbBindings !== undefined) product.glbBindings = sanitizeBindings(b.glbBindings, product.pieces);
     else if (b.glbUrl !== undefined && product.glbBindings) product.glbBindings = sanitizeBindings(product.glbBindings, product.pieces);
     if (b.glbRotateY !== undefined) product.glbRotateY = ([90, 180, 270].includes(Number(b.glbRotateY)) ? Number(b.glbRotateY) : 0) as 0 | 90 | 180 | 270;
     product.updatedAt = nowIso();
@@ -626,8 +689,8 @@ export function createApp(opts: AppOptions) {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     if (product.status === 'published') throw new HttpError(409, 'Сначала снимите изделие с публикации.');
-    if (db.productHasProjects(product.id)) throw new HttpError(409, 'По изделию есть проекты клиентов: удалять нельзя, оставьте его снятым с публикации.');
-    db.deleteProduct(product.id);
+    const result=db.deleteProduct(product.id, req.query.includeProjects==='true');
+    if (result.error) throw new HttpError(409,result.error);
     res.json({ ok: true });
   });
 
@@ -639,6 +702,13 @@ export function createApp(opts: AppOptions) {
     const o = db.getOrder(Number(String(req.params.id)));
     if (!o) throw new HttpError(404, 'Заявка не найдена.');
     res.json(o);
+  });
+
+  app.delete('/api/admin/orders/:id', ...adminGuard, (req,res)=>{
+    const id=Number(req.params.id);
+    if (!Number.isSafeInteger(id) || !db.getOrder(id)) throw new HttpError(404,'Заявка не найдена.');
+    if (!db.deleteOrder(id)) throw new HttpError(409,'Идёт отправка в Telegram. Дождитесь завершения и повторите удаление.');
+    res.json({ok:true});
   });
 
   app.patch('/api/admin/orders/:id', ...adminGuard, (req, res) => {

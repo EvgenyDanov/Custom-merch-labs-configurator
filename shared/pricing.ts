@@ -1,5 +1,6 @@
 import type { Pricing, PriceLine, PriceResponse, Product, Project } from './types';
 import { isDarkColor, printColorCount } from './colors';
+import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
 import { DTF_NAME, dtfFormat, initialRates, tier, validRates, validGarments } from './dtf';
 
@@ -26,6 +27,28 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
   const { project, product, pricing } = input;
   const problems: string[] = [];
   const warnings: string[] = [];
+  if (project.quantity === 0 && project.sizeQuantities) return { price:null, problems:[], warnings:[] };
+  if (project.sizeQuantities) {
+    // Каждое нанесение проверяем на своём лекале, ставку берём по сумме всех размеров.
+    const rows = variants(product,project);
+    const qty = rows.reduce((sum,row)=>sum+row.count,0);
+    const lines: PriceLine[] = [];
+    let printTotal=0, garmentTotal:number|null=null;
+    for (const row of rows) {
+      const result = calcPrice({pricing,product:row.product,project:{...row.project,quantity:qty,sizeQuantities:undefined}});
+      const prefix = row.project.size+' · ';
+      warnings.push(...result.warnings.map(m=>prefix+m));
+      problems.push(...result.problems.map(m=>prefix+m));
+      if (!result.price) continue;
+      garmentTotal=result.price.garmentTotal ?? null;
+      printTotal += (result.price.printTotal ?? result.price.total)*row.count/qty;
+      lines.push(...result.price.lines.map(line=>({...line,label:prefix+line.label,count:row.count})));
+    }
+    if (!qty || problems.length) return {price:null,problems,warnings};
+    printTotal=rub2(printTotal);
+    const total=rub2(printTotal+(garmentTotal ?? 0));
+    return {price:{qty,total,perItem:rub2(total/qty),printTotal,garmentTotal,lines,notes:[]},problems,warnings};
+  }
   const qty = Math.max(1, Math.floor(project.quantity || 1));
 
   const tech = pricing.techniques.find((t) => t.name === project.technique);
@@ -56,7 +79,7 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
     }
     if (problems.length) return { price:null, problems, warnings };
     const printUnit = rub2(lines.reduce((sum, line) => sum + line.perItemRub, 0));
-    const garment = pricing.garments?.[product.id]?.[index] ?? null;
+    const garment = (product.garmentRates ?? pricing.garments?.[product.id])?.[index] ?? null;
     const perItem = rub2(printUnit + (garment ?? 0));
     const garmentTotal = garment === null ? null : rub2(garment * qty);
     return { price:{ qty, perItem, total:rub2(perItem * qty), printTotal:rub2(printUnit * qty), garmentTotal, lines, notes:[] }, problems, warnings };

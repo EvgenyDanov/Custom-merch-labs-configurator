@@ -157,7 +157,7 @@ label.f > span { display: block; color: var(--muted); font-size: 12px; margin-bo
 .hidden { display: none !important; }
 
 /* ===== конструктор ===== */
-.app { display: grid; grid-template-columns: 352px 1fr; gap: 14px; padding: 14px; height: 100vh; height: 100dvh; }
+.app { display: grid; grid-template-columns: clamp(264px, 19vw, 318px) minmax(0,1fr) clamp(288px, 20vw, 350px); gap: 14px; padding: 14px; height: 100vh; height: 100dvh; }
 .side {
   background: var(--panel); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   border: 1px solid var(--glass-border); border-radius: var(--r-lg); box-shadow: var(--glass-shadow);
@@ -306,14 +306,46 @@ dialog .row, .telegram-settings .row { flex-wrap: wrap; }
 
 @media (max-width: 900px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 56vh auto; height: auto; min-height: 100dvh; padding: 10px; gap: 10px; }
-  .stage { grid-template-columns: 1fr; order: -1; }
+  .stage { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); gap:8px; order: -1; }
   .stage .pane { display: none; }
   .stage .pane.on { display: block; }
-  .tabs-m { display: flex; gap: 6px; position: absolute; right: 10px; top: 8px; z-index: 3; }
+  .tabs-m { display:flex; justify-content:center; gap:6px; }
   .side { overflow: visible; }
 }
 
+#panel-tabs { display:none; }
+.side { min-width:0; min-height:0; }
+.side > * { flex-shrink:0; }
+.side .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.side .grid2 > *, .side input { min-width:0; }
+.side .props > .row { flex-wrap:wrap; }
+.side .props > .row > button.grow { flex:1 1 110px; }
+.side .props .badge { max-width:100%; overflow-wrap:anywhere; }
+.qty-row { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 0; border-bottom:1px solid var(--line); }
+.qty-row input { width:74px; min-height:32px; text-align:center; padding:5px; font-variant-numeric:tabular-nums; }
+.qty-row button { min-width:48px; max-width:50%; overflow-wrap:anywhere; }
+.qty-total { display:block; text-align:right; margin-top:10px; font-variant-numeric:tabular-nums; }
+@media (max-width:1199px) {
+  #panel-tabs { display:flex; gap:8px; justify-content:center; }
+  .app:not([data-panel=design]) #design, .app[data-panel=design] #side { display:none; }
+}
+@media (min-width:901px) and (max-width:1199px) {
+  .app { grid-template-columns:300px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .stage { grid-area:1 / 2 / 3 / 3; }
+  .side { grid-area:2 / 1; }
+}
+@media (max-width:900px) {
+  .app { grid-template-columns:minmax(0,1fr); grid-template-rows:56vh auto auto; }
+}
+
 /* ===== админка ===== */
+.adm #main { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.adm #main > * { min-width:0; }
+.adm details.card[open] > summary { margin-bottom:14px; }
+.adm details.card .card { margin-top:14px; }
+.adm input[type=radio] { accent-color:var(--accent); }
+.adm table.t input[type=text] { min-width:88px; }
+.adm table.t input[type=number] { min-width:76px; }
 .adm { max-width: 1280px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
 .adm header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .nav { display: flex; gap: 4px; flex-wrap: wrap; padding: 4px; border-radius: 16px; background: var(--surface); box-shadow: var(--neo-inset); }

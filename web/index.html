@@ -11,7 +11,8 @@
 </head>
 <body>
   <div class="app" id="app">
-    <aside class="side" id="side"></aside>
+    <nav id="panel-tabs" aria-label="Панели конструктора"></nav>
+    <aside class="side" id="side" aria-label="Изделие и заказ"></aside>
     <main class="stage" id="stage">
       <div class="tabs-m" id="tabs-m"></div>
       <section class="pane d2 on" id="pane2d">
@@ -23,6 +24,7 @@
         <div class="canvas-host" id="host3d"></div>
       </section>
     </main>
+    <aside class="side" id="design" aria-label="Дизайн"></aside>
   </div>
   <script type="module" src="/src/constructor.ts"></script>
 </body>

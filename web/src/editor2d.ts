@@ -274,11 +274,11 @@ export class Editor2D {
     if (!this.product) return this.layer.draw();
     const layout = arrange(this.product.pieces);
     const W = Math.max(1, this.stage.width() - this.insetL - 24);
-    const H = Math.max(1, this.stage.height() - this.insetT - 46);
+    const H = Math.max(1, this.stage.height() - this.insetT - 144);
     const k = this.k = Math.min(W / layout.width, H / layout.height);
     this.layer.scale({ x: this.zoom, y: this.zoom });
     const offX = this.insetL + 12 + (W - layout.width * k) / 2;
-    const offY = this.insetT + 34 + (H - layout.height * k) / 2;
+    const offY = this.insetT + 76 + (H - layout.height * k) / 2;
     layout.items.forEach(({ piece, x, y, w, h, dx, dy, rotation }) => {
       const gx = offX + (x - layout.left) * k, gy = offY + (y - layout.top) * k;
       const group = new Konva.Group({ x: gx + dx * k, y: gy + dy * k, rotation, scaleX: k, scaleY: k });

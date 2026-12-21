@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PDFDocument } from 'pdf-lib';
+import { variants } from '../../shared/sizing';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { buildTechCard } from './techCard';
@@ -174,6 +176,27 @@ interface ExportOptions {
 }
 
 async function prepare(opts: ExportOptions, pdfOnly: boolean) {
+  const rows = variants(opts.product,opts.project);
+  if (!rows.length) throw new Error('В заказе не указаны размеры.');
+  const price = opts.price ?? calcPrice(opts);
+  const merged = await PDFDocument.create();
+  const prints: PrintFile[] = [], warnings: string[] = [];
+  let preview:Buffer|undefined;
+  for (const [i,row] of rows.entries()) {
+    const folder = rows.length>1 ? (i+1)+'-'+slug(row.project.size)+'-'+row.count+'pcs/' : '';
+    const data = await prepareSize({...opts,product:row.product,project:row.project,price,
+      includePreview:i===0 && opts.includePreview},pdfOnly,folder);
+    if (rows.length===1) return data;
+    if (data.preview) preview=data.preview;
+    prints.push(...data.prints);
+    warnings.push(...data.warnings);
+    const doc=await PDFDocument.load(data.pdf);
+    for (const page of await merged.copyPages(doc,doc.getPageIndices())) merged.addPage(page);
+  }
+  return {prints,pdf:await merged.save(),preview,warnings:[...new Set(warnings)]};
+}
+
+async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) {
   const { product, project, pricing, uploadsDir } = opts;
   const scale = sizeScale(product, project.size);
   const priceResp = opts.price ?? calcPrice({ project, product, pricing });
@@ -206,6 +229,7 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   for (const p of prints) {
     const n = (used.get(p.name) ?? 0) + 1;
     used.set(p.name, n);
+    p.name=folder+p.name;
     if (n > 1) p.name = p.name.replace(/\.png$/, `_${n}.png`);
   }
 

@@ -1,11 +1,11 @@
 import { dtfFormat, formats, initialRates, maxQty, qtySteps, tier, validRub } from '../../shared/dtf';
-import type { Pricing, Product } from '../../shared/types';
+import type { Pricing } from '../../shared/types';
 import { api, h } from './api';
 
 const rub = (v:number) => v.toLocaleString('ru-RU', { maximumFractionDigits:2 }) + ' ₽';
 const ranges = qtySteps.map((from,i) => from + '–' + ((qtySteps[i+1] ?? maxQty+1)-1));
 
-export function dtfEditor(pricing: Pricing, products: Product[], errorBlock:(e:unknown)=>HTMLElement, toast:(s:string)=>void) {
+export function dtfEditor(pricing: Pricing, errorBlock:(e:unknown)=>HTMLElement, toast:(s:string)=>void) {
   const rates = pricing.dtf ?? structuredClone(initialRates);
   const garments = pricing.garments ?? {};
   const status = h('div', { class:'muted small-t', role:'status' });
@@ -59,10 +59,6 @@ export function dtfEditor(pricing: Pricing, products: Product[], errorBlock:(e:u
   matrix.append(table('Формат', formats.map(f=>h('tr',{},
     h('th',{scope:'row'},f.name,h('div',{class:'muted small-t'},f.w/10+' × '+f.h/10+' см')),
     ...ranges.map((_,i)=>cell(rates[f.key],i,f.name,f.key))))));
-  const models = products.map(p=>{
-    const row = garments[p.id] ??= qtySteps.map(()=>null);
-    return h('tr',{},h('th',{scope:'row'},p.name),...ranges.map((_,i)=>cell(row,i,p.name)));
-  });
   const field = (label:string,input:HTMLElement)=>h('label',{class:'f'},h('span',{},label),input);
   body.append(
     h('div',{class:'card'},h('header',{},h('h2',{},'ДТФ-печать'),h('span',{class:'muted small-t'},'₽ за одно нанесение')),
@@ -70,9 +66,7 @@ export function dtfEditor(pricing: Pricing, products: Product[], errorBlock:(e:u
       matrix,
       h('div',{class:'dtf-check'},h('div',{},h('h3',{},'Проверить цену'),h('span',{class:'small-t muted'},'Одно нанесение без изделия')),
         field('Ширина, см',width),field('Высота, см',height),field('Тираж, шт.',qty),result)),
-    h('details',{class:'card dtf-models'},h('summary',{},'Изделия без печати · ₽ за штуку'),
-      h('p',{class:'muted'},'Если цена для тиража не задана, клиент увидит только стоимость печати.'),
-      models.length ? h('div',{class:'dtf-scroll'},table('Модель',models)) : h('p',{},'Сначала добавьте изделие.')),
+    h('p',{class:'muted'},'Стоимость изделий настраивается в карточке каждой модели в разделе «Изделия».'),
     h('div',{class:'row dtf-save'},save,status));
   preview();
   form.onsubmit = async e => {

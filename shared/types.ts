@@ -13,6 +13,8 @@ export interface Placement {
 }
 
 export interface Piece {
+  /** Ось длины рукава на исходном лекале до поворота в раскладке. */
+  sleeveAxis?: 'x' | 'y';
   layout?: Placement;
   id: string;
   name: string;
@@ -37,12 +39,18 @@ export interface ColorOption {
 }
 
 export interface SizeOption {
+  widthCm?: number;
+  lengthCm?: number;
+  sleeveCm?: number;
   name: string;
   /** Во сколько раз изделие этого размера больше лекала (лекало на размер M — у M коэффициент 1). */
   scale: number;
 }
 
 export interface Product {
+  kind?: string;
+  baseSize?: string;
+  garmentRates?: (number | null)[];
   description?: string;
   id: string;
   name: string;
@@ -109,6 +117,7 @@ export interface Project {
   size: string;
   technique: string;
   quantity: number;
+  sizeQuantities?: Record<string, number>;
   layers: Layer[];
   createdAt: string;
   updatedAt: string;
@@ -163,6 +172,7 @@ export interface Pricing {
 }
 
 export interface PriceLine {
+  count?: number;
   format?: string;
   widthMm?: number;
   heightMm?: number;
@@ -231,6 +241,7 @@ export interface Order {
   colorName?: string;
   technique: string;
   quantity: number;
+  sizeQuantities?: Record<string, number>;
   price: PriceResult | null;
   problems: string[];
   warnings: string[];

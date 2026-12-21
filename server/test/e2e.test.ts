@@ -14,6 +14,7 @@ import { parsePatternSvg } from '../lib/svgPattern';
 import http from 'node:http';
 import { calcPrice } from '../../shared/pricing';
 import { DTF_NAME, dtfFormat, initialRates, validRates } from '../../shared/dtf';
+import { gridProblem, moveLayers, ratios, sizedProduct } from '../../shared/sizing';
 import { effectiveDpi } from '../../shared/prints';
 import { DEFAULT_PRICING } from '../lib/defaultPricing';
 import type { Layer, Product, Project } from '../../shared/types';
@@ -214,6 +215,108 @@ async function upGlb(base: string, product: any) {
   fd.append('file', new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }), 'test.glb');
   return j(await fetch(`${base}/api/uploads/glb`, { method: 'POST', headers: admin, body: fd }));
 }
+
+test('Сетка изделия вычисляет A, B, C по лекалам в обе стороны, поворот раскладки не меняет ось рукава',()=>{
+  const p=mkProduct({baseSize:'M',sizes:[
+    {name:'XS',scale:1,widthCm:36,lengthCm:45,sleeveCm:16},
+    {name:'M',scale:1},
+    {name:'2XL',scale:1,widthCm:48,lengthCm:55,sleeveCm:25},
+  ]});
+  p.pieces.push({id:'arm',side:'left',name:'Рукав',glbKey:'left',width:200,height:440,
+    layout:{x:520,y:0,rotation:90},contour:[[0,200],[40,0],[200,40],[200,400],[40,440]]});
+  const [xs,m,big]=p.sizes;
+  assert.deepEqual(ratios(p,m,big),{width:1.2,length:1.1,sleeve:1.25});
+  assert.deepEqual(ratios(p,m,xs),{width:.9,length:.9,sleeve:.8});
+  assert.equal(gridProblem(p,m,true),undefined);
+  const [body,arm]=sizedProduct(p,'2XL').pieces;
+  assert.deepEqual([body.width,body.height,arm.width,arm.height],[480,550,250,528]);
+  const layer=imgLayer({pieceId:'arm',cx:100,cy:220,width:80,height:50});
+  const [scaled]=moveLayers(p,[layer],'M','2XL');
+  assert.deepEqual([scaled.cx,scaled.cy,scaled.width,scaled.height],[125,264,80,50]);
+  assert.deepEqual(moveLayers(p,[scaled],'2XL','M'),[layer]);
+  m.widthCm=45;
+  m.sleeveCm=22;
+  assert.equal(ratios(p,m,big).width,48/45);
+  assert.equal(ratios(p,m,big).sleeve,25/22);
+  assert.equal(sizedProduct(p,'M').pieces[1].width,200);
+  p.pieces[1].sleeveAxis='y';
+  assert.equal(sizedProduct(p,'2XL').pieces[1].height,440*(25/22));
+  delete xs.sleeveCm;
+  assert.match(gridProblem(p,m,true)!,/рукава/);
+  assert.equal(gridProblem(p,m),undefined);
+  p.pieces.pop();
+  delete m.sleeveCm; delete big.sleeveCm;
+  assert.equal(gridProblem(p,m,true),undefined);
+});
+
+test('Карточка изделия, черновик, замена лекал и смешанный тираж с одним форматом печати',async t=>{
+  const {base,close}=startServer();
+  t.after(close);
+  const post = (url:string,body:object,method='POST')=>fetch(base+url,{method,headers:{...admin,...JSON_H},body:JSON.stringify(body)}).then(j);
+  const path='/api/admin/products';
+  const blank=await post(path,{blank:true,name:'Худи'});
+  assert.equal(blank.status,201);
+  const url=path+'/'+blank.body.id;
+  assert.equal((await post(url+'/publish',{})).status,422);
+  const {product,pat}=await makePublished(base);
+  const attached=await post(url,{patternId:pat.id,pieceIndexes:[0,1]},'PUT');
+  assert.equal(attached.body.pieces.length,2);
+  assert.equal((await post(url,{patternId:pat.id,pieceIndexes:[0]},'PUT')).body.pieces.length,1);
+  const draft=path+'/'+product.id;
+  const sizes=[{name:'XS',scale:1,widthCm:45,lengthCm:56,sleeveCm:19},{name:'M',scale:1,widthCm:50,lengthCm:70,sleeveCm:22}];
+  const prices=[750,620,600,580,570,550,500];
+  const put=await post(draft,{baseSize:'M',sizes,garmentRates:prices},'PUT');
+  assert.equal(put.status,200);
+  const published=(await post(draft+'/publish',{})).body;
+  assert.equal(published.baseSize,'M');
+  assert.equal(published.sizes[0].sleeveCm,19);
+  assert.equal((await post(draft,{sizes:[{...sizes[0],sleeveCm:-1},sizes[1]]},'PUT')).status,400);
+  const front=published.pieces.find((p:any)=>p.side==='front');
+  const xs=sizedProduct(published,'XS').pieces.find(p=>p.id===front.id)!;
+  assert.equal(xs.width,front.width*0.9);
+  assert.equal(xs.height,front.height*0.8);
+  const layer={pieceId:front.id,type:'text',text:'Merch',cx:200,cy:200,width:100,height:40} as Layer;
+  const [smaller]=moveLayers(published,[layer],'M','XS');
+  assert.deepEqual([smaller.cx,smaller.cy,smaller.width],[180,160,100]);
+  const body={productId:product.id,size:'M',quantity:1,layers:[layer]};
+  for (const counts of [{S:1},{M:-1},{M:0.5}]) assert.equal((await post('/api/price',{...body,sizeQuantities:counts})).status,400);
+  const zero=(await post('/api/projects',{...body,sizeQuantities:{}})).body;
+  assert.equal(zero.project.quantity,0);
+  assert.equal(zero.price,null);
+  const contact={name:'Иван',phone:'+7 900 123-45-67'};
+  assert.equal((await post('/api/projects/'+zero.project.id+'/order',contact)).status,400);
+  await post(draft,{garmentRates:prices.map(v=>v*2)},'PUT');
+  const counts={XS:6,M:4};
+  const result=(await post('/api/projects',{...body,sizeQuantities:counts})).body;
+  assert.equal(result.project.quantity,10);
+  assert.equal(result.price.total,10*(620+195));
+  const other=(await post('/api/price',{...body,size:'XS',layers:[smaller],sizeQuantities:counts})).body;
+  assert.equal(other.price.total,result.price.total);
+  const submission=await post('/api/projects/'+result.project.id+'/order',contact);
+  assert.equal(submission.status,201);
+  const orders=await j(await fetch(base+'/api/admin/orders',{headers:admin}));
+  assert.deepEqual(orders.body[0].sizeQuantities,counts);
+  const zip=await fetch(base+'/api/admin/orders/'+submission.body.orderId+'/export',{headers:admin});
+  assert.equal(zip.status,200);
+  const archive=await JSZip.loadAsync(await zip.arrayBuffer());
+  assert.equal(archive.file(/^prints\/.+\.png$/).length,2);
+  const pdf=await PDFDocument.load(await archive.file('techcard.pdf')!.async('uint8array'));
+  assert.ok(pdf.getPageCount()>=6);
+  const orderUrl=base+'/api/admin/orders/'+submission.body.orderId;
+  const del=(url:string)=>fetch(url,{method:'DELETE',headers:admin});
+  const full=base+draft+'?includeProjects=true';
+  assert.equal((await post(draft+'/unpublish',{})).status,200);
+  assert.equal((await del(full)).status,409);
+  assert.equal((await fetch(orderUrl,{method:'DELETE'})).status,401);
+  assert.equal((await del(orderUrl)).status,200);
+  assert.equal((await del(orderUrl)).status,404);
+  assert.equal((await fetch(orderUrl+'/export',{headers:admin})).status,404);
+  assert.equal((await del(base+draft)).status,409);
+  assert.equal((await fetch(base+'/api/projects/'+result.project.id)).status,200);
+  assert.equal((await del(full)).status,200);
+  assert.equal((await fetch(base+'/api/projects/'+result.project.id)).status,404);
+  assert.equal((await fetch(base+url,{headers:admin})).status,200);
+});
 
 async function makePublished(base: string) {
   const fd = new FormData();

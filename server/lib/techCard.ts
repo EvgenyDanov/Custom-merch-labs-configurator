@@ -69,7 +69,8 @@ export async function buildTechCard(data: Card) {
   function sheet(title: string) {
     const pg = pdf.addPage([W,H]);
     rect(pg,M,25,5,21,orange);
-    text(pg,title,M+15,42,18,ink,603);
+    text(pg,title,M+15,42,18,ink,project.sizeQuantities ? 468 : 603);
+    if (project.sizeQuantities) text(pg,project.size+' × '+project.sizeQuantities[project.size]+' шт.',520,42,13,blue,165);
     text(pg,'CUSTOM MERCH',704,40,13);
     rule(pg,M,61,W-M,61);
     rule(pg,M,555,W-M,555);
@@ -104,7 +105,7 @@ export async function buildTechCard(data: Card) {
   const colorName = product.colors.find(c => c.hex.toLowerCase() === project.color.toLowerCase())?.name;
   const rows = [
     ['Тираж', project.quantity + ' шт.', 110],
-    ['Размер', project.size, 100],
+    [project.sizeQuantities ? 'На макете' : 'Размер', project.size, 100],
     ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 190],
     ['Ткань', product.fabric, 175],
     ['Техника нанесения', project.technique, 207],
@@ -127,7 +128,8 @@ export async function buildTechCard(data: Card) {
   }
   if (!views.length) text(first,'3D-превью недоступно. Макет на лекалах — на следующем листе.',M,315,14,muted,W-2*M,true);
   rule(first,M,490,W-M,490);
-  const notes = [product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
+  const breakdown = project.sizeQuantities && Object.entries(project.sizeQuantities).filter(([,n])=>n).map(([size,n])=>size+' × '+n).join(' · ');
+  const notes = [breakdown && 'По размерам   '+breakdown, product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
   const description = wrap(notes || `${product.name} · ${project.technique} · Количество нанесений на изделие — ${prints.length}`, W-2*M, 10.5);
   description.slice(0,3).forEach((row,i) => text(first,row,M,509+i*15,10.5));
   if (description.length>3) text(first,'Полное описание на листе «Параметры заказа».',M,550,8,blue);
