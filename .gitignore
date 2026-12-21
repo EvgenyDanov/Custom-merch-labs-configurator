@@ -36,3 +36,7 @@ yarn-error.log*
 # Временные файлы
 *.tmp
 *.temp
+
+# Локальные профили браузера для рендеринга логотипа
+/tmp/labsmark/p2/
+/tmp/labsmark/profile/
