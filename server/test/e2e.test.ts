@@ -7,6 +7,8 @@ import type { AddressInfo } from 'node:net';
 import JSZip from 'jszip';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { orderPreview } from '../lib/orderPreview';
+import { buildExport } from '../lib/export';
+import { croppedPlacement } from '../../shared/printBounds';
 import { defaultBranding, iconPath } from '../../shared/branding';
 import { PDFDocument } from 'pdf-lib';
 import { createApp } from '../app';
@@ -94,6 +96,52 @@ test('Перенос каталога защищён, сохраняет мес�
     assert.notEqual(p.id,source.id);
     assert.deepEqual(p.garmentRates,product.garmentRates);
   }
+});
+
+test('Обрезка сохраняет положение рисунка с несимметричными полями и поворотом',()=>{
+  const layer={width:200,height:100,cx:50,cy:100,rotation:90};
+  const crop={sourceWidth:400,sourceHeight:200,left:80,top:40,width:160,height:80};
+  assert.deepEqual(croppedPlacement(layer,crop),{width:80,height:40,cx:60,cy:80});
+  const blue=croppedPlacement({...layer,rotation:0,width:193.7,height:274},
+    {sourceWidth:2480,sourceHeight:3508,left:42,top:955,width:2397,height:1569});
+  assert.equal(dtfFormat(layer.width,274)?.key,'A4');
+  assert.equal(dtfFormat(blue.width,blue.height)?.key,'A5');
+});
+
+test('Прозрачные поля PNG и SVG обрезаются до видимого рисунка перед расчётом ДТФ',async t=>{
+  const {base,db,close}=startServer();
+  t.after(close);
+  async function send(bytes:Buffer,ext='png') {
+    const form=new FormData();
+    form.set('file',new Blob([new Uint8Array(bytes)]),'art.'+ext);
+    return j(await fetch(base+'/api/uploads',{method:'POST',body:form}));
+  }
+  const canvas=createCanvas(400,600);
+  const ctx=canvas.getContext('2d');
+  assert.equal((await send(canvas.toBuffer('image/png'))).status,400);
+  ctx.fillStyle='#fff';
+  ctx.fillRect(40,245,80,120);
+  ctx.fillStyle='rgba(255,0,0,.2)';
+  ctx.fillRect(39,245,1,1);
+  const png=await send(canvas.toBuffer('image/png'));
+  const svg=await send(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 40 60"><rect x="4" y="25" width="8" height="12" fill="red"/></svg>'),'svg');
+  for (const [result,w] of [[png,81],[svg,80]] as const) {
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    const {file,widthPx,heightPx,trimmed}=result.body;
+    assert.deepEqual([trimmed,widthPx,heightPx],[true,w,120]);
+    assert.equal(db.getUpload(file)?.widthPx,w);
+    const img=await loadImage(path.join(db.uploadsDir,file));
+    assert.deepEqual([img.width,img.height],[w,120]);
+    const check=createCanvas(w,120).getContext('2d');
+    check.drawImage(img,0,0);
+    assert.equal(check.getImageData(w-1,119,1,1).data[3],255);
+    assert.ok(check.getImageData(0,0,1,1).data[3]>0);
+    assert.equal(dtfFormat(widthPx,heightPx)?.key,'A6');
+  }
+  const full=testPng(150,100);
+  const plain=await send(full);
+  assert.equal(plain.body.trimmed,false);
+  assert.ok(fs.readFileSync(path.join(db.uploadsDir,plain.body.file)).equals(full));
 });
 
 function testPng(w: number, h: number): Buffer {
@@ -408,10 +456,23 @@ test('Карточка изделия, черновик, замена лекал
   const zip=await fetch(base+'/api/admin/orders/'+submission.body.orderId+'/export',{headers:admin});
   assert.equal(zip.status,200);
   const archive=await JSZip.loadAsync(await zip.arrayBuffer());
-  assert.equal(archive.file(/^prints\/.+\.png$/).length,2);
+  assert.equal(archive.file(/^prints\/.+\.png$/).length,1);
   const pdf=await PDFDocument.load(await archive.file('techcard.pdf')!.async('uint8array'));
   // Общий обзор, одна раскладка и один лист нанесения сразу для XS и M.
   assert.equal(pdf.getPageCount(),3);
+  // Два независимых принта по разным сторонам оси получают один лист с двумя парами замеров.
+  const pair=await buildExport({product:{...published,glbUrl:undefined},pricing:DEFAULT_PRICING,
+    project:{...result.project,layers:[-90,110].map((dx,i)=>({...result.project.layers[0],id:'pair'+i,
+      cx:(front.centerlineX ?? front.width/2)+dx,cy:200+i*40,width:60,height:40}))},uploadsDir:''});
+  assert.equal(pair.prints.length,2);
+  assert.equal((await PDFDocument.load(pair.pdf)).getPageCount(),3);
+  // Внешний габарит одинаков, но при градации маленькая надпись внутри смещается.
+  const second={...result.project.layers[0],id:'second',cx:220,width:20,height:15,text:'CM'};
+  const mixed=await buildExport({product:{...published,glbUrl:undefined},pricing:DEFAULT_PRICING,
+    project:{...result.project,layers:[...result.project.layers,second]},uploadsDir:''});
+  assert.equal(mixed.prints.length,2);
+  assert.notEqual(mixed.prints[0].name,mixed.prints[1].name);
+  assert.ok(!mixed.prints[0].png.equals(mixed.prints[1].png));
   const orderUrl=base+'/api/admin/orders/'+submission.body.orderId;
   const del=(url:string)=>fetch(url,{method:'DELETE',headers:admin});
   const full=base+draft+'?includeProjects=true';
@@ -719,6 +780,9 @@ test('Оформление: SVG, favicon, растровая замена, со�
     return fetch(url,{method:'PUT', headers:admin, body});
   };
   assert.deepEqual(await read(),defaultBranding);
+  assert.equal((await put({...defaultBranding,feedbackUrl:'javascript:alert(1)'})).status,400);
+  assert.equal((await put({...defaultBranding,feedbackUrl:'https://example.org/feedback'})).status,200);
+  assert.equal((await read()).feedbackUrl,'https://example.org/feedback');
   assert.equal((await fetch(url, {method:'PUT'})).status,401);
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32" fill="#ff0000"/></svg>');
   const saved = await j(await upload(svg));

@@ -13,6 +13,8 @@ import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { renderBrandingSettings } from './brandingSettings';
 import { transferView } from './transfer';
+import { seoView } from './seo';
+import { portView } from './port';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -809,6 +811,8 @@ const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
   { title:'Telegram', render:telegramView },
   { title:'Инфоокно', render:noticeView },
+  { title:'SEO и индексация', render:(panel:HTMLElement)=>guarded(panel,()=>seoView(panel)) },
+  { title:'Сервер и порт', render:(panel:HTMLElement)=>guarded(panel,()=>portView(panel)) },
   { title:'Перенос данных', render:transferView },
 ];
 let activeSettings = settingsSections[0];

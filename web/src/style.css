@@ -314,6 +314,27 @@ dialog .row, .telegram-settings .row { flex-wrap: wrap; }
 }
 
 #panel-tabs { display:none; }
+.panel-rail, .panel-icon, .feedback-link[hidden] { display:none; }
+.feedback-link { margin-top:auto; display:flex; align-items:center; justify-content:center; gap:7px; color:var(--muted); font-size:13px; padding:8px 0; }
+.feedback-link:hover { color:var(--accent); }
+.panel-icon svg,.feedback-link svg { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+.feedback-link svg { width:16px; height:16px; }
+@media (min-width:1200px) {
+  .app { grid-template-columns:var(--order-width,clamp(264px,19vw,318px)) minmax(0,1fr) var(--design-width,clamp(288px,20vw,350px)); }
+  .app.side-collapsed { --order-width:58px; }
+  .app.design-collapsed { --design-width:58px; }
+  .panel-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  .panel-heading > div { min-width:0; }
+  .panel-icon:not([hidden]) { display:grid; place-items:center; width:36px; height:36px; min-height:0; padding:0; flex:none; color:var(--text); border-radius:11px; }
+  .panel-heading .panel-icon { color:var(--muted); box-shadow:none; background:none; border:none; width:30px; height:30px; }
+  .panel-icon:hover:not(:disabled) { color:var(--accent); background:var(--accent-soft); }
+  #design .panel-heading svg,#side .panel-rail button:first-child svg { transform:scaleX(-1); }
+  .app.side-collapsed #side,.app.design-collapsed #design { padding:12px 0; }
+  .app.side-collapsed #side > :not(.panel-rail), .app.design-collapsed #design > :not(.panel-rail) { display:none; }
+  .app.side-collapsed #side > .panel-rail,.app.design-collapsed #design > .panel-rail { display:flex; flex-direction:column; align-items:center; gap:12px; flex:1; }
+  .panel-rail button:first-child { margin-bottom:8px; color:var(--accent); }
+  .panel-rail a { margin-top:auto; }
+}
 .side { min-width:0; min-height:0; }
 .side > * { flex-shrink:0; }
 .side .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)); }

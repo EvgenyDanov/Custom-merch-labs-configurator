@@ -1,4 +1,40 @@
 import type { NextFunction, Request, Response } from 'express';
+import { isIPv4 } from 'node:net';
+
+export function webGuard(proxyIp?:string, publicUrl?:string) {
+  if (proxyIp && !isIPv4(proxyIp)) throw new Error('PROXY_IP должен содержать один IPv4-адрес Nginx.');
+  const origin=publicUrl ? new URL(publicUrl).origin : undefined;
+  return (req:Request,res:Response,next:NextFunction)=>{
+    res.set({
+      'X-Content-Type-Options':'nosniff',
+      'X-Frame-Options':'DENY',
+      'Referrer-Policy':'no-referrer',
+      'Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()',
+      'Cross-Origin-Resource-Policy':'same-origin',
+      'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self' blob:",
+    });
+    if (req.path!=='/') res.set('X-Robots-Tag','noindex, nofollow');
+    if (/^\/(api\/|admin\.html)/i.test(req.path)) res.set('Cache-Control','private, no-store');
+    if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
+      const source=req.get('origin');
+      const localOrigin=req.protocol+'://'+req.get('host');
+      if (req.get('sec-fetch-site')==='cross-site' || (origin && source && source!==origin && source!==localOrigin))
+        return next(new HttpError(403,'Недопустимый источник запроса.'));
+    }
+    next();
+  };
+}
+
+// До multer, чтобы очередь параллельных загрузок не удерживала файлы в памяти.
+export function uploadSlots(max:number) {
+  let active=0;
+  return (_req:Request,res:Response,next:NextFunction)=>{
+    if (active>=max) return next(new HttpError(429,'Сервер обрабатывает файлы. Повторите загрузку позже.'));
+    active++;
+    res.once('close',()=>{active--;});
+    next();
+  };
+}
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: string[]) {

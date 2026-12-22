@@ -25,12 +25,13 @@ export function brandingSaved(branding: Branding) {
   updates?.postMessage('saved');
 }
 
-export function watchBranding(header?: HTMLElement) {
+export function watchBranding(header?: HTMLElement, onChange?:(branding:Branding)=>void) {
   async function refresh() {
     try {
       const current = await api<Branding>('/api/branding', { cache:'no-store' });
       applyBranding(current);
       header?.replaceChildren(brandHeader(current));
+      onChange?.(current);
     } catch { /* Сохраняем исходное оформление при недоступности сервера. */ }
   }
   header?.replaceChildren(brandHeader(defaultBranding));

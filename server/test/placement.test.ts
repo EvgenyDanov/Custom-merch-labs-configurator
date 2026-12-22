@@ -26,9 +26,14 @@ test('Вертикальный рукав: низ на любой стороне
   assert.ok(placement({...rotated,contour:[[0,0],[400,0],[400,200],[0,200]]},file,1).uncertain);
 });
 
-test('Перед и спинка: от шва горловины до верхнего края и от оси до центра',()=>{
+test('Перед и спинка: от горловины до верха и от оси до ближайшего края принта',()=>{
   for (const side of ['front','back'] as const) {
-    const m=placement({...sleeve,side,centerlineX:90,necklineY:30},{x:40,y:120,w:80,h:40},1);
-    assert.deepEqual([m.gap,m.offset],[90,-10]);
+    const measure=(x:number,w=80)=>placement({...sleeve,side,centerlineX:200,necklineY:30},{x,y:120,w,h:40},1);
+    const m=measure(236.4,116);
+    assert.deepEqual([m.gap,m.offset.toFixed(1),m.reference],[90,'36.4','левый край']);
+    assert.deepEqual([measure(80).offset,measure(80).reference],[-40,'правый край']);
+    assert.deepEqual([measure(160).offset,measure(160).reference],[0,'центр']);
+    assert.deepEqual([measure(200).offset,measure(200).reference],[0,'левый край']);
+    assert.deepEqual([measure(150).offset,measure(150).reference],[30,'правый край']);
   }
 });

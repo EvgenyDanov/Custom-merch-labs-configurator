@@ -11,6 +11,9 @@ import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
 import { showNotice } from './notice';
 import { watchBranding } from './branding';
+import { feedbackLink, panelControls } from './panels';
+import { cropPng, uploadPrint } from './printUpload';
+import { croppedPlacement } from '../../shared/printBounds';
 import type { Notice } from '../../shared/notice';
 
 interface State {
@@ -24,7 +27,7 @@ interface State {
 }
 
 const DRAFT_KEY = 'labs-draft-sizes';
-const brand = h('header', {});
+const brand = h('div', {});
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let products: Product[] = [];
@@ -183,19 +186,41 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
 async function addImage(file: File) {
   if (!product || !editor.placementArea()) return;
   if (state.layers.length >= 50) return toast('Слишком много слоёв (максимум 50).', true);
-  const fd = new FormData();
-  fd.append('file', file);
   try {
-    const up = await api<{ file: string; widthPx: number; heightPx: number }>('/api/uploads', { method: 'POST', body: fd });
+    const up = await uploadPrint(file);
     const z = editor.placementArea()!;
     const ratio = up.heightPx / up.widthPx;
     const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
     const w = Math.min((sideways ? z.h : z.w)*0.7, (sideways ? z.w : z.h)*0.9/ratio);
     labels.set(up.file, file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Изображение');
     addLayer({ pieceId: z.piece.id, type: 'image', file: up.file, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: w, height: w * ratio, srcWidthPx: up.widthPx, srcHeightPx: up.heightPx });
+    if (up.trimmed) toast('Прозрачные поля обрезаны · '+up.widthPx+' × '+up.heightPx+' px');
   } catch (e) {
     toast(e instanceof ApiError ? e.message : 'Не удалось загрузить файл.', true);
   }
+}
+
+async function trimLayer(layer:Layer,button:HTMLButtonElement) {
+  const file=layer.file;
+  if (!file) return;
+  button.disabled=true;
+  try {
+    const response=await fetch('/uploads/'+encodeURIComponent(file));
+    if (!response.ok) throw new ApiError('Исходное изображение недоступно.');
+    const result=await cropPng(await response.blob());
+    if (!state.layers.includes(layer) || layer.file!==file) return;
+    if (!result) return toast('В этом принте нет прозрачных полей.');
+    const {crop,upload}=result;
+    const placement=croppedPlacement(layer,crop);
+    if (Math.min(placement.width,placement.height)<1) throw new ApiError('Увеличьте принт перед обрезкой до размера от 1 мм.');
+    labels.set(upload.file,layerTitle(layer));
+    Object.assign(layer,placement,{file:upload.file,srcWidthPx:upload.widthPx,srcHeightPx:upload.heightPx,palette:upload.palette});
+    editor.refresh();
+    sync();
+    toast('Прозрачные поля обрезаны · '+upload.widthPx+' × '+upload.heightPx+' px');
+  } catch(e) {
+    toast(e instanceof ApiError ? e.message : 'Не удалось обрезать принт.',true);
+  } finally { button.disabled=false; }
 }
 
 function addText(text: string, color: string) {
@@ -518,7 +543,7 @@ function renderSide() {
   const p = product;
 
   side.append(
-    brand,
+    h('header',{},brand),
     section('Изделие', h('select', { 'aria-label': 'Изделие', onchange: (e: Event) => switchProduct((e.target as HTMLSelectElement).value) }, ...products.map((x) => h('option', { value: x.id, selected: x.id === p.id }, x.name)))),
     optionSection(p),
     section('Цвет изделия',
@@ -533,6 +558,8 @@ function renderSide() {
     h('div', { class: 'actions', id: 'actions' }),
   );
   $('design').replaceChildren(layersSection(),h('div',{id:'props'}));
+  panelControls(side,side.querySelector('header')!);
+  panelControls($('design'),$('design').querySelector('h3')!);
   showPanel($('app').dataset.panel ?? 'order');
   updateColorInfo();
   renderLayers();
@@ -622,6 +649,8 @@ function renderProps() {
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
   box.append(h('div', { class: 'props', onchange: rememberDesign },
     h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
+    l.file?.endsWith('.png') ? h('button',{class:'small',type:'button',
+      onclick:(event:Event)=>trimLayer(l,event.currentTarget as HTMLButtonElement)},'Обрезать прозрачные поля') : null,
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
     h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт. Alt отключает привязку к центру. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.'),
     l.type === 'text' ? h('div', { class: 'row' },
@@ -952,5 +981,5 @@ async function boot() {
 void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
   if (notice?.enabled && !document.querySelector('dialog[open]')) showNotice(notice);
 }).catch(() => console.warn('Не удалось загрузить информационное окно.'));
-watchBranding(brand);
+watchBranding(brand,b=>feedbackLink(b.feedbackUrl));
 boot();

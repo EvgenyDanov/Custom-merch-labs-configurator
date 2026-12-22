@@ -41,7 +41,12 @@ export function placement(piece:Piece, file:Pick<PrintFile,'x'|'y'|'w'|'h'>, sca
     : (piece.centerlineX ?? piece.width/2)*scale;
   const baseline=hem ? height : (piece.necklineY ?? 0)*scale;
   const gap=hem ? baseline-top-ph : top-baseline;
-  const offset=left+pw/2-axis;
-  return {rotation,width,height,left,top,pw,ph,axis,baseline,gap,offset,
+  const centerOffset=left+pw/2-axis;
+  // Край выбираем по центру рисунка. Если рисунок пересекает ось,
+  // направление замера до выбранного края может быть противоположным.
+  const useEdge=!hem && (piece.side==='front' || piece.side==='back') && Math.abs(centerOffset)>=.05;
+  const reference=useEdge ? (centerOffset>0 ? 'левый край' : 'правый край') : 'центр';
+  const offset=useEdge ? (centerOffset>0 ? left : left+pw)-axis : centerOffset;
+  return {rotation,width,height,left,top,pw,ph,axis,baseline,gap,offset,reference,
     sleeve:!!hem,uncertain:hem && !hem.confident};
 }

@@ -1,4 +1,4 @@
-import { createCanvas, type Image } from '@napi-rs/canvas';
+import { createCanvas, type Image, type Canvas } from '@napi-rs/canvas';
 import { mergeColors, rgbToHex } from '../../shared/colors';
 
 /** Доля непрозрачных пикселей, ниже которой цвет считается шумом (сглаживание краёв, артефакты сжатия). */
@@ -9,7 +9,7 @@ const MIN_SHARE = 0.02;
  * берём группы с заметной долей и склеиваем близкие. Для фотографии получится много цветов —
  * цена тогда потребует полноцветной техники.
  */
-export function analyzePalette(img: Image): { palette: string[]; opaque: boolean } {
+export function analyzePalette(img: Image | Canvas): { palette: string[]; opaque: boolean } {
   const k = Math.min(1, 96 / Math.max(img.width, img.height));
   const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
   const c = createCanvas(w, h);

@@ -29,6 +29,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
   let resetPdf=false;
   const title = h('input', { type:'text', maxLength:brandLimits.title, value:saved.title });
   const subtitle = h('textarea', { rows:2, maxLength:brandLimits.subtitle, value:saved.subtitle });
+  const feedback = h('input',{type:'url',maxLength:2048,placeholder:'https://…',value:saved.feedbackUrl});
   const picker = h('input', { type:'file', class:'hidden', accept:'.svg,.png,.jpg,.jpeg,.webp,.gif,.avif' });
   const pdfPicker=picker.cloneNode() as HTMLInputElement;
   const pdfBox=h('div',{class:'logo-box'});
@@ -63,6 +64,8 @@ export async function renderBrandingSettings(panel: HTMLElement) {
       h('div', {}, h('h3', {}, 'На вкладке браузера'), h('div', { class:'tab-sample' }, tabIcon, 'Конструктор мерча'))),
     h('label', { class:'f' }, h('span', {}, 'Название'), title),
     h('label', { class:'f' }, h('span', {}, 'Подпись'), subtitle),
+    h('label',{class:'f'},h('span',{},'Ссылка «Пожелания для доработки»'),feedback,
+      h('span',{class:'muted small-t'},'Появится внизу левой панели. Оставьте поле пустым, чтобы скрыть ссылку.')),
     h('div', { class:'logo-editor' }, logoBox,
       h('div', {}, h('div', { class:'row' }, choose, remove, picker),
         h('div', { class:'muted small-t' }, logoFormats + ' до 5 МБ. Этот же логотип станет значком вкладки (favicon).'))),
@@ -86,7 +89,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
   }
   function busy(value: boolean) {
     form.querySelector('fieldset')!.disabled=value;
-    for (const control of [title, subtitle, choose, remove, pdfChoose, pdfReset, defaults, save]) control.disabled = value;
+    for (const control of [title, subtitle, feedback, choose, remove, pdfChoose, pdfReset, defaults, save]) control.disabled = value;
   }
   title.oninput = subtitle.oninput = draw;
   for (const input of [picker,pdfPicker]) input.onchange = async () => {
@@ -109,6 +112,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
     appearance=defaultBranding.appearance;
     title.value = defaultBranding.title;
     subtitle.value = defaultBranding.subtitle;
+    feedback.value = '';
     logoUrl = null;
     file = undefined;
     draw();
@@ -120,6 +124,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
     body.set('appearance',appearance);
     body.set('title', title.value);
     body.set('subtitle', subtitle.value);
+    body.set('feedbackUrl',feedback.value.trim());
     if (pdfFile) body.set('pdfLogo',pdfFile);
     else if (resetPdf) body.set('resetPdfLogo','true');
     if (file) body.set('logo', file);

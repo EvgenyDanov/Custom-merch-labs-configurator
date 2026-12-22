@@ -1,0 +1,28 @@
+[Unit]
+Description=Custom Merch Labs (%i)
+After=network.target
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=cml-%i
+Group=cml-%i
+WorkingDirectory=/opt/custom-merch/%i/current
+EnvironmentFile=/etc/custom-merch/%i.env
+Environment=NODE_ENV=production
+ExecStart=/opt/custom-merch/%i/current/node/bin/node --import tsx server/index.ts
+Restart=on-failure
+RestartSec=4
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/custom-merch/%i
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

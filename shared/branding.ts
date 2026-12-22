@@ -5,6 +5,7 @@ export const appearances = {
 } as const;
 export type Appearance = keyof typeof appearances;
 export interface Branding {
+  feedbackUrl: string;
   appearance: Appearance;
   title: string;
   subtitle: string;
@@ -12,6 +13,7 @@ export interface Branding {
 }
 
 export const defaultBranding: Branding = {
+  feedbackUrl: '',
   appearance: 'neo',
   title: 'Конструктор',
   subtitle: 'макет на выкройке, принты в реальном размере',

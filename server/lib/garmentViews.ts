@@ -6,6 +6,7 @@ import { glbReader } from './glbGeometry';
 
 type Texture = ReturnType<ReturnType<Canvas['getContext']>['getImageData']>;
 interface Surface {
+  pieceId?: string;
   base?: number[];
   pos: Float64Array;
   normals?: Float64Array;
@@ -16,6 +17,22 @@ interface Surface {
 
 /** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
 export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false) {
+  return renderViews(glb,product,color,textures,thumbnail,false).map(view=>view.png);
+}
+
+/** У названия лекала и поля side могут быть разные стороны. Выбираем вид по видимости привязанного меша. */
+export function garmentSideViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>) {
+  const glbRotateY = ((product.glbRotateY ?? 0)+270)%360 as Product['glbRotateY'];
+  const [a,b] = renderViews(glb,{...product,glbRotateY},color,textures,false,true);
+  const result = new Map<string,Buffer>();
+  for (const id of textures.keys()) {
+    const first = a.visible.get(id) ?? 0, second = b.visible.get(id) ?? 0;
+    if (first || second) result.set(id, first >= second ? a.png : b.png);
+  }
+  return result;
+}
+
+function renderViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>, thumbnail:boolean, trackPieces:boolean) {
   const { json, read } = glbReader(glb);
   const keys = glbMeshKeys((json.meshes ?? []).map(m => m.name));
   const taken = new Set<string>();
@@ -81,6 +98,7 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
           const uv = s.uv;
           if (!uv) continue;
           s.texture = texture;
+          s.pieceId = binding.pieceId;
           mapped.add(binding.pieceId!);
           for (let i = 0; i < uv.length; i += 2) {
             const [u,v] = mapUv((uv[i]-u0)/(u1-u0), (uv[i+1]-v0)/(v1-v0), binding);
@@ -112,8 +130,10 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d'), frame = ctx.createImageData(width, height);
     const depth = new Float64Array(width * height).fill(-Infinity);
+    // Учитываем только окончательно видимые пиксели после проверки глубины.
+    const owner = trackPieces ? new Uint32Array(width*height) : undefined;
     let pixels = 0, budget = 100000000;
-    for (const {pos, normals, indices, uv, texture, base} of surfaces) {
+    for (const [index,{pos, normals, indices, uv, texture, base}] of surfaces.entries()) {
       const light = new Float32Array(pos.length / 3).fill(0.9);
       if (normals) for (let i = 0; i < normals.length; i += 3) {
         const dot = -0.35 * side * normals[i] + 0.53 * normals[i+1] + 0.77 * side * normals[i+2];
@@ -138,6 +158,7 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
           const dst = y * width + (side === 1 ? x : width-1-x);
           if (z <= depth[dst]) continue;
           depth[dst] = z;
+          if (owner) owner[dst] = index+1;
           pixels++;
           const shade = wa*light[a] + wb*light[b] + wc*light[c];
           let src = 0;
@@ -156,7 +177,15 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
     }
     if (!pixels) throw new Error('Пустой ракурс.');
     ctx.putImageData(frame, 0, 0);
-    return canvas.toBuffer('image/png');
+    const visible = new Map<string,number>();
+    if (owner) {
+      const counts = new Uint32Array(surfaces.length+1);
+      for (const index of owner) counts[index]++;
+      surfaces.forEach(({pieceId},i)=>{
+        if (pieceId) visible.set(pieceId,(visible.get(pieceId) ?? 0)+counts[i+1]);
+      });
+    }
+    return {png:canvas.toBuffer('image/png'),visible};
   }
   return thumbnail ? [render(1)] : [render(1), render(-1)];
 }

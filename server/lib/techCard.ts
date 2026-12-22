@@ -20,7 +20,7 @@ interface Card {
   scale: number;
   textures: Map<string, Canvas>;
   views: Buffer[];
-  sideViews: Buffer[];
+  sideViews: Map<string,Buffer>;
   order?: { id: number; comment: string; date: string };
 }
 
@@ -134,7 +134,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
     const description = wrap(notes || product.name+' · '+project.technique, W-2*M-16, 10.5);
-    const photos=await Promise.all([...views,...data.sideViews].map(buffer=>pdf.embedPng(buffer)));
+    const photos=await Promise.all(views.map(buffer=>pdf.embedPng(buffer)));
+    const sidePhotos=new Map<Buffer,PDFImage>();
     {
       const first = sheet('Техническое задание · Описание и макет');
       text(first, product.name, M, 96, 22, ink, 570);
@@ -243,17 +244,114 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       rows.push(measurements(card,file));
       groups.set(file.layerKey,rows);
     }
-    const shift=(n:number)=>Math.abs(n)<.05 ? 'По центру' : mm(Math.abs(n))+(n<0?' влево':' вправо');
-    let index=0;
+    const shift=(row:Row)=>Math.abs(row.offset)<.05 ? (row.reference==='центр'?'По центру':'Край на оси') :
+      mm(Math.abs(row.offset))+(row.offset<0?' влево':' вправо');
+    // Совмещаем два самостоятельных принта по разные стороны оси, если во всех
+    // размерах сохраняются состав, файл и сторона каждого нанесения.
+    const byPiece=new Map<string,Row[][]>();
     for (const group of groups.values()) {
-      index++;
+      const id=group[0].piece.id;
+      const list=byPiece.get(id) ?? [];
+      list.push(group);
+      byPiece.set(id,list);
+    }
+    async function paired(left:Row[],right:Row[],index:number) {
+      const refIndex=Math.max(0,left.findIndex(r=>r.name===project.size));
+      const sample=left[refIndex], {piece,width,height,axis,baseline}=sample;
+      const pair=[sample,right[refIndex]];
+      const photo=photos[piece.side==='front'?0:1];
+      const thumbs=await Promise.all(pair.map(r=>pdf.embedPng(r.file.thumbnail)));
+      const white=rgb(1,1,1);
+      const k=Math.min(270/width,194/height);
+      const ox=215-width*k/2, oy=223-height*k/2, cx=ox+axis*k;
+      for (let start=0;start<left.length;start+=8) {
+        const pg=sheet('Нанесения '+pad(index)+' и '+pad(index+1)+'   /   '+piece.name+(start?'   ·   продолжение':''));
+        text(pg,'А   От горловины до верха принта',M,85,11,gapColor,213);
+        text(pg,'Б   От оси до ближнего края',258,85,11,ink,164);
+        drawPiece(pg,piece,ox,oy,k);
+        rule(pg,cx,oy-25,cx,oy+height*k,gapColor,true);
+        rect(pg,428,73,384,26,ink);
+        text(pg,project.technique,438,90,11,white,155);
+        text(pg,'Вид снаружи   /   '+sample.name,620,90,10,white,181,true);
+        if (photo) {
+          const fit=photo.scaleToFit(165,200);
+          pg.drawImage(photo,{...fit,x:513-fit.width/2,y:H-205-fit.height/2});
+        }
+        pair.forEach((r,i)=>{
+          const n=i+1, x=ox+r.left*k, y=oy+r.top*k, w=r.pw*k, h=r.ph*k;
+          const end=cx+r.offset*k, side=i?ox+width*k+15:ox-15;
+          const lineY=oy-(i?12:26), neckY=oy+baseline*k;
+          rule(pg,end,lineY,end,y,gapColor,true);
+          dimension(pg,cx,end,lineY,false,-1,'',gapColor);
+          text(pg,'Б'+n,i?end+13:end-34,lineY+3,10,gapColor,21,true);
+          rule(pg,cx,neckY,side,neckY,gapColor,true);
+          rule(pg,side,y,i?x+w:x,y,gapColor,true);
+          dimension(pg,neckY,y,side,true,i?1:-1,'А'+n,gapColor);
+          pg.drawRectangle({x,y:H-y-h,width:w,height:h,borderWidth:1,borderColor:blue,borderDashArray:[3,2]});
+          const labelY=oy+height*k+13;
+          rule(pg,x,y+h,x,labelY,blue,true);
+          rule(pg,x+w,y+h,x+w,labelY,blue,true);
+          dimension(pg,x,x+w,labelY,false,1,'',blue);
+          text(pg,n+' · '+dimensions(r.pw,r.ph),i?cx+3:cx-128,labelY+16,10,blue,125,true);
+          const top=108+i*105, f=r.file;
+          rect(pg,606,top,82,88,fabric);
+          const fit=thumbs[i].scaleToFit(74,80);
+          pg.drawImage(thumbs[i],{...fit,x:647-fit.width/2,y:H-top-44-fit.height/2});
+          text(pg,n+(i?'   Справа':'   Слева'),698,top+14,11,ink,114);
+          text(pg,dimensions(f.w,f.h),698,top+32,10,blue,114);
+          text(pg,'Б'+n+' до '+(i?'левого':'правого')+' края',698,top+49,9,ink,114);
+          if (f.minDpi!=null) text(pg,f.minDpi+' dpi',698,top+65,9,muted);
+          f.palette.slice(0,2).forEach((hex,j)=>{
+            const x=698+j*57;
+            pg.drawRectangle({x,y:H-top-84,width:9,height:9,color:colorOf(hex),borderColor:line,borderWidth:.5});
+            text(pg,hex,x+11,top+83,8,ink,44);
+          });
+          if (!start && f.palette.length>2) paragraph('Нанесение '+pad(index+i)+' · Все цвета макета — '+f.palette.join('   '));
+          text(pg,i?'Справа':'Слева',428,327+i*17,10,muted);
+          text(pg,'prints/'+f.name,479,327+i*17,10,ink,333);
+        });
+        const cols=[M,112,191,327,503,640,W-M];
+        rect(pg,M,373,W-2*M,21,ink);
+        ['Размер','Шт.','А1 · вниз, мм','Б1 · влево, мм','А2 · вниз, мм','Б2 · вправо, мм'].forEach((v,i)=>
+          text(pg,v,cols[i]+9,387,10,white));
+        left.slice(start,start+8).forEach((l,j)=>{
+          const r=right[start+j], y=394+j*17;
+          if (j%2===0) rect(pg,M,y,W-2*M,17,pale);
+          [l.name,String(l.count),mm(l.gap),mm(-l.offset),mm(r.gap),mm(r.offset)].forEach((v,i)=>
+            text(pg,v,cols[i]+9,y+12,10,i===3||i===5?gapColor:ink,cols[i+1]-cols[i]-12));
+        });
+        text(pg,'Направления указаны как на схеме. Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии.',M,546,9,muted);
+      }
+    }
+    let index=0;
+    const combined=new Set<string>();
+    for (const group of groups.values()) {
       const sample=group.find(row=>row.name===project.size) ?? group[0];
       const {piece,file:p,sleeve}=sample;
+      if (combined.has(piece.id)) continue;
+      index++;
+      const siblings=byPiece.get(piece.id)!;
+      if (siblings.length===2 && (piece.side==='front'||piece.side==='back') && piece.necklineY!==undefined &&
+          siblings.every(g=>g.length===sizes.length && g.every(r=>r.file.name===g[0].file.name &&
+            r.left>=0 && r.left+r.pw<=r.width && r.gap>=0 && r.top+r.ph<=r.height))) {
+        const [left,right]=[...siblings].sort((a,b)=>a[0].left-b[0].left);
+        if (left.every(r=>r.left+r.pw<r.axis) && right.every(r=>r.left>r.axis)) {
+          await paired(left,right,index);
+          combined.add(piece.id);
+          index++;
+          continue;
+        }
+      }
       const neck=!sleeve && piece.necklineY!==undefined;
       const origin=sleeve?'От низа рукава до низа принта':neck?'От шва горловины до верха принта':'От верха детали до верха принта';
       const center=sleeve?'От середины сложенного рукава':'От середины изделия';
-      const view=piece.side==='front'?photos[0]:piece.side==='back'?photos[1]:
-        piece.side==='left'?photos[2]:piece.side==='right'?photos[3]:undefined;
+      const byEdge=sample.reference!=='центр';
+      const centered=!byEdge && Math.abs(sample.offset)<.05;
+      const reference=sample.reference==='левый край'?'левого края':'правого края';
+      const profile=sleeve ? data.sideViews.get(piece.id) : undefined;
+      if (profile && !sidePhotos.has(profile)) sidePhotos.set(profile,await pdf.embedPng(profile));
+      const view=profile ? sidePhotos.get(profile) :
+        piece.side==='front'?photos[0]:piece.side==='back'?photos[1]:undefined;
       const thumbnail=await pdf.embedPng(p.thumbnail);
       const angle=-sample.rotation*Math.PI/180;
       const c=Math.round(Math.cos(angle)),s=Math.round(Math.sin(angle));
@@ -273,24 +371,25 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const ox=293-(spanX/2+x0)*k, oy=223-(spanY/2+y0)*k;
         const a=ox+left*k, b=oy+top*k, endX=a+pw*k, endY=b+ph*k;
         const cx=ox+axis*k, mid=(a+endX)/2;
+        const target=cx+sample.offset*k;
         const refY=oy+baseline*k, edge=sleeve?endY:b;
         const west=ox+x0*k-15, east=ox+(x0+spanX)*k+12;
         const upper=oy+y0*k-12, lower=oy+(y0+spanY)*k+12;
         const uncertain=!!sample.uncertain || rows.some(row=>row.uncertain);
         text(pg,'А   '+origin+', мм',M,86,12,gapColor,245);
-        text(pg,'Б   '+center,301,86,11,ink,194);
+        text(pg,'Б   '+(byEdge?'От оси до '+reference+' принта':center),301,86,11,ink,194);
         // Показать одну и ту же ориентацию осей на схеме и в размерной таблице.
-        if (sample.name===project.size) drawPiece(pg,piece,ox,oy,k,rotation);
+        if (sample.name===project.size && siblings.length===1) drawPiece(pg,piece,ox,oy,k,rotation);
         else {
           // Группа есть только в другой градации. Не подставляем чужую текстуру.
           drawPiece(pg,piece,ox,oy,k,rotation,false);
           printAt(pg,mid,(b+endY)/2,k);
         }
         rule(pg,cx,upper-4,cx,oy+height*k,gapColor,true);
-        rule(pg,mid,upper-4,mid,b,gapColor,true);
+        if (!centered) rule(pg,target,upper-4,target,b,gapColor,true);
         rule(pg,west-4,refY,ox+width*k,refY,gapColor,true);
         rule(pg,west-4,edge,a,edge,gapColor,true);
-        if (!uncertain) dimension(pg,cx,mid,upper,false,-1,Math.abs(sample.offset)<.05?'По центру':'Б',gapColor);
+        if (!uncertain) dimension(pg,cx,target,upper,false,-1,centered?'По центру':'Б',gapColor);
         dimension(pg,edge,refY,west,true,-1,'',gapColor);
         const listTop=Math.max(108,Math.min((edge+refY)/2-rows.length*9-10,348-rows.length*18-20));
         const listMid=listTop+10+rows.length*9;
@@ -326,21 +425,32 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           pg.drawRectangle({x,y:H-y-1,width:9,height:9,color:colorOf(hex),borderColor:line,borderWidth:.5});
           text(pg,hex,x+13,y,9);
         });
+        const align=centered?'Расположите принт по центру.':byEdge?
+          'От середины изделия отмерьте Б до '+reference+' принта.':'Сместите центр принта на Б.';
         const instruction=uncertain?'Низ рукава не определён. Сверьте ориентацию и отступ на образце.':
           sleeve?'Сложите рукав швом вниз. Совместите центр принта с серединой рукава с учётом смещения Б.':
-          neck?'Разложите изделие ровно. Измерьте А от шва горловины по центру. Сместите центр принта на Б.':
+          neck?'Измерьте А от шва горловины по центру. '+align:
           'Линия горловины не задана. Отступ А дан от верха габарита лекала. Проверьте на образце.';
         wrap(instruction,303,10).forEach((s,j)=>text(pg,s,508,326+13*j,10,uncertain?gapColor:ink));
         const columns=[30,100,154,289,430];
+        const common=rows.length>1 && rows.every(r=>r.file.name===rows[0].file.name);
         rect(pg,M,373,W-2*M,21,ink);
-        ['Размер','Шт.','Б · смещение, мм','Файл · Ш × В, мм','Путь в папке prints'].forEach((s,i)=>text(pg,s,columns[i]+7,387,9,rgb(1,1,1)));
+        const sameRef=rows.every(r=>r.reference===sample.reference);
+        const heading=sameRef && byEdge?'Б · '+sample.reference+', мм':'Б · смещение, мм';
+        ['Размер','Шт.',heading,'Файл · Ш × В, мм',common?'Общий файл в папке prints':'Путь в папке prints'].forEach((s,i)=>text(pg,s,columns[i]+7,387,9,rgb(1,1,1)));
         rows.forEach((row,j)=>{
           const y=394+j*17;
-          if (j%2===0) rect(pg,M,y,W-2*M,17,pale);
+          if (j%2===0) rect(pg,M,y,common?columns[4]-M:W-2*M,17,pale);
           const f=row.file;
-          [row.name,String(row.count),row.uncertain?'—':shift(row.offset),mm(f.w)+' × '+mm(f.h),f.name].forEach((s,i)=>
+          [row.name,String(row.count),row.uncertain?'—':(sameRef?'':row.reference+' · ')+shift(row),mm(f.w)+' × '+mm(f.h),common?'':f.name].forEach((s,i)=>
             text(pg,s,columns[i]+7,y+12,i===4?8.5:10,i===2?gapColor:ink,(columns[i+1]??W-M)-columns[i]-12));
         });
+        if (common) {
+          const x=columns[4], height=rows.length*17;
+          rect(pg,x,394,W-M-x,height,pale);
+          text(pg,rows[0].file.name,x+7,394+height/2-2,10,ink,W-M-x-14);
+          text(pg,'На указанные размеры — '+rows.reduce((n,r)=>n+r.count,0)+' шт.',x+7,394+height/2+11,9,muted);
+        }
         const dpi=p.minDpi==null?'':'   /   '+p.minDpi+' dpi';
         text(pg,'Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии. Направление Б — как на схеме.'+dpi,M,546,9,muted);
       }

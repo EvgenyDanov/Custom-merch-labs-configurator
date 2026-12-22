@@ -5,7 +5,7 @@ import { isSleeve, variants } from '../../shared/sizing';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { createTechCard } from './techCard';
-import { garmentViews } from './garmentViews';
+import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
 import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
 import { calcPrice } from '../../shared/pricing';
@@ -169,7 +169,7 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
   const thumbnail = thumb.toBuffer('image/png');
   const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), DPI);
-  const name = `${g.piece.side}_${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
+  const name = `${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
   return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail };
 }
 
@@ -189,26 +189,32 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   if (!rows.length) throw new Error('В заказе не указаны размеры.');
   const price = opts.price ?? calcPrice(opts);
   const card = await createTechCard(FONT_PATH,opts.product.name,opts.pdfLogo);
-  const prints: PrintFile[] = [], warnings: string[] = [];
-  // Схема и ракурсы общие. Группы и PNG вычисляем независимо для каждого размера.
+  const files = new Map<string,PrintFile>(), warnings: string[] = [];
+  // Отступы остаются индивидуальными, файлы печати общие для всего тиража.
   const reference = Math.max(0,rows.findIndex(r=>r.project.size===opts.project.size));
   const sizes: Awaited<ReturnType<typeof prepareSize>>[]=[];
   for (const [i,row] of rows.entries()) {
-    const folder = rows.length>1 ? (i+1)+'-'+slug(row.project.size)+'-'+row.count+'pcs/' : '';
     const main=i===reference;
     const data = await prepareSize({...opts,product:row.product,project:row.project,price,
-      includePreview:main && opts.includePreview},pdfOnly,folder,main);
+      includePreview:main && opts.includePreview},pdfOnly,files,main);
     sizes.push(data);
-    prints.push(...data.prints);
     warnings.push(...data.warnings);
   }
   const source=sizes[reference];
   const unique=[...new Set(warnings)];
   await card.render({...source,warnings:unique},sizes);
-  return {prints,pdf:await card.save(),preview:source.preview,warnings:unique};
+  return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique};
 }
 
-async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string,first:boolean) {
+// В пределах проекта индексы однозначно задают исходные слои. При градации может
+// измениться расстояние между ними. Убираем лишь погрешность вычислений в мм.
+function printKey(g:PrintGroup, layers:string, scale:number) {
+  const mm = (v:number)=>Math.round(v*scale*1e6);
+  return JSON.stringify([layers,mm(g.x1-g.x0),mm(g.y1-g.y0),
+    g.layers.map(l=>[mm(l.cx-g.x0),mm(l.cy-g.y0),mm(l.width),mm(l.height),l.rotation])]);
+}
+
+async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<string,PrintFile>,first:boolean) {
   const { product, project, pricing, uploadsDir } = opts;
   const scale = sizeScale(product, project.size);
   const priceResp = opts.price ?? calcPrice({ project, product, pricing });
@@ -232,32 +238,29 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string,f
     }
     // Сортировка нанесений и состав групп могут различаться после градации.
     const layerKey=g.layers.map(l=>project.layers.indexOf(l)).join(',');
+    const key=printKey(g,layerKey,scale);
+    const shared=files.get(key);
+    if (shared && !texture) {
+      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label});
+      continue;
+    }
     const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly);
+    pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
+    if (!shared) files.set(key,pf);
     prints.push(pf);
     if (pf.minDpi !== null && pf.minDpi < 150) warnings.push(`Низкое разрешение у принта «${pf.name}»: ${pf.minDpi} dpi (нужно не меньше 150, лучше 300).`);
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
   }
 
-  // Одинаковые имена файлов (два принта одного размера) различаем суффиксом.
-  const used = new Map<string, number>();
-  for (const p of prints) {
-    const n = (used.get(p.name) ?? 0) + 1;
-    used.set(p.name, n);
-    p.name=folder+p.name;
-    if (n > 1) p.name = p.name.replace(/\.png$/, `_${n}.png`);
-  }
-
   let views: Buffer[] = [];
-  let sideViews: Buffer[] = [];
+  let sideViews = new Map<string,Buffer>();
   if (first && product.glbUrl && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(product.glbUrl)) {
     try {
       const file = path.join(uploadsDir, path.basename(product.glbUrl));
       const glb=await fs.promises.readFile(file);
       views = garmentViews(glb, product, project.color, textures);
       if (groups.some(g=>isSleeve(g.piece))) {
-        // Поворот на четверть оборота даёт два боковых вида без изменения модели заказа.
-        const yaw=((product.glbRotateY ?? 0)+270)%360 as Product['glbRotateY'];
-        sideViews=garmentViews(glb,{...product,glbRotateY:yaw},project.color,textures);
+        sideViews=garmentSideViews(glb,product,project.color,textures);
       }
     } catch (e) {
       console.warn('Не удалось построить 3D-превью для ТЗ:', e);

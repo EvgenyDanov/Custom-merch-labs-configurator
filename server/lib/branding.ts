@@ -64,6 +64,15 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   }
   const title = text('title'), subtitle = text('subtitle');
   const current = getBranding(db);
+  const rawUrl=input.feedbackUrl ?? current.feedbackUrl;
+  if (typeof rawUrl!=='string') throw new HttpError(400,'Проверьте ссылку для пожеланий.');
+  const feedbackUrl=rawUrl.trim();
+  if (feedbackUrl) {
+    const url=URL.parse(feedbackUrl);
+    if (!url || !/^https?:\/\//i.test(feedbackUrl) || /[\s\\]/.test(feedbackUrl) ||
+        url.username || url.password || feedbackUrl.length>2048)
+      throw new HttpError(400,'Укажите ссылку для пожеланий с https:// или http:// без логина и пароля.');
+  }
   const style = input.appearance ?? current.appearance;
   if (typeof style !== 'string' || !Object.hasOwn(appearances, style))
     throw new HttpError(400, 'Неизвестный стиль интерфейса.');
@@ -75,7 +84,7 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   const png = file ? await logoPng(file) : undefined;
   const logoUrl = png ? iconPath + '?v=' + createHash('sha256').update(png).digest('hex').slice(0,16)
     : remove ? null : current.logoUrl;
-  const config = { title, subtitle, logoUrl, appearance:style as Appearance };
+  const config = { title, subtitle, logoUrl, feedbackUrl, appearance:style as Appearance };
   return () => {
     if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');

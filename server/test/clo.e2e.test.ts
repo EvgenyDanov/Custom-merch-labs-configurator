@@ -6,6 +6,8 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../app';
 import { PDFDocument } from 'pdf-lib';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { garmentSideViews } from '../lib/garmentViews';
 
 const TOKEN = 'test-token-123456';
 const admin = { 'x-admin-token': TOKEN };
@@ -64,6 +66,29 @@ test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → 
   assert.equal(put.body.glbBindings.length, 5);
   const pub = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/publish`, { method: 'POST', headers: admin }));
   assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+  // Даже при одинаковом поле side на двух рукавах должен быть виден свой меш.
+  const sleeves = pub.body.pieces.filter((p:any)=>p.width > 100 && p.width < 300 && p.height > 400);
+  assert.equal(sleeves.length,2);
+  const textures = new Map<string,ReturnType<typeof makeTexture>>();
+  function makeTexture(color:string) {
+    const canvas=createCanvas(8,8), ctx=canvas.getContext('2d');
+    ctx.fillStyle=color;
+    ctx.fillRect(0,0,8,8);
+    return canvas;
+  }
+  for (const [i,pc] of sleeves.entries()) textures.set(pc.id,makeTexture(i?'#0000ff':'#ff0000'));
+  const sides=garmentSideViews(fs.readFileSync(GLB),{...pub.body,
+    pieces:pub.body.pieces.map((pc:any)=>textures.has(pc.id)?{...pc,side:'left'}:pc)},'#ffffff',textures);
+  for (const [i,pc] of sleeves.entries()) {
+    const img=await loadImage(sides.get(pc.id)!);
+    const ctx=createCanvas(100,100).getContext('2d');
+    ctx.drawImage(img,0,0,100,100);
+    const pixels=ctx.getImageData(0,0,100,100).data;
+    let diff=0;
+    for (let k=0;k<pixels.length;k+=4) diff+=pixels[k]-pixels[k+2];
+    assert.ok(i ? diff<0 : diff>0);
+  }
 
   // PDF строится сервером из модели и печатных слоёв без клиентских скриншотов.
   const bodyPiece = pub.body.pieces.find((p: any) => p.width > 500 && p.height > 700);

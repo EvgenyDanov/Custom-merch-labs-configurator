@@ -27,7 +27,9 @@ import { Db } from './lib/db';
 import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
-import { HttpError, limiter, rateLimit } from './lib/guards';
+import { trimPrint } from './lib/trimPrint';
+import { HttpError, limiter, rateLimit, uploadSlots, webGuard } from './lib/guards';
+import { pageHtml, saveSeo, seoSettings } from './lib/seo';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
 import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
@@ -35,6 +37,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
 
 export interface AppOptions {
+  network?: ReturnType<typeof import('./lib/listener').listener>;
+  proxyIp?: string;
+  publicUrl?: string;
   dataDir: string;
   adminToken: string;
   orderWebhook?: WebhookConfig;
@@ -64,12 +69,14 @@ export function createApp(opts: AppOptions) {
   const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
   const deliverySlot = limiter(1);
   let closed = false;
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1, fields:8, fieldSize:4096 } });
   const ttlDays = opts.projectTtlDays ?? 180;
 
   app.disable('x-powered-by');
-  if (opts.trustProxy !== undefined) app.set('trust proxy', opts.trustProxy);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(webGuard(opts.proxyIp,opts.publicUrl));
+  if (opts.proxyIp) app.set('trust proxy',opts.proxyIp);
+  else if (opts.trustProxy !== undefined) app.set('trust proxy', opts.trustProxy);
+  app.use(express.json({ limit: '1mb', inflate:false }));
 
   // ---- админ-доступ ----
   const tokenHash = crypto.createHash('sha256').update(opts.adminToken).digest();
@@ -191,20 +198,26 @@ export function createApp(opts: AppOptions) {
     res.json(latestProduct(String(req.params.id)));
   });
 
-   app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), upload.single('file'), async (req, res) => {
+  app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), uploadSlots(3), upload.single('file'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'Файл не передан.');
     const kind = sniffImage(req.file.buffer);
     if (!kind) throw new HttpError(400, 'Допустимы PNG, JPG и SVG.');
+    if (kind==='png' && req.file.buffer.length>=24) {
+      const w=req.file.buffer.readUInt32BE(16), h=req.file.buffer.readUInt32BE(20);
+      if (w>MAX_SIDE || h>MAX_SIDE || w*h>40_000_000) throw new HttpError(400,'PNG превышает 40 Мп или 12 000 px по стороне.');
+    }
+    if (kind==='svg' && /<!ENTITY|<(?:script|foreignObject)\b|\son\w+\s*=|\bhref\s*=\s*["'](?!#|data:image\/(?:png|jpeg);base64,)|@import|url\(\s*["']?\s*(?:https?:|file:|\/\/)/i.test(req.file.buffer.toString('utf8')))
+      throw new HttpError(400,'Удалите скрипты и внешние ссылки из SVG.');
     const name = `${uuid()}.${kind}`;
     const full = path.join(db.uploadsDir, name);
-    fs.writeFileSync(full, req.file.buffer);
     try {
-      const img = await loadImage(full);
-      if (img.width > MAX_SIDE || img.height > MAX_SIDE) throw new HttpError(400, `Изображение больше ${MAX_SIDE} px по стороне.`);
-      const { palette, opaque } = analyzePalette(img);
-      if (!opaque) throw new HttpError(400, 'Изображение полностью прозрачное.');
+      const original = await loadImage(req.file.buffer);
+      if (original.width > MAX_SIDE || original.height > MAX_SIDE) throw new HttpError(400, `Изображение больше ${MAX_SIDE} px по стороне.`);
+      const { image:img, bytes } = await trimPrint(original,req.file.buffer,kind);
+      const { palette } = analyzePalette(img);
+      fs.writeFileSync(full,bytes ?? req.file.buffer);
       db.insertUpload({ file: name, widthPx: img.width, heightPx: img.height, palette, createdAt: nowIso() });
-      res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind, palette });
+      res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind, palette, trimmed:!!bytes });
     } catch (e) {
       fs.rmSync(full, { force: true });
       throw e instanceof HttpError ? e : new HttpError(400, 'Не удалось прочитать изображение.');
@@ -336,11 +349,12 @@ export function createApp(opts: AppOptions) {
   // ================= админ API =================
   const transferUrl = '/api/admin/transfer';
   const transferUpload = multer({limits:{fileSize:transferLimit, files:1, fields:6, fieldSize:128}}).single('file');
-  app.get(transferUrl, ...adminGuard, (_req,res)=>{
+  const transferSlot=uploadSlots(1);
+  app.get(transferUrl, ...adminGuard, transferSlot, (_req,res)=>{
     const bytes = exportCatalog(db);
     res.set('Cache-Control','no-store').attachment('custom-merch-'+nowIso().slice(0,10)+'.cmlabs').send(bytes);
   });
-  app.post(transferUrl, ...adminGuard, transferUpload, async (req,res)=>{
+  app.post(transferUrl, ...adminGuard, transferSlot, transferUpload, async (req,res)=>{
     if (!req.file) throw new HttpError(400,'Выберите файл переноса.');
     res.json(await importCatalog(db,req.file.buffer,req.body));
   });
@@ -348,6 +362,17 @@ export function createApp(opts: AppOptions) {
   app.get('/api/admin/check', ...adminGuard, (_req, res) => {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
   });
+
+  const network=opts.network;
+  if (network) {
+    app.get('/api/admin/port', ...adminGuard, (_req,res)=>res.json({port:network.current()}));
+    app.put('/api/admin/port', ...adminGuard, async (req,res)=>{
+      await network.bind(app,req.body?.port);
+      res.set('Connection','close').json({port:network.current()});
+    });
+  }
+  app.get('/api/admin/seo', ...adminGuard, (_req,res)=>res.json(seoSettings(db,opts.publicUrl)));
+  app.put('/api/admin/seo', ...adminGuard, (req,res)=>res.json(saveSeo(db,req.body,opts.publicUrl)));
 
   app.get('/api/admin/branding/pdf-logo', ...adminGuard, (_req,res)=>{
     const logo=db.getSetting('pdf-logo');
@@ -781,7 +806,31 @@ export function createApp(opts: AppOptions) {
 
   // ---- клиент (сборка Vite) ----
   const dist = path.join(HERE, '..', 'web', 'dist');
-  if (fs.existsSync(dist)) app.use(express.static(dist));
+  app.get('/robots.txt',(_req,res)=>{
+    const seo=seoSettings(db,opts.publicUrl);
+    res.set('Cache-Control','no-cache').type('text').send('User-agent: *\nAllow: /\n'+
+      (seo.indexing?'Sitemap: '+seo.origin+'/sitemap.xml\n':''));
+  });
+  app.get('/sitemap.xml',(_req,res)=>{
+    const seo=seoSettings(db,opts.publicUrl);
+    res.set('Cache-Control','no-cache');
+    if (!seo.indexing) return res.sendStatus(404);
+    res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n'+
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+seo.origin+'/</loc></url></urlset>');
+  });
+  const home=path.join(dist,'index.html');
+  if (fs.existsSync(home)) {
+    const template=fs.readFileSync(home,'utf8');
+    app.get('/index.html',(_req,res)=>res.redirect(301,'/'));
+    app.get('/',(req,res)=>{
+      const seo=seoSettings(db,opts.publicUrl);
+      if (!seo.indexing) res.set('X-Robots-Tag','noindex, nofollow');
+      res.set('Cache-Control','no-cache').type('html').send(pageHtml(template,seo));
+    });
+    app.get('/admin.html',(_req,res)=>res.sendFile(path.join(dist,'admin.html')));
+    app.use('/licenses',express.static(path.join(dist,'licenses'),{index:false}));
+    app.use('/assets',express.static(path.join(dist,'assets'),{index:false,immutable:true,maxAge:'1y'}));
+  }
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Не найдено.')));
 
@@ -791,6 +840,10 @@ export function createApp(opts: AppOptions) {
     } else if (err instanceof multer.MulterError) {
       const limit = _req.path === transferUrl ? 256 : 20;
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
+    } else if ((err as any)?.type === 'entity.too.large') {
+      res.status(413).json({error:'Превышен размер запроса.'});
+    } else if ((err as any)?.type === 'encoding.unsupported') {
+      res.status(415).json({error:'Неподдерживаемое сжатие запроса.'});
     } else if ((err as any)?.type === 'entity.parse.failed') {
       res.status(400).json({ error: 'Некорректный JSON.' });
     } else {
