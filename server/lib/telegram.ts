@@ -1,3 +1,4 @@
+import { sewingLabel } from '../../shared/productOptions';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import type { Order, TelegramSettings } from '../../shared/types';
 import { telegramProfile } from '../../shared/contact';
@@ -44,12 +45,15 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
       (order.quantity > 1 ? ' · ' + rub(price.perItem) + '/шт.' : '')
     : '<b>Стоимость по запросу</b>';
   const sizes = Object.entries(order.sizeQuantities ?? {}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
-  const details = [
+  const length=(s:string)=>s.replace(/<\/?(?:b|code)>/g,'').replace(/&(?:amp|lt|gt);/g,'x').length;
+  const detailsFor = (optionLimit:number, sizeLimit:number) => [
     `<b>Заявка №${order.id} · ${value(order.productName, 100)}</b>`,
+    ...(order.optionLabel ? ['Вариант · '+value(order.optionLabel,optionLimit)] : []),
     order.sizeQuantities ? 'Тираж <b>' + order.quantity + ' шт.</b>\n' +
-      value(sizes,target==='text'?1200:160)+(sizes.length>160 && target==='media'?' (все размеры в ТЗ)':'') :
+      value(sizes,sizeLimit)+(sizes.length>sizeLimit && target==='media'?' (все размеры в ТЗ)':'') :
     `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,
     'Цвет · ' + color + copyable(hex),
+    ...(order.madeToOrder ? ['<b>'+sewingLabel(order)+'</b>'] : []),
     'Печать · ' + value(order.technique, 90),
     '',
     calculation,
@@ -61,12 +65,17 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
     ...(c.vk ? ['VK · ' + copyable(c.vk)] : []),
     ...(c.email ? ['Почта · ' + copyable(c.email)] : []),
   ].join('\n');
+  // При длинном перечне свойств оставляем место для контактов и пометки о согласовании.
+  const media=target==='media';
+  let details=media ? detailsFor(125,160) : detailsFor(600,650);
+  if (media && length(details)>970) details=detailsFor(72,55);
   if (!c.comment) return details;
   const text = details + '\n\n<b>Комментарий</b>\n';
   // В текстовое сообщение без файлов помещается весь комментарий формы (до 2000 символов).
   if (target === 'text') return text + copyable(c.comment);
   // Лимит подписи Telegram считается после разбора HTML, в UTF-16.
-  const room = 1024 - text.replace(/<\/?(?:b|code)>/g, '').replace(/&(?:amp|lt|gt);/g, 'x').length;
+  const room = 1024 - length(text);
+  if (room<22) return details;
   if (c.comment.length <= room) return text + copyable(c.comment);
   const suffix = '\nПолностью в ТЗ.';
   return text + copyable(short(c.comment, room - suffix.length)) + suffix;

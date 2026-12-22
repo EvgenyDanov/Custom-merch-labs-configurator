@@ -8,6 +8,8 @@ import { arrange, box } from '../../shared/layout';
 import { printMetrics } from '../../shared/measure';
 import type { PrintFile } from './export';
 
+import { sewing, sewingLabel, optionLabel, selectedOption } from '../../shared/productOptions';
+
 interface Card {
   product: Product;
   project: Project;
@@ -102,12 +104,13 @@ export async function buildTechCard(data: Card) {
   const first = sheet('Техническое задание на производство');
   text(first, product.name, M, 96, 22, ink, 570);
   text(first, ref, 630, 94, 14, muted, 180);
-  const colorName = product.colors.find(c => c.hex.toLowerCase() === project.color.toLowerCase())?.name;
+  const info=sewing(product,project);
+  const colorName=info.stock?.name;
   const rows = [
     ['Тираж', project.quantity + ' шт.', 110],
     [project.sizeQuantities ? 'На макете' : 'Размер', project.size, 100],
     ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 190],
-    ['Ткань', product.fabric, 175],
+    [project.optionId ? 'Вариант' : 'Ткань', selectedOption(product,project.optionId)?.name ?? product.fabric, 175],
     ['Техника нанесения', project.technique, 207],
   ] as const;
   rect(first,M,113,W-2*M,55);
@@ -129,7 +132,7 @@ export async function buildTechCard(data: Card) {
   if (!views.length) text(first,'3D-превью недоступно. Макет на лекалах — на следующем листе.',M,315,14,muted,W-2*M,true);
   rule(first,M,490,W-M,490);
   const breakdown = project.sizeQuantities && Object.entries(project.sizeQuantities).filter(([,n])=>n).map(([size,n])=>size+' × '+n).join(' · ');
-  const notes = [breakdown && 'По размерам   '+breakdown, product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
+  const notes = [optionLabel(product,project.optionId), sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval}), breakdown && 'По размерам   '+breakdown, product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
   const description = wrap(notes || `${product.name} · ${project.technique} · Количество нанесений на изделие — ${prints.length}`, W-2*M, 10.5);
   description.slice(0,3).forEach((row,i) => text(first,row,M,509+i*15,10.5));
   if (description.length>3) text(first,'Полное описание на листе «Параметры заказа».',M,550,8,blue);

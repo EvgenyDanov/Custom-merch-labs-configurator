@@ -1,20 +1,10 @@
-import type { Product, Pricing } from '../../shared/types';
-import { maxQty, qtySteps, validRub } from '../../shared/dtf';
+import type { Product } from '../../shared/types';
+import { optionEditor } from './optionEditor';
 import { measures, referenceMeasures, ratios, gridProblem } from '../../shared/sizing';
 import { ApiError, h } from './api';
 
-export function productGrid(ed: Product, pricing: Pricing) {
-  const rates = ed.garmentRates ??= pricing.garments?.[ed.id]?.slice() ?? qtySteps.map(()=>null);
-  const ranges = qtySteps.map((from,i)=>from+'–'+((qtySteps[i+1] ?? maxQty+1)-1));
-  const ratesBox = h('div',{class:'card'},h('h2',{},'Цена изделия без печати'),
-    h('div',{class:'muted'},'Цена за штуку по общему тиражу всех размеров. Пустая ячейка означает «по запросу».'),
-    h('div',{class:'dtf-scroll'},h('table',{class:'t dtf-table'},
-      h('thead',{},h('tr',{},h('th',{},'Тираж, шт.'),...ranges.map(label=>h('th',{},label)))),
-      h('tbody',{},h('tr',{},h('th',{},'₽ / шт.'),...rates.map((v,i)=>{
-        const input = h('input',{type:'number',step:0.01,min:0.01,max:1000000,value:v ?? '',placeholder:'—','aria-label':'Цена за '+ranges[i]+' шт.'});
-        input.oninput=()=>rates[i]=input.value==='' && !input.validity.badInput ? null : input.valueAsNumber;
-        return h('td',{},input);
-      }))))));
+export function productGrid(ed: Product) {
+  const {ratesBox,validateOptions}=optionEditor(ed);
   const sizesBox = h('div',{class:'card'});
   let base = ed.sizes.find(s=>s.name===ed.baseSize) ?? ed.sizes.find(s=>s.scale===1) ?? ed.sizes[0];
   const outputs=new Map<typeof base,HTMLElement>();
@@ -83,7 +73,7 @@ export function productGrid(ed: Product, pricing: Pricing) {
     const problem=gridProblem(ed,base);
     if (problem) throw new ApiError(problem);
     for (const s of ed.sizes) s.scale=1;
-    if (!rates.every(v=>v===null || validRub(v))) throw new ApiError('Укажите положительные цены с точностью до копейки.');
+    validateOptions();
   }
   return {sizesBox,ratesBox,validateGrid,refreshGrid};
 }

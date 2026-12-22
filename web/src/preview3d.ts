@@ -64,7 +64,9 @@ export class Preview3D {
   private product: Product | null = null;
   private errorEl: HTMLDivElement;
   private fabricMats: THREE.MeshPhysicalMaterial[] = [];
-  private unitMaterials = new Map<string, THREE.MeshStandardMaterial[]>();
+  private readonly originalMaterials = new Map<THREE.Mesh, THREE.Mesh['material']>();
+  private highlight?: THREE.MeshStandardMaterial;
+  private loadVersion = 0;
   private unitMeshes = new Map<string, THREE.Mesh[]>();
   private calibration = false;
   private interacting = false;
@@ -151,16 +153,45 @@ export class Preview3D {
     this.dirty = true;
   }
 
-  async loadGarmentModel(glbUrl: string) {
+  /** Выбор в админке. Поворот и жесты масштабирования не меняют деталь. */
+  enableMeshSelection(select: (key:string)=>void) {
+    const canvas = this.renderer.domElement;
+    let start: PointerEvent | undefined;
+    canvas.addEventListener('pointerdown', e=>{
+      start = e.isPrimary && e.button===0 ? e : undefined;
+    });
+    canvas.addEventListener('pointermove', e=>{
+      if (start && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)>5) start=undefined;
+    });
+    canvas.addEventListener('pointercancel', ()=>{ start=undefined; });
+    canvas.addEventListener('pointerup', e=>{
+      if (!start || e.pointerId!==start.pointerId) return;
+      start=undefined;
+      const rect=canvas.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(
+        2*(e.clientX-rect.left)/rect.width-1, 1-2*(e.clientY-rect.top)/rect.height
+      ), this.camera);
+      const meshes=[...this.unitMeshes.values()].flat().filter(m=>m.visible);
+      const hit=ray.intersectObjects(meshes,false)[0];
+      if (!hit) return;
+      for (const [key, parts] of this.unitMeshes) {
+        if (parts.some(m=>m===hit.object)) return select(key);
+      }
+    });
+  }
+
+  async loadGarmentModel(glbUrl: string, keepCamera = false) {
     if (this.glbUrl === glbUrl && this.garmentModel) return;
     this.clearGarmentModel();
+    const version = this.loadVersion;
     this.glbUrl = glbUrl;
     let model: THREE.Group | null = null;
     try {
       const gltf = await new GLTFLoader().loadAsync(glbUrl);
       model = gltf.scene as THREE.Group;
       // Медленная загрузка прежнего изделия не должна затереть выбранное теперь.
-      if (this.glbUrl !== glbUrl || this.product?.glbUrl !== glbUrl) {
+      if (version !== this.loadVersion || this.glbUrl !== glbUrl || this.product?.glbUrl !== glbUrl) {
         disposeModel(model);
         return;
       }
@@ -239,11 +270,11 @@ export class Preview3D {
         this.errorEl.hidden = false;
       } else this.errorEl.hidden = true;
       this.redrawTextures();
-      this.frame();
+      if (!keepCamera) this.frame();
       this.onModelLoaded({ meshes: infos, missingPieces });
     } catch (err) {
       console.error('Не удалось загрузить GLB:', err);
-      if (this.product?.glbUrl === glbUrl && this.glbUrl === glbUrl) {
+      if (version === this.loadVersion && this.product?.glbUrl === glbUrl && this.glbUrl === glbUrl) {
         this.clearGarmentModel();
         if (model) disposeModel(model);
         this.errorEl.textContent = `Ошибка 3D-модели: ${err instanceof Error ? err.message : 'не удалось загрузить файл.'}`;
@@ -287,7 +318,7 @@ export class Preview3D {
       return;
     }
     if (role === 'static') {
-      this.unitMaterials.set(key, meshes.flatMap((m) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]));
+
       return;
     }
     const first = meshes[0];
@@ -309,7 +340,7 @@ export class Preview3D {
       this.fabricMats.push(mat);
       this.garmentMats.push(mat);
       for (const m of meshes) m.material = mat;
-      this.unitMaterials.set(key, [mat]);
+
       return;
     }
     // role === 'print': UV меша приводим к прямоугольнику выкройки, чтобы не требовать подготовки модели.
@@ -355,7 +386,7 @@ export class Preview3D {
     const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: full.tex });
     this.garmentMats.push(mat);
     for (const m of meshes) m.material = mat;
-    this.unitMaterials.set(key, [mat]);
+
     this.printZones.push({ key, pieceId: piece!.id, meshes, canvas: full.canvas, tex: full.tex, mat, lowCanvas: low.canvas, lowTex: low.tex });
   }
 
@@ -364,19 +395,27 @@ export class Preview3D {
     return new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.06);
   }
 
-  /** Подсветка меша в 3D при наведении на строку таблицы привязки. */
-  highlightMesh(key: string | null) {
-    for (const [k, mats] of this.unitMaterials) {
-      for (const m of mats) {
-        if (!m.emissive) continue;
-        m.emissive.set(k === key ? 0xff7a00 : 0x000000);
-        m.emissiveIntensity = k === key ? 0.55 : 1;
+  /** Временная подсветка в редакторе, в том числе для мешей с общим материалом. */
+  highlightMeshes(keys: string[]) {
+    for (const [mesh, material] of this.originalMaterials) mesh.material = material;
+    this.originalMaterials.clear();
+    for (const key of keys) {
+      for (const mesh of this.unitMeshes.get(key) ?? []) {
+        this.originalMaterials.set(mesh, mesh.material);
+        mesh.material = this.highlight ??= new THREE.MeshStandardMaterial({
+          color: 0xff790e, emissive: 0xff5400, emissiveIntensity: 0.32,
+          roughness: 1, side: THREE.DoubleSide,
+        });
       }
     }
     this.dirty = true;
   }
 
   clearGarmentModel() {
+    this.loadVersion++;
+    this.highlightMeshes([]);
+    this.highlight?.dispose();
+    this.highlight = undefined;
     if (this.garmentModel) {
       this.group.remove(this.garmentModel);
       disposeModel(this.garmentModel);
@@ -389,7 +428,7 @@ export class Preview3D {
     this.printZones = [];
     this.fabricMats = [];
     this.garmentMats = [];
-    this.unitMaterials.clear();
+
     this.unitMeshes.clear();
     this.glbUrl = null;
   }
@@ -402,6 +441,7 @@ export class Preview3D {
       this.redrawTextures();
       return;
     }
+    const sameModel = !!this.garmentModel && this.glbUrl === product.glbUrl;
     this.product = product;
     this.clearGarmentModel();
     this.errorEl.hidden = false;
@@ -409,7 +449,7 @@ export class Preview3D {
       this.errorEl.textContent = 'Для изделия не загружена GLB-модель.';
     } else {
       this.errorEl.textContent = 'Загрузка 3D-модели…';
-      this.loadGarmentModel(product.glbUrl);
+      this.loadGarmentModel(product.glbUrl, keepCamera && sameModel);
     }
     if (!keepCamera) this.frame();
   }
@@ -597,6 +637,8 @@ export class Preview3D {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.offImage();
+    this.controls.dispose();
+    this.clearGarmentModel();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.errorEl.remove();

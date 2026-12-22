@@ -1,5 +1,5 @@
-import type { ColorOption, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
-import { isDarkColor } from '../../shared/colors';
+import type { Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
+import { sewingLabel } from '../../shared/productOptions';
 import { DTF_NAME } from '../../shared/dtf';
 import { isSleeve, sleeveAxis } from '../../shared/sizing';
 import { productGrid } from './productGrid';
@@ -7,7 +7,6 @@ import { dtfEditor } from './dtfEditor';
 import { telegramProfile } from '../../shared/contact';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
 import { Preview3D, type MeshInfo, type ModelReport } from './preview3d';
-import { MESH_ROLES } from '../../shared/glbBinding';
 import { layoutEditor } from './layoutEditor';
 import { limits, parseNotice, type Notice } from '../../shared/notice';
 import { showNotice } from './notice';
@@ -278,7 +277,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   const piece = () => ed.pieces.find((p) => p.id === cur)!;
   const frontOf = () => ed.pieces.find((p) => p.side === 'front') ?? ed.pieces[0];
-  const layout = ed.pieces.length ? layoutEditor(ed) : null;
+  const layout = ed.pieces.length ? layoutEditor(ed, selectPiece) : null;
 
     // --- общие свойства ---
   const general = h('div', { class: 'card' },
@@ -306,6 +305,9 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
               const res = await api<{ url: string }>('/api/uploads/glb', { method: 'POST', body: fd, admin: true });
               ed.glbUrl = res.url;
               ed.glbBindings = [];
+              report = null;
+              activeMesh = null;
+              renderBindings();
               status.textContent = `Загружено: ${res.url}`;
               status.style.color = 'var(--ok)';
               toast('GLB загружен. Проверьте привязку мешей ниже и сохраните изделие.');
@@ -328,21 +330,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     }}), DTF_NAME));
 
   // --- размеры ---
-  const {sizesBox,ratesBox,validateGrid,refreshGrid} = productGrid(ed, pricing);
-
-  // --- цвета ---
-  const colorsBox = h('div');
-  const renderColors = () => colorsBox.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Цвета изделия'),
-    h('p', { class: 'muted small-t', style: { margin: 0 } }, '«Тёмный» включает подложку под краску: в цене это ещё один цвет.'),
-    h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Цвет'), h('th', {}, 'Название'), h('th', {}, 'Тёмный'), h('th', {}))), h('tbody', {}, ...ed.colors.map((c, i) => {
-      const dark = h('input', { type: 'checkbox', checked: c.dark, 'aria-label': 'Тёмный' });
-      dark.addEventListener('change', () => (c.dark = dark.checked));
-      const pick = h('input', { type: 'color', value: c.hex, 'aria-label': 'Цвет' });
-      pick.addEventListener('input', () => { c.hex = pick.value; c.dark = isDarkColor(c.hex); dark.checked = c.dark; });
-      return h('tr', {}, h('td', {}, pick), h('td', {}, textInput(c.name, (v) => (c.name = v), 'Название цвета', 40)), h('td', {}, dark), h('td', {}, h('button', { class: 'small danger', 'aria-label': 'Удалить цвет', onclick: () => { ed.colors.splice(i, 1); renderColors(); } }, '✕')));
-    }))),
-    h('div', {}, h('button', { class: 'small', onclick: () => { ed.colors.push({ name: 'Новый цвет', hex: '#808080', dark: false } as ColorOption); renderColors(); } }, '＋ Цвет'))));
-  renderColors();
+  const {sizesBox,ratesBox,validateGrid,refreshGrid} = productGrid(ed);
 
   // --- детали ---
   const pieceBox = h('div', { class: 'card' });
@@ -350,7 +338,75 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const view3d = h('div', { class: 'view v3' });
   const fieldsBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } });
 
-  const renderPieceTabs = () => h('div', { class: 'chips', role: 'tablist' }, ...ed.pieces.map((p) => h('button', { class: 'chip', role: 'tab', 'aria-pressed': String(p.id === cur), onclick: () => { cur = p.id; renderPiece(); } }, p.name)));
+  const pieceTabs = h('div', {class:'chips'});
+  const caption = h('div',{class:'mesh-caption small-t','aria-live':'polite'});
+  const tools = h('div',{class:'nav'});
+  const bindBox = h('div',{class:'binding-panel'});
+  const modes = ['Расстановка лекал','Параметры детали','Привязка к 3D'];
+  let mode = 0;
+  let activeMesh: string | null = null;
+  let calibration = false;
+  const modeButtons = modes.map((name,i)=>h('button',{class:'small',onclick:()=>switchMode(i)},name));
+  tools.append(...modeButtons);
+
+  function switchMode(i: number) {
+    mode = i;
+    modeButtons.forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
+    layout?.panel.classList.toggle('hidden',i!==0);
+    view2d.classList.toggle('hidden',i!==1);
+    fieldsBox.classList.toggle('hidden',i!==1);
+    bindBox.classList.toggle('hidden',i!==2);
+    preview?.setCalibration(i===2 && calibration);
+    activeMesh = null;
+    if (i===2) renderBindings();
+    highlightSelection();
+  }
+
+  function selectPiece(id: string) {
+    cur = id;
+    activeMesh = null;
+    renderPiece();
+    revealMesh();
+  }
+
+  function updateTabs() {
+    pieceTabs.replaceChildren(...ed.pieces.map(p=>h('button',{class:'chip',
+      'aria-pressed':String(cur===p.id),onclick:()=>selectPiece(p.id)},p.name)));
+  }
+
+  function focusMesh(m:MeshInfo) {
+    activeMesh = m.key;
+    const b=m.binding;
+    if (b.role==='print' && b.pieceId && ed.pieces.some(p=>p.id===b.pieceId) && cur!==b.pieceId) {
+      cur = b.pieceId;
+      renderPiece();
+    } else highlightSelection();
+  }
+
+  function revealMesh() {
+    if (mode!==2) return;
+    const row=bindBox.querySelector<HTMLElement>('.mesh-row.selected');
+    const list=row?.parentElement;
+    if (!row || !list) return;
+    const offset=row.getBoundingClientRect().top-list.getBoundingClientRect().top;
+    if (offset<0 || offset+row.offsetHeight>list.clientHeight)
+      list.scrollTop+=offset-(list.clientHeight-row.offsetHeight)/2;
+  }
+
+  function highlightSelection() {
+    const meshes = report?.meshes ?? [];
+    const selected = meshes.filter(m=>activeMesh !== null ? m.key===activeMesh :
+      m.binding.role==='print' && m.binding.pieceId===cur);
+    const visible = selected.filter(m=>m.binding.role!=='hidden').map(m=>m.key);
+    const grid = mode===2 && calibration;
+    preview?.highlightMeshes(grid ? [] : visible);
+    caption.textContent = !report ? '' : grid ? 'Калибровка · красная полоса сверху детали' :
+      visible.length ? 'Подсвечено · '+selected.map(m=>m.name).join(', ') :
+      selected.length ? 'Эта часть модели скрыта' : 'У лекала нет привязки к 3D';
+    bindBox.querySelectorAll<HTMLElement>('[data-mesh]').forEach(row=>{
+      row.classList.toggle('selected',selected.some(m=>m.key===row.dataset.mesh));
+    });
+  }
 
   /** Числовое поле, которое применяется по Enter или уходу из поля (а не на каждый символ). */
   function commitNum(value: number, on: (v: number) => void, label: string) {
@@ -360,40 +416,31 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   function renderPiece() {
-  refreshGrid();
-  const pc = piece();
-  pieceBox.replaceChildren(
-    h('h2', {}, 'Детали и 3D'),
-    renderPieceTabs(),
-    h('div', { class: 'pe' },
-  h('div', {}, view2d),
-  h('div', { style: { position: 'relative' } },
-    view3d,
-    !ed.glbUrl ? h('div', {
-      style: {
-        position: 'absolute',
-        inset: 0,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'rgba(27,29,33,0.75)',
-        color: 'var(--muted)',
-        fontSize: '13px',
-        textAlign: 'center',
-        padding: '16px',
-        zIndex: 2,
-        borderRadius: '10px',
-        pointerEvents: 'none',
-      }
-    }, '3D-превью недоступно.\nЗагрузите GLB-модель изделия.') : null
-  )
-    ),
-    fieldsBox
-  );
-  drawPieceSchema(pc);
-  renderFields(pc);
-  if (!preview) {
+    refreshGrid();
+    const pc = piece();
+    layout?.select(cur);
+    updateTabs();
+    drawPieceSchema(pc);
+    renderFields(pc);
+    highlightSelection();
+    if (preview || !layout) return;
+    pieceBox.append(
+      h('header',{},h('h2',{},'Детали и 3D'),tools),
+      pieceTabs,
+      h('div',{class:'pe'},
+        h('div',{class:'piece-work'},layout.panel,view2d,bindBox),
+        h('div',{class:'piece-model'},view3d,caption,
+          h('div',{class:'small-t muted',style:{textAlign:'center'}},'Нажмите на модель для выбора детали. Потяните, чтобы повернуть.'))),
+      fieldsBox);
+    switchMode(mode);
     preview = new Preview3D(view3d);
+    preview.enableMeshSelection(key=>{
+      const mesh=report?.meshes.find(m=>m.key===key);
+      if (!mesh) return;
+      if (mesh.binding.role!=='print' && mode!==2) switchMode(2);
+      focusMesh(mesh);
+      revealMesh();
+    });
     preview.onModelLoaded = (r) => {
       report = r;
       // Автоопределённые роли сохраняем в изделии, чтобы они не менялись при смене имён и публиковались как есть.
@@ -402,14 +449,13 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     };
     preview.setProduct(ed);
   }
-}
 
   function renderFields(pc: Piece) {
     const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
     side.addEventListener('change', () => { pc.side = side.value as Piece['side']; layout?.refresh(); refreshGrid(); renderFields(pc); });
     fieldsBox.replaceChildren(
-      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; layout?.refresh(); refreshGrid(); }, 'Название детали', 80)), field('Сторона', side)),
+      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; updateTabs(); layout?.refresh(); refreshGrid(); }, 'Название детали', 80)), field('Сторона', side)),
       ...(isSleeve(pc) ? [field('Направление длины рукава C на исходной детали',h('select',{
         onchange:(e:Event)=>{
           pc.sleeveAxis=((e.target as HTMLSelectElement).value || undefined) as Piece['sleeveAxis'];
@@ -549,7 +595,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ed.pieces = p.pieces;
     layout?.reset();
     ed.updatedAt = p.updatedAt;
-    if (select) cur = select;
+    if (select) { cur = select; activeMesh = null; }
     if (!ed.pieces.some((x) => x.id === cur)) cur = ed.pieces[0]?.id ?? '';
     renderPiece();
     renderBindings();
@@ -576,6 +622,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
     layout?.reset();
     ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
+    activeMesh = null;
     cur = ed.pieces[0].id;
     renderPiece();
     renderBindings();
@@ -583,7 +630,6 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   // --- привязка мешей 3D-модели ---
-  const bindBox = h('div', { class: 'card' });
   let report: ModelReport | null = null;
   const reload3d = () => preview?.setProduct(ed, true);
   let scaleHint: { factor: number } | null = null;
@@ -632,41 +678,65 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   function renderBindings() {
-    if (!ed.glbUrl) { bindBox.replaceChildren(h('h2', {}, 'Привязка мешей 3D-модели'), h('div', { class: 'muted small-t' }, 'Сначала загрузите GLB-модель.')); return; }
-    const calib = h('input', { type: 'checkbox', 'aria-label': 'Калибровочная сетка' });
-    calib.addEventListener('change', () => preview?.setCalibration(calib.checked));
+    if (!ed.glbUrl) { bindBox.replaceChildren('Сначала загрузите GLB-модель.'); return; }
+    const calib = h('input', { type:'checkbox', checked:calibration, 'aria-label':'Калибровочная сетка' });
+    calib.addEventListener('change', () => {
+      calibration = calib.checked;
+      preview?.setCalibration(calibration);
+      highlightSelection();
+    });
     const rot = h('select', { 'aria-label': 'Поворот модели' }, ...([0, 90, 180, 270] as const).map((d) => h('option', { value: String(d), selected: (ed.glbRotateY ?? 0) === d }, `${d}°`)));
     rot.addEventListener('change', () => { ed.glbRotateY = Number(rot.value) as 0 | 90 | 180 | 270; reload3d(); });
     const rows = (report?.meshes ?? []).map((m) => {
       const b = m.binding;
-      const role = h('select', { 'aria-label': `Роль меша ${m.name}` }, ...MESH_ROLES.map(([v, n]) => h('option', { value: v, selected: v === b.role }, n)));
-      role.addEventListener('change', () => setBinding(m, { role: role.value as typeof b.role }));
-      const piece = h('select', { 'aria-label': `Деталь для меша ${m.name}`, disabled: b.role !== 'print' }, ...ed.pieces.map((p) => h('option', { value: p.id, selected: p.id === b.pieceId }, p.name)));
-      piece.addEventListener('change', () => setBinding(m, { pieceId: piece.value }));
+      const chooseMesh = () => focusMesh(m);
+      const choices = [
+        ['fabric','Только цвет ткани'],['static','Сохранить материал (фурнитура)'],['hidden','Скрыть (манекен)']
+      ] as const;
+      const piece = h('select', {'aria-label':'Назначение '+m.name},
+        h('optgroup',{label:'Печать по лекалу'},...ed.pieces.map(p=>
+          h('option',{value:'print:'+p.id,selected:b.role==='print' && p.id===b.pieceId},p.name))),
+        h('optgroup',{label:'Без лекала'},...choices.map(([value,name])=>
+          h('option',{value,selected:b.role===value},name))));
+      piece.onchange = () => {
+        activeMesh = m.key;
+        const other = choices.find(([value])=>value===piece.value);
+        if (other) setBinding(m,{role:other[0]});
+        else {
+          cur = piece.value.slice('print:'.length);
+          renderPiece();
+          setBinding(m,{role:'print',pieceId:cur});
+        }
+      };
       const flip = (label: string, key: 'flipU' | 'flipV') => { const c = h('input', { type: 'checkbox', checked: !!b[key], disabled: b.role !== 'print', 'aria-label': label }); c.addEventListener('change', () => setBinding(m, { [key]: c.checked })); return h('label', { class: 'row small-t' }, c, label); };
       const rotate = h('select', { 'aria-label': 'Поворот развёртки', disabled: b.role !== 'print' }, ...([0, 90, 180, 270] as const).map((d) => h('option', { value: String(d), selected: (b.rotate ?? 0) === d }, `${d}°`)));
       rotate.addEventListener('change', () => setBinding(m, { rotate: Number(rotate.value) as 0 | 90 | 180 | 270 }));
-      const row = h('tr', { onmouseenter: () => preview?.highlightMesh(m.key), onmouseleave: () => preview?.highlightMesh(null) },
-        h('td', { class: 'thumbs' }, ...(m.thumb ? [h('img', { src: m.thumb, alt: `Развёртка ${m.name}`, width: 48, height: 48 })] : []), ...(b.role === 'print' && b.pieceId ? [h('span', { class: 'muted' }, '→'), pieceThumb(ed.pieces.find((p) => p.id === b.pieceId))] : [])),
-        h('td', {}, h('b', {}, m.name), h('div', { class: 'muted small-t' }, `${m.materialName || 'без материала'} · ${m.triangles} треуг.${m.hasUv ? '' : ' · нет UV'}`), ...(m.warning ? [h('div', { class: 'warn small-t' }, m.warning)] : [])),
-        h('td', {}, role), h('td', {}, piece), h('td', {}, flip('зеркало ↔', 'flipU'), flip('зеркало ↕', 'flipV')), h('td', {}, rotate));
-      return row;
+      const orientation = h('details',{},
+        h('summary',{class:'small-t'},'Поворот и отражение'),
+        h('div',{class:'row'},flip('зеркало ↔','flipU'),flip('зеркало ↕','flipV'),rotate));
+      return h('div',{class:'mesh-row','data-mesh':m.key,onpointerdown:chooseMesh,onfocusin:chooseMesh},
+        h('button',{class:'mesh-show small',onclick:chooseMesh,title:'Показать на модели · '+m.materialName+' · '+m.triangles+' треуг.'},
+          m.thumb ? h('img',{src:m.thumb,alt:'',width:36,height:36}) : null,m.name),
+        h('div',{},piece,b.role==='print' && orientation),
+        !m.hasUv && h('span',{class:'warn small-t'},'Нет UV-развёртки для печати'),
+        m.warning && h('span',{class:'warn small-t'},m.warning));
     });
-    const oneMesh = (report?.meshes.length ?? 0) <= 1 && ed.pieces.length > 1;
+    const oneMesh = report?.meshes.length === 1 && ed.pieces.length > 1;
     bindBox.replaceChildren(
-      h('h2', {}, 'Привязка мешей 3D-модели'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Модель не нужно готовить под сервис: загрузите GLB из CLO 3D, Blender и т.п. Каждый меш (деталь модели) привяжите к детали выкройки, остальное — цвет ткани, фурнитура или скрыть (манекен). Развёртку сервис приводит к выкройке сам. Если принт на модели повёрнут или зеркален, переключите «зеркало»/«поворот» и сверьтесь с калибровочной сеткой: красная полоса должна быть сверху детали.'),
+      h('p',{class:'muted small-t'},'Выберите лекало или действие без печати для каждой части модели. Левый и правый рукав определяются со стороны человека в изделии.'),
       ...(oneMesh ? [h('div', { class: 'warn small-t' }, 'В модели один меш, а деталей выкройки несколько. Экспортируйте из CLO отдельные детали (без объединения в один объект), иначе принт нельзя разложить по деталям.')] : []),
       ...(report?.missingPieces.length ? [h('div', { class: 'warn small-t' }, `Не привязаны детали: ${report.missingPieces.join(', ')}.`)] : []),
-      h('div', { class: 'row' }, h('button', { class: 'primary small', onclick: () => autoMatch(false) }, '✨ Авто-привязка по форме'), h('span', { class: 'muted small-t' }, 'Сервис сравнит силуэты развёрток модели и деталей и сам подберёт поворот и отражение.')),
+      h('button', {class:'small',onclick:()=>autoMatch(false)}, 'Автопривязка по форме'),
       ...(scaleHint ? [h('div', { class: 'warn small-t' }, `Размеры развёрток модели отличаются от лекал в ${Math.round(scaleHint.factor * 1000) / 1000} раза (развёртки CLO в метрах, у всех деталей одинаковое отношение). Скорее всего, при загрузке лекал выбраны не те единицы. `, h('button', { class: 'small', onclick: () => { const f = scaleHint!.factor; scaleHint = null; rescaleAll(f); } }, `Подогнать размеры деталей под модель (×${Math.round(scaleHint.factor * 1000) / 1000})`))] : []),
       h('div', { class: 'row' }, h('label', { class: 'row' }, calib, 'Калибровочная сетка на 3D'), h('span', { class: 'grow' }), h('label', { class: 'row small-t' }, 'Повернуть модель', rot)),
-      rows.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Развёртка → деталь', 'Меш модели', 'Роль', 'Деталь выкройки', 'Ориентация', 'Поворот'].map((t) => h('th', {}, t)))), h('tbody', {}, ...rows))) : h('div', { class: 'muted small-t' }, 'Загрузка модели…'));
+      rows.length ? h('div',{class:'mesh-list'},...rows) : 'Загрузка модели…');
+    highlightSelection();
+    revealMesh();
   }
 
   // --- сохранение и публикация ---
   const payload = () => ({
-    kind: ed.kind, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
+    kind: ed.kind, options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
@@ -716,9 +786,9 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     productEditor(main,updated,pricing);
     toast('Лекала добавлены в черновик');
   });
-  main.replaceChildren(bar, general, patterns, sizesBox, ratesBox, colorsBox);
+  main.replaceChildren(bar, general, patterns, sizesBox, ratesBox);
   if (layout) {
-    main.append(layout.panel,pieceBox,bindBox);
+    main.append(pieceBox);
     renderPiece();
     renderBindings();
     if (ed.glbUrl && !ed.glbBindings?.length) void autoMatch();
@@ -958,7 +1028,10 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
   return h('tr', { class: focused ? 'sel' : '' },
     h('td', {}, String(o.id)), h('td', {}, fmtDate(o.createdAt)),
     contact,
-    h('td', {}, o.productName, h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт. · ${o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size}`)),
+    h('td', {}, o.productName,
+      o.optionLabel && h('div',{class:'small-t'},o.optionLabel),
+      o.madeToOrder && h('div',{class:'warn small-t'},sewingLabel(o)+' · '+o.color.toUpperCase()),
+      h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт. · ${o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size}`)),
     h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),

@@ -57,7 +57,7 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
       if (piece.necklineY === undefined) out.push(`Для детали «${piece.name}» не задана контрольная линия горловины.`);
     }
   }
-  if (!p.colors.length) out.push('Не задано ни одного цвета.');
+  if (!p.colors.length && !p.options?.length) out.push('Не задано ни одного цвета.');
   if (!p.sizes.length) out.push('Не задано ни одного размера.');
   if (p.baseSize) {
     const base=p.sizes.find(s=>s.name===p.baseSize);
@@ -71,7 +71,7 @@ export function publishProblems(p: Product, pricing: Pricing): string[] {
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

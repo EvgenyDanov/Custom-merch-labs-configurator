@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
 import { DEFAULT_PRICING } from './defaultPricing';
+import { optionLabel, sewing } from '../../shared/productOptions';
 import { DTF_NAME, initialRates } from '../../shared/dtf';
 import type { Notice } from '../../shared/notice';
 
@@ -255,16 +256,21 @@ export class Db {
   }
   private orderRow(r: any): Order {
     const s = JSON.parse(r.snapshot) as OrderSnapshot;
+    const info=sewing(s.product,s.project);
     return {
       id: r.id,
       projectId: r.project_id,
       customer: JSON.parse(r.customer),
       status: r.status,
       productName: s.product.name,
+      optionLabel: optionLabel(s.product,s.project.optionId),
+      madeToOrder: !info.stock,
+      sewingMinimum: info.minimum,
+      needsApproval: info.needsApproval,
       size: s.project.size,
       sizeQuantities: s.project.sizeQuantities,
       color: s.project.color,
-      colorName: s.product.colors.find(c => c.hex.toLowerCase() === s.project.color.toLowerCase())?.name,
+      colorName: info.stock?.name,
       technique: s.project.technique,
       quantity: s.project.quantity,
       price: s.price.price,

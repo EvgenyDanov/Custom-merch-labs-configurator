@@ -47,7 +47,18 @@ export interface SizeOption {
   scale: number;
 }
 
+export interface ProductOption {
+  colors: ColorOption[];
+  sewingMinimum?: number;
+  id: string;
+  name: string;
+  properties: { name:string; value:string }[];
+  rates: (number | null)[];
+}
+
 export interface Product {
+  options?: ProductOption[];
+  sewingMinimum?: number;
   kind?: string;
   baseSize?: string;
   garmentRates?: (number | null)[];
@@ -110,6 +121,7 @@ export interface Layer {
 }
 
 export interface Project {
+  optionId?: string;
   id: string;
   productId: string;
   productVersion: number;
@@ -236,6 +248,10 @@ export interface Order {
   customer: Customer;
   status: OrderStatus;
   productName: string;
+  optionLabel?: string;
+  madeToOrder?: boolean;
+  sewingMinimum?: number;
+  needsApproval?: boolean;
   size: string;
   color: string;
   colorName?: string;

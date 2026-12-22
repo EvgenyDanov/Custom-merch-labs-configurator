@@ -2,8 +2,8 @@ import type { Placement, Product } from '../../shared/types';
 import { arrange, box } from '../../shared/layout';
 import { h } from './api';
 
-export function layoutEditor(product: Product) {
-  const panel = h('div', { class: 'card' });
+export function layoutEditor(product: Product, onSelect: (id: string) => void) {
+  const panel = h('div', {});
   const canvas = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   canvas.setAttribute('class', 'layout-board');
   const toolbar = h('div', { class: 'row layout-tools' });
@@ -70,6 +70,7 @@ export function layoutEditor(product: Product) {
         if (e.button || drag) return;
         e.preventDefault();
         selected = t.piece.id;
+        onSelect(selected);
         const { x, y } = point(e);
         drag = { id: e.pointerId, x, y, node: group, origin: { x: t.x, y: t.y, rotation: t.rotation } };
         canvas.querySelector('.picked')?.classList.remove('picked');
@@ -79,14 +80,12 @@ export function layoutEditor(product: Product) {
       };
       canvas.append(group);
     }
-    const select = h('select', { 'aria-label': 'Деталь раскладки', onchange: () => { selected = select.value; refresh(); } },
-      ...items.map(t => h('option', { value: t.piece.id, selected: t === active }, t.piece.name)));
     const rotate = (by: number) => {
       const rotation = (active.rotation + by + 360) % 360 as Placement['rotation'];
       const { w, h } = box(active.piece, rotation);
       commit({ x: active.x + (active.w - w) / 2, y: active.y + (active.h - h) / 2, rotation });
     };
-    toolbar.replaceChildren(select,
+    toolbar.replaceChildren(
       h('button', { class: 'small', onclick: () => rotate(-90) }, '↶ 90°'),
       h('button', { class: 'small', onclick: () => rotate(90) }, '↷ 90°'),
       h('span', { class: 'grow' }),
@@ -106,9 +105,9 @@ export function layoutEditor(product: Product) {
     status.textContent = overlap ? 'Габариты деталей пересекаются. Проверьте раскладку перед публикацией.' :
       (items.some(t => t.piece.layout) ? 'Ручная расстановка' : 'Автоматическая расстановка') + ' · Для обновления конструктора опубликуйте правки.';
   }
-  panel.append(h('h2', {}, 'Расстановка лекал'), h('p', { class: 'muted small-t' },
+  panel.append(h('p', { class: 'muted small-t' },
     'Перетаскивайте детали с шагом 5 мм. Поворот меняет только вид раскладки в конструкторе и ТЗ. Размеры и привязка к 3D сохраняются.'),
     toolbar, canvas, status);
   refresh();
-  return { panel, refresh, reset() { previous = undefined; refresh(); } };
+  return { panel, refresh, select(id: string) { if (selected !== id) { selected = id; refresh(); } }, reset() { previous = undefined; refresh(); } };
 }

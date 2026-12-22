@@ -11,6 +11,19 @@ const order: Order = {
   problems: [], warnings: [], webhook: 'none', webhookError: '', telegram: 'pending', telegramError: '', createdAt: '',
 };
 
+test('Telegram: длинный вариант и размерный ряд не вытесняют контакты и согласование пошива',()=>{
+  const customer={...order.customer,name:'А'.repeat(100),vk:undefined,email:'a'.repeat(64)+'@'+'b'.repeat(51)+'.org',comment:'Б'.repeat(2000)};
+  const full={...order,customer,productName:'А'.repeat(120),optionLabel:'A & B '.repeat(300),madeToOrder:true,
+    needsApproval:true,sewingMinimum:100000,sizeQuantities:Object.fromEntries(Array.from({length:30},(_,i)=>['Размер изделия '+i,1]))};
+  for (const target of ['media','text'] as const) {
+    const caption=orderCaption(full,target);
+    const visible=caption.replace(/<[^>]+>/g,'').replace(/&amp;/g,'&');
+    assert.ok(visible.length<=(target==='media'?1024:4096));
+    assert.ok(visible.includes(customer.email));
+    assert.ok(visible.includes('Нужно согласовать тираж'));
+  }
+});
+
 test('Telegram: печать без цены изделия и общий итог с ценой изделия', () => {
   const price = {...order.price!, printTotal:11000, garmentTotal:null, total:11000, perItem:220};
   const partial = orderCaption({...order,price}).replace(/\u00a0/g,' ');

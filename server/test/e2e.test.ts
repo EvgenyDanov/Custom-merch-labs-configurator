@@ -12,6 +12,8 @@ import { PDFDocument } from 'pdf-lib';
 import { createApp } from '../app';
 import { parsePatternSvg } from '../lib/svgPattern';
 import http from 'node:http';
+import { garmentPrice, sewing } from '../../shared/productOptions';
+import { orderCaption } from '../lib/telegram';
 import { calcPrice } from '../../shared/pricing';
 import { DTF_NAME, dtfFormat, initialRates, validRates } from '../../shared/dtf';
 import { gridProblem, moveLayers, ratios, sizedProduct } from '../../shared/sizing';
@@ -216,6 +218,59 @@ async function upGlb(base: string, product: any) {
   return j(await fetch(`${base}/api/uploads/glb`, { method: 'POST', headers: admin, body: fd }));
 }
 
+test('Ставки изделия меняются на 26, 101 и 301 шт. независимо от тарифа ДТФ',()=>{
+  const product=mkProduct({garmentRates:[400,350,300,250]});
+  for (const [quantity,expected] of [[1,400],[10,400],[25,400],[26,350],[27,350],[100,350],[101,300],[300,300],[301,250],[501,250],[1001,250]]) {
+    assert.equal(garmentPrice(product,{},quantity),expected);
+    if (quantity<=1000) {
+      const project=mkProject([imgLayer({width:50,height:50})],{quantity,technique:DTF_NAME});
+      const result=calcPrice({project,product,pricing:DEFAULT_PRICING});
+      assert.equal(result.price?.garmentTotal,quantity*expected);
+    }
+  }
+});
+
+test('Вариант, свойства и пошив сохраняются в ссылке и заявке. Малый тираж можно согласовать',async t=>{
+  const {base,close}=startServer();
+  t.after(close);
+  const post=(path:string,data:object,method='POST')=>fetch(base+path,{method,headers:{...admin,...JSON_H},body:JSON.stringify(data)}).then(j);
+  const {product}=await makePublished(base);
+  const draft='/api/admin/products/'+product.id;
+  const options=[
+    {id:'thin',name:'Лёгкая',properties:[{name:'Ткань',value:'Хлопок'}],colors:[{name:'Белый',hex:'#ffffff'}],sewingMinimum:10,rates:[400,350,300,250]},
+    {id:'heavy',name:'Плотная',properties:[{name:'Плотность',value:'220 г/м²'}],colors:[{name:'Синий',hex:'#ABCDEF'}],sewingMinimum:30,rates:[600,550,null,450]}
+  ];
+  for (const invalid of [{sewingMinimum:0},{sewingMinimum:1.5},{rates:[100]},{colors:[{hex:'blue'}]},{id:'thin'},{properties:[{name:'',value:'x'}]}]) {
+    assert.equal((await post(draft,{options:[options[0],{...options[1],...invalid}]},'PUT')).status,400);
+  }
+  assert.equal((await post(draft,{options},'PUT')).status,200);
+  const pub=(await post(draft+'/publish',{})).body;
+  assert.equal(pub.options[1].colors[0].hex,'#abcdef');
+  const body={productId:product.id,optionId:'heavy',size:'M',sizeQuantities:{M:13,L:13},color:'#FFFFFF',
+    layers:[{type:'text',text:'Merch',pieceId:product.pieces[0].id,cx:200,cy:200,width:60,height:25}]};
+  assert.equal((await post('/api/price',{...body,optionId:'missing'})).status,400);
+  assert.equal((await post('/api/price',{...body,optionId:'thin'})).body.price.garmentTotal,26*350);
+  assert.equal((await post('/api/price',{...body,sizeQuantities:{M:101}})).body.price.garmentTotal,null);
+  const saved=(await post('/api/projects',body)).body;
+  assert.equal(saved.price.garmentTotal,26*550);
+  const path='/api/projects/'+saved.project.id;
+  const linked=await j(await fetch(base+path));
+  assert.equal(linked.body.project.optionId,'heavy');
+  const pr=linked.body.project;
+  assert.equal(sewing(pub,pr).needsApproval,true);
+  assert.equal(sewing(pub,{...pr,quantity:30}).needsApproval,false);
+  assert.equal(sewing(pub,{...pr,color:'#AbCdEf'}).message,'');
+  assert.equal(sewing(pub,{...pr,optionId:'thin'}).message,'');
+  const sub=await post(path+'/order',{name:'Иван',phone:'+7 900 123-45-67'});
+  assert.equal(sub.status,201);
+  const order=(await j(await fetch(base+'/api/admin/orders/'+sub.body.orderId,{headers:admin}))).body;
+  assert.equal(order.needsApproval,true);
+  assert.equal(order.sewingMinimum,30);
+  assert.match(orderCaption(order),/Плотная · Плотность — 220/);
+  assert.match(orderCaption(order),/Нужно согласовать тираж/);
+  assert.equal((await fetch(base+'/api/admin/orders/'+order.id+'/export?format=pdf',{headers:admin})).status,200);
+});
+
 test('Сетка изделия вычисляет A, B, C по лекалам в обе стороны, поворот раскладки не меняет ось рукава',()=>{
   const p=mkProduct({baseSize:'M',sizes:[
     {name:'XS',scale:1,widthCm:36,lengthCm:45,sleeveCm:16},
@@ -264,7 +319,7 @@ test('Карточка изделия, черновик, замена лекал
   assert.equal((await post(url,{patternId:pat.id,pieceIndexes:[0]},'PUT')).body.pieces.length,1);
   const draft=path+'/'+product.id;
   const sizes=[{name:'XS',scale:1,widthCm:45,lengthCm:56,sleeveCm:19},{name:'M',scale:1,widthCm:50,lengthCm:70,sleeveCm:22}];
-  const prices=[750,620,600,580,570,550,500];
+  const prices=[750,620,600,580];
   const put=await post(draft,{baseSize:'M',sizes,garmentRates:prices},'PUT');
   assert.equal(put.status,200);
   const published=(await post(draft+'/publish',{})).body;
@@ -289,7 +344,7 @@ test('Карточка изделия, черновик, замена лекал
   const counts={XS:6,M:4};
   const result=(await post('/api/projects',{...body,sizeQuantities:counts})).body;
   assert.equal(result.project.quantity,10);
-  assert.equal(result.price.total,10*(620+195));
+  assert.equal(result.price.total,10*(750+195));
   const other=(await post('/api/price',{...body,size:'XS',layers:[smaller],sizeQuantities:counts})).body;
   assert.equal(other.price.total,result.price.total);
   const submission=await post('/api/projects/'+result.project.id+'/order',contact);

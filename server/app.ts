@@ -14,7 +14,8 @@ import { Telegram } from './lib/telegram';
 import { garmentViews } from './lib/garmentViews';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { DTF_NAME, forConstructor, validGarments } from '../shared/dtf';
+import { validRow, optionProblem, selectedOption, stockColors, validMinimum } from '../shared/productOptions';
+import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
@@ -113,7 +114,9 @@ export function createApp(opts: AppOptions) {
       }
       return layer;
     });
-    const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : product.colors[0]?.hex ?? '#ffffff';
+    const optionId = body?.optionId ?? existing?.optionId ?? product.options?.[0]?.id;
+    if (optionId!==undefined && !selectedOption(product,optionId)) throw new HttpError(400,'Выберите доступный вариант изделия.');
+    const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff';
     const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
     let quantity = Math.round(num(body?.quantity, 1, 100000, 1));
     let sizeQuantities: Record<string, number> | undefined;
@@ -140,7 +143,7 @@ export function createApp(opts: AppOptions) {
       color,
       size,
       technique,
-      quantity, sizeQuantities,
+      quantity, sizeQuantities, optionId,
       layers,
       createdAt: existing?.createdAt ?? t,
       updatedAt: t,
@@ -471,7 +474,7 @@ export function createApp(opts: AppOptions) {
     const p = db.getProduct(String(req.params.id));
     if (!p?.glbUrl) throw new HttpError(404,'Нет модели');
     const glb = await fs.promises.readFile(path.join(db.uploadsDir,path.basename(p.glbUrl)));
-    const [image] = garmentViews(glb,p,p.colors[0]?.hex ?? '#ffffff',new Map(),true);
+    const [image] = garmentViews(glb,p,stockColors(p,p.options?.[0]?.id)[0]?.hex ?? '#ffffff',new Map(),true);
     res.json({src:'data:image/png;base64,'+image.toString('base64')});
   });
 
@@ -533,8 +536,21 @@ export function createApp(opts: AppOptions) {
     product.name = str(b.name, 120) || product.name;
     if (b.kind !== undefined) product.kind = str(b.kind, 60);
     if (b.garmentRates !== undefined) {
-      if (!validGarments({[product.id]: b.garmentRates})) throw new HttpError(400, 'Проверьте цены изделия. Укажите положительные суммы с точностью до копейки.');
+      if (!validRow(b.garmentRates)) throw new HttpError(400, 'Проверьте цены изделия. Укажите положительные суммы с точностью до копейки.');
       product.garmentRates = b.garmentRates;
+    }
+    if (b.options!==undefined) {
+      const problem=optionProblem(b.options);
+      if (problem) throw new HttpError(400,problem);
+      product.options=(b.options as NonNullable<Product['options']>).map(o=>({
+        id:o.id,name:o.name.trim(),rates:o.rates,colors:sanitizeColors(o.colors),sewingMinimum:o.sewingMinimum ?? undefined,
+        properties:o.properties.map(a=>({name:a.name.trim(),value:a.value.trim()})),
+      }));
+    }
+    if (b.sewingMinimum!==undefined) {
+      const n=b.sewingMinimum;
+      if (!validMinimum(n)) throw new HttpError(400,'Минимальный тираж пошива должен быть целым числом от 1 до 100 000.');
+      product.sewingMinimum=n ?? undefined;
     }
     if (b.description !== undefined) product.description = str(b.description, 1000) || undefined;
     product.fabric = str(b.fabric, 60) || product.fabric;

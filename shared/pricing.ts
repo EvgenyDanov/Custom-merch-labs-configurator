@@ -1,5 +1,6 @@
 import type { Pricing, PriceLine, PriceResponse, Product, Project } from './types';
 import { isDarkColor, printColorCount } from './colors';
+import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
 import { DTF_NAME, dtfFormat, initialRates, tier, validRates, validGarments } from './dtf';
@@ -79,7 +80,7 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
     }
     if (problems.length) return { price:null, problems, warnings };
     const printUnit = rub2(lines.reduce((sum, line) => sum + line.perItemRub, 0));
-    const garment = (product.garmentRates ?? pricing.garments?.[product.id])?.[index] ?? null;
+    const garment = garmentPrice(product,project,qty,pricing);
     const perItem = rub2(printUnit + (garment ?? 0));
     const garmentTotal = garment === null ? null : rub2(garment * qty);
     return { price:{ qty, perItem, total:rub2(perItem * qty), printTotal:rub2(printUnit * qty), garmentTotal, lines, notes:[] }, problems, warnings };
