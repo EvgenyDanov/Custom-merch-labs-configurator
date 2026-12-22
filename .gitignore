@@ -34,6 +34,7 @@ yarn-error.log*
 *.tsbuildinfo
 
 # Временные файлы
+/tmp/tz/
 *.tmp
 *.temp
 

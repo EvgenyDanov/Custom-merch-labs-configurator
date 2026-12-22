@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { createCanvas, Image, loadImage } from '@napi-rs/canvas';
-import { brandLimits, defaultBranding, iconPath, logoFormats, logoMaxBytes, type Branding } from '../../shared/branding';
+import { appearances, type Appearance, brandLimits, defaultBranding, iconPath, logoFormats, logoMaxBytes, type Branding } from '../../shared/branding';
 import type { Db } from './db';
 import { HttpError } from './guards';
 
 export const defaultIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#ff8000"/><path d="M9 10l4-3h6l4 3 4 4-3 3-2-2v11H10V15l-2 2-3-3z" fill="#1b1d21"/></svg>`;
-const size = 256;
 
 /** Публикуем только пиксели. Исходный SVG и метаданные фотографий не отдаются браузеру. */
-async function logoPng(bytes: Buffer) {
+async function logoPng(bytes: Buffer, forPdf=false) {
+  const size=forPdf ? 768 : 256;
   if (bytes.length > logoMaxBytes) throw new HttpError(413, 'Логотип должен весить не больше 5 МБ.');
   const head = bytes.toString('latin1', 0, 32);
   const raster = head.startsWith('\x89PNG\r\n\x1a\n') || head.startsWith('\xff\xd8\xff') ||
@@ -31,11 +31,11 @@ async function logoPng(bytes: Buffer) {
     const w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) throw new Error('Empty image');
     const k = size / Math.max(w, h);
-    const canvas = createCanvas(size, size);
+    const canvas = forPdf ? createCanvas(Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k))) : createCanvas(size,size);
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, (size-w*k)/2, (size-h*k)/2, w*k, h*k);
-    const pixels = ctx.getImageData(0,0,size,size).data;
+    ctx.drawImage(img, (canvas.width-w*k)/2, (canvas.height-h*k)/2, w*k, h*k);
+    const pixels = ctx.getImageData(0,0,canvas.width,canvas.height).data;
     if (!pixels.some((v,i) => i%4 === 3 && v > 0)) throw new HttpError(400, 'Изображение полностью прозрачное.');
     return canvas.toBuffer('image/png');
   } catch (e) {
@@ -46,10 +46,10 @@ async function logoPng(bytes: Buffer) {
 
 export function getBranding(db: Db): Branding {
   const raw = db.getSetting('branding');
-  return raw ? JSON.parse(raw) : defaultBranding;
+  return raw ? {...defaultBranding,...JSON.parse(raw)} : defaultBranding;
 }
 
-export async function saveBranding(db: Db, input: Record<string, unknown>, file?: Buffer): Promise<Branding> {
+export async function saveBranding(db: Db, input: Record<string, unknown>, file?: Buffer, pdfFile?: Buffer): Promise<Branding> {
   function text(field: keyof typeof brandLimits) {
     const raw = input[field];
     const value = typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n') : null;
@@ -57,13 +57,21 @@ export async function saveBranding(db: Db, input: Record<string, unknown>, file?
     return value.trim();
   }
   const title = text('title'), subtitle = text('subtitle');
+  const current = getBranding(db);
+  const style = input.appearance ?? current.appearance;
+  if (typeof style !== 'string' || !Object.hasOwn(appearances, style))
+    throw new HttpError(400, 'Неизвестный стиль интерфейса.');
   const remove = input.removeLogo === 'true' || input.removeLogo === true;
   if (remove && file) throw new HttpError(400, 'Выберите замену или удаление логотипа.');
+  const resetPdf=input.resetPdfLogo==='true' || input.resetPdfLogo===true;
+  if (resetPdf && pdfFile) throw new HttpError(400,'Выберите замену или сброс логотипа ТЗ.');
+  const pdfLogo=pdfFile ? await logoPng(pdfFile,true) : undefined;
   const png = file ? await logoPng(file) : undefined;
   const logoUrl = png ? iconPath + '?v=' + createHash('sha256').update(png).digest('hex').slice(0,16)
-    : remove ? null : getBranding(db).logoUrl;
-  const config = { title, subtitle, logoUrl };
+    : remove ? null : current.logoUrl;
+  const config = { title, subtitle, logoUrl, appearance:style as Appearance };
   db.db.transaction(() => {
+    if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');
     db.setSetting('branding', JSON.stringify(config));
   })();

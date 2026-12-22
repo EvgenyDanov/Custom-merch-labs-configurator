@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PDFDocument } from 'pdf-lib';
-import { variants } from '../../shared/sizing';
+import { isSleeve, variants } from '../../shared/sizing';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
-import { buildTechCard } from './techCard';
+import { createTechCard } from './techCard';
 import { garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
 import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
@@ -87,6 +86,7 @@ export function uploadPath(uploadsDir: string, file: string): string | null {
 
 export interface PrintFile {
   pieceId: string;
+  layerKey: string;
   name: string;
   pieceName: string;
   label: string;
@@ -96,6 +96,7 @@ export interface PrintFile {
   w: number;
   h: number;
   palette: string[];
+  thumbnail: Buffer;
   minDpi: number | null;
   png: Buffer;
 }
@@ -108,7 +109,7 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas, pdfOnly: boolean): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
   const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
   const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
@@ -158,15 +159,23 @@ async function renderPrint(g: PrintGroup, scale: number, uploadsDir: string, img
   }
 
   // В ТЗ и на модели показываем тот же отрисованный принт, включая поворот и прозрачность.
-  const sx = texture.width / g.piece.width, sy = texture.height / g.piece.height;
-  texture.getContext('2d').drawImage(canvas, g.x0 * sx, g.y0 * sy, (g.x1 - g.x0) * sx, (g.y1 - g.y0) * sy);
+  if (texture) {
+    const sx = texture.width / g.piece.width, sy = texture.height / g.piece.height;
+    texture.getContext('2d').drawImage(canvas, g.x0 * sx, g.y0 * sy, (g.x1 - g.x0) * sx, (g.y1 - g.y0) * sy);
+  }
+  // Миниатюра конкретного файла без размерных линий и соседних нанесений.
+  const ratio = Math.min(1,800/wPx,360/hPx);
+  const thumb = createCanvas(Math.max(1,Math.round(wPx*ratio)),Math.max(1,Math.round(hPx*ratio)));
+  thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
+  const thumbnail = thumb.toBuffer('image/png');
   const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), DPI);
   const name = `${g.piece.side}_${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
-  return { name, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png };
+  return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail };
 }
 
 interface ExportOptions {
   includePreview?: boolean;
+  pdfLogo?: Buffer;
   product: Product;
   project: Project;
   pricing: Pricing;
@@ -179,28 +188,31 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   const rows = variants(opts.product,opts.project);
   if (!rows.length) throw new Error('В заказе не указаны размеры.');
   const price = opts.price ?? calcPrice(opts);
-  const merged = await PDFDocument.create();
+  const card = await createTechCard(FONT_PATH,opts.product.name,opts.pdfLogo);
   const prints: PrintFile[] = [], warnings: string[] = [];
-  let preview:Buffer|undefined;
+  // Схема и ракурсы общие. Группы и PNG вычисляем независимо для каждого размера.
+  const reference = Math.max(0,rows.findIndex(r=>r.project.size===opts.project.size));
+  const sizes: Awaited<ReturnType<typeof prepareSize>>[]=[];
   for (const [i,row] of rows.entries()) {
     const folder = rows.length>1 ? (i+1)+'-'+slug(row.project.size)+'-'+row.count+'pcs/' : '';
+    const main=i===reference;
     const data = await prepareSize({...opts,product:row.product,project:row.project,price,
-      includePreview:i===0 && opts.includePreview},pdfOnly,folder);
-    if (rows.length===1) return data;
-    if (data.preview) preview=data.preview;
+      includePreview:main && opts.includePreview},pdfOnly,folder,main);
+    sizes.push(data);
     prints.push(...data.prints);
     warnings.push(...data.warnings);
-    const doc=await PDFDocument.load(data.pdf);
-    for (const page of await merged.copyPages(doc,doc.getPageIndices())) merged.addPage(page);
   }
-  return {prints,pdf:await merged.save(),preview,warnings:[...new Set(warnings)]};
+  const source=sizes[reference];
+  const unique=[...new Set(warnings)];
+  await card.render({...source,warnings:unique},sizes);
+  return {prints,pdf:await card.save(),preview:source.preview,warnings:unique};
 }
 
-async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) {
+async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string,first:boolean) {
   const { product, project, pricing, uploadsDir } = opts;
   const scale = sizeScale(product, project.size);
   const priceResp = opts.price ?? calcPrice({ project, product, pricing });
-  const warnings: string[] = [...priceResp.warnings];
+  const warnings: string[] = first ? [...priceResp.warnings] : [];
   const prints: PrintFile[] = [];
   const imgCache = new Map<string, Image>();
 
@@ -210,7 +222,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) 
   for (const g of groups) {
     const piece = g.piece;
     let texture = textures.get(piece.id);
-    if (!texture) {
+    if (!texture && first) {
       const k = resolution / Math.max(piece.width, piece.height);
       texture = createCanvas(Math.max(1, Math.round(piece.width * k)), Math.max(1, Math.round(piece.height * k)));
       const ctx = texture.getContext('2d');
@@ -218,7 +230,9 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) 
       ctx.fillRect(0, 0, texture.width, texture.height);
       textures.set(piece.id, texture);
     }
-    const pf = await renderPrint(g, scale, uploadsDir, imgCache, warnings, texture, pdfOnly);
+    // Сортировка нанесений и состав групп могут различаться после градации.
+    const layerKey=g.layers.map(l=>project.layers.indexOf(l)).join(',');
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly);
     prints.push(pf);
     if (pf.minDpi !== null && pf.minDpi < 150) warnings.push(`Низкое разрешение у принта «${pf.name}»: ${pf.minDpi} dpi (нужно не меньше 150, лучше 300).`);
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
@@ -234,16 +248,22 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) 
   }
 
   let views: Buffer[] = [];
-  if (product.glbUrl && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(product.glbUrl)) {
+  let sideViews: Buffer[] = [];
+  if (first && product.glbUrl && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(product.glbUrl)) {
     try {
       const file = path.join(uploadsDir, path.basename(product.glbUrl));
-      views = garmentViews(await fs.promises.readFile(file), product, project.color, textures);
+      const glb=await fs.promises.readFile(file);
+      views = garmentViews(glb, product, project.color, textures);
+      if (groups.some(g=>isSleeve(g.piece))) {
+        // Поворот на четверть оборота даёт два боковых вида без изменения модели заказа.
+        const yaw=((product.glbRotateY ?? 0)+270)%360 as Product['glbRotateY'];
+        sideViews=garmentViews(glb,{...product,glbRotateY:yaw},project.color,textures);
+      }
     } catch (e) {
       console.warn('Не удалось построить 3D-превью для ТЗ:', e);
     }
   }
-  if (!views.length) warnings.push('3D-превью недоступно. Проверьте файл модели и привязки деталей.');
-  const pdf = await buildTechCard({ product, project, prints, warnings, priceResp, scale, textures, views, order: opts.order, fontPath: FONT_PATH });
+  if (first && !views.length) warnings.push('3D-превью недоступно. Проверьте файл модели и привязки деталей.');
   let preview: Buffer | undefined;
   if (opts.includePreview && opts.order) {
     try {
@@ -252,7 +272,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,folder:string) 
       console.warn('Не удалось собрать фото заявки №', opts.order.id);
     }
   }
-  return { prints, pdf, warnings, preview };
+  return { product,project,prints,warnings,priceResp,scale,textures,views,sideViews,order:opts.order,preview };
 }
 
 export async function buildPdf(opts: ExportOptions): Promise<Omit<ExportResult, 'zip'>> {

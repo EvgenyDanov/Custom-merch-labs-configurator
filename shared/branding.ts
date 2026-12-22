@@ -1,10 +1,18 @@
+export const appearances = {
+  neo:'Неоморфизм',
+  light:'легкий',
+  bento:'Бенто',
+} as const;
+export type Appearance = keyof typeof appearances;
 export interface Branding {
+  appearance: Appearance;
   title: string;
   subtitle: string;
   logoUrl: string | null;
 }
 
 export const defaultBranding: Branding = {
+  appearance: 'neo',
   title: 'Конструктор',
   subtitle: 'макет на выкройке, принты в реальном размере',
   logoUrl: null,

@@ -79,9 +79,10 @@ test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → 
   assert.equal(card.status, 200);
   const pdf = await PDFDocument.load(await card.arrayBuffer());
   const imageCount = (i: number) => pdf.getPage(i).node.Resources()?.toString().match(/\/Image-/g)?.length ?? 0;
-  assert.equal(imageCount(0), 2);
-  assert.equal(imageCount(1), 1);
-  assert.equal(imageCount(2), 1);
+  // Фирменный знак на каждом листе, плюс два ракурса и макеты на лекалах.
+  assert.equal(imageCount(0), 3);
+  assert.equal(imageCount(1), 2);
+  assert.equal(imageCount(2), ['front','back'].includes(bodyPiece.side) ? 4 : 3); // Схема, принт, знак и доступный ракурс.
 
   // 6. зеркальная копия рукава, затем масштаб одной детали и всех
   const sleeve = pub.body.pieces.find((p: any) => p.width < 300 && p.height > 400);

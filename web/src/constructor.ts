@@ -116,10 +116,43 @@ async function refreshPrice(requireSave = false) {
 }
 
 // ---------- действия ----------
+// Одна запись на завершённый жест или редактирование поля. Тираж и просмотр вне истории.
+type Design = Pick<State,'layers'|'color'|'optionId'>;
+const edits: Design[] = [];
+let cursor = -1;
+let interacting = false;
+function rememberDesign() {
+  const {layers,color,optionId} = state;
+  const design = {layers,color,optionId};
+  if (JSON.stringify(edits[cursor]) === JSON.stringify(design)) return;
+  edits.splice(cursor+1);
+  edits.push(structuredClone(design));
+  if (edits.length>101) edits.shift();
+  cursor = edits.length-1;
+}
+
+function stepDesign(direction: -1|1) {
+  const next=edits[cursor+direction];
+  if (!next || interacting) return;
+  cursor+=direction;
+  const changed=next.layers.find(l=>JSON.stringify(l)!==JSON.stringify(state.layers.find(old=>old.id===l.id)));
+  Object.assign(state,structuredClone(next));
+  editor.setColor(state.color);
+  editor.setLayers(state.layers);
+  if (changed?.visible) {
+    editor.setActivePiece(changed.pieceId);
+    editor.select(changed.id);
+  }
+  preview.setColor(state.color);
+  renderSide();
+  sync();
+}
+
 let propsRaf = 0;
 function sync(final = true) {
   preview.setLayers(state.layers);
   if (final) {
+    rememberDesign();
     renderLayers();
     renderProps();
     renderActions();
@@ -421,6 +454,7 @@ function quantityTable(p:Product) {
       onclick:()=>{
         if (s.name===state.size) return;
         const selected=editor.selectedId, active=editor.activePieceId;
+        for (const edit of edits) edit.layers=moveLayers(p,edit.layers,state.size,s.name);
         state.layers=moveLayers(p,state.layers,state.size,s.name);
         state.size=s.name;
         product=sizedProduct(p,s.name);
@@ -456,6 +490,7 @@ function optionSection(p:Product) {
     h('option',{value:o.id,selected:selected?.id===o.id},o.name)));
   select.onchange=()=>{
     state.optionId=select.value;
+    rememberDesign();
     // Оттенок остаётся частью макета. Склад и условия пересчитываем по новому варианту.
     renderSide();
     schedulePrice();
@@ -488,8 +523,8 @@ function renderSide() {
     optionSection(p),
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
-        h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
-      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
+        h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
+      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
     quantityTable(products.find(x=>x.id===p.id)!),
@@ -585,10 +620,10 @@ function renderProps() {
   const apply = () => { editor.refresh(); sync(false); };
   const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
-  box.append(h('div', { class: 'props' },
+  box.append(h('div', { class: 'props', onchange: rememberDesign },
     h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
-    h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт.'),
+    h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт. Alt отключает привязку к центру. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.'),
     l.type === 'text' ? h('div', { class: 'row' },
       h('input', { type: 'text', value: l.text ?? '', maxLength: 100, 'aria-label': 'Текст', oninput: (e: Event) => { l.text = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } }),
       h('input', { type: 'color', value: l.color ?? '#000000', 'aria-label': 'Цвет', oninput: (e: Event) => { l.color = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } })) : null,
@@ -600,8 +635,8 @@ function renderProps() {
     h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { l.rotation = v; apply(); })),
     h('div', { id: 'metrics', class: 'metrics', 'aria-live': 'polite' }),
     h('div', { class: 'row' },
-      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; apply(); renderPropsValues(); } }, 'По центру детали ↔'),
-      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; l.cy = piece.height / 2; apply(); renderPropsValues(); } }, 'В центр детали'))));
+      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; apply(); rememberDesign(); renderPropsValues(); } }, 'По центру детали ↔'),
+      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; l.cy = piece.height / 2; apply(); rememberDesign(); renderPropsValues(); } }, 'В центр детали'))));
   renderPropsValues();
 }
 
@@ -738,6 +773,9 @@ function setProduct(p: Product, s: State) {
   state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? 0]));
   state.quantity=Object.values(state.sizeQuantities).reduce((a,b)=>a+b,0);
   product=sizedProduct(p,state.size);
+  edits.length=0;
+  cursor=-1;
+  rememberDesign();
   editor.setProduct(product);
   editor.setMeasurementUnit(displayUnit, unitFactor());
   editor.setGarmentScale(1);
@@ -832,10 +870,14 @@ async function boot() {
   editor.onViewChange = (zoom, view) => { zoomLabel.textContent = `${Math.round(zoom * 100)}%`; drawRulers(view); };
   new ResizeObserver(() => drawRulers()).observe($('pane2d'));
   drawRulers();
+  window.addEventListener('appearancechange',()=>{
+    if (product && !interacting) editor.refresh();
+    drawRulers();
+  });
   editor.setInsets(RULER_LEFT, RULER_TOP + 44); // ниже панели инструментов
   if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__cm', { get: () => ({ editor, preview, state }) });
   editor.onChange = (final) => sync(final);
-  editor.onInteract = (active) => preview.setInteracting(active);
+  editor.onInteract = (active) => { interacting=active; preview.setInteracting(active); };
   editor.onSelect = () => { renderLayers(); renderProps(); };
   $('face-front').onclick = () => preview.face('front');
   $('face-back').onclick = () => preview.face('back');
@@ -864,6 +906,11 @@ async function boot() {
     if (document.querySelector('dialog[open]')) return;
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code==='KeyZ' && product) {
+      e.preventDefault();
+      stepDesign(e.shiftKey ? 1 : -1);
+      return;
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId) { e.preventDefault(); removeLayer(editor.selectedId); }
   });
   window.addEventListener('hashchange', () => location.reload());

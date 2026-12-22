@@ -353,13 +353,27 @@ export class Editor2D {
       this.select(l.id);
     });
     /** Центр принта остаётся в пределах детали; рядом с центральной линией принт прилипает к ней. */
-    const constrain = () => {
+    const guides = new Konva.Group({listening:false});
+    const constrain = (free:boolean) => {
+      guides.destroyChildren();
       const piece = this.views.find((v) => v.piece.id === l.pieceId)?.piece;
       let x = node.x(), y = node.y();
       if (piece) {
         x = Math.min(piece.width, Math.max(0, x));
         y = Math.min(piece.height, Math.max(0, y));
-        if (piece.centerlineX !== undefined && Math.abs(x - piece.centerlineX) < 5 / Math.max(this.k * this.zoom, 0.001)) x = piece.centerlineX;
+        const cx = piece.centerlineX ?? piece.width/2, cy = piece.height/2;
+        const tolerance = free ? 0 : 7 / Math.max(this.k*this.zoom,0.001);
+        const guide = (points:number[]) => guides.add(new Konva.Line({
+          points, stroke:'#ff781f',strokeWidth:2,strokeScaleEnabled:false,listening:false,
+        }));
+        if (Math.abs(x-cx)<tolerance) {
+          x=cx;
+          guide([cx,0,cx,piece.height]);
+        }
+        if (Math.abs(y-cy)<tolerance) {
+          y=cy;
+          guide([0,cy,piece.width,cy]);
+        }
       }
       node.position({ x, y });
       l.cx = x;
@@ -374,13 +388,15 @@ export class Editor2D {
       }
       this.onInteract(true);
     });
-    node.on('dragmove', () => {
-      constrain();
+    node.on('dragstart', () => node.getParent()?.add(guides));
+    node.on('dragmove', e => {
+      constrain(e.evt.altKey);
       this.scheduleMeasurements();
       this.onChange(false);
     });
-    node.on('dragend', () => {
-      constrain();
+    node.on('dragend', e => {
+      constrain(e.evt.altKey);
+      guides.remove();
       this.updateMeasurements();
       this.onChange(true);
       this.onInteract(false);

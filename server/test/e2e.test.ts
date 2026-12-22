@@ -356,7 +356,8 @@ test('Карточка изделия, черновик, замена лекал
   const archive=await JSZip.loadAsync(await zip.arrayBuffer());
   assert.equal(archive.file(/^prints\/.+\.png$/).length,2);
   const pdf=await PDFDocument.load(await archive.file('techcard.pdf')!.async('uint8array'));
-  assert.ok(pdf.getPageCount()>=6);
+  // Общий обзор, одна раскладка и один лист нанесения сразу для XS и M.
+  assert.equal(pdf.getPageCount(),3);
   const orderUrl=base+'/api/admin/orders/'+submission.body.orderId;
   const del=(url:string)=>fetch(url,{method:'DELETE',headers:admin});
   const full=base+draft+'?includeProjects=true';
@@ -672,6 +673,20 @@ test('Оформление: SVG, favicon, растровая замена, со�
   assert.equal(saved.body.subtitle,'Макет\nна ткани');
   assert.ok(saved.body.logoUrl.startsWith(iconPath+'?v='));
   assert.deepEqual(await read(),saved.body);
+  const pdfLogoUrl=url+'/pdf-logo';
+  const pdfLogo=()=>fetch(pdfLogoUrl,{headers:admin}).then(r=>r.json());
+  assert.equal((await fetch(pdfLogoUrl)).status,401);
+  assert.equal(await pdfLogo(),null);
+  const pdfForm=new FormData();
+  pdfForm.set('title',saved.body.title);
+  pdfForm.set('subtitle',saved.body.subtitle);
+  pdfForm.set('pdfLogo',new Blob([svg]),'mark.svg');
+  assert.equal((await fetch(url,{method:'PUT',headers:admin,body:pdfForm})).status,200);
+  assert.deepEqual(await read(),saved.body);
+  const mark=await loadImage(Buffer.from((await pdfLogo()).split(',')[1],'base64'));
+  assert.equal(mark.width/mark.height,2);
+  assert.equal((await put({...saved.body,resetPdfLogo:true})).status,200);
+  assert.equal(await pdfLogo(),null);
   const logo = await fetch(base + saved.body.logoUrl);
   assert.equal(logo.headers.get('content-type'),'image/png');
   const bytes = Buffer.from(await logo.arrayBuffer());
@@ -692,8 +707,14 @@ test('Оформление: SVG, favicon, растровая замена, со�
   assert.equal((await upload(Buffer.from('<svg><script>alert(1)</script></svg>'))).status,400);
   assert.equal((await upload(createCanvas(10,10).toBuffer('image/png'),'png')).status,400);
   assert.deepEqual(await read(),saved.body);
+  assert.equal((await put({...saved.body,appearance:'unknown'})).status,400);
+  for (const appearance of ['light','bento']) {
+    assert.equal((await put({...saved.body,appearance})).status,200);
+    assert.deepEqual(await read(),{...saved.body,appearance});
+  }
   const textOnly = await j(await put({title:'Студия',subtitle:'',logoUrl:'https://example.org/untrusted'}));
   assert.equal(textOnly.body.logoUrl,saved.body.logoUrl);
+  assert.equal(textOnly.body.appearance,'bento');
   const png = await j(await upload(testPng(128,128),'png'));
   assert.equal(png.status,200);
   assert.notEqual(png.body.logoUrl,saved.body.logoUrl);

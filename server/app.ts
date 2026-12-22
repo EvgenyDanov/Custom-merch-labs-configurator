@@ -8,7 +8,7 @@ import { loadImage } from '@napi-rs/canvas';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
 import { parseNotice } from '../shared/notice';
-import { iconPath } from '../shared/branding';
+import { iconPath, logoMaxBytes } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { garmentViews } from './lib/garmentViews';
@@ -272,7 +272,8 @@ export function createApp(opts: AppOptions) {
     const snap = db.getOrderSnapshot(order.id);
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
     if (!variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length)) throw new HttpError(422, 'В заявке нет принтов.');
-    return { ...snap, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
+    const logo=db.getSetting('pdf-logo');
+    return { ...snap, pdfLogo:logo ? Buffer.from(logo,'base64') : undefined, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
       order: { id: order.id, date: order.createdAt, comment: order.customer.comment } };
   }
   const exportName = (order: Order) => `labs-${slug(order.productName)}-order-${order.id}`;
@@ -336,8 +337,16 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
   });
 
-  app.put('/api/admin/branding', ...adminGuard, upload.single('logo'), async (req, res) => {
-    res.json(await saveBranding(db, req.body ?? {}, req.file?.buffer));
+  app.get('/api/admin/branding/pdf-logo', ...adminGuard, (_req,res)=>{
+    const logo=db.getSetting('pdf-logo');
+    res.set('Cache-Control','no-store').json(logo ? 'data:image/png;base64,'+logo : null);
+  });
+  const brandUpload=multer({ storage:multer.memoryStorage(),limits:{fileSize:logoMaxBytes,files:2} });
+  app.put('/api/admin/branding', ...adminGuard, brandUpload.fields([
+    {name:'logo',maxCount:1},{name:'pdfLogo',maxCount:1}
+  ]), async (req, res) => {
+    const files=Array.isArray(req.files) ? undefined : req.files;
+    res.json(await saveBranding(db, req.body ?? {}, files?.logo?.[0]?.buffer, files?.pdfLogo?.[0]?.buffer));
   });
 
   app.get('/api/admin/notice', ...adminGuard, (_req, res) => {
