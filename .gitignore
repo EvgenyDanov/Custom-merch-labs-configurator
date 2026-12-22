@@ -35,6 +35,7 @@ yarn-error.log*
 
 # Временные файлы
 /tmp/tz/
+*.cmlabs
 *.tmp
 *.temp
 

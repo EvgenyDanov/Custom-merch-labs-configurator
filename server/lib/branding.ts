@@ -50,6 +50,12 @@ export function getBranding(db: Db): Branding {
 }
 
 export async function saveBranding(db: Db, input: Record<string, unknown>, file?: Buffer, pdfFile?: Buffer): Promise<Branding> {
+  const apply = await prepareBranding(db, input, file, pdfFile);
+  return db.db.transaction(apply)();
+}
+
+// Декодирование выполняется до начала общей транзакции импорта.
+export async function prepareBranding(db: Db, input: Record<string, unknown>, file?: Buffer, pdfFile?: Buffer) {
   function text(field: keyof typeof brandLimits) {
     const raw = input[field];
     const value = typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n') : null;
@@ -70,10 +76,10 @@ export async function saveBranding(db: Db, input: Record<string, unknown>, file?
   const logoUrl = png ? iconPath + '?v=' + createHash('sha256').update(png).digest('hex').slice(0,16)
     : remove ? null : current.logoUrl;
   const config = { title, subtitle, logoUrl, appearance:style as Appearance };
-  db.db.transaction(() => {
+  return () => {
     if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');
     db.setSetting('branding', JSON.stringify(config));
-  })();
-  return config;
+    return config;
+  };
 }

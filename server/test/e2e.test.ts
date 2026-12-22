@@ -42,6 +42,60 @@ function startServer(extra: Partial<Parameters<typeof createApp>[0]> = {}) {
   };
 }
 
+test('Перенос каталога защищён, сохраняет местные данные и выборочно заменяет настройки', async t=>{
+  const src=startServer(), dst=startServer();
+  t.after(()=>{src.close();dst.close();});
+  const admin={'x-admin-token':TOKEN};
+  const url='/api/admin/transfer';
+  assert.equal((await fetch(src.base+url)).status,401);
+  assert.equal((await fetch(dst.base+url,{method:'POST'})).status,401);
+  src.db.setSetting('telegram','private-secret');
+  dst.db.setSetting('telegram','local-secret');
+  const rates=src.db.getPricing();
+  rates.dtf!.A6[0]=333;
+  src.db.setPricing(rates);
+  const notice={enabled:true,title:'Окно',body:'Информация',closeText:'ОК',linkUrl:'',linkText:''};
+  src.db.setNotice(notice);
+  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento'}));
+  src.db.setSetting('pdf-logo',testPng(200,100).toString('base64'));
+  const make=async (base:string)=>fetch(base+'/api/admin/products',{method:'POST',
+    headers:{...admin,'content-type':'application/json'},body:JSON.stringify({blank:true})}).then(r=>r.json());
+  const original=await make(dst.base);
+  const source=await make(src.base);
+  const product=src.db.getProduct(source.id)!;
+  product.garmentRates=[500,400,300,200];
+  src.db.saveProduct(product);
+  const get=await fetch(src.base+url,{headers:admin});
+  const file=Buffer.from(await get.arrayBuffer());
+  assert.ok(!file.includes('private-secret') && !file.includes(TOKEN));
+  const form=new FormData();
+  const send=()=>fetch(dst.base+url,{headers:admin,method:'POST',body:form});
+  form.set('action','import');
+  form.set('file',new Blob([file.subarray(0,-1)]),'bad.cmlabs');
+  assert.equal((await send()).status,422);
+  assert.equal(dst.db.listProducts().length,1);
+  form.set('file',new Blob([file]),'good.cmlabs');
+  assert.equal((await send()).status,200);
+  assert.equal(dst.db.listProducts().length,2);
+  assert.notEqual(dst.db.getPricing().dtf!.A6[0],333);
+  assert.equal(dst.db.getNotice(),null);
+  assert.equal(dst.db.getSetting('pdf-logo'),null);
+  form.set('pricing','true');
+  form.set('settings','true');
+  assert.equal((await send()).status,200);
+  assert.equal(dst.db.listProducts().length,3);
+  assert.deepEqual(dst.db.getNotice(),notice);
+  assert.equal(dst.db.getPricing().dtf!.A6[0],333);
+  assert.equal(dst.db.getSetting('telegram'),'local-secret');
+  assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
+  assert.ok(dst.db.getSetting('pdf-logo'));
+  assert.ok(dst.db.getProduct(original.id));
+  for (const p of dst.db.listProducts().filter(p=>p.id!==original.id)) {
+    assert.notEqual(p.id,source.id);
+    assert.deepEqual(p.garmentRates,product.garmentRates);
+  }
+});
+
 function testPng(w: number, h: number): Buffer {
   const c = createCanvas(w, h);
   const ctx = c.getContext('2d');

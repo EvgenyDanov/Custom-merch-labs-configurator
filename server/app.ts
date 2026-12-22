@@ -24,6 +24,7 @@ import { readGlbGeometry } from './lib/glbGeometry';
 import { matchMeshesToPieces } from './lib/shapeMatch';
 import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
+import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { HttpError, limiter, rateLimit } from './lib/guards';
@@ -333,6 +334,17 @@ export function createApp(opts: AppOptions) {
   });
 
   // ================= админ API =================
+  const transferUrl = '/api/admin/transfer';
+  const transferUpload = multer({limits:{fileSize:transferLimit, files:1, fields:6, fieldSize:128}}).single('file');
+  app.get(transferUrl, ...adminGuard, (_req,res)=>{
+    const bytes = exportCatalog(db);
+    res.set('Cache-Control','no-store').attachment('custom-merch-'+nowIso().slice(0,10)+'.cmlabs').send(bytes);
+  });
+  app.post(transferUrl, ...adminGuard, transferUpload, async (req,res)=>{
+    if (!req.file) throw new HttpError(400,'Выберите файл переноса.');
+    res.json(await importCatalog(db,req.file.buffer,req.body));
+  });
+
   app.get('/api/admin/check', ...adminGuard, (_req, res) => {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
   });
@@ -777,7 +789,8 @@ export function createApp(opts: AppOptions) {
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else if (err instanceof multer.MulterError) {
-      res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше 20 МБ.' : 'Ошибка загрузки файла.' });
+      const limit = _req.path === transferUrl ? 256 : 20;
+      res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
     } else if ((err as any)?.type === 'entity.parse.failed') {
       res.status(400).json({ error: 'Некорректный JSON.' });
     } else {

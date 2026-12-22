@@ -12,6 +12,7 @@ import { limits, parseNotice, type Notice } from '../../shared/notice';
 import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { renderBrandingSettings } from './brandingSettings';
+import { transferView } from './transfer';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -808,6 +809,7 @@ const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
   { title:'Telegram', render:telegramView },
   { title:'Инфоокно', render:noticeView },
+  { title:'Перенос данных', render:transferView },
 ];
 let activeSettings = settingsSections[0];
 
