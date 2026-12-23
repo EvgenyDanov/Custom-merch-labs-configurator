@@ -71,6 +71,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal(uploaded.status,200);
   const image=(await uploaded.json()).url;
   product.textile={kind:'custom',image,size:24,strength:40};
+  product.meshTextiles=[{mesh:'rib',textile:{kind:'custom',image,size:10,strength:60,crosswise:true}}];
   product.garmentRates=[500,400,300,200];
   src.db.saveProduct(product);
   const get=await fetch(src.base+url,{headers:admin});
@@ -105,6 +106,8 @@ test('Перенос каталога защищён, сохраняет мес�
     assert.deepEqual(p.garmentRates,product.garmentRates);
     assert.equal(p.textile?.size,24);
     assert.notEqual(p.textile?.image,image);
+    assert.equal(p.meshTextiles?.[0].textile?.image,p.textile?.image);
+    assert.equal(p.meshTextiles?.[0].textile?.crosswise,true);
     assert.equal((await fetch(dst.base+p.textile!.image)).status,200);
     assert.ok(dst.db.referencedUploads().has(path.basename(p.textile!.image!)));
   }
@@ -518,6 +521,14 @@ test('Стартовое изделие сохраняется при добав
   assert.equal((await publish(second.id)).status,200);
   const catalog=async()=>await (await fetch(base+'/api/products')).json();
   assert.deepEqual((await catalog()).map((p:any)=>[p.id,p.isDefault]),[[second.id,false],[first.id,true]]);
+  const order=base+'/api/admin/product-order';
+  const previous=[second.id,first.id];
+  const reorder=(ids:string[])=>fetch(order,{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({ids,previous})});
+  assert.equal((await fetch(order,{method:'PUT'})).status,401);
+  assert.equal((await reorder([first.id,first.id])).status,409);
+  assert.equal((await reorder([first.id,second.id])).status,200);
+  assert.equal((await reorder(previous)).status,409);
+  assert.deepEqual((await catalog()).map((p:any)=>[p.id,p.isDefault]),[[first.id,true],[second.id,false]]);
   assert.equal((await select('')).status,200);
   assert.ok(!(await catalog()).some((p:any)=>p.isDefault));
   await select(first.id);

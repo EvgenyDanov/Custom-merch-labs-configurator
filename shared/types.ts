@@ -79,6 +79,7 @@ export interface Product {
 
   glbUrl?: string;
   textile?: import('./textile').Textile;
+  meshTextiles?: import('./textile').MeshTextile[];
   /** Как меши GLB связаны с деталями выкройки. Пусто — привязка определяется автоматически по именам. */
   glbBindings?: GlbBinding[];
   /** Поворот модели вокруг вертикали, чтобы перед смотрел на камеру. */

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { validTextile } from '../shared/textile';
+import { validTextile,validMeshTextiles,type Textile,type MeshTextile } from '../shared/textile';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
 import { parseNotice } from '../shared/notice';
@@ -546,6 +546,16 @@ export function createApp(opts: AppOptions) {
     res.json(db.listProducts().map(p=>({...adminView(p),isDefault:p.id===selected})));
   });
 
+  app.put('/api/admin/product-order', ...adminGuard, (req,res)=>{
+    const ids:unknown=req.body?.ids;
+    const current=db.listProducts().map(p=>p.id);
+    if (!Array.isArray(ids) || ids.length!==current.length || new Set(ids).size!==ids.length ||
+        JSON.stringify(req.body?.previous)!==JSON.stringify(current) || !current.every(id=>ids.includes(id)))
+      throw new HttpError(409,'Список изделий изменился. Обновите страницу и повторите сортировку.');
+    db.setSetting('product-order',JSON.stringify(ids));
+    res.json({ok:true});
+  });
+
   app.put('/api/admin/default-product', ...adminGuard, (req,res)=>{
     const id=req.body?.id;
     if (typeof id!=='string' || (id!=='' && !db.getPublished(id)))
@@ -644,18 +654,23 @@ export function createApp(opts: AppOptions) {
     }
     if (b.description !== undefined) product.description = str(b.description, 1000) || undefined;
     product.fabric = str(b.fabric, 60) || product.fabric;
-    if (b.textile!==undefined) {
-      const t=b.textile;
-      if (t!==null && (!validTextile(t) || (t.image && !fs.existsSync(path.join(db.uploadsDir,path.basename(t.image))))))
+    const checkedTextile=(t:Textile):Textile=>{
+      if (!validTextile(t) || (t.image && !fs.existsSync(path.join(db.uploadsDir,path.basename(t.image)))))
         throw new HttpError(400,'Проверьте параметры материала или загрузите текстуру заново.');
-      product.textile=t===null?undefined:{kind:t.kind,size:t.size,strength:t.strength,image:t.image,normal:t.normal};
-    }
+      return {kind:t.kind,size:t.size,strength:t.strength,image:t.image,normal:t.normal,crosswise:t.crosswise};
+    };
+    if (b.textile!==undefined) product.textile=b.textile===null?undefined:checkedTextile(b.textile);
     if (b.glbUrl !== undefined) {
       const modelUrl = str(b.glbUrl, 200);
       if (modelUrl && !/^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(modelUrl)) {
         throw new HttpError(400, 'Некорректный адрес 3D-модели.');
       }
+      if (modelUrl!==product.glbUrl) product.meshTextiles=undefined;
       product.glbUrl = modelUrl || undefined;
+    }
+    if (b.meshTextiles!==undefined) {
+      if (!validMeshTextiles(b.meshTextiles)) throw new HttpError(400,'Проверьте материалы деталей.');
+      product.meshTextiles=b.meshTextiles.map(({mesh,textile}:MeshTextile)=>({mesh,textile:textile?checkedTextile(textile):null}));
     }
     if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
     if (b.sizes !== undefined) {

@@ -12,7 +12,7 @@ import { HttpError } from './guards';
 import type { Db } from './db';
 import { nowIso, uuid, publishProblems, HEX } from './sanitize';
 import { validateProductGlb } from './glb';
-import { textileUrl, validTextile } from '../../shared/textile';
+import { textileUrl, validTextile,validMeshTextiles,type Textile } from '../../shared/textile';
 
 // CML: сигнатура, длина JSON (uint32 LE), JSON, исходные файлы по порядку, SHA-256.
 // Нет распаковки путей из архива. Версия формата независима от версии приложения.
@@ -48,8 +48,10 @@ export function exportCatalog(db: Db) {
     files.set(p.id, path.join(db.patternsDir, p.id + '.svg'));
   }
   for (const pair of products) for (const p of [pair.working, pair.published]) {
-    const image=p?.textile?.image;
-    if (image && textileUrl.test(image)) files.set(image,path.join(db.uploadsDir,path.basename(image)));
+    for (const t of [p?.textile,...(p?.meshTextiles??[]).map(item=>item.textile)]) {
+      const image=t?.image;
+      if (image && textileUrl.test(image)) files.set(image,path.join(db.uploadsDir,path.basename(image)));
+    }
     if (!p?.glbUrl) continue;
     if (!model.test(p.glbUrl)) throw new HttpError(422,'Проверьте модель изделия «'+p.name+'».');
     files.set(p.glbUrl, path.join(db.uploadsDir, path.basename(p.glbUrl)));
@@ -140,11 +142,12 @@ function unpack(data: Buffer) {
         check(model.test(p.glbUrl) && files.has(p.glbUrl));
         models.add(p.glbUrl);
       }
-      if (p.textile!==undefined) {
-        check(validTextile(p.textile));
-        if (p.textile.image) {
-          check(files.has(p.textile.image));
-          textures.add(p.textile.image);
+      if (p.textile!==undefined) check(validTextile(p.textile));
+      if (p.meshTextiles!==undefined) check(validMeshTextiles(p.meshTextiles));
+      for (const t of [p.textile,...(p.meshTextiles??[]).map(item=>item.textile)]) {
+        if (t?.image) {
+          check(files.has(t.image));
+          textures.add(t.image);
         }
       }
       validatePieces(p);
@@ -212,10 +215,14 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
         keys.set(url,'/uploads/'+file);
         write(path.join(db.uploadsDir,file),url);
       }
+      const order=db.listProducts().map(p=>p.id);
+      const copyTextile=(t:Textile)=>t.image?{...t,image:keys.get(t.image)}:t;
       for (const {working,published} of c.products) {
         const key = uuid();
+        order.push(key);
         const copy = (p:Product):Product => ({...p,id:key,patternId:keys.get(p.patternId) ?? '',
-          textile:p.textile?.image?{...p.textile,image:keys.get(p.textile.image)}:p.textile,
+          textile:p.textile?copyTextile(p.textile):undefined,
+          meshTextiles:p.meshTextiles?.map(m=>({mesh:m.mesh,textile:m.textile?copyTextile(m.textile):null})),
           glbUrl:p.glbUrl ? keys.get(p.glbUrl) : undefined,createdAt:time,updatedAt:time,status:'draft',version:0});
         const item = copy(working);
         const row = c.pricing.garments?.[working.id];
@@ -230,6 +237,7 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
           db.saveProduct({...item,version:saved.version,status:options.publish==='true' ? working.status:'draft'});
         }
       }
+      if(c.products.length) db.setSetting('product-order',JSON.stringify(order));
       db.setPricing(next);
       if (options.settings==='true') {
         applyBranding();

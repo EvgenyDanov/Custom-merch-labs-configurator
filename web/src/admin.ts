@@ -17,6 +17,7 @@ import { seoView } from './seo';
 import { portView } from './port';
 import { updatesView } from './updates';
 import { textileEditor } from './textileEditor';
+import { enableProductOrder } from './productOrder';
 import { proxyView } from './telegramProxy';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
@@ -234,7 +235,7 @@ function productsView(main: HTMLElement) {
     const list = await api<(AdminProduct & {isDefault:boolean})[]>('/api/admin/products', { admin: true });
     const published=list.filter(p=>p.status==='published');
     const initial=h('select',{'aria-label':'Изделие по умолчанию',disabled:!published.length},
-      h('option',{value:''},published.length?'Первое по алфавиту':'Нет опубликованных изделий'),
+      h('option',{value:''},published.length?'Первое в списке':'Нет опубликованных изделий'),
       ...published.map(p=>h('option',{value:p.id,selected:p.isDefault},p.name)));
     let saved=initial.value;
     initial.onchange=async()=>{
@@ -268,12 +269,13 @@ function productsView(main: HTMLElement) {
         const thumb = h('div',{'data-product':p.id,style:{width:'104px',display:'grid',placeItems:'center'}},
           p.pieces.length ? pieceThumb(p.pieces.find(x=>x.side==='front') ?? p.pieces[0]) : '—');
         if (p.glbUrl) thumbs.observe(thumb);
-        return h('div',{class:'row',style:{padding:'12px 0',borderTop:'1px solid var(--line)',flexWrap:'wrap'}},thumb,
+        return h('div',{class:'row catalog-item','data-id':p.id,style:{padding:'12px 0',borderTop:'1px solid var(--line)',flexWrap:'wrap'}},thumb,
           h('div',{class:'grow',style:{flexBasis:'180px'}},h('h3',{},p.name),
             h('div',{class:'muted small-t'},[p.kind,p.sizes.map(s=>s.name).join(' · ')].filter(Boolean).join(' / ')),
             h('div',{class:p.status==='published'?'ok':'muted'},p.status==='published'?'Опубликовано · v'+p.version+(p.dirty?' · есть правки':''):'Черновик')),
           h('button',{onclick:()=>openProduct(p.id)},'Редактировать'));
       }), !list.length && h('p',{class:'muted'},'Добавьте первое изделие. Лекала и модель можно загрузить позже.')));
+    if (list.length>1) enableProductOrder(main,initial,toast);
   });
 }
 
@@ -325,6 +327,8 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
             try {
               const res = await api<{ url: string }>('/api/uploads/glb', { method: 'POST', body: fd, admin: true });
               ed.glbUrl = res.url;
+              ed.meshTextiles=[];
+              material.setMeshes([]);
               ed.glbBindings = [];
               report = null;
               activeMesh = null;
@@ -363,7 +367,13 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const caption = h('div',{class:'mesh-caption small-t','aria-live':'polite'});
   const tools = h('div',{class:'nav'});
   const bindBox = h('div',{class:'binding-panel'});
-  const material=textileEditor(ed,()=>{if(material.panel.isConnected) preview?.updateTextile();});
+  let flash=0;
+  const material=textileEditor(ed,()=>{if(material.panel.isConnected) preview?.updateTextile();},key=>{
+    clearTimeout(flash);
+    const model=preview;
+    model?.highlightMeshes(key?[key]:[]);
+    flash=window.setTimeout(()=>{if(mode===3&&model===preview)model?.highlightMeshes([]);},450);
+  });
   const modes = ['Расстановка лекал','Параметры детали','Привязка к 3D','Материал'];
   let mode = 0;
   let activeMesh: string | null = null;
@@ -372,6 +382,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   tools.append(...modeButtons);
 
   function switchMode(i: number) {
+    clearTimeout(flash);
     mode = i;
     modeButtons.forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
     layout?.panel.classList.toggle('hidden',i!==0);
@@ -466,7 +477,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     switchMode(mode);
     preview = new Preview3D(view3d);
     preview.enableMeshSelection(key=>{
-      if (mode===3) return;
+      if (mode===3) {material.select(key);return;}
       const mesh=report?.meshes.find(m=>m.key===key);
       if (!mesh) return;
       if (mesh.binding.role!=='print' && mode!==2) switchMode(2);
@@ -475,6 +486,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     });
     preview.onModelLoaded = (r) => {
       report = r;
+      material.setMeshes(r.meshes);
       // Автоопределённые роли сохраняем в изделии, чтобы они не менялись при смене имён и публиковались как есть.
       if (!ed.glbBindings?.length) ed.glbBindings = r.meshes.map((m) => ({ ...m.binding }));
       renderBindings();
@@ -773,6 +785,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
     textile:ed.textile??null,
+    meshTextiles:ed.meshTextiles??[],
     pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, sleeveAxis:p.sleeveAxis ?? null, layout: p.layout ?? null, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);

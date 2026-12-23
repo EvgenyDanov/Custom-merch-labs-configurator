@@ -6,6 +6,7 @@ import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
 import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
 import { drawLayerMm, onImageLoaded } from './api';
 import { TextileMap } from './textileMap';
+import { forMesh } from '../../shared/textile';
 
 interface PrintZone {
   key: string;
@@ -73,7 +74,7 @@ export class Preview3D {
   private interacting = false;
   private imageEpoch = 0;
   private garmentMats: THREE.MeshPhysicalMaterial[] = [];
-  private textileMap=new TextileMap();
+  private textileMaps=new Map<string,TextileMap>();
   private bindingsKey = '';
   /** Вызывается после загрузки модели: список мешей и выбранные роли. */
   onModelLoaded: (r: ModelReport) => void = () => {};
@@ -341,7 +342,7 @@ export class Preview3D {
       // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.
       const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color), normalMap: oldStd?.normalMap ?? null });
       this.fabricMats.push(mat);
-      if (info.hasUv) this.textileMap.add(mat);
+      if (info.hasUv) this.textileMaps.set(key,new TextileMap(mat));
       this.garmentMats.push(mat);
       for (const m of meshes) m.material = mat;
 
@@ -388,7 +389,7 @@ export class Preview3D {
     const full = make(1.5, true);
     const low = make(0.5, false);
     const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: full.tex });
-    this.textileMap.add(mat,piece!.id);
+    this.textileMaps.set(key,new TextileMap(mat,piece!.id));
     this.garmentMats.push(mat);
     for (const m of meshes) m.material = mat;
 
@@ -417,7 +418,8 @@ export class Preview3D {
   }
 
   clearGarmentModel() {
-    this.textileMap.dispose();
+    for (const map of this.textileMaps.values()) map.dispose();
+    this.textileMaps.clear();
     this.loadVersion++;
     this.highlightMeshes([]);
     this.highlight?.dispose();
@@ -462,8 +464,8 @@ export class Preview3D {
   }
 
   updateTextile() {
-    if (this.product && this.garmentModel)
-      this.textileMap.update(this.product.textile,this.product.pieces,()=>this.redrawTextures(),()=>{
+    if (this.product && this.garmentModel) for(const [key,map] of this.textileMaps)
+      map.update(forMesh(this.product,key),this.product.pieces,()=>this.redrawTextures(),()=>{
         this.imageEpoch++;
         this.updateTextile();
       });
@@ -511,7 +513,7 @@ export class Preview3D {
   private zoneSignature(zone: PrintZone): string {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const ls = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible).map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color]);
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch,this.product?.textile]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch,this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -549,7 +551,8 @@ export class Preview3D {
     const sx = canvas.width / piece.width, sy = canvas.height / piece.height;
     ctx.save();
     ctx.scale(sx, sy);
-    if (this.product?.textile && !this.calibration) this.textileMap.draw(ctx,this.product.textile,piece.width,piece.height);
+    const textile=this.product&&forMesh(this.product,zone.key);
+    if (textile && !this.calibration) this.textileMaps.get(zone.key)?.draw(ctx,textile,piece.width,piece.height);
     if (this.calibration) this.drawCalibration(ctx, piece);
     else for (const l of this.layers) if (l.pieceId === zone.pieceId && l.visible) drawLayerMm(ctx, l);
     ctx.restore();

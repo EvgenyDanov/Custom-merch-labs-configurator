@@ -181,8 +181,14 @@ export class Db {
     const r = this.db.prepare('SELECT data FROM products WHERE id = ?').get(id) as { data: string } | undefined;
     return r ? this.normalizeProduct(JSON.parse(r.data) as Product) : null;
   }
+  private catalogOrder(products:Product[],labels?:Map<string,string>) {
+    const ids:string[]=JSON.parse(this.getSetting('product-order')??'[]');
+    const rank=new Map(ids.map((id,i)=>[id,i]));
+    return products.sort((a,b)=>(rank.get(a.id)??ids.length)-(rank.get(b.id)??ids.length)
+      || (labels?.get(a.id)??a.name).localeCompare(labels?.get(b.id)??b.name,'ru') || a.id.localeCompare(b.id));
+  }
   listProducts(): Product[] {
-    return (this.db.prepare('SELECT data FROM products ORDER BY created_at DESC').all() as Array<{ data: string }>).map((r) => this.normalizeProduct(JSON.parse(r.data) as Product));
+    return this.catalogOrder((this.db.prepare('SELECT data FROM products').all() as Array<{data:string}>).map(r=>this.normalizeProduct(JSON.parse(r.data) as Product)));
   }
   /** Публикация: версия растёт, рабочая копия сохраняется как неизменяемый снимок. */
   publishProduct(p: Product, at: string): Product {
@@ -200,9 +206,12 @@ export class Db {
   }
   /** Опубликованные изделия для пользователей — всегда последняя опубликованная версия. */
   listPublished(): Product[] {
-    return (this.db.prepare("SELECT product_id, MAX(version) v FROM product_versions WHERE product_id IN (SELECT id FROM products WHERE status = 'published') GROUP BY product_id").all() as Array<{ product_id: string; v: number }>)
-      .map((r) => this.getProductVersion(r.product_id, r.v)!)
-      .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    const rows=this.db.prepare(`SELECT v.data, json_extract(p.data,'$.name') AS label
+      FROM products p JOIN product_versions v ON p.id=v.product_id AND p.version=v.version
+      WHERE p.status='published'`).all() as {data:string;label:string}[];
+    const published=rows.map(row=>JSON.parse(row.data) as Product);
+    const labels=new Map(published.map((p,i)=>[p.id,rows[i].label]));
+    return this.catalogOrder(published,labels);
   }
   getPublished(id: string): Product | null {
     const p = this.getProduct(id);

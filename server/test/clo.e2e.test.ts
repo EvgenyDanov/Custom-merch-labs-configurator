@@ -63,16 +63,20 @@ test('CLO: лекала 300 dpi + GLB из CLO → автопривязка → 
   assert.equal((await setTextile({kind:'custom',image:'https://example.org/a.jpg',size:24,strength:50})).status,400);
   assert.equal((await setTextile({kind:'cotton',size:24,strength:101})).status,400);
   const cotton={kind:'cotton',size:26,strength:40};
+  const meshTextiles=[{mesh:am.body.bindings[0].mesh,textile:{kind:'ribana',size:12,strength:65,crosswise:true}},
+    {mesh:am.body.bindings[1].mesh,textile:null}];
   assert.equal((await setTextile(cotton)).status,200);
   assert.equal((await (await setTextile(null)).json()).textile,undefined);
   const put = await j(await fetch(`${base}/api/admin/products/${prod.body.id}`, { method: 'PUT', headers: { ...admin, ...JSON_H }, body: JSON.stringify({
     glbUrl: glb.body.url, glbBindings: am.body.bindings, sizes: [{ name: 'M', scale: 1 }],
     textile:cotton,
+    meshTextiles,
     pieces: prod.body.pieces.map((p: any) => ({ id: p.id, name: p.name, side: p.side, glbKey: p.glbKey, ...(p.printable === false ? { printable: false } : {}), centerlineX: p.width / 2 })),
   }) }));
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.glbBindings.length, 5);
   assert.deepEqual(put.body.textile,cotton);
+  assert.deepEqual(put.body.meshTextiles,meshTextiles);
   const pub = await j(await fetch(`${base}/api/admin/products/${prod.body.id}/publish`, { method: 'POST', headers: admin }));
   assert.equal(pub.status, 200, JSON.stringify(pub.body));
 
