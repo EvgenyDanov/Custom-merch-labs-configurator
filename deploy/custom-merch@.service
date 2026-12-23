@@ -11,6 +11,7 @@ Group=cml-%i
 WorkingDirectory=/opt/custom-merch/%i/current
 EnvironmentFile=/etc/custom-merch/%i.env
 Environment=NODE_ENV=production
+Environment=CML_INSTANCE=%i
 ExecStart=/opt/custom-merch/%i/current/node/bin/node --import tsx server/index.ts
 Restart=on-failure
 RestartSec=4

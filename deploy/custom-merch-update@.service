@@ -1,0 +1,14 @@
+[Unit]
+Description=Build and switch Custom Merch release (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/lib/custom-merch/update.sh %i
+TimeoutStartSec=20min
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/custom-merch/%i /var/lib/custom-merch/%i /var/backups/custom-merch
+NoNewPrivileges=yes
+UMask=0022

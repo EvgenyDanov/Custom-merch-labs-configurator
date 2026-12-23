@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app';
 import { listener } from './lib/listener';
+import { installedUpdates } from './lib/updates';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -18,6 +19,7 @@ const trust = env.TRUST_PROXY?.trim();
 const network=listener(dataDir,host,port);
 const { app, housekeeping } = createApp({
   network,
+  updates:installedUpdates(env.CML_INSTANCE,dataDir),
   dataDir,
   adminToken: env.ADMIN_TOKEN,
   publicUrl: env.PUBLIC_URL || undefined,

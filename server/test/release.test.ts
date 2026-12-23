@@ -7,6 +7,7 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { createApp } from '../app';
 import { listener } from '../lib/listener';
+import { updates } from '../lib/updates';
 import { defaultSeo } from '../../shared/seo';
 import { proxyDefaults } from '../../shared/telegramProxy';
 import http from 'node:http';
@@ -54,6 +55,28 @@ test('Два экземпляра, отказ при конфликте, сох�
   t.after(()=>{restarted.close();});
   await restarted.bind((_req,res)=>res.end('restarted'),restarted.current());
   assert.equal(await (await a.get('/')).text(),'restarted');
+});
+
+test('Обновление принимает только текущий main после авторизации и исключает повторный запуск',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'merch-release-'));
+  fs.mkdirSync(path.join(root,'current'));
+  const current='a'.repeat(40), latest='b'.repeat(40);
+  fs.writeFileSync(path.join(root,'current','revision'),current);
+  const updater=updates(root,root,async()=>latest);
+  const ctx=createApp({dataDir:root,adminToken:headers['x-admin-token'],updates:updater});
+  const server=ctx.app.listen(0,host);
+  t.after(()=>{server.close();ctx.close();fs.rmSync(root,{recursive:true,force:true});});
+  await once(server,'listening');
+  const url='http://'+host+':'+(server.address() as net.AddressInfo).port+'/api/admin/updates';
+  const post=(target:string)=>fetch(url,{headers,method:'POST',body:JSON.stringify({target})});
+  assert.equal((await fetch(url,{method:'POST'})).status,401);
+  assert.equal((await (await fetch(url+'/check',{headers,method:'POST'})).json()).latest,latest);
+  assert.equal((await post('other')).status,400);
+  assert.equal((await post(current)).status,409);
+  assert.equal((await post(latest)).status,202);
+  assert.equal(fs.readFileSync(path.join(root,'.update-request'),'utf8'),latest);
+  assert.equal((await post(latest)).status,409);
+  assert.ok(updater.status().pending);
 });
 
 test('Индексация привязана к домену, метатеги экранированы, внутренние страницы закрыты',async t=>{

@@ -15,6 +15,7 @@ import { renderBrandingSettings } from './brandingSettings';
 import { transferView } from './transfer';
 import { seoView } from './seo';
 import { portView } from './port';
+import { updatesView } from './updates';
 import { proxyView } from './telegramProxy';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
@@ -814,6 +815,7 @@ const settingsSections = [
   { title:'Инфоокно', render:noticeView },
   { title:'SEO и индексация', render:(panel:HTMLElement)=>guarded(panel,()=>seoView(panel)) },
   { title:'Сервер и порт', render:(panel:HTMLElement)=>guarded(panel,()=>portView(panel)) },
+  { title:'Обновления', render:(panel:HTMLElement)=>guarded(panel,()=>updatesView(panel)) },
   { title:'Перенос данных', render:transferView },
 ];
 let activeSettings = settingsSections[0];

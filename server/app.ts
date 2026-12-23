@@ -37,6 +37,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
 
 export interface AppOptions {
+  updates?: ReturnType<typeof import('./lib/updates').updates>;
   network?: ReturnType<typeof import('./lib/listener').listener>;
   proxyIp?: string;
   publicUrl?: string;
@@ -365,10 +366,19 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true, webhook: !!opts.orderWebhook });
   });
 
+  const updater=opts.updates;
+  const updateUrl='/api/admin/updates';
+  const updateLimit=rateLimit({windowMs:60000,max:10,message:'Повторите проверку через минуту.'});
+  app.get(updateUrl,...adminGuard,(_req,res)=>res.json(updater?.status()??{enabled:false}));
+  if (updater) {
+    app.post(updateUrl+'/check',...adminGuard,updateLimit,async(_req,res)=>res.json(await updater.check()));
+    app.post(updateUrl,...adminGuard,updateLimit,async(req,res)=>res.status(202).json(await updater.start(req.body?.target)));
+  }
   const network=opts.network;
   if (network) {
     app.get('/api/admin/port', ...adminGuard, (_req,res)=>res.json({port:network.current()}));
     app.put('/api/admin/port', ...adminGuard, async (req,res)=>{
+      if (updater?.status().pending) throw new HttpError(409,'Дождитесь окончания обновления.');
       await network.bind(app,req.body?.port);
       res.set('Connection','close').json({port:network.current()});
     });
