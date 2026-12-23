@@ -231,7 +231,21 @@ function patternCard(p: PatternFull, attach: Attach) {
 // ================= изделия =================
 function productsView(main: HTMLElement) {
   guarded(main, async () => {
-    const list = await api<AdminProduct[]>('/api/admin/products', { admin: true });
+    const list = await api<(AdminProduct & {isDefault:boolean})[]>('/api/admin/products', { admin: true });
+    const published=list.filter(p=>p.status==='published');
+    const initial=h('select',{'aria-label':'Изделие по умолчанию',disabled:!published.length},
+      h('option',{value:''},published.length?'Первое по алфавиту':'Нет опубликованных изделий'),
+      ...published.map(p=>h('option',{value:p.id,selected:p.isDefault},p.name)));
+    let saved=initial.value;
+    initial.onchange=async()=>{
+      initial.disabled=true;
+      try {
+        await api('/api/admin/default-product',{method:'PUT',admin:true,json:{id:initial.value}});
+        saved=initial.value;
+        toast('Изделие по умолчанию сохранено');
+      } catch(e) { initial.value=saved; toast(msg(e),true); }
+      finally { initial.disabled=false; }
+    };
     const add = h('button',{class:'primary',onclick:()=>guarded(main,async()=>{
       add.disabled = true;
       const pricing = await api<Pricing>('/api/admin/pricing',{admin:true});
@@ -248,7 +262,8 @@ function productsView(main: HTMLElement) {
       }
     });
     main.replaceChildren(h('div',{class:'card'},
-      h('div',{class:'row'},h('h2',{class:'grow'},'Изделия · '+list.length),add),
+      h('div',{class:'row',style:{flexWrap:'wrap',gap:'16px'}},h('h2',{class:'grow'},'Изделия · '+list.length),
+        h('label',{class:'f',style:{width:'260px',maxWidth:'100%'}},h('span',{},'Изделие по умолчанию'),initial),add),
       ...list.map(p=>{
         const thumb = h('div',{'data-product':p.id,style:{width:'104px',display:'grid',placeItems:'center'}},
           p.pieces.length ? pieceThumb(p.pieces.find(x=>x.side==='front') ?? p.pieces[0]) : '—');

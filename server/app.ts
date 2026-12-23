@@ -193,7 +193,8 @@ export function createApp(opts: AppOptions) {
   });
 
   app.get('/api/products', (_req, res) => {
-    res.json(db.listPublished().map(forConstructor));
+    const selected=db.getSetting('default-product');
+    res.json(db.listPublished().map(p=>({...forConstructor(p),isDefault:p.id===selected})));
   });
 
   app.get('/api/products/:id', (req, res) => {
@@ -541,7 +542,16 @@ export function createApp(opts: AppOptions) {
   }
 
   app.get('/api/admin/products', ...adminGuard, (_req, res) => {
-    res.json(db.listProducts().map(adminView));
+    const selected=db.getSetting('default-product');
+    res.json(db.listProducts().map(p=>({...adminView(p),isDefault:p.id===selected})));
+  });
+
+  app.put('/api/admin/default-product', ...adminGuard, (req,res)=>{
+    const id=req.body?.id;
+    if (typeof id!=='string' || (id!=='' && !db.getPublished(id)))
+      throw new HttpError(400,'Выберите опубликованное изделие.');
+    db.setSetting('default-product',id);
+    res.json({id});
   });
 
   app.get('/api/admin/products/:id', ...adminGuard, (req, res) => {
@@ -783,6 +793,7 @@ export function createApp(opts: AppOptions) {
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     product.status = 'draft';
     product.updatedAt = nowIso();
+    if (db.getSetting('default-product')===product.id) db.setSetting('default-product','');
     db.saveProduct(product);
     res.json(adminView(product));
   });

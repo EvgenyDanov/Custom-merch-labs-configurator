@@ -957,7 +957,8 @@ async function boot() {
       renderPrice();
       return;
     }
-    products = await api<Product[]>('/api/products');
+    const catalog=await api<(Product & {isDefault:boolean})[]>('/api/products');
+    products = catalog;
     if (!products.length) {
       side.replaceChildren(brand, h('p', {}, 'Пока нет доступных изделий. Загляните позже.'));
       return;
@@ -965,7 +966,11 @@ async function boot() {
     const draft = loadDraft();
     const wanted = new URLSearchParams(location.search).get('product');
     const dp = draft && products.find((x) => x.id === draft.productId && x.version === draft.version);
-    const p = (wanted && products.find((x) => x.id === wanted)) || dp || products[0];
+    // Автосохранение создаёт и пустой черновик при первом открытии сайта.
+    // Сохраняем приоритет реального макета, но не пустой страницы.
+    const resume=dp && draft && (draft.state.layers.length || draft.state.quantity>0);
+    const p = (wanted && products.find(x=>x.id===wanted)) || (resume && dp) ||
+      catalog.find(x=>x.isDefault) || products[0];
     if (draft && dp && p.id === dp.id) {
       for (const [f, n] of draft.labels ?? []) labels.set(f, n);
       setProduct(p, draft.state);

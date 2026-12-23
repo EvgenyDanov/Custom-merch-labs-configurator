@@ -501,6 +501,32 @@ test('Карточка изделия, черновик, замена лекал
   assert.equal((await fetch(base+url,{headers:admin})).status,200);
 });
 
+test('Стартовое изделие сохраняется при добавлении моделей и сбрасывается при снятии с публикации',async t=>{
+  const {base,close}=startServer();
+  t.after(close);
+  const url=base+'/api/admin/default-product';
+  const select=(id:string)=>fetch(url,{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({id})});
+  const products=base+'/api/admin/products/';
+  const publish=(id:string)=>fetch(products+id+'/publish',{headers:admin,method:'POST'});
+  const first=(await makePublished(base)).product;
+  assert.equal((await fetch(url,{method:'PUT'})).status,401);
+  assert.equal((await select(first.id)).status,400);
+  assert.equal((await publish(first.id)).status,200);
+  assert.equal((await select(first.id)).status,200);
+  const second=(await makePublished(base)).product;
+  await fetch(products+second.id,{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({name:'Свитшот'})});
+  assert.equal((await publish(second.id)).status,200);
+  const catalog=async()=>await (await fetch(base+'/api/products')).json();
+  assert.deepEqual((await catalog()).map((p:any)=>[p.id,p.isDefault]),[[second.id,false],[first.id,true]]);
+  assert.equal((await select('')).status,200);
+  assert.ok(!(await catalog()).some((p:any)=>p.isDefault));
+  await select(first.id);
+  await fetch(products+first.id+'/unpublish',{headers:admin,method:'POST'});
+  assert.deepEqual((await catalog()).map((p:any)=>[p.id,p.isDefault]),[[second.id,false]]);
+  await publish(first.id);
+  assert.ok(!(await catalog()).some((p:any)=>p.isDefault));
+});
+
 async function makePublished(base: string) {
   const fd = new FormData();
   fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
