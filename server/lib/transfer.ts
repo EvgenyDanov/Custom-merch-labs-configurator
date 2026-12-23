@@ -12,6 +12,7 @@ import { HttpError } from './guards';
 import type { Db } from './db';
 import { nowIso, uuid, publishProblems, HEX } from './sanitize';
 import { validateProductGlb } from './glb';
+import { textileUrl, validTextile } from '../../shared/textile';
 
 // CML: сигнатура, длина JSON (uint32 LE), JSON, исходные файлы по порядку, SHA-256.
 // Нет распаковки путей из архива. Версия формата независима от версии приложения.
@@ -47,6 +48,8 @@ export function exportCatalog(db: Db) {
     files.set(p.id, path.join(db.patternsDir, p.id + '.svg'));
   }
   for (const pair of products) for (const p of [pair.working, pair.published]) {
+    const image=p?.textile?.image;
+    if (image && textileUrl.test(image)) files.set(image,path.join(db.uploadsDir,path.basename(image)));
     if (!p?.glbUrl) continue;
     if (!model.test(p.glbUrl)) throw new HttpError(422,'Проверьте модель изделия «'+p.name+'».');
     files.set(p.glbUrl, path.join(db.uploadsDir, path.basename(p.glbUrl)));
@@ -108,7 +111,9 @@ function unpack(data: Buffer) {
   for (const {key,size} of c.files) {
     check(typeof key === 'string' && !files.has(key) && Number.isSafeInteger(size) && size > 0 && pos+size <= end);
     const bytes = data.subarray(pos,pos+size);
-    if (model.test(key)) {
+    if (textileUrl.test(key)) {
+      check(size<=4*MB && size>3 && bytes.readUInt16BE()===0xffd8 && bytes.readUInt16BE(size-2)===0xffd9);
+    } else if (model.test(key)) {
       check(size >= 12 && size <= 50*MB && bytes.toString('ascii',0,4)==='glTF' &&
         bytes.readUInt32LE(4)===2 && bytes.readUInt32LE(8)===size);
     } else {
@@ -118,7 +123,7 @@ function unpack(data: Buffer) {
     pos += size;
   }
   check(pos===end);
-  const patterns = new Set<string>(), models = new Set<string>(), products = new Set<string>();
+  const patterns = new Set<string>(), models = new Set<string>(), products = new Set<string>(), textures=new Set<string>();
   for (const p of c.patterns) {
     check(id.test(p.id) && files.has(p.id) && !patterns.has(p.id) && typeof p.originalName==='string' &&
       Number.isFinite(p.mmPerUnit) && p.mmPerUnit>0 && Array.isArray(p.warnings));
@@ -135,6 +140,13 @@ function unpack(data: Buffer) {
         check(model.test(p.glbUrl) && files.has(p.glbUrl));
         models.add(p.glbUrl);
       }
+      if (p.textile!==undefined) {
+        check(validTextile(p.textile));
+        if (p.textile.image) {
+          check(files.has(p.textile.image));
+          textures.add(p.textile.image);
+        }
+      }
       validatePieces(p);
       check(p.pieces.every(x=>typeof x.id==='string' && typeof x.glbKey==='string' && ['front','back','left','right','other'].includes(x.side)));
       check(Array.isArray(p.sizes) && p.sizes.every(s=>typeof s.name==='string' && Number.isFinite(s.scale) && s.scale>0));
@@ -144,13 +156,13 @@ function unpack(data: Buffer) {
       check(p.glbBindings===undefined || (Array.isArray(p.glbBindings) && p.glbBindings.every(b=>typeof b.mesh==='string')));
     }
   }
-  check(files.size===patterns.size+models.size);
+  check(files.size===patterns.size+models.size+textures.size);
   check(c.pricing.fabrics.length<=40 && c.pricing.techniques.length<=40 && c.pricing.formTiers.length<=10);
   const parsed = parsePricing(c.pricing);
   check(parsed.ok && validRates(parsed.pricing.dtf));
   c.pricing = parsed.pricing;
   c.notice = c.notice===null ? null : parseNotice(c.notice);
-  return {c,files,models};
+  return {c,files,models,textures};
 }
 
 export async function importCatalog(db:Db, data:Buffer, options:Record<string,string>) {
@@ -195,14 +207,15 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
         write(path.join(db.patternsDir,key+'.svg'),p.id);
         db.insertPattern({...p,id:key,createdAt:time});
       }
-      for (const url of models) {
-        const file = uuid()+'.glb';
+      for (const url of [...models,...parsed.textures]) {
+        const file = uuid()+(models.has(url)?'.glb':'.jpg');
         keys.set(url,'/uploads/'+file);
         write(path.join(db.uploadsDir,file),url);
       }
       for (const {working,published} of c.products) {
         const key = uuid();
         const copy = (p:Product):Product => ({...p,id:key,patternId:keys.get(p.patternId) ?? '',
+          textile:p.textile?.image?{...p.textile,image:keys.get(p.textile.image)}:p.textile,
           glbUrl:p.glbUrl ? keys.get(p.glbUrl) : undefined,createdAt:time,updatedAt:time,status:'draft',version:0});
         const item = copy(working);
         const row = c.pricing.garments?.[working.id];

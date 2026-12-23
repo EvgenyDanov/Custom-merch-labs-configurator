@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { loadImage } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { validTextile } from '../shared/textile';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
 import { parseNotice } from '../shared/notice';
@@ -223,6 +224,23 @@ export function createApp(opts: AppOptions) {
       fs.rmSync(full, { force: true });
       throw e instanceof HttpError ? e : new HttpError(400, 'Не удалось прочитать изображение.');
     }
+  });
+
+  app.post('/api/admin/textile',...adminGuard,uploadSlots(1),upload.single('file'),async(req,res)=>{
+    const bytes=req.file?.buffer;
+    if (!bytes || !['jpg','png'].includes(sniffImage(bytes)??'')) throw new HttpError(400,'Выберите JPG или PNG.');
+    const image=await loadImage(bytes).catch(()=>null);
+    if (!image || !image.width || !image.height || Math.max(image.width,image.height)>4096)
+      throw new HttpError(400,'Используйте изображение до 4096 пикселей по стороне.');
+    const side=Math.min(1024,Math.max(image.width,image.height));
+    const canvas=createCanvas(side,side);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#808080';
+    ctx.fillRect(0,0,side,side);
+    ctx.drawImage(image,0,0,side,side);
+    const name=uuid()+'.jpg';
+    await fs.promises.writeFile(path.join(db.uploadsDir,name),await canvas.encode('jpeg',94),{flag:'wx'});
+    res.json({url:'/uploads/'+name});
   });
 
   const glbUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
@@ -616,6 +634,12 @@ export function createApp(opts: AppOptions) {
     }
     if (b.description !== undefined) product.description = str(b.description, 1000) || undefined;
     product.fabric = str(b.fabric, 60) || product.fabric;
+    if (b.textile!==undefined) {
+      const t=b.textile;
+      if (t!==null && (!validTextile(t) || (t.image && !fs.existsSync(path.join(db.uploadsDir,path.basename(t.image))))))
+        throw new HttpError(400,'Проверьте параметры материала или загрузите текстуру заново.');
+      product.textile=t===null?undefined:{kind:t.kind,size:t.size,strength:t.strength,image:t.image,normal:t.normal};
+    }
     if (b.glbUrl !== undefined) {
       const modelUrl = str(b.glbUrl, 200);
       if (modelUrl && !/^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(modelUrl)) {

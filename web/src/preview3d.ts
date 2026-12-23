@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
 import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
 import { drawLayerMm, onImageLoaded } from './api';
+import { TextileMap } from './textileMap';
 
 interface PrintZone {
   key: string;
@@ -72,6 +73,7 @@ export class Preview3D {
   private interacting = false;
   private imageEpoch = 0;
   private garmentMats: THREE.MeshPhysicalMaterial[] = [];
+  private textileMap=new TextileMap();
   private bindingsKey = '';
   /** Вызывается после загрузки модели: список мешей и выбранные роли. */
   onModelLoaded: (r: ModelReport) => void = () => {};
@@ -263,6 +265,7 @@ export class Preview3D {
       model.rotation.y = THREE.MathUtils.degToRad(product.glbRotateY ?? 0);
       this.normalizeModel(model, [...this.unitMeshes.values()].flat());
       this.garmentModel = model;
+      this.updateTextile();
       this.group.add(model);
       this.bindingsKey = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0]);
       if (missingPieces.length) {
@@ -338,6 +341,7 @@ export class Preview3D {
       // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.
       const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color), normalMap: oldStd?.normalMap ?? null });
       this.fabricMats.push(mat);
+      if (info.hasUv) this.textileMap.add(mat);
       this.garmentMats.push(mat);
       for (const m of meshes) m.material = mat;
 
@@ -384,6 +388,7 @@ export class Preview3D {
     const full = make(1.5, true);
     const low = make(0.5, false);
     const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: full.tex });
+    this.textileMap.add(mat,piece!.id);
     this.garmentMats.push(mat);
     for (const m of meshes) m.material = mat;
 
@@ -412,6 +417,7 @@ export class Preview3D {
   }
 
   clearGarmentModel() {
+    this.textileMap.dispose();
     this.loadVersion++;
     this.highlightMeshes([]);
     this.highlight?.dispose();
@@ -438,6 +444,7 @@ export class Preview3D {
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
     if (this.garmentModel && product.glbUrl && this.glbUrl === product.glbUrl && this.bindingsKey === key) {
       this.product = product;
+      this.updateTextile();
       this.redrawTextures();
       return;
     }
@@ -452,6 +459,14 @@ export class Preview3D {
       this.loadGarmentModel(product.glbUrl, keepCamera && sameModel);
     }
     if (!keepCamera) this.frame();
+  }
+
+  updateTextile() {
+    if (this.product && this.garmentModel)
+      this.textileMap.update(this.product.textile,this.product.pieces,()=>this.redrawTextures(),()=>{
+        this.imageEpoch++;
+        this.updateTextile();
+      });
   }
 
   setColor(hex: string) {
@@ -496,7 +511,7 @@ export class Preview3D {
   private zoneSignature(zone: PrintZone): string {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const ls = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible).map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color]);
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch,this.product?.textile]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -534,6 +549,7 @@ export class Preview3D {
     const sx = canvas.width / piece.width, sy = canvas.height / piece.height;
     ctx.save();
     ctx.scale(sx, sy);
+    if (this.product?.textile && !this.calibration) this.textileMap.draw(ctx,this.product.textile,piece.width,piece.height);
     if (this.calibration) this.drawCalibration(ctx, piece);
     else for (const l of this.layers) if (l.pieceId === zone.pieceId && l.visible) drawLayerMm(ctx, l);
     ctx.restore();

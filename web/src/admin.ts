@@ -16,6 +16,7 @@ import { transferView } from './transfer';
 import { seoView } from './seo';
 import { portView } from './port';
 import { updatesView } from './updates';
+import { textileEditor } from './textileEditor';
 import { proxyView } from './telegramProxy';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
@@ -347,7 +348,8 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const caption = h('div',{class:'mesh-caption small-t','aria-live':'polite'});
   const tools = h('div',{class:'nav'});
   const bindBox = h('div',{class:'binding-panel'});
-  const modes = ['Расстановка лекал','Параметры детали','Привязка к 3D'];
+  const material=textileEditor(ed,()=>{if(material.panel.isConnected) preview?.updateTextile();});
+  const modes = ['Расстановка лекал','Параметры детали','Привязка к 3D','Материал'];
   let mode = 0;
   let activeMesh: string | null = null;
   let calibration = false;
@@ -361,6 +363,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     view2d.classList.toggle('hidden',i!==1);
     fieldsBox.classList.toggle('hidden',i!==1);
     bindBox.classList.toggle('hidden',i!==2);
+    material.panel.classList.toggle('hidden',i!==3);
+    pieceTabs.classList.toggle('hidden',i===3);
+    if (i===3) preview?.setColor('#859994');
+    else preview?.setColor('#ffffff');
     preview?.setCalibration(i===2 && calibration);
     activeMesh = null;
     if (i===2) renderBindings();
@@ -399,6 +405,11 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   function highlightSelection() {
+    if (mode===3) {
+      preview?.highlightMeshes([]);
+      caption.textContent='Нейтральный цвет для просмотра фактуры. Приблизьте модель колёсиком.';
+      return;
+    }
     const meshes = report?.meshes ?? [];
     const selected = meshes.filter(m=>activeMesh !== null ? m.key===activeMesh :
       m.binding.role==='print' && m.binding.pieceId===cur);
@@ -433,13 +444,14 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       h('header',{},h('h2',{},'Детали и 3D'),tools),
       pieceTabs,
       h('div',{class:'pe'},
-        h('div',{class:'piece-work'},layout.panel,view2d,bindBox),
+        h('div',{class:'piece-work'},layout.panel,view2d,bindBox,material.panel),
         h('div',{class:'piece-model'},view3d,caption,
           h('div',{class:'small-t muted',style:{textAlign:'center'}},'Нажмите на модель для выбора детали. Потяните, чтобы повернуть.'))),
       fieldsBox);
     switchMode(mode);
     preview = new Preview3D(view3d);
     preview.enableMeshSelection(key=>{
+      if (mode===3) return;
       const mesh=report?.meshes.find(m=>m.key===key);
       if (!mesh) return;
       if (mesh.binding.role!=='print' && mode!==2) switchMode(2);
@@ -745,6 +757,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
+    textile:ed.textile??null,
     pieces: ed.pieces.map((p) => ({ id: p.id, name: p.name, side: p.side, sleeveAxis:p.sleeveAxis ?? null, layout: p.layout ?? null, glbKey: p.glbKey, printable: p.printable, centerlineX: p.centerlineX, necklineY: p.necklineY })),
   });
   const apply = (p: AdminProduct) => productEditor(main, p, pricing);
@@ -761,6 +774,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     }
   };
   const save = async (extra:object={}) => {
+    if (material.isBusy()) throw new ApiError('Дождитесь загрузки текстуры.');
     if (!ed.name.trim()) throw new ApiError('Введите название изделия.');
     validateGrid();
     if (!ed.id) {

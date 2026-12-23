@@ -524,6 +524,13 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .pthumb svg { width: 100%; height: 100%; }
 .pthumb path { fill: color-mix(in srgb, var(--blue) 30%, transparent); stroke: var(--blue); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .piece-work,.piece-model { min-width:0; }
+.textile-editor { display:grid; gap:16px; }
+.textile-editor input[type=range] { width:100%; margin:8px 0 0; accent-color:var(--accent); }
+.textile-editor .row { flex-wrap:wrap; }
+.textile-editor strong { margin-left:auto; }
+.textile-editor [role=status]:empty { display:none; }
+.textile-editor img { border-radius:8px; object-fit:cover; }
+.textile-editor .chips { flex-wrap:wrap; }
 .piece-model { position:sticky; top:12px; align-self:start; }
 .piece-work .layout-board { height:340px; }
 .mesh-caption { text-align:center; color:var(--accent); margin-top:10px; overflow-wrap:anywhere; }

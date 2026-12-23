@@ -65,6 +65,12 @@ test('Перенос каталога защищён, сохраняет мес�
   const original=await make(dst.base);
   const source=await make(src.base);
   const product=src.db.getProduct(source.id)!;
+  const tile=new FormData();
+  tile.set('file',new Blob([new Uint8Array(testPng(128,128))]),'cotton.png');
+  const uploaded=await fetch(src.base+'/api/admin/textile',{method:'POST',headers:admin,body:tile});
+  assert.equal(uploaded.status,200);
+  const image=(await uploaded.json()).url;
+  product.textile={kind:'custom',image,size:24,strength:40};
   product.garmentRates=[500,400,300,200];
   src.db.saveProduct(product);
   const get=await fetch(src.base+url,{headers:admin});
@@ -97,6 +103,10 @@ test('Перенос каталога защищён, сохраняет мес�
   for (const p of dst.db.listProducts().filter(p=>p.id!==original.id)) {
     assert.notEqual(p.id,source.id);
     assert.deepEqual(p.garmentRates,product.garmentRates);
+    assert.equal(p.textile?.size,24);
+    assert.notEqual(p.textile?.image,image);
+    assert.equal((await fetch(dst.base+p.textile!.image)).status,200);
+    assert.ok(dst.db.referencedUploads().has(path.basename(p.textile!.image!)));
   }
 });
 
