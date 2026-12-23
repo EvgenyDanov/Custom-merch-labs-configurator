@@ -15,6 +15,7 @@ import { renderBrandingSettings } from './brandingSettings';
 import { transferView } from './transfer';
 import { seoView } from './seo';
 import { portView } from './port';
+import { proxyView } from './telegramProxy';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -974,7 +975,9 @@ function telegramView(main: HTMLElement) {
     test.onclick = () => void run('test');
     reset.onclick = () => void run('reset');
     show(initial);
-    main.replaceChildren(form);
+    const proxy=h('section',{});
+    main.replaceChildren(form,proxy);
+    await proxyView(proxy);
   });
 }
 

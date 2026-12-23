@@ -68,6 +68,8 @@ test('Перенос каталога защищён, сохраняет мес�
   product.garmentRates=[500,400,300,200];
   src.db.saveProduct(product);
   const get=await fetch(src.base+url,{headers:admin});
+  assert.match(get.headers.get('content-disposition')!,/filename="custom-merch-[\d-]+\.cmlabs"/);
+  assert.equal(get.headers.get('content-type'),'application/octet-stream');
   const file=Buffer.from(await get.arrayBuffer());
   assert.ok(!file.includes('private-secret') && !file.includes(TOKEN));
   const form=new FormData();

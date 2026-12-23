@@ -445,6 +445,18 @@ table.dtf-table input { width:100%; min-width:0; text-align:center; font-variant
 .settings-content h2 { font-size: 18px; }
 .settings-content .row { flex-wrap: wrap; }
 .settings-content [role=status]:empty { display: none; }
+.settings-content .card + section { margin-top:18px; }
+.proxy-item, .seo-preview { display:grid; gap:12px; min-width:0; padding:16px; border-radius:var(--r-lg); background:var(--accent-soft); border:1px solid var(--glass-border); overflow-wrap:anywhere; }
+.proxy-address { display:grid; grid-template-columns:125px minmax(0,1fr) 94px; gap:10px; }
+.proxy-item label, .proxy-item input, .proxy-item select { min-width:0; }
+.settings-content .seo-form { display:grid; gap:16px; min-width:0; }
+.seo-preview { gap:5px; font-size:14px; line-height:1.45; }
+.seo-preview strong { font-size:19px; color:var(--accent); }
+.seo-form summary { cursor:pointer; font-weight:650; }
+.seo-form details[open] summary { margin-bottom:16px; }
+.seo-form details label + label { margin-top:14px; }
+.seo-form .seo-preview { margin-top:12px; }
+@media(max-width:620px) { .proxy-item .grid2,.proxy-address {grid-template-columns:minmax(0,1fr);} }
 .brand-preview {
   display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(180px, 1fr); gap: 20px;
   padding: 18px; border-radius: var(--r); background: var(--canvas-bg); border: 1px solid var(--line);

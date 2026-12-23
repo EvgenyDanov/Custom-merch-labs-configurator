@@ -4,22 +4,29 @@ import { HttpError } from './guards';
 
 export function seoSettings(db:Db, publicUrl?:string) {
   const saved=db.getSetting('seo');
-  const seo:Seo=saved ? JSON.parse(saved) : defaultSeo;
+  const seo:Seo=saved ? {...defaultSeo,...JSON.parse(saved)} : defaultSeo;
   // Не переносим разрешение индексировать сайт на другой домен или тестовый стенд.
   let origin='';
-  try { origin=siteOrigin(publicUrl); } catch { /* Нет корректного публичного HTTPS-адреса. */ }
+  try { origin=siteOrigin(db.getSetting('seo-domain')||publicUrl); } catch { /* Нет корректного публичного HTTPS-адреса. */ }
   return { ...seo,origin,indexing:!!origin && origin===db.getSetting('seo-origin') && seo.indexing };
 }
 
 export function saveSeo(db:Db,raw:unknown,publicUrl?:string) {
-  const {origin}=seoSettings(db,publicUrl);
+  let {origin}=seoSettings(db,publicUrl);
   let seo:Seo;
-  try { seo=parseSeo(raw); }
+  try {
+    seo=parseSeo(raw);
+    if (raw && typeof raw==='object' && 'origin' in raw) {
+      if (typeof raw.origin!=='string') throw new Error('Проверьте адрес сайта.');
+      origin=siteOrigin(raw.origin.trim() || publicUrl);
+    }
+  }
   catch(e) { throw new HttpError(400,(e as Error).message); }
-  if (seo.indexing && !origin) throw new HttpError(400,'Сначала задайте PUBLIC_URL с HTTPS на сервере.');
+  if (seo.indexing && !origin) throw new HttpError(400,'Для индексации укажите адрес сайта с HTTPS.');
   db.db.transaction(()=>{
     db.setSetting('seo',JSON.stringify(seo));
     db.setSetting('seo-origin',origin);
+    db.setSetting('seo-domain',origin===publicUrl?.replace(/\/$/,'')?'':origin);
   })();
   return {...seo,origin};
 }
@@ -30,6 +37,7 @@ function escape(value:string) {
 
 export function pageHtml(template:string,seo:Seo & {origin:string}) {
   const title=escape(seo.title), description=escape(seo.description);
+  const socialTitle=escape(seo.socialTitle||seo.title), socialDescription=escape(seo.socialDescription||seo.description);
   const canonical=seo.origin && escape(seo.origin+'/');
   const tags=[
     '<title>'+title+'</title>',
@@ -37,8 +45,11 @@ export function pageHtml(template:string,seo:Seo & {origin:string}) {
     '<meta name="robots" content="'+(seo.indexing?'index,follow':'noindex,nofollow')+'">',
     '<meta property="og:type" content="website">',
     '<meta property="og:locale" content="ru_RU">',
-    '<meta property="og:title" content="'+title+'">',
-    '<meta property="og:description" content="'+description+'">',
+    seo.keywords && '<meta name="keywords" content="'+escape(seo.keywords)+'">',
+    '<meta property="og:title" content="'+socialTitle+'">',
+    '<meta property="og:description" content="'+socialDescription+'">',
+    '<meta name="twitter:title" content="'+socialTitle+'">',
+    '<meta name="twitter:description" content="'+socialDescription+'">',
     canonical && '<link rel="canonical" href="'+canonical+'">',
     canonical && '<meta property="og:url" content="'+canonical+'">',
     seo.image && '<meta property="og:image" content="'+escape(seo.image)+'">',

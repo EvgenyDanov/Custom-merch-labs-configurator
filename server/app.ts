@@ -352,7 +352,9 @@ export function createApp(opts: AppOptions) {
   const transferSlot=uploadSlots(1);
   app.get(transferUrl, ...adminGuard, transferSlot, (_req,res)=>{
     const bytes = exportCatalog(db);
-    res.set('Cache-Control','no-store').attachment('custom-merch-'+nowIso().slice(0,10)+'.cmlabs').send(bytes);
+    const name='custom-merch-'+nowIso().slice(0,10)+'.cmlabs';
+    res.set({'Cache-Control':'no-store','Content-Type':'application/octet-stream',
+      'Content-Disposition':'attachment; filename="'+name+'"'}).send(bytes);
   });
   app.post(transferUrl, ...adminGuard, transferSlot, transferUpload, async (req,res)=>{
     if (!req.file) throw new HttpError(400,'Выберите файл переноса.');
@@ -402,6 +404,10 @@ export function createApp(opts: AppOptions) {
   });
 
   const telegramLimit = rateLimit({ windowMs: 60_000, max: 10, message: 'Повторите попытку через минуту.' });
+  const proxyRoute='/api/admin/telegram/proxy';
+  app.get(proxyRoute,...adminGuard,(_req,res)=>res.json(telegram.proxySettings()));
+  app.put(proxyRoute,...adminGuard,telegramLimit,(req,res)=>res.json(telegram.proxySettings(req.body ?? {})));
+  app.post(proxyRoute+'/test',...adminGuard,telegramLimit,uploadSlots(3),async(req,res)=>res.json(await telegram.checkProxy(req.body)));
   app.get('/api/admin/telegram', ...adminGuard, (_req, res) => {
     res.set('Cache-Control', 'no-store').json(telegram.settings());
   });

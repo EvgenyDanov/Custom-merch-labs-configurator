@@ -8,6 +8,8 @@ import { once } from 'node:events';
 import { createApp } from '../app';
 import { listener } from '../lib/listener';
 import { defaultSeo } from '../../shared/seo';
+import { proxyDefaults } from '../../shared/telegramProxy';
+import http from 'node:http';
 import { pageHtml, seoSettings } from '../lib/seo';
 
 const host='127.0.0.1';
@@ -74,6 +76,57 @@ test('Индексация привязана к домену, метатеги 
   assert.equal((await a.put('seo',defaultSeo)).status,200);
   if(home.ok) assert.match((await a.get('/')).headers.get('x-robots-tag')!,/noindex/);
   assert.equal((await (await instance(t)).put('seo',seo)).status,400);
+});
+
+test('Администратор настраивает домен и карточки ссылок без PUBLIC_URL',async t=>{
+  const a=await instance(t);
+  const seo={...defaultSeo,indexing:true,origin:'https://shop.example/',socialTitle:'Печать & мерч',socialDescription:'Коллекция',keywords:'ДТФ, мерч'};
+  assert.equal((await a.put('seo',{...seo,origin:'http://shop.example/a'})).status,400);
+  assert.equal((await a.put('seo',seo)).status,200);
+  const saved=seoSettings(a.db);
+  assert.equal(saved.origin,'https://shop.example');
+  assert.ok(saved.indexing);
+  const html=pageHtml('<title></title>',saved);
+  assert.match(html,/og:title" content="Печать &amp; мерч"/);
+  assert.match(html,/name="keywords" content="ДТФ, мерч"/);
+  assert.match(await (await a.get('/sitemap.xml')).text(),/shop\.example/);
+});
+
+test('Прокси для Telegram закрыт ключом, пароль не выдаётся и привязан к адресу',async t=>{
+  const a=await instance(t);
+  const route='telegram/proxy';
+  const url='/api/admin/'+route;
+  const item={host:'127.0.0.1',port:1080,login:'test',password:'private-pass',type:'socks5'};
+  const cfg={...proxyDefaults,mode:'custom',items:[item]};
+  assert.equal((await a.get(url)).status,401);
+  assert.equal((await a.put(route,{...cfg,items:[{...item,type:'mtproto'}]})).status,400);
+  const saved=await (await a.put(route,cfg)).json();
+  assert.ok(saved.items[0].hasPassword);
+  assert.equal(saved.items[0].password,undefined);
+  assert.ok(!a.db.getSetting('telegram-proxy')!.includes('private-pass'));
+  assert.equal((await a.put(route,saved)).status,200);
+  saved.items[0].host='other.example';
+  assert.equal((await a.put(route,saved)).status,400);
+  assert.equal((await a.put(route,{...cfg,timeout:123})).status,400);
+});
+
+test('Проверка прокси обращается к Telegram без токена и не сохраняет изменения',async t=>{
+  const a=await instance(t);
+  const proxy=http.createServer();
+  let target='';
+  proxy.on('connect',(req,socket)=>{
+    target=req.url!;
+    socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n');
+  });
+  proxy.listen(0,host);
+  await once(proxy,'listening');
+  t.after(()=>{proxy.close();});
+  const items=[{type:'http',host,port:(proxy.address() as net.AddressInfo).port,login:''}];
+  const res=await a.get('/api/admin/telegram/proxy/test',{method:'POST',headers,
+    body:JSON.stringify({...proxyDefaults,mode:'custom',items})});
+  assert.equal(res.status,502);
+  assert.equal(target,'api.telegram.org:443');
+  assert.equal(a.db.getSetting('telegram-proxy'),null);
 });
 
 test('Заголовки безопасности, источник записи, размер JSON и проверка SVG',async t=>{

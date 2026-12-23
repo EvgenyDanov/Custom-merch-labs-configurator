@@ -4,6 +4,8 @@ import type { Order, TelegramSettings } from '../../shared/types';
 import { telegramProfile } from '../../shared/contact';
 import { HttpError } from './guards';
 import type { Db } from './db';
+import { proxyDefaults, type ProxySettings } from '../../shared/telegramProxy';
+import { parseProxy, viaProxy } from './telegramProxy';
 
 interface Config {
   bot: string;
@@ -148,14 +150,42 @@ export class Telegram {
     return this.settings();
   }
 
+  private proxyConfig():ProxySettings {
+    const encrypted=this.db.getSetting('telegram-proxy');
+    if (!encrypted) return proxyDefaults;
+    try { return JSON.parse(this.open(encrypted)); }
+    catch { throw new HttpError(409,'Не удалось прочитать прокси. Восстановите исходный ключ администратора.'); }
+  }
+
+  proxySettings(input?:ProxySettings) {
+    const previous=this.proxyConfig();
+    const cfg=input===undefined?previous:parseProxy(input,previous);
+    if (input!==undefined) this.db.setSetting('telegram-proxy',this.seal(JSON.stringify(cfg)));
+    return {...cfg,items:cfg.items.map(({password,...item})=>({...item,hasPassword:!!password}))};
+  }
+
+  async checkProxy(input:ProxySettings) {
+    const cfg=parseProxy(input,this.proxyConfig());
+    cfg.auto=false;
+    const start=Date.now();
+    const response=await viaProxy(cfg,'',{method:'GET'});
+    if (response.status<200 || response.status>=400) throw new HttpError(502,'Telegram не подтвердил соединение.');
+    return {ms:Date.now()-start};
+  }
+
   private async call<T>(token: string, method: string, body: FormData | Record<string, unknown>): Promise<T> {
     const upload = body instanceof FormData;
     try {
-      const r = await this.request(`https://api.telegram.org/bot${token}/${method}`, {
+      const proxy=this.proxyConfig();
+      const path=`bot${token}/${method}`;
+      const init:RequestInit={
         method: 'POST', redirect: 'error',
         ...(upload ? { body } : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
-        signal: AbortSignal.timeout(upload ? 120000 : 12000),
-      });
+        signal: AbortSignal.timeout((upload ? 120000 : 12000) + (proxy.mode==='off'?0:proxy.timeout*1000*(proxy.auto?Math.max(1,proxy.items.length):1))),
+      };
+      const r=proxy.mode==='off' && !proxy.ipv6
+        ? await this.request('https://api.telegram.org/'+path,init)
+        : await viaProxy(proxy,path,init);
       const json = await r.json() as { ok: boolean; result: T; error_code?: number };
       if (!r.ok || !json.ok) throw new HttpError(502, failure(json.error_code ?? r.status));
       return json.result;

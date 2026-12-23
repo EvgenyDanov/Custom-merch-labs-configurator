@@ -16,7 +16,7 @@ export function transferView(panel: HTMLElement) {
     catch (e) { progress.replaceChildren(message(e)); }
     finally { save.disabled=false; }
   };
-  const input = h('input',{type:'file',accept:'.cmlabs',hidden:true});
+  const input = h('input',{type:'file',accept:'.cmlabs,.zip',hidden:true});
   const pick = h('button',{onclick:()=>input.click()},'Выбрать файл .cmlabs');
   const result = h('div',{role:'status',class:'transfer-result'});
   input.onchange = async () => {

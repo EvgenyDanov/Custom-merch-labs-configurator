@@ -57,7 +57,10 @@ export async function download(url: string, admin = false): Promise<void> {
     }
     throw new ApiError(msg, res.status);
   }
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'export.zip';
+  const filename=/filename\s*=\s*"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
+  const name = url==='/api/admin/transfer'
+    ? 'custom-merch-'+new Date().toISOString().slice(0,10)+'.cmlabs'
+    : filename ?? (url.endsWith('?format=pdf')?'export.pdf':'export.zip');
   const a = h('a', { href: URL.createObjectURL(await res.blob()), download: name });
   document.body.append(a);
   a.click();
