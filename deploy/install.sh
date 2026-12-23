@@ -53,14 +53,13 @@ archive=$(awk -v a="$arch" '$2 ~ ("^node-v22\\.[0-9]+\\.[0-9]+-linux-" a "\\.tar
 tar -cf - deploy/check.mjs server/{app.ts,index.ts,assets,lib} shared web/{src,public,index.html,admin.html,vite.config.ts} package.json package-lock.json tsconfig.json | tar --no-same-owner -xf - -C "$release"
 chmod -R u+rwX,go+rX "$release"
 mkdir -m 700 "$release/.build"
-chown cmlbuilder:cmlbuilder "$release/web"
-chown cmlbuilder:cmlbuilder "$release" "$release/.build" "$release/package-lock.json"
+chown cmlbuilder:cmlbuilder "$release" "$release/.build" "$release/web" "$release/package.json" "$release/package-lock.json"
 (
   cd "$release"
   build() { runuser -u cmlbuilder -- env HOME="$release/.build" PATH="$release/node/bin:/usr/bin:/bin" "$@"; }
   build npm ci --include=dev --no-audit --no-fund
   build npm run build:web
-  build npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+  build npm prune --omit=dev --no-save --ignore-scripts --no-audit --no-fund
   build env NODE_ENV=production node --import tsx deploy/check.mjs
 )
 chown -Rh root:root "$release"
