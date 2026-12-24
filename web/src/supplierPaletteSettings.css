@@ -13,7 +13,7 @@
 .supplier-manage-color-card { display:grid; grid-template-rows:1fr auto; gap:5px; background:var(--surface); border:1px solid var(--line); padding:7px; border-radius:10px; min-width:0; }
 .supplier-manage-color-edit { display:grid; align-content:start; gap:4px; background:transparent; padding:3px; border:1px solid transparent; text-align:left; box-shadow:none; min-width:0; overflow-wrap:anywhere; }
 .supplier-manage-color-edit:hover,.supplier-manage-color-edit:focus-visible { border-color:var(--accent); }
-.supplier-manage-color-edit .supplier-color-sample { height:42px; }
+.supplier-manage-color-edit .supplier-color-sample { width:100%; height:auto; aspect-ratio:1 / 1; }
 .supplier-manage-color-name { font-size:12px; line-height:1.35; }
 .supplier-manage-color-hex { font-size:11px; font-variant-numeric:tabular-nums; }
 .supplier-manage-color-description { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
