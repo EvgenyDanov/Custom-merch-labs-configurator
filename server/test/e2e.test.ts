@@ -1783,3 +1783,39 @@ test('Ручные палитры: CRUD цвета, защищённый экс�
   assert.equal((await rq(path)).status,404);
   assert.equal((await rq(path+'/export?format=json')).status,404);
 });
+
+// Сервер фиксирует отступ именно на момент оформления заявки, а не при последующем экспорте.
+test('Безопасная зона: защита от устаревшей настройки и неизменный снимок заявки',async t=>{
+  const {base,db,close}=startServer();
+  t.after(close);
+  const {product:draft}=await makePublished(base);
+  const product=(await j(await fetch(base+'/api/admin/products/'+draft.id+'/publish',{method:'POST',headers:admin}))).body;
+  const front=product.pieces.find((p:any)=>p.side==='front');
+  const settings=async (safeMarginMm:number)=>{
+    const cfg=await fetch(base+'/api/branding').then(r=>r.json());
+    const res=await fetch(base+'/api/admin/print-safe-zone',{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({
+      safeMarginMm,safeZoneColor:cfg.safeZoneColor,safeZoneMessage:cfg.safeZoneMessage,safeZoneSeconds:cfg.safeZoneSeconds
+    })});
+    assert.equal(res.status,200);
+  };
+  await settings(12);
+  const body={productId:product.id,size:'M',quantity:5,color:'#ffffff',layers:[
+    {pieceId:front.id,type:'text',text:'Merch',color:'#112233',cx:30,cy:350,width:40,height:30}
+  ]};
+  const created=await j(await fetch(base+'/api/projects',{method:'POST',headers:JSON_H,body:JSON.stringify(body)}));
+  assert.equal(created.status,201);
+  const url=base+'/api/projects/'+created.body.project.id+'/order';
+  const order=(safeMarginMm?:number)=>fetch(url,{method:'POST',headers:JSON_H,body:JSON.stringify({
+    name:'Иван',phone:'+79001234567',safeMarginMm
+  })}).then(j);
+  assert.equal((await order(10)).status,409);
+  const first=await order(12);
+  assert.equal(first.status,201,JSON.stringify(first.body));
+  assert.equal(db.getOrderSnapshot(first.body.orderId)?.project.safeMarginMm,12);
+  await settings(20);
+  assert.equal(db.getOrderSnapshot(first.body.orderId)?.project.safeMarginMm,12);
+  const oldClient=await order();
+  assert.equal(oldClient.status,201,JSON.stringify(oldClient.body));
+  assert.equal(db.getOrderSnapshot(oldClient.body.orderId)?.project.safeMarginMm,20);
+  assert.deepEqual(oldClient.body.price,first.body.price);
+});

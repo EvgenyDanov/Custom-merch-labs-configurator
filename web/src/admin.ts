@@ -12,6 +12,7 @@ import { limits, parseNotice, type Notice } from '../../shared/notice';
 import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { renderBrandingSettings } from './brandingSettings';
+import { renderPrintSafeZoneSettings } from './printSafeZoneSettings';
 import { transferView } from './transfer';
 import { seoView } from './seo';
 import { portView } from './port';
@@ -856,6 +857,7 @@ function pricingView(main: HTMLElement) {
 // Новые системные настройки регистрируются в одном меню.
 const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
+  { title:'Безопасная зона', render:(panel:HTMLElement)=>guarded(panel,()=>renderPrintSafeZoneSettings(panel)) },
   { title:'Шрифты', render:(panel:HTMLElement)=>guarded(panel,()=>fontSettingsView(panel)) },
   { title:'Палитры тканей', render:(panel:HTMLElement)=>guarded(panel,()=>supplierPaletteSettingsView(panel)) },
   { title:'Telegram', render:telegramView },

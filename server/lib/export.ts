@@ -7,7 +7,9 @@ import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@
 import { createTechCard } from './techCard';
 import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
-import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
+import type { PriceResponse, Pricing, Product, Project, Pt } from '../../shared/types';
+import { pointInPolygon } from '../../shared/geometry';
+import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
 import { printPalette } from '../../shared/colors';
@@ -111,6 +113,11 @@ export interface PrintFile {
   thumbnail: Buffer;
   minDpi: number | null;
   png: Buffer;
+  /** Безопасная зона применялась к этому нанесению; исходный габарит и смещение сохранены. */
+  safeCropMm?: number;
+  emptyAfterCrop?: boolean;
+  originalPng?: Buffer;
+  originalFiles?: string[];
 }
 
 export interface ExportResult {
@@ -121,7 +128,7 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
   const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
   const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
@@ -137,45 +144,73 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   const k = density * scale;
   let minDpi: number | null = null;
 
-  for (const l of g.layers) {
+  const draw = async (mask:Pt[][]|undefined, diagnostics:boolean) => {
     ctx.save();
-    ctx.setTransform(k, 0, 0, k, 0, 0);
-    ctx.translate(l.cx - g.x0, l.cy - g.y0);
-    ctx.rotate((l.rotation * Math.PI) / 180);
-    if (l.type === 'image' && l.file) {
-      const p = uploadPath(uploadsDir, l.file);
-      if (!p || !fs.existsSync(p)) {
-        warnings.push(`Файл слоя на детали «${g.piece.name}» не найден, слой пропущен.`);
-      } else {
-        let img = imgCache.get(p);
-        if (!img) {
-          img = await loadImage(p);
-          imgCache.set(p, img);
-        }
-        ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
-        if (l.srcWidthPx && !p.endsWith('.svg')) {
-          const dpi = effectiveDpi(l.srcWidthPx, l.width * scale);
-          minDpi = minDpi === null ? dpi : Math.min(minDpi, dpi);
-        }
+    if (mask) {
+      // В координатах исходной детали; для PNG начало локально сдвинуто на габарит группы.
+      ctx.setTransform(k,0,0,k,-g.x0*k,-g.y0*k);
+      ctx.beginPath();
+      for (const ring of mask) {
+        if (!ring.length) continue;
+        ctx.moveTo(...ring[0]);
+        for (let i=1;i<ring.length;i++) ctx.lineTo(...ring[i]);
+        ctx.closePath();
       }
-    } else if (l.type === 'text' && l.text && l.typography) {
-      ensureTypographyFonts();
-      if (CUSTOM_FONT_ID.test(l.typography.font)) {
-        if (!registerCustomFont) throw new Error('Шрифт заказа не найден.');
-        registerCustomFont(l.typography.font);
+      ctx.clip('evenodd');
+    }
+    for (const l of g.layers) {
+      ctx.save();
+      ctx.setTransform(k, 0, 0, k, 0, 0);
+      ctx.translate(l.cx - g.x0, l.cy - g.y0);
+      ctx.rotate((l.rotation * Math.PI) / 180);
+      if (l.type === 'image' && l.file) {
+        const p = uploadPath(uploadsDir, l.file);
+        if (!p || !fs.existsSync(p)) {
+          if (diagnostics) warnings.push(`Файл слоя на детали «${g.piece.name}» не найден, слой пропущен.`);
+        } else {
+          let img = imgCache.get(p);
+          if (!img) {
+            img = await loadImage(p);
+            imgCache.set(p, img);
+          }
+          ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
+          if (diagnostics && l.srcWidthPx && !p.endsWith('.svg')) {
+            const dpi = effectiveDpi(l.srcWidthPx, l.width * scale);
+            minDpi = minDpi === null ? dpi : Math.min(minDpi, dpi);
+          }
+        }
+      } else if (l.type === 'text' && l.text && l.typography) {
+        ensureTypographyFonts();
+        if (CUSTOM_FONT_ID.test(l.typography.font)) {
+          if (!registerCustomFont) throw new Error('Шрифт заказа не найден.');
+          registerCustomFont(l.typography.font);
+        }
+        drawStyledText(ctx, l);
+      } else if (l.type === 'text' && l.text) {
+        ctx.font = `${l.height}px "${FONT_FAMILY}"`;
+        ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(l.color ?? '') ? l.color! : '#000000';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const mw = ctx.measureText(l.text).width;
+        if (mw > 0 && l.width > 0) ctx.scale(l.width / mw, 1);
+        ctx.fillText(l.text, 0, 0);
       }
-      drawStyledText(ctx, l);
-    } else if (l.type === 'text' && l.text) {
-      ctx.font = `${l.height}px "${FONT_FAMILY}"`;
-      ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(l.color ?? '') ? l.color! : '#000000';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const mw = ctx.measureText(l.text).width;
-      if (mw > 0 && l.width > 0) ctx.scale(l.width / mw, 1);
-      ctx.fillText(l.text, 0, 0);
+      ctx.restore();
     }
     ctx.restore();
-  }
+  };
+
+  // Сохраняем uncut PNG до обрезки. Повторно рисуем в той же плоскости, чтобы
+  // обрезка совпадала с 2D/3D, включая прозрачность и повороты всех слоёв.
+  let originalPng:Buffer|undefined;
+  if (crop && !pdfOnly) {
+    await draw(undefined,true);
+    originalPng=withDpi(canvas.toBuffer('image/png'),DPI);
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,wPx,hPx);
+    await draw(crop.inner,false);
+  } else await draw(crop?.inner,true);
+  const emptyAfterCrop=!!crop && !hasInk(canvas);
 
   // В ТЗ и на модели показываем тот же отрисованный принт, включая поворот и прозрачность.
   if (texture) {
@@ -189,7 +224,20 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   const thumbnail = thumb.toBuffer('image/png');
   const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), DPI);
   const name = `${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
-  return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail };
+  if (originalPng?.equals(png)) originalPng=undefined; // нет видимой разницы — не дублируем файл
+  const originalFiles=crop ? [...new Set(g.layers.flatMap(l=>l.type==='image' && l.file && uploadPath(uploadsDir,l.file) ? [l.file] : []))] : undefined;
+  return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail,
+    ...(crop ? {safeCropMm:crop.marginMm,emptyAfterCrop,originalPng,originalFiles} : {}) };
+}
+
+// Читаем небольшими полосами: не создаём дополнительный буфер всей картинки 300 dpi.
+function hasInk(canvas:Canvas) {
+  const ctx=canvas.getContext('2d');
+  for(let y=0;y<canvas.height;y+=64) {
+    const pixels=ctx.getImageData(0,y,canvas.width,Math.min(64,canvas.height-y)).data;
+    for(let i=3;i<pixels.length;i+=4) if(pixels[i]) return true;
+  }
+  return false;
 }
 
 interface ExportOptions {
@@ -228,10 +276,12 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
 
 // В пределах проекта индексы однозначно задают исходные слои. При градации может
 // измениться расстояние между ними. Убираем лишь погрешность вычислений в мм.
-function printKey(g:PrintGroup, layers:string, scale:number) {
+function printKey(g:PrintGroup, layers:string, scale:number, crop?: {marginMm:number;inner:Pt[][]}) {
   const mm = (v:number)=>Math.round(v*scale*1e6);
   return JSON.stringify([layers,mm(g.x1-g.x0),mm(g.y1-g.y0),
-    g.layers.map(l=>[mm(l.cx-g.x0),mm(l.cy-g.y0),mm(l.width),mm(l.height),l.rotation])]);
+    g.layers.map(l=>[mm(l.cx-g.x0),mm(l.cy-g.y0),mm(l.width),mm(l.height),l.rotation]),
+    // Маска в координатах PNG, одинаковый габарит не означает одинаковую обрезку.
+    ...(crop ? [[crop.marginMm,crop.inner.map(r=>r.map(([x,y])=>[mm(x-g.x0),mm(y-g.y0)]))]] : [])]);
 }
 
 async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<string,PrintFile>,first:boolean) {
@@ -244,6 +294,19 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
 
   const textures = new Map<string, Canvas>();
   const groups = groupPrints(product, project).prints;
+  // У старых снимков нет safeMarginMm: экспорт и архив остаются прежними.
+  const margin=project.safeMarginMm;
+  const marginMm=typeof margin==='number' && Number.isFinite(margin) && margin>0 ? margin : 0;
+  const zones=new Map<string,PrintSafeZone>();
+  function cropFor(g:PrintGroup) {
+    if (!marginMm) return undefined;
+    let zone=zones.get(g.piece.id);
+    if(!zone) { zone=printSafeZone(g.piece.contour,marginMm/scale); zones.set(g.piece.id,zone); }
+    // Если каждый повёрнутый прямоугольник целиком внутри зоны, исходный файл
+    // не меняется. Проверка центра важна в том числе для полностью выпавших слоёв.
+    const outside=g.layers.some(l=>printTouchesMargin(zone!,l) || !zone!.inner.reduce((inside,ring)=>inside!==pointInPolygon(l.cx,l.cy,ring),false));
+    return outside ? {marginMm,inner:zone.inner} : undefined;
+  }
   const resolution = Math.min(1400, Math.floor(4000 / Math.sqrt(new Set(groups.map(g => g.piece.id)).size)));
   for (const g of groups) {
     const piece = g.piece;
@@ -258,16 +321,20 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     }
     // Сортировка нанесений и состав групп могут различаться после градации.
     const layerKey=g.layers.map(l=>project.layers.indexOf(l)).join(',');
-    const key=printKey(g,layerKey,scale);
+    const crop=cropFor(g);
+    const key=printKey(g,layerKey,scale,crop);
     const shared=files.get(key);
     if (shared && !texture) {
       prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label});
+      if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
-    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont);
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop);
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
     if (!shared) files.set(key,pf);
     prints.push(pf);
+    if (pf.safeCropMm && !shared) warnings.push(`Нанесение «${pf.name}»: за безопасным отступом ${pf.safeCropMm} мм принт скрыт. Габариты и положение относятся к исходному файлу. В папке prints — производственная версия; оригинал, если он отличается, — originals/prints.`);
+    if (pf.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${pf.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
     if (pf.minDpi !== null && pf.minDpi < 150) warnings.push(`Низкое разрешение у принта «${pf.name}»: ${pf.minDpi} dpi (нужно не меньше 150, лучше 300).`);
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
   }
@@ -305,7 +372,16 @@ export async function buildPdf(opts: ExportOptions): Promise<Omit<ExportResult, 
 export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   const { prints, pdf, warnings, preview } = await prepare(opts, false);
   const zip = new JSZip();
-  for (const p of prints) zip.file(`prints/${p.name}`, p.png);
+  const sources=new Set<string>();
+  for (const p of prints) {
+    zip.file(`prints/${p.name}`, p.png);
+    if(p.originalPng) zip.file(`originals/prints/${p.name}`,p.originalPng);
+    for(const f of p.originalFiles ?? []) sources.add(f);
+  }
+  for(const f of sources) {
+    const source=uploadPath(opts.uploadsDir,f);
+    if(source && fs.existsSync(source)) zip.file('originals/uploads/'+path.basename(source),fs.readFileSync(source));
+  }
   zip.file('techcard.pdf', pdf);
   if (warnings.length) zip.file('warnings.txt', warnings.join('\n') + '\n');
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });

@@ -8,6 +8,9 @@ import { drawLayerMm, onImageLoaded, textFontEpoch } from './api';
 import { TextileMap } from './textileMap';
 import { forMesh } from '../../shared/textile';
 import { ViewIndicator } from './viewIndicator';
+import { isPrintPlaced } from '../../shared/prints';
+import { getSafePreview } from './printSafeZonePreview';
+import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 
 interface PrintZone {
   key: string;
@@ -60,6 +63,7 @@ export class Preview3D {
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
   private layers: Layer[] = [];
+  private safeMarginMm = 0;
   private raf = 0;
   private dirty = true;
   private ro: ResizeObserver;
@@ -494,6 +498,14 @@ export class Preview3D {
   }
 
 
+  // Без подсветки: только та же маска нанесения, что и на лекале.
+  setSafeMargin(value:unknown) {
+    const margin=validSafeMargin(value)?value:DEFAULT_SAFE_MARGIN_MM;
+    if (this.safeMarginMm===margin) return;
+    this.safeMarginMm=margin;
+    this.redrawTextures();
+  }
+
   setLayers(layers: Layer[]) {
     this.layers = layers;
     this.redrawTextures();
@@ -522,7 +534,8 @@ export class Preview3D {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const layers = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible);
     const ls = layers.map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography]);
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
+    const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm) : undefined;
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -563,7 +576,16 @@ export class Preview3D {
     const textile=this.product&&forMesh(this.product,zone.key);
     if (textile && !this.calibration) this.textileMaps.get(zone.key)?.draw(ctx,textile,piece.width,piece.height);
     if (this.calibration) this.drawCalibration(ctx, piece);
-    else for (const l of this.layers) if (l.pieceId === zone.pieceId && l.visible) drawLayerMm(ctx, l);
+    else {
+      const layers=this.layers.filter(l=>l.pieceId===zone.pieceId && l.visible);
+      if (layers.length) {
+        const mask=getSafePreview(piece,this.safeMarginMm);
+        ctx.save();
+        if (mask) ctx.clip(mask.inner,'evenodd');
+        for (const l of layers) if (!mask || isPrintPlaced(piece,l)) drawLayerMm(ctx,l);
+        ctx.restore();
+      }
+    }
     ctx.restore();
     tex.needsUpdate = true;
   }

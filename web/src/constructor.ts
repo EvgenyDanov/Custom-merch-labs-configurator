@@ -18,6 +18,7 @@ import { croppedPlacement } from '../../shared/printBounds';
 import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
 import { openSupplierPalettePicker } from './supplierPalettePicker';
+import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 
 interface State {
   optionId?: string;
@@ -44,6 +45,7 @@ let priceError = '';
 let busy = false;
 const labels = new Map<string, string>(); // подписи слоёв-изображений: имя файла, как загрузил клиент
 
+let safeZoneConfig={...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
 let editor: Editor2D;
 let preview: Preview3D;
 let priceTimer = 0;
@@ -407,7 +409,7 @@ function orderDialog() {
             const id = await ensureSaved();
             const r = await api<{ orderId: number; price: { total: number } | null }>(`/api/projects/${id}/order`, {
               method: 'POST',
-              json: { ...body(), ...values, comment: comment.value },
+              json: { ...body(), safeMarginMm:safeZoneConfig.safeMarginMm, ...values, comment: comment.value },
             });
             dlg.close();
             dlg.remove();
@@ -997,6 +999,8 @@ async function boot() {
   }
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'), true);
+  editor.setSafeZoneSettings(safeZoneConfig);
+  preview.setSafeMargin(safeZoneConfig.safeMarginMm);
   // Инструменты масштаба располагаются поверх рабочей области, не перекрывая лекала.
   // Линейки и панель инструментов 2D-редактора.
   const ruler = h('canvas', { class: 'ruler-overlay', 'aria-hidden': 'true' }) as HTMLCanvasElement;
@@ -1176,7 +1180,9 @@ void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
 }).catch(() => console.warn('Не удалось загрузить информационное окно.'));
 watchBranding(brand, b => {
   feedbackLink(b.feedbackUrl);
-  editor?.setSafeMargin(b.safeMarginMm);
+  safeZoneConfig=normalizePrintSafeZoneSettings(b);
+  editor?.setSafeZoneSettings(safeZoneConfig);
+  preview?.setSafeMargin(safeZoneConfig.safeMarginMm);
   offerNote.replaceChildren(b.offerUrl
     ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')
     : 'Сайт не является публичной офертой');

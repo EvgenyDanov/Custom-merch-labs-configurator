@@ -111,7 +111,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       return rgb(r/255,g/255,b/255);
     };
     const fabric = colorOf(project.color);
-    // Рисуем в локальных координатах лекала. Клип ограничивает только превью, PNG для печати остаются целыми.
+    // Рисуем в локальных координатах лекала. Текстура уже соответствует производственной версии;
+    // внешний контур ограничивает только вид на макете.
     function drawPiece(pg: PDFPage, piece: Piece, x: number, top: number, k: number, rotation: 0|90|180|270 = 0, withTexture=true) {
       const { dx, dy } = box(piece,rotation);
       const angle = -rotation * Math.PI / 180;
@@ -241,9 +242,12 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     type Row=ReturnType<typeof measurements>;
     const groups=new Map<string,Row[]>();
     for (const card of sizes) for (const file of card.prints) {
-      const rows=groups.get(file.layerKey) ?? [];
+      // Для разных градаций с разной маской показываем отдельный лист.
+      // Незатронутые безопасной зоной нанесения сохраняют прежнюю группировку.
+      const key=file.safeCropMm ? file.layerKey+'|'+file.name : file.layerKey;
+      const rows=groups.get(key) ?? [];
       rows.push(measurements(card,file));
-      groups.set(file.layerKey,rows);
+      groups.set(key,rows);
     }
     const shift=(row:Row)=>Math.abs(row.offset)<.05 ? (row.reference==='центр'?'По центру':'Край на оси') :
       mm(Math.abs(row.offset))+(row.offset<0?' влево':' вправо');
@@ -321,7 +325,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           [l.name,String(l.count),mm(l.gap),mm(-l.offset),mm(r.gap),mm(r.offset)].forEach((v,i)=>
             text(pg,v,cols[i]+9,y+12,10,i===3||i===5?gapColor:ink,cols[i+1]-cols[i]-12));
         });
-        text(pg,'Направления указаны как на схеме. Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии.',M,546,9,muted);
+        const crop=pair.find(r=>r.file.safeCropMm)?.file.safeCropMm;
+        text(pg,crop ? 'Принты в prints ограничены безопасной зоной '+mm(crop)+' мм. Габариты и отступы — исходные. Сверьте на образце.' : 'Направления указаны как на схеме. Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии.',M,546,9,muted);
       }
     }
     let index=0;
@@ -453,7 +458,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           text(pg,'На указанные размеры — '+rows.reduce((n,r)=>n+r.count,0)+' шт.',x+7,394+height/2+11,9,muted);
         }
         const dpi=p.minDpi==null?'':'   /   '+p.minDpi+' dpi';
-        text(pg,'Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии. Направление Б — как на схеме.'+dpi,M,546,9,muted);
+        const note=p.safeCropMm ? 'Файл ограничен безопасной зоной '+mm(p.safeCropMm)+' мм. Габарит и смещение исходные. Сверьте на образце.' : 'Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии. Направление Б — как на схеме.';
+        text(pg,note+dpi,M,546,9,muted);
       }
     }
 

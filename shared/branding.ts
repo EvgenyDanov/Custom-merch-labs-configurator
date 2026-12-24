@@ -1,4 +1,4 @@
-import { DEFAULT_SAFE_MARGIN_MM } from './printSafeZoneSettings';
+import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, type PrintSafeZoneSettings } from './printSafeZoneSettings';
 
 export const appearances = {
   neo:'Неоморфизм',
@@ -6,10 +6,9 @@ export const appearances = {
   bento:'Бенто',
 } as const;
 export type Appearance = keyof typeof appearances;
-export interface Branding {
+export interface Branding extends PrintSafeZoneSettings {
   feedbackUrl: string;
   offerUrl: string;
-  safeMarginMm: number;
   appearance: Appearance;
   title: string;
   subtitle: string;
@@ -19,7 +18,7 @@ export interface Branding {
 export const defaultBranding: Branding = {
   feedbackUrl: '',
   offerUrl: '',
-  safeMarginMm: DEFAULT_SAFE_MARGIN_MM,
+  ...DEFAULT_PRINT_SAFE_ZONE_SETTINGS,
   appearance: 'neo',
   title: 'Конструктор',
   subtitle: 'макет на выкройке, принты в реальном размере',

@@ -182,6 +182,9 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
     feedbackUrl:c.branding.feedbackUrl ?? '',
     offerUrl:c.branding.offerUrl ?? '',
     safeMarginMm:c.branding.safeMarginMm ?? defaultBranding.safeMarginMm,
+    safeZoneColor:c.branding.safeZoneColor ?? defaultBranding.safeZoneColor,
+    safeZoneMessage:c.branding.safeZoneMessage ?? defaultBranding.safeZoneMessage,
+    safeZoneSeconds:c.branding.safeZoneSeconds ?? defaultBranding.safeZoneSeconds,
     removeLogo:!c.logo, resetPdfLogo:!c.pdfLogo,
   },c.logo ? Buffer.from(c.logo,'base64'):undefined,c.pdfLogo ? Buffer.from(c.pdfLogo,'base64'):undefined);
   const summary = { createdAt:c.createdAt, products:c.products.length, patterns:c.patterns.length, models:models.size,

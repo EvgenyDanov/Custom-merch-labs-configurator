@@ -144,6 +144,8 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   orderedAt?: string;
+  /** Безопасный отступ, зафиксированный сервером в снимке новой заявки; старые заявки не меняются. */
+  safeMarginMm?: number;
 }
 
 // ---------- цена ----------

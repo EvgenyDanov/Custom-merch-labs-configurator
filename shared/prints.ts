@@ -14,6 +14,10 @@ export const CLUSTER_GAP_MM = 25;
 
 export const isPrintable = (p: Pick<Piece, 'printable'>) => p.printable !== false;
 
+/** Центр слоя должен находиться в габарите детали, как и при расчёте печатных форм. */
+export const isPrintPlaced = (p: Pick<Piece,'width'|'height'>, l: Pick<Layer,'cx'|'cy'>) =>
+  !(l.cx < 0 || l.cx > p.width || l.cy < 0 || l.cy > p.height);
+
 /** Доля площади слоя (по сетке точек), которая лежит вне контура детали. */
 export function outsideContourRatio(piece: Pick<Piece, 'contour'>, l: Pick<Layer, 'cx' | 'cy' | 'width' | 'height' | 'rotation'>): number {
   const r = (l.rotation * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
@@ -62,7 +66,7 @@ export function groupPrints(product: Pick<Product, 'pieces'>, project: Pick<Proj
     }
     const placed: Layer[] = [];
     for (const l of mine) {
-      if (l.cx < 0 || l.cx > piece.width || l.cy < 0 || l.cy > piece.height) outside.push({ layer: l, piece, reason: 'off-piece' });
+      if (!isPrintPlaced(piece,l)) outside.push({ layer: l, piece, reason: 'off-piece' });
       else placed.push(l);
     }
     // объединяем слои, чьи габариты (с зазором) пересекаются

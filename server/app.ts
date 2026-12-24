@@ -13,7 +13,7 @@ import { SupplierPalettes, PALETTE_FILE_LIMIT } from './lib/supplierPalettes';
 import type { TypographyFontId } from '../shared/textTypography';
 import { parseNotice } from '../shared/notice';
 import { iconPath, logoMaxBytes } from '../shared/branding';
-import { defaultIcon, getBranding, saveBranding } from './lib/branding';
+import { defaultIcon, getBranding, saveBranding, savePrintSafeZone } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { garmentViews } from './lib/garmentViews';
 import { gridProblem, measures, variants } from '../shared/sizing';
@@ -381,7 +381,11 @@ export function createApp(opts: AppOptions) {
     }
     const product = projectProduct(cur);
     // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
+    const safeMarginMm = getBranding(db).safeMarginMm;
+    if (req.body?.safeMarginMm !== undefined && req.body.safeMarginMm !== safeMarginMm)
+      throw new HttpError(409, 'Настройка безопасной зоны изменилась. Обновите страницу и проверьте макет.');
     const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: DTF_NAME };
+    project.safeMarginMm = safeMarginMm;
     if (!project.quantity) throw new HttpError(400, 'Укажите количество хотя бы для одного размера.');
     for (const row of variants(product,project)) {
       if (!groupPrints(row.product,row.project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати. Размер '+row.project.size);
@@ -486,6 +490,10 @@ export function createApp(opts: AppOptions) {
   ]), async (req, res) => {
     const files=Array.isArray(req.files) ? undefined : req.files;
     res.json(await saveBranding(db, req.body ?? {}, files?.logo?.[0]?.buffer, files?.pdfLogo?.[0]?.buffer));
+  });
+
+  app.put('/api/admin/print-safe-zone', ...adminGuard, (req,res)=>{
+    res.set('Cache-Control','no-store').json(savePrintSafeZone(db,req.body));
   });
 
   app.get('/api/admin/notice', ...adminGuard, (_req, res) => {

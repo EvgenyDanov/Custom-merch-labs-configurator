@@ -1,26 +1,13 @@
 import Konva from 'konva';
 import type { Layer, Piece, Product } from '../../shared/types';
 import { printMetrics } from '../../shared/measure';
+import { isPrintPlaced } from '../../shared/prints';
 import { arrange } from '../../shared/layout';
 import { getImage, onImageLoaded, renderTextCanvas } from './api';
-import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
-import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
-
-interface SafePreview {
-  margin: number;
-  zone: PrintSafeZone;
-  inner: Path2D;
-  ring: Path2D;
-}
-
-function addOutlines(path:Path2D,outlines:PrintSafeZone['outer']) {
-  for (const outline of outlines) {
-    if (!outline.length) continue;
-    path.moveTo(...outline[0]);
-    for (let i=1;i<outline.length;i++) path.lineTo(...outline[i]);
-    path.closePath();
-  }
-}
+import { printTouchesMargin } from '../../shared/printSafeZone';
+import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
+import { getSafePreview, type SafePreview } from './printSafeZonePreview';
+import { SafeZonePulse } from './safeZonePulse';
 
 interface View {
   piece: Piece;
@@ -88,8 +75,12 @@ export class Editor2D {
   private k = 1;
   private zoom = 1;
   private garmentScale = 1;
-  private safeMarginMm = DEFAULT_SAFE_MARGIN_MM;
-  private safeCache = new WeakMap<Piece['contour'],SafePreview>();
+  private safeSettings = {...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
+  private seamPulses = new Map<string,SafeZonePulse>();
+  private seamNotice: HTMLDivElement;
+  private seamRaf = 0;
+  private seamTimer = 0;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private measurementUnit: 'mm' | 'cm' | 'in' = 'mm';
   private measurementFactor = 1;
   private insetL = 0;
@@ -118,6 +109,14 @@ export class Editor2D {
   constructor(private container: HTMLElement) {
     this.stage = new Konva.Stage({ container: container as HTMLDivElement, width: Math.max(10, container.clientWidth), height: Math.max(10, container.clientHeight) });
     this.stage.add(this.layer, this.controls);
+    this.seamNotice = document.createElement('div');
+    this.seamNotice.className = 'safe-zone-notice';
+    this.seamNotice.setAttribute('role','status');
+    this.seamNotice.setAttribute('aria-live','polite');
+    this.seamNotice.hidden = true;
+    this.seamNotice.textContent=this.safeSettings.safeZoneMessage;
+    this.seamNotice.style.setProperty('--seam-warning-color',this.safeSettings.safeZoneColor);
+    container.append(this.seamNotice);
     this.controls.add(this.tr);
     this.layer.on('dragmove dragend', () => this.onViewChange(this.zoom, this.viewState()));
     this.stage.on('mousedown touchstart', (e) => {
@@ -180,6 +179,7 @@ export class Editor2D {
 
   setProduct(p: Product) {
     this.product = p;
+    this.seamPulses.clear();
     this.activePieceId = (p.pieces.find(t => t.side === 'front' && t.printable !== false)
       ?? p.pieces.find(t => t.printable !== false) ?? p.pieces[0])?.id ?? null;
     this.selectedId = null;
@@ -218,32 +218,49 @@ export class Editor2D {
     this.build();
   }
 
-  setSafeMargin(value:unknown) {
-    const margin=validSafeMargin(value) ? value : DEFAULT_SAFE_MARGIN_MM;
-    if (margin===this.safeMarginMm) return;
-    this.safeMarginMm=margin;
+  setSafeZoneSettings(value:unknown) {
+    const next=normalizePrintSafeZoneSettings(value);
+    if (Object.keys(next).every(key=>next[key as keyof typeof next]===this.safeSettings[key as keyof typeof next])) return;
+    this.safeSettings=next;
+    this.seamNotice.textContent=next.safeZoneMessage;
+    this.seamNotice.style.setProperty('--seam-warning-color',next.safeZoneColor);
+    this.seamPulses.clear();
     this.build();
   }
 
-  private safePreview(piece:Piece):SafePreview|undefined {
-    if (!this.safeMarginMm || piece.printable===false) return;
-    // В современной размерной сетке контур уже дан в мм выбранного размера.
-    const margin=this.safeMarginMm/this.garmentScale;
-    const cached=this.safeCache.get(piece.contour);
-    if (cached?.margin===margin) return cached;
-    const zone=printSafeZone(piece.contour,margin);
-    const inner=new Path2D(),ring=new Path2D();
-    addOutlines(inner,zone.inner);
-    addOutlines(ring,zone.outer);
-    addOutlines(ring,zone.inner);
-    const result={margin,zone,inner,ring};
-    this.safeCache.set(piece.contour,result);
-    return result;
+  private updateSeam(view:View,now=performance.now()) {
+    const hits=view.safe ? this.layers.filter(l=>l.visible && l.pieceId===view.piece.id && printTouchesMargin(view.safe!.zone,l)).map(l=>l.id) : [];
+    let pulse=this.seamPulses.get(view.piece.id);
+    if (!pulse && !hits.length) return;
+    if (!pulse) {
+      pulse=new SafeZonePulse();
+      this.seamPulses.set(view.piece.id,pulse);
+    }
+    pulse.update(hits,now,this.safeSettings.safeZoneSeconds,this.reducedMotion.matches);
   }
 
-  private updateSeam(view:View) {
-    if (!view.safe || !view.seam) return;
-    view.seam.visible(this.layers.some(l=>l.visible && l.pieceId===view.piece.id && printTouchesMargin(view.safe!.zone,l)));
+  private paintSeams() {
+    cancelAnimationFrame(this.seamRaf);
+    window.clearTimeout(this.seamTimer);
+    this.seamRaf=this.seamTimer=0;
+    const now=performance.now(),reduced=this.reducedMotion.matches;
+    let opacity=0,nextWake=Infinity;
+    for (const view of this.views) {
+      if (!view.seam) continue;
+      const pulse=this.seamPulses.get(view.piece.id);
+      if (!pulse) continue;
+      const a=pulse.opacity(now,reduced);
+      view.seam.opacity(a*0.68);
+      view.seam.visible(a>0.001);
+      opacity=Math.max(opacity,a);
+      nextWake=Math.min(nextWake,pulse.nextWake(now,reduced));
+    }
+    this.seamNotice.hidden=opacity<=0 && nextWake!==0;
+    this.seamNotice.style.opacity=String(opacity);
+    this.seamNotice.style.transform=`translate(-50%, ${reduced?0:(1-opacity)*7}px)`;
+    this.layer.batchDraw();
+    if (nextWake===0) this.seamRaf=requestAnimationFrame(()=>this.paintSeams());
+    else if (Number.isFinite(nextWake)) this.seamTimer=window.setTimeout(()=>this.paintSeams(),Math.max(1,nextWake));
   }
 
   setMeasurementUnit(unit: 'mm' | 'cm' | 'in', factor: number) {
@@ -321,7 +338,7 @@ export class Editor2D {
     this.measureGroup = null;
     this.views = [];
     this.nodes.clear();
-    if (!this.product) return this.layer.draw();
+    if (!this.product) { this.paintSeams(); return this.layer.draw(); }
     const layout = arrange(this.product.pieces);
     const W = Math.max(1, this.stage.width() - this.insetL - 24);
     const H = Math.max(1, this.stage.height() - this.insetT - 144);
@@ -377,32 +394,34 @@ export class Editor2D {
 
       const prints=this.layers.filter(l=>l.pieceId===piece.id && l.visible);
       if (prints.length) {
-        const safe=view.safe=this.safePreview(piece);
+        // Контур уже в миллиметрах выбранного размера; дополнительный масштаб учитываем для старых макетов.
+        const safe=view.safe=getSafePreview(piece,this.safeSettings.safeMarginMm/this.garmentScale);
         if (safe) {
           view.seam=new Konva.Shape({
-            listening:false, visible:false,
+            listening:false, visible:false, opacity:0, perfectDrawEnabled:false,
             sceneFunc:context=>{
-              context.setAttr('fillStyle','rgba(226,62,60,0.28)');
+              context.setAttr('fillStyle',this.safeSettings.safeZoneColor);
               context.fill(safe.ring,'evenodd');
             },
           });
           group.add(view.seam);
         }
         for (const l of prints) {
-          const node=this.makeLayerNode(l,safe);
+          const node=this.makeLayerNode(l,piece,safe);
           group.add(node);
           this.nodes.set(l.id,node);
         }
-        this.updateSeam(view);
       }
+      this.updateSeam(view);
     });
+    this.paintSeams();
     this.attachTransformer();
     this.updateMeasurements();
     this.layer.batchDraw();
     this.onViewChange(this.zoom, this.viewState());
   }
 
-  private makeLayerNode(l: Layer, safe?:SafePreview): Konva.Shape {
+  private makeLayerNode(l: Layer, piece:Piece, safe?:SafePreview): Konva.Shape {
     let node: Konva.Shape;
     const common = { x: l.cx, y: l.cy, width: l.width, height: l.height, offsetX: l.width / 2, offsetY: l.height / 2, rotation: l.rotation, draggable: true };
     if (l.type === 'text') {
@@ -416,6 +435,7 @@ export class Editor2D {
       // Даже целиком скрытый принт можно захватить или выбрать в списке слоёв.
       const draw=node.getSceneFunc();
       node.sceneFunc((context,shape)=>{
+        if (!isPrintPlaced(piece,l)) return; // тот же критерий, что при подготовке ТЗ
         const transform=node.getTransform();
         const inverse=transform.copy().invert().getMatrix();
         const m=transform.getMatrix();
@@ -533,6 +553,7 @@ export class Editor2D {
     const view = l && l.visible ? this.views.find((v) => v.piece.id === l.pieceId) : undefined;
     if (l && view) {
       this.updateSeam(view);
+      this.paintSeams();
       const g = new Konva.Group({ listening: false });
       view.group.add(g);
       this.measureGroup = g;
@@ -657,6 +678,9 @@ export class Editor2D {
 
   dispose() {
     cancelAnimationFrame(this.measureRaf);
+    cancelAnimationFrame(this.seamRaf);
+    window.clearTimeout(this.seamTimer);
+    this.seamNotice.remove();
     this.ro.disconnect();
     this.offImage();
     this.stage.destroy();

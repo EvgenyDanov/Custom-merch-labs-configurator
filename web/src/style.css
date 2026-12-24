@@ -212,6 +212,8 @@ label.f > span { display: block; color: var(--muted); font-size: 12px; margin-bo
 .canvas-host { position: absolute; inset: 0; }
 .pane.d2 .canvas-host { background: radial-gradient(var(--canvas-dot) 1px, transparent 1.2px) 0 0 / 22px 22px, var(--canvas-bg); }
 .pane.d3 .canvas-host { background: var(--stage-3d); }
+.safe-zone-notice { position:absolute; z-index:6; bottom:68px; left:50%; width:max-content; max-width:calc(100% - 52px); padding:10px 13px; border-radius:12px; border:1px solid color-mix(in srgb,var(--seam-warning-color,#ff3030) 58%,var(--glass-border)); border-left:4px solid var(--seam-warning-color,#ff3030); background:var(--panel); color:var(--text); box-shadow:var(--glass-shadow),0 6px 20px rgba(0,0,0,.12); font-size:12px; line-height:1.45; pointer-events:none; overflow-wrap:anywhere; opacity:0; transform:translate(-50%,7px); }
+.safe-zone-notice[hidden] { display:none; }
 .view-tools, .editor-tools {
   position: absolute; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--glass-border); border-radius: 14px;
   background: var(--panel); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--glass-shadow);
