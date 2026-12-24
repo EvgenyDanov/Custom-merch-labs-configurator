@@ -11,6 +11,7 @@ import type { PriceResponse, Pricing, Product, Project } from '../../shared/type
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
 import { printPalette } from '../../shared/colors';
+import { drawStyledText, TYPOGRAPHY_FONTS } from '../../shared/textTypography';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FONT_PATH = path.join(HERE, '..', 'assets', 'fonts', 'DejaVuSans.ttf');
@@ -25,6 +26,17 @@ function ensureFont() {
     GlobalFonts.registerFromPath(FONT_PATH, FONT_FAMILY);
     fontRegistered = true;
   }
+}
+
+let typographyFontsRegistered = false;
+function ensureTypographyFonts() {
+  if (typographyFontsRegistered) return;
+  for (const face of TYPOGRAPHY_FONTS) {
+    const file = path.join(HERE, '..', 'assets', 'fonts', face.file);
+    const registered = GlobalFonts.registerFromPath(file, face.family, {weight: face.weight, style: face.italic ? 'italic' : 'normal'});
+    if (!registered) throw new Error('Не удалось зарегистрировать шрифт ' + face.file);
+  }
+  typographyFontsRegistered = true;
 }
 
 const TRANSLIT: Record<string, string> = {
@@ -146,6 +158,9 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
           minDpi = minDpi === null ? dpi : Math.min(minDpi, dpi);
         }
       }
+    } else if (l.type === 'text' && l.text && l.typography) {
+      ensureTypographyFonts();
+      drawStyledText(ctx, l);
     } else if (l.type === 'text' && l.text) {
       ctx.font = `${l.height}px "${FONT_FAMILY}"`;
       ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(l.color ?? '') ? l.color! : '#000000';

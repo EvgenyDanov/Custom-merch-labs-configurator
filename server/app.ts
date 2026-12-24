@@ -8,6 +8,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { validTextile,validMeshTextiles,type Textile,type MeshTextile } from '../shared/textile';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
+import { normalizeTypography } from '../shared/textTypography';
 import { parseNotice } from '../shared/notice';
 import { iconPath, logoMaxBytes } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding } from './lib/branding';
@@ -121,6 +122,8 @@ export function createApp(opts: AppOptions) {
       } else {
         layer.text = str(l?.text, 100);
         layer.color = HEX.test(l?.color ?? '') ? String(l.color).toLowerCase() : '#000000';
+        const typography = normalizeTypography(l?.typography);
+        if (typography) layer.typography = typography;
       }
       return layer;
     });

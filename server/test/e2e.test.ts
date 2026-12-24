@@ -1089,3 +1089,133 @@ test('уборка: старые неиспользуемые загрузки �
   assert.ok(fs.existsSync(path.join(dataDir, 'uploads', b.body.file)));
   assert.ok(!fs.existsSync(path.join(dataDir, 'uploads', a.body.file)) || r.uploads >= 1);
 });
+
+test('Текст: старые макеты, типографика, тариф ДТФ и экспорт из снимка заявки', async t=>{
+  const {base,close,db}=startServer();
+  t.after(close);
+  const {product:draft}=await makePublished(base);
+  const published=await j(await fetch(base+'/api/admin/products/'+draft.id+'/publish',{method:'POST',headers:admin}));
+  assert.equal(published.status,200);
+  const product=published.body, front=product.pieces.find((p:any)=>p.side==='front');
+  const layer={pieceId:front.id,type:'text',text:'Старая надпись',color:'#000000',
+    cx:front.width/2,cy:150,width:120,height:60,rotation:0};
+  const body={productId:product.id,size:'M',quantity:10,layers:[layer]};
+  const post=async (suffix:string,data:unknown,method='POST')=>
+    j(await fetch(base+suffix,{method,headers:JSON_H,body:JSON.stringify(data)}));
+  const created=await post('/api/projects',body);
+  assert.equal(created.status,201);
+  const old=created.body.project;
+  assert.ok(!Object.hasOwn(old.layers[0],'typography'),'старый слой не должен получать новое оформление');
+  const projectUrl='/api/projects/'+old.id;
+  const order=async()=>{
+    const r=await post(projectUrl+'/order',{name:'Иван',phone:'+79001234567'});
+    assert.equal(r.status,201,JSON.stringify(r.body));
+    return Number(r.body.orderId);
+  };
+  const print=async(id:number)=>{
+    const ex=await fetch(base+'/api/admin/orders/'+id+'/export',{headers:admin});
+    assert.equal(ex.status,200);
+    const zip=await JSZip.loadAsync(Buffer.from(await ex.arrayBuffer()));
+    const names=Object.keys(zip.files).filter(f=>f.startsWith('prints/')&&f.endsWith('.png'));
+    assert.equal(names.length,1);
+    const png=await zip.file(names[0])!.async('nodebuffer');
+    assert.match(names[0],/_120x60mm\.png$/);
+    const dpi=300/25.4;
+    assert.equal(png.readUInt32BE(16),Math.round(120*dpi));
+    assert.equal(png.readUInt32BE(20),Math.round(60*dpi));
+    const phys=png.indexOf(Buffer.from('pHYs'));
+    assert.ok(phys>0 && png.readUInt32BE(phys+4)===Math.round(300/0.0254));
+    assert.ok((await PDFDocument.load(await zip.file('techcard.pdf')!.async('nodebuffer'))).getPageCount()>=3);
+    return png;
+  };
+  const pixels=async (png:Buffer)=>{
+    const img=await loadImage(png), canvas=createCanvas(img.width,img.height);
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(img,0,0);
+    return {width:img.width,height:img.height,data:ctx.getImageData(0,0,img.width,img.height).data};
+  };
+  const oldOrder=await order();
+  const oldPng=await print(oldOrder);
+  // Старый экспорт должен сохранять прежние глифы, размер и горизонтальную подгонку.
+  const baseline=createCanvas(Math.round(120*300/25.4),Math.round(60*300/25.4));
+  const ctx=baseline.getContext('2d');
+  ctx.setTransform(300/25.4,0,0,300/25.4,0,0);
+  ctx.translate(60,30);
+  ctx.font='60px "DejaVu Sans"';
+  ctx.fillStyle=layer.color;
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.scale(120/ctx.measureText(layer.text).width,1);
+  ctx.fillText(layer.text,0,0);
+  const expected=await pixels(baseline.toBuffer('image/png'));
+  const actual=await pixels(oldPng);
+  assert.equal(Buffer.compare(Buffer.from(actual.data),Buffer.from(expected.data)),0,
+    'старый текст должен совпадать с ранее использовавшимся алгоритмом экспорта');
+
+  const typography={font:'serif',weight:'bold',italic:true,align:'right',lineHeight:1.35,letterSpacing:0.1};
+  const text='Длинная строка\nЯ';
+  const styled={...body,layers:[{...old.layers[0],text,typography}]};
+  const updated=await post(projectUrl,styled,'PUT');
+  assert.equal(updated.status,200,JSON.stringify(updated.body));
+  assert.deepEqual(updated.body.project.layers[0].typography,typography);
+  assert.equal(updated.body.project.layers[0].text,text);
+  const reopened=await j(await fetch(base+projectUrl));
+  assert.equal(reopened.status,200);
+  assert.deepEqual(reopened.body.project.layers[0],updated.body.project.layers[0]);
+  assert.deepEqual(updated.body.price,created.body.price,'новый стиль не изменяет габариты и тариф ДТФ');
+  const live=await post('/api/price',styled);
+  assert.equal(live.status,200);
+  assert.deepEqual(live.body.price,updated.body.price);
+
+  const styledOrder=await order();
+  const snapshot=db.getOrderSnapshot(styledOrder);
+  assert.deepEqual(snapshot?.project.layers[0].typography,typography);
+  assert.equal(snapshot?.project.layers[0].text,text);
+  const styledPng=await print(styledOrder);
+  const styledPixels=await pixels(styledPng);
+  const bands=[0,0];
+  const row=styledPixels.width*4;
+  for (let y=0;y<styledPixels.height;y++) {
+    for(let x=3;x<row;x+=4) if(styledPixels.data[y*row+x]>32)
+      bands[y<styledPixels.height/2?0:1]++;
+  }
+  assert.ok(bands.every(n=>n>100),'обе кириллические строки присутствуют в производственном PNG');
+  // Выравнивание многострочной надписи меняет позицию короткой строки, но не её физический box.
+  const shortLineCentroid=(r:Awaited<ReturnType<typeof pixels>>)=>{
+    let sum=0,count=0;
+    for(let y=Math.floor(r.height*0.6);y<r.height;y++) for(let x=0;x<r.width;x++){
+      if(r.data[(y*r.width+x)*4+3]>32) { sum+=x; count++; }
+    }
+    assert.ok(count>100,'короткая строка видна');
+    return sum/count;
+  };
+  const aligned=(align:'left'|'center')=>buildExport({
+    product:{...product,glbUrl:undefined}, pricing:DEFAULT_PRICING,uploadsDir:db.uploadsDir,
+    project:{...snapshot!.project,layers:snapshot!.project.layers.map(l=>({...l,
+      typography:{...l.typography!,align}}))},
+  });
+  const left=await aligned('left'),center=await aligned('center');
+  const leftPixels=await pixels(left.prints[0].png),centerPixels=await pixels(center.prints[0].png);
+  assert.equal(leftPixels.width,styledPixels.width);
+  assert.equal(centerPixels.height,styledPixels.height);
+  const a=shortLineCentroid(leftPixels),b=shortLineCentroid(centerPixels),c=shortLineCentroid(styledPixels);
+  assert.ok(a+styledPixels.width*0.1<b && b+styledPixels.width*0.1<c,
+    'короткая строка должна сдвигаться слева направо');
+  assert.ok(!styledPng.equals(oldPng));
+  assert.ok(!Object.hasOwn(db.getOrderSnapshot(oldOrder)!.project.layers[0],'typography'));
+  assert.ok((await print(oldOrder)).equals(oldPng),'изменение макета не должно менять экспорт старой заявки');
+
+  // Произвольные семейства, стили и значения вне допуска не проходят в сохранённый слой.
+  const invalid=await post(projectUrl,{...styled,layers:[{...styled.layers[0],typography:{
+    font:'../../evil.ttf',weight:'weird',italic:'true',align:'justify',lineHeight:999,letterSpacing:-5,
+    arbitrary:'not persisted',
+  }}]},'PUT');
+  assert.equal(invalid.status,200,JSON.stringify(invalid.body));
+  assert.deepEqual(invalid.body.project.layers[0].typography,{
+    font:'sans',weight:'normal',italic:false,align:'center',lineHeight:2,letterSpacing:0,
+  });
+  const badShape=await post(projectUrl,{...styled,layers:[{...styled.layers[0],typography:['sans']}]},'PUT');
+  assert.equal(badShape.status,200);
+  assert.ok(!Object.hasOwn(badShape.body.project.layers[0],'typography'));
+  assert.deepEqual(db.getOrderSnapshot(styledOrder)?.project.layers[0].typography,typography);
+});

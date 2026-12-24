@@ -1,4 +1,5 @@
 import type { Layer } from '../../shared/types';
+import { drawStyledText, normalizeTypography, typographyFontCss, type TextTypography } from '../../shared/textTypography';
 
 export class ApiError extends Error {
   constructor(message: string, public status = 0, public details: string[] = []) {
@@ -137,6 +138,34 @@ export function getImage(file: string): CanvasImageSource | null {
 
 export const FONT_FAMILY = '"DejaVu Sans", sans-serif';
 
+// Шрифты загружаются только при первом использовании конкретного начертания.
+// После загрузки обновляем оба предпросмотра, не дожидаясь следующей правки слоя.
+const textFontLoads = new Map<string, Promise<boolean>>();
+const textFontListeners = new Set<(ok:boolean) => void>();
+let loadedTextFontEpoch = 0;
+export const textFontEpoch = () => loadedTextFontEpoch;
+export function onTextFontLoaded(fn: (ok:boolean) => void): () => void {
+  textFontListeners.add(fn);
+  return () => textFontListeners.delete(fn);
+}
+export function ensureTextFont(t: TextTypography): Promise<boolean> {
+  const descriptor = typographyFontCss(t, 30);
+  let pending = textFontLoads.get(descriptor);
+  if (!pending) {
+    pending = document.fonts.load(descriptor, 'АаAa').then(faces => {
+      if (!faces.length) throw new Error('Шрифт не найден');
+      loadedTextFontEpoch++;
+      for (const listener of textFontListeners) listener(true);
+      return true;
+    }).catch(() => {
+      for (const listener of textFontListeners) listener(false);
+      return false;
+    });
+    textFontLoads.set(descriptor, pending);
+  }
+  return pending;
+}
+
 /** Рисует слой в системе координат детали (единицы = мм). Так же, как это делает серверный экспорт. */
 export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer) {
   ctx.save();
@@ -146,6 +175,13 @@ export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer) {
     const img = getImage(l.file);
     if (img) ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
   } else if (l.type === 'text' && l.text) {
+    const typography=normalizeTypography(l.typography);
+    if (typography) {
+      void ensureTextFont(typography);
+      drawStyledText(ctx, l);
+      ctx.restore();
+      return;
+    }
     ctx.font = `${l.height}px ${FONT_FAMILY}`;
     ctx.fillStyle = l.color ?? '#000000';
     ctx.textAlign = 'center';

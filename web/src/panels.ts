@@ -40,7 +40,7 @@ const order:Shortcut[]=[
   ['shirt','Изделие','select'],['color','Цвет изделия','.swatches'],['sizes','Размеры и тираж','.qty-row input'],['order','Стоимость и заявка','#price'],
 ];
 const design:Shortcut[]=[
-  ['image','Изображение','.sec .row button'],['text','Надпись','input[type=text]'],['layers','Слои','#layers'],['props','Параметры принта и детали','#props'],
+  ['image','Изображение','.sec .row button'],['text','Надпись','textarea.new-print-text'],['layers','Слои','#layers'],['props','Параметры принта и детали','#props'],
 ];
 
 export function panelControls(panel:HTMLElement, heading:HTMLElement) {

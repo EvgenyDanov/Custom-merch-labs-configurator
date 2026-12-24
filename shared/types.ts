@@ -1,6 +1,9 @@
 // Общие типы сервера и клиента. Все размеры и координаты в миллиметрах,
 // ось Y направлена вниз (как в SVG), начало координат детали в левом верхнем углу её габарита.
 
+import type { TextTypography } from './textTypography';
+export type { TextTypography } from './textTypography';
+
 export type Pt = [number, number];
 
 export type Side = 'front' | 'back' | 'left' | 'right' | 'other';
@@ -108,6 +111,8 @@ export interface Layer {
   text?: string;
   color?: string;
   fontFamily?: 'DejaVu Sans' | 'Arial' | 'Georgia' | 'Courier New';
+  /** Новое форматирование. Без него прежний рендер надписи не меняется. */
+  typography?: TextTypography;
   /** Центр слоя и размеры, мм на лекале, в системе координат детали. */
   cx: number;
   cy: number;

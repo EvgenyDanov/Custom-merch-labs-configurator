@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.ts';
+import { TYPOGRAPHY_FONTS } from '../shared/textTypography.ts';
 
 // Проверяем сборку после удаления dev-зависимостей, без рабочих данных и получателей.
 const dataDir = mkdtempSync(join(tmpdir(), 'custom-merch-check-'));
@@ -30,8 +31,11 @@ try {
       assert.ok(assets.size, 'Нет ресурсов страницы ' + path);
       for (const asset of assets) await (await read(asset)).arrayBuffer();
     }
-    await (await read('/fonts/DejaVuSans.ttf')).arrayBuffer();
-    console.log('Проверены SQLite, API, вход администратора, страницы, сборка и шрифт.');
+    for (const { file } of TYPOGRAPHY_FONTS) {
+      const bytes = await (await read('/fonts/' + file)).arrayBuffer();
+      assert.ok(bytes.byteLength > 1000, file);
+    }
+    console.log('Проверены SQLite, API, вход администратора, страницы, сборка и шрифты.');
   } finally {
     server.close();
     instance.close();

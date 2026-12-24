@@ -1,6 +1,6 @@
 # Сторонние компоненты
 
-Проверено 2026-11-27 по package.json установленных пакетов. Шрифт DejaVu Sans: server/assets/fonts/DejaVu-LICENSE.txt.
+Проверено 2026-11-27 по package.json установленных пакетов. Исходный шрифт DejaVu Sans: server/assets/fonts/DejaVu-LICENSE.txt. Дополнительные начертания DejaVu Sans, Serif и Sans Mono 2.37 получены из [официального релиза](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37); лицензия: server/assets/fonts/DejaVu-2.37-LICENSE.txt. Исходный ttf не заменён для сохранения старых макетов.
 
 | Пакет | Версия | Лицензия | Где |
 | --- | --- | --- | --- |

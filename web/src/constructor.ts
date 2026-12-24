@@ -5,7 +5,8 @@ import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
 import { garmentPrice, selectedOption, sewing, stockColors, optionLabel } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
-import { ApiError, api, h, uuid } from './api';
+import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded } from './api';
+import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, type TextTypography } from '../../shared/textTypography';
 import { channels, channelKeys, contactProblem, formatPhone, telegramProfile, type Channel } from '../../shared/contact';
 import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
@@ -225,13 +226,19 @@ async function trimLayer(layer:Layer,button:HTMLButtonElement) {
 
 function addText(text: string, color: string) {
   const z = editor.placementArea();
-  if (!z || !text.trim()) return;
+  text = text.trim();
+  if (!z || !text) return false;
+  if (state.layers.length >= 50) { toast('Слишком много слоёв (максимум 50).', true); return false; }
   const c = document.createElement('canvas').getContext('2d')!;
   const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
-  const hMm = Math.min(30, (sideways ? z.w : z.h) * 0.2);
-  c.font = `${hMm}px "DejaVu Sans"`;
-  const wMm = Math.min(Math.max(c.measureText(text).width, 5), (sideways ? z.h : z.w) * 0.9);
-  addLayer({ pieceId: z.piece.id, type: 'text', text: text.trim(), color, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: wMm, height: hMm });
+  const typography = {...DEFAULT_TYPOGRAPHY};
+  const lines = text.split(/\r?\n/);
+  const lineCount = 1 + (lines.length - 1) * typography.lineHeight;
+  const hMm = Math.max(1, Math.min(30 * lineCount, (sideways ? z.w : z.h) * 0.8, (sideways ? z.w : z.h) * 0.2 * lineCount));
+  c.font = typographyFontCss(typography, hMm / lineCount);
+  const wMm = Math.max(1, Math.min(Math.max(...lines.map(line => c.measureText(line).width), 5), (sideways ? z.h : z.w) * 0.9));
+  addLayer({ pieceId: z.piece.id, type: 'text', text, color, typography, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: wMm, height: hMm });
+  return true;
 }
 
 function removeLayer(id: string) {
@@ -573,19 +580,19 @@ function section(title: string, ...children: Array<Node | string>) {
 }
 
 function layersSection() {
-  const textIn = h('input', { type: 'text', placeholder: 'Надпись', maxLength: 100, 'aria-label': 'Текст надписи' });
+  const textIn = h('textarea', { class: 'new-print-text', rows: 2, placeholder: 'Надпись', maxLength: 100, 'aria-label': 'Текст надписи' });
   const garment = state.color;
   const colorIn = h('input', { type: 'color', value: isDarkColor(garment) ? '#ffffff' : '#111111', 'aria-label': 'Цвет надписи' });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
   return section('Принты',
     h('div', { class: 'row' }, h('button', { class: 'grow', onclick: () => file.click() }, '＋ Изображение'), file),
     h('div', { class: 'muted small-t' }, 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
-    h('div', { class: 'row' }, textIn, colorIn, h('button', { onclick: () => { addText(textIn.value, colorIn.value); textIn.value = ''; } }, 'Добавить')),
+    h('div', { class: 'new-text-print' }, textIn, h('div', { class: 'row' }, colorIn, h('button', { class: 'grow', onclick: () => { if (addText(textIn.value, colorIn.value)) textIn.value=''; } }, 'Добавить'))),
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
 }
 
 function layerTitle(l: Layer): string {
-  return l.type === 'text' ? `«${l.text}»` : (l.file && labels.get(l.file)) || 'Изображение';
+  return l.type === 'text' ? `«${(l.text ?? '').replace(/\s+/g,' ')}»` : (l.file && labels.get(l.file)) || 'Изображение';
 }
 
 function renderLayers() {
@@ -624,6 +631,57 @@ function setDisplayUnit(u: 'mm' | 'cm' | 'in') {
   redrawRulers();
 }
 
+function textControls(l: Layer, apply: () => void, title:HTMLElement) {
+  let t = normalizeTypography(l.typography) ?? {...DEFAULT_TYPOGRAPHY};
+  const buttons: Array<{button:HTMLButtonElement; active:() => boolean}> = [];
+  const update = (patch:Partial<TextTypography>) => {
+    t = {...t, ...patch};
+    l.typography = t;
+    void ensureTextFont(t);
+    apply();
+    rememberDesign();
+    for (const {button,active} of buttons) button.setAttribute('aria-pressed',String(active()));
+  };
+  const button = (label:string, caption:string, active:() => boolean, patch:() => Partial<TextTypography>, cls='') => {
+    const b = h('button',{type:'button',class:'chip text-style-button '+cls,title:label,'aria-label':label,'aria-pressed':String(active()),onclick:()=>update(patch())},caption);
+    buttons.push({button:b,active});
+    return b;
+  };
+  const family = h('select',{'aria-label':'Шрифт',onchange:(e:Event)=>update({font:(e.target as HTMLSelectElement).value as TextTypography['font']})},
+    ...([['sans','DejaVu Sans'],['serif','DejaVu Serif'],['mono','DejaVu Sans Mono']] as const).map(([v,label])=>h('option',{value:v,selected:v===t.font},label)));
+  const number = (label:string, key:'lineHeight'|'letterSpacing', min:number,max:number,step:number) => {
+    const input = h('input',{type:'number','aria-label':label,min,max,step,value:t[key],onchange:()=>{
+      if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) { input.value=String(t[key]); return; }
+      const n = Math.round(Math.max(min, Math.min(max,input.valueAsNumber))*100)/100;
+      input.value=String(n);
+      update({[key]:n});
+    }});
+    return h('label',{class:'f'},h('span',{},label),input);
+  };
+  const text = h('textarea',{rows:3,maxLength:100,value:l.text??'','aria-label':'Текст',oninput:(e:Event)=>{
+    l.text=(e.target as HTMLTextAreaElement).value;
+    if (/\n/.test(l.text) && !normalizeTypography(l.typography)) {
+      l.typography={...t};
+      void ensureTextFont(t);
+    }
+    title.textContent=layerTitle(l);
+    apply();
+    renderLayers();
+  }});
+  return h('div',{class:'text-controls'},
+    h('label',{class:'f'},h('span',{},'Текст'),text),
+    h('div',{class:'row'},h('label',{class:'f grow'},h('span',{},'Шрифт'),family),
+      h('label',{class:'f'},h('span',{},'Цвет'),h('input',{type:'color',value:l.color??'#000000','aria-label':'Цвет',oninput:(e:Event)=>{l.color=(e.target as HTMLInputElement).value;apply();}}))),
+    h('div',{class:'text-style-buttons',role:'group','aria-label':'Начертание и выравнивание'},
+      button('Полужирный','Ж',()=>t.weight==='bold',()=>({weight:t.weight==='bold'?'normal':'bold'}),'text-style-bold'),
+      button('Курсив','К',()=>t.italic,()=>({italic:!t.italic}),'text-style-italic'),
+      button('По левому краю текста','≡',()=>t.align==='left',()=>({align:'left'}),'text-align-left'),
+      button('По центру текста','≡',()=>t.align==='center',()=>({align:'center'}),'text-align-center'),
+      button('По правому краю текста','≡',()=>t.align==='right',()=>({align:'right'}),'text-align-right')),
+    h('div',{class:'grid2'},number('Интервал строк','lineHeight',1,2,0.1),number('Межбуквенный (em)','letterSpacing',0,0.3,0.01)),
+    h('div',{class:'muted small-t'},'Размер надписи для печати задаётся шириной и высотой ниже. Выравнивание влияет на строки внутри надписи.'));
+}
+
 function renderProps() {
   const box = document.getElementById('props');
   if (!box) return;
@@ -647,15 +705,14 @@ function renderProps() {
   const apply = () => { editor.refresh(); sync(false); };
   const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
+  const title = h('b',{class:'grow layer-title'},layerTitle(l));
   box.append(h('div', { class: 'props', onchange: rememberDesign },
-    h('div', { class: 'row' }, h('b', { class: 'grow' }, layerTitle(l)), dpiBadge = h('span', { class: 'badge' })),
+    h('div', { class: 'row' }, title, dpiBadge = h('span', { class: 'badge' })),
     l.file?.endsWith('.png') ? h('button',{class:'small',type:'button',
       onclick:(event:Event)=>trimLayer(l,event.currentTarget as HTMLButtonElement)},'Обрезать прозрачные поля') : null,
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
     h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт. Alt отключает привязку к центру. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.'),
-    l.type === 'text' ? h('div', { class: 'row' },
-      h('input', { type: 'text', value: l.text ?? '', maxLength: 100, 'aria-label': 'Текст', oninput: (e: Event) => { l.text = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } }),
-      h('input', { type: 'color', value: l.color ?? '#000000', 'aria-label': 'Цвет', oninput: (e: Event) => { l.color = (e.target as HTMLInputElement).value; editor.refresh(); sync(false); } })) : null,
+    l.type === 'text' ? textControls(l,apply,title) : null,
     h('div', { class: 'grid2' },
       num('w', `Ширина, ${unitLabel()}`, (v) => { if (v < 1) return; l.width = v / k; if (l.type === 'image') l.height = l.width * ratio; apply(); }),
       num('h', `Высота, ${unitLabel()}`, (v) => { if (v < 1) return; l.height = v / k; if (l.type === 'image') l.width = l.height / ratio; apply(); }),
@@ -823,6 +880,7 @@ async function boot() {
   const side = $('side');
   try {
     await document.fonts.load('30px "DejaVu Sans"', 'Аа');
+    if (!await ensureTextFont(DEFAULT_TYPOGRAPHY)) toast('Не удалось загрузить шрифт. Проверьте соединение и обновите страницу.',true);
   } catch {
     /* шрифт подтянется позже */
   }
@@ -906,7 +964,18 @@ async function boot() {
   editor.setInsets(RULER_LEFT, RULER_TOP + 44); // ниже панели инструментов
   if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__cm', { get: () => ({ editor, preview, state }) });
   editor.onChange = (final) => sync(final);
-  editor.onInteract = (active) => { interacting=active; preview.setInteracting(active); };
+  let textFontRefreshPending = false;
+  onTextFontLoaded(ok => {
+    if (!ok) { toast('Не удалось загрузить шрифт. Проверьте соединение и обновите страницу.',true); return; }
+    if (!product) return;
+    if (interacting) textFontRefreshPending=true;
+    else editor.refresh();
+    preview.redrawTextures();
+  });
+  editor.onInteract = (active) => {
+    interacting=active; preview.setInteracting(active);
+    if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
+  };
   editor.onSelect = () => { renderLayers(); renderProps(); };
   $('face-front').onclick = () => preview.face('front');
   $('face-back').onclick = () => preview.face('back');

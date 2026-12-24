@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
 import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
-import { drawLayerMm, onImageLoaded } from './api';
+import { drawLayerMm, onImageLoaded, textFontEpoch } from './api';
 import { TextileMap } from './textileMap';
 import { forMesh } from '../../shared/textile';
 
@@ -512,8 +512,9 @@ export class Preview3D {
   /** Подпись содержимого детали: перерисовываем только те детали, где что-то изменилось. */
   private zoneSignature(zone: PrintZone): string {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
-    const ls = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible).map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color]);
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch,this.product&&forMesh(this.product,zone.key)]);
+    const layers = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible);
+    const ls = layers.map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, ls, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
