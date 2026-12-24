@@ -5,6 +5,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import type { Piece, PriceResponse, Product, Project } from '../../shared/types';
 import { hexToRgb } from '../../shared/colors';
+import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { arrange, box } from '../../shared/layout';
 import { placement } from './placement';
 import type { PrintFile } from './export';
@@ -130,7 +131,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     }
 
     const info=sewing(product,project);
-    const notes = [optionLabel(product,project.optionId),
+    const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
     const description = wrap(notes || product.name+' · '+project.technique, W-2*M-16, 10.5);
@@ -140,7 +141,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       const first = sheet('Техническое задание · Описание и макет');
       text(first, product.name, M, 96, 22, ink, 570);
       text(first, ref, 630, 94, 14, muted, 180);
-      const colorName=info.stock?.name;
+      const colorName=project.supplierColor?.code ?? info.stock?.name;
       const rows = [
         ['Тираж', project.quantity + ' шт.', 110],
         ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 225],

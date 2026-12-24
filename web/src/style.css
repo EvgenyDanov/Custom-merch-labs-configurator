@@ -601,3 +601,24 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 @media(max-width:620px) { .font-upload-form .grid2 { grid-template-columns:minmax(0,1fr); } }
 
 .font-rename-form:not([hidden]) { display:grid; gap:8px; min-width:0; }
+
+/* Дополнительные палитры тканей: не меняют существующие складские цвета. */
+.supplier-palette-button { align-self:flex-start; }
+.supplier-color-name { overflow-wrap:anywhere; }
+.supplier-palette-dialog { width:min(580px,94vw); max-height:88dvh; overflow-y:auto; }
+.supplier-palette-dialog[open] { display:grid; gap:12px; }
+.supplier-palette-dialog p { margin:0; }
+.supplier-picker-body,.supplier-grid-section { display:grid; gap:10px; min-width:0; }
+.supplier-grid-section button[hidden] { display:none; }
+.supplier-colors { display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap:7px; min-width:0; }
+.supplier-color { display:grid; gap:4px; background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:6px; min-width:0; text-align:center; box-shadow:none; }
+.supplier-color[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); }
+.supplier-color-sample { display:block; height:36px; border:1px solid var(--line); border-radius:6px; }
+.supplier-color-code { font-size:11px; font-weight:600; overflow-wrap:anywhere; }
+.supplier-color-hex { font-size:10px; }
+.supplier-palette-list,.supplier-scope-list { display:grid; gap:8px; min-width:0; }
+.supplier-palette-card { display:grid; gap:8px; border:1px solid var(--line); border-radius:var(--r); padding:12px; min-width:0; overflow-wrap:anywhere; }
+.supplier-scope-row { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:6px 8px; overflow-wrap:anywhere; }
+.supplier-scope-controls { display:grid; gap:8px; }
+.supplier-palette-upload input[type=file] { min-width:0; width:100%; overflow:hidden; }
+@media(max-width:430px) { .supplier-palette-dialog { padding:14px; } .supplier-colors { grid-template-columns:repeat(auto-fill,minmax(68px,1fr)); } }

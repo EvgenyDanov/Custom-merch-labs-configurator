@@ -57,9 +57,11 @@ export function stockColors(p:Product,id?:string) {
   return selectedOption(p,id)?.colors ?? p.colors;
 }
 
-export function sewing(p:Product,s:Pick<Project,'optionId'|'color'|'quantity'>) {
+export function sewing(p:Product,s:Pick<Project,'optionId'|'color'|'quantity'|'supplierColor'>) {
   const item=selectedOption(p,s.optionId) ?? p;
-  const stock=item.colors.find(c=>c.hex.toLowerCase()===s.color.toLowerCase());
+  // Экранный HEX поставщика может совпадать у разных физических оттенков.
+  // Выбор артикула поставщика не подтверждает наличие этой ткани на складе.
+  const stock=s.supplierColor ? undefined : item.colors.find(c=>c.hex.toLowerCase()===s.color.toLowerCase());
   const minimum=stock ? undefined : item.sewingMinimum;
   const needsApproval=!!minimum && s.quantity<minimum;
   const message=stock ? '' : 'Этот цвет доступен только под пошив.'+

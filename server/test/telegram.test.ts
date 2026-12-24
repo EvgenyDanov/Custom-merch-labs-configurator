@@ -73,3 +73,20 @@ test('Telegram: лимит подписи учитывает разметку и
   assert.ok(text.endsWith('<code>' + '🚀 &amp; '.repeat(400) + '</code>'));
   assert.ok(!text.includes('Полностью в ТЗ.'));
 });
+
+
+test('Telegram: длинный код поставщика никогда не обрезается в лимите подписи',()=>{
+  const code='TEST-'+ 'X'.repeat(75),supplier='П'.repeat(100),paletteName='Н'.repeat(100);
+  const customer={...order.customer,name:'А'.repeat(100),vk:undefined,email:'a'.repeat(64)+'@'+'b'.repeat(51)+'.org',comment:'Б'.repeat(2000)};
+  const full:Order={...order,customer,productName:'А'.repeat(120),optionLabel:'A & B '.repeat(300),madeToOrder:true,
+    needsApproval:true,sewingMinimum:100000,sizeQuantities:Object.fromEntries(Array.from({length:30},(_,i)=>['Размер изделия '+i,1])),
+    supplierColor:{paletteId:'fake-palette',colorId:'fake-color',supplier,paletteName,code,hex:'#000000'}};
+  for (const target of ['media','text'] as const) {
+    const caption=orderCaption(full,target);
+    const visible=caption.replace(/<[^>]+>/g,'').replace(/&amp;/g,'&');
+    assert.ok(visible.length<=(target==='media'?1024:4096),String(visible.length));
+    assert.ok(caption.includes('<code>'+code+'</code>'));
+    assert.ok(visible.includes(customer.email));
+    assert.ok(visible.includes('Нужно согласовать тираж'));
+  }
+});

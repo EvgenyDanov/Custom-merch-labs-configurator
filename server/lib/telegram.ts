@@ -37,7 +37,14 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
   const { customer: c, price } = order;
   const value = (s: string, max: number) => escapeHtml(short(s, max));
   const hex = order.color.toUpperCase();
-  const color = order.colorName && order.colorName.toUpperCase() !== hex ? value(order.colorName, 55) + ' ' : '';
+  const ordinaryColor = order.colorName && order.colorName.toUpperCase() !== hex ? value(order.colorName, 55) + ' ' : '';
+  const colorFor = (compact=false) => {
+    const supplier=order.supplierColor;
+    if (!supplier) return ordinaryColor;
+    // Артикул нельзя обрезать, его копируют для заказа ткани. Полное название
+    // поставщика и палитры остаётся в техкарте и текстовом уведомлении.
+    return copyable(supplier.code) + ' · ' + (compact ? '' : target==='media' ? value(supplier.supplier,35)+' · ' : value(supplier.supplier,100)+' · '+value(supplier.paletteName,100)+' · ');
+  };
   const calculation = price
     ? '<b>Предварительный расчёт</b>\n' +
       (price.garmentTotal === null ? 'Изделия · по запросу\nПечать · ' :
@@ -48,13 +55,13 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
     : '<b>Стоимость по запросу</b>';
   const sizes = Object.entries(order.sizeQuantities ?? {}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
   const length=(s:string)=>s.replace(/<\/?(?:b|code)>/g,'').replace(/&(?:amp|lt|gt);/g,'x').length;
-  const detailsFor = (optionLimit:number, sizeLimit:number) => [
+  const detailsFor = (optionLimit:number, sizeLimit:number, compactSupplier=false) => [
     `<b>Заявка №${order.id} · ${value(order.productName, 100)}</b>`,
     ...(order.optionLabel ? ['Вариант · '+value(order.optionLabel,optionLimit)] : []),
     order.sizeQuantities ? 'Тираж <b>' + order.quantity + ' шт.</b>\n' +
       value(sizes,sizeLimit)+(sizes.length>sizeLimit && target==='media'?' (все размеры в ТЗ)':'') :
     `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,
-    'Цвет · ' + color + copyable(hex),
+    'Цвет · ' + colorFor(compactSupplier) + copyable(hex),
     ...(order.madeToOrder ? ['<b>'+sewingLabel(order)+'</b>'] : []),
     'Печать · ' + value(order.technique, 90),
     '',
@@ -71,6 +78,8 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
   const media=target==='media';
   let details=media ? detailsFor(125,160) : detailsFor(600,650);
   if (media && length(details)>970) details=detailsFor(72,55);
+  if (media && order.supplierColor && length(details)>1000) details=detailsFor(35,25,true);
+  if (!media && order.supplierColor && length(details)+c.comment.length+24>4096) details=detailsFor(300,300);
   if (!c.comment) return details;
   const text = details + '\n\n<b>Комментарий</b>\n';
   // В текстовое сообщение без файлов помещается весь комментарий формы (до 2000 символов).

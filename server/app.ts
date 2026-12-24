@@ -9,6 +9,7 @@ import { validTextile,validMeshTextiles,type Textile,type MeshTextile } from '..
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
 import { FontCatalog, FONT_FILE_LIMIT } from './lib/fonts';
+import { SupplierPalettes, PALETTE_FILE_LIMIT } from './lib/supplierPalettes';
 import type { TypographyFontId } from '../shared/textTypography';
 import { parseNotice } from '../shared/notice';
 import { iconPath, logoMaxBytes } from '../shared/branding';
@@ -69,6 +70,7 @@ export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
   const db = new Db(opts.dataDir);
   const fonts = new FontCatalog(db);
+  const supplierPalettes = new SupplierPalettes(db);
   const app = express();
   const exportSlot = limiter(2);
   const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
@@ -131,7 +133,9 @@ export function createApp(opts: AppOptions) {
     });
     const optionId = body?.optionId ?? existing?.optionId ?? product.options?.[0]?.id;
     if (optionId!==undefined && !selectedOption(product,optionId)) throw new HttpError(400,'Выберите доступный вариант изделия.');
+    if (body?.supplierColor!=null && (typeof body.color!=='string' || !HEX.test(body.color))) throw new HttpError(400,'Укажите HEX выбранного цвета поставщика.');
     const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff';
+    const supplierColor = supplierPalettes.normalize(body?.supplierColor, product.id, optionId, color.toLowerCase(), existing);
     const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
     let quantity = Math.round(num(body?.quantity, 1, 100000, 1));
     let sizeQuantities: Record<string, number> | undefined;
@@ -156,6 +160,7 @@ export function createApp(opts: AppOptions) {
       productId: product.id,
       productVersion: product.version,
       color,
+      ...(supplierColor ? { supplierColor } : {}),
       size,
       technique,
       quantity, sizeQuantities, optionId,
@@ -183,6 +188,22 @@ export function createApp(opts: AppOptions) {
   });
 
   app.get('/api/fonts', (_req, res) => res.set('Cache-Control','no-store').json(fonts.list()));
+  function paletteTarget(req: Request) {
+    if (typeof req.query.productId!=='string' || !req.query.productId) throw new HttpError(400,'Выберите изделие для палитры.');
+    const product=latestProduct(req.query.productId);
+    if (req.query.optionId!==undefined && typeof req.query.optionId!=='string') throw new HttpError(400,'Выберите вариант изделия.');
+    const optionId=(req.query.optionId || product.options?.[0]?.id) as string|undefined;
+    if (optionId!==undefined && !selectedOption(product,optionId)) throw new HttpError(400,'Выберите доступный вариант изделия.');
+    return {productId:product.id,optionId};
+  }
+  app.get('/api/supplier-palettes', (req,res)=>{
+    const {productId,optionId}=paletteTarget(req);
+    res.set('Cache-Control','no-store').json(supplierPalettes.list(productId,optionId));
+  });
+  app.get('/api/supplier-palettes/:id', (req,res)=>{
+    const {productId,optionId}=paletteTarget(req);
+    res.set('Cache-Control','no-store').json(supplierPalettes.detail(String(req.params.id),productId,optionId));
+  });
   app.get('/api/branding', (_req, res) => {
     res.set('Cache-Control', 'no-store').json(getBranding(db));
   });
@@ -386,6 +407,14 @@ export function createApp(opts: AppOptions) {
     res.status(201).json(fonts.create(req.body?.name,files));
   });
   app.patch('/api/admin/fonts/:id', ...adminGuard, (req,res)=>res.json(fonts.update(String(req.params.id),req.body)));
+
+  app.get('/api/admin/supplier-palettes', ...adminGuard, (_req,res)=>res.set('Cache-Control','no-store').json(supplierPalettes.listAdmin()));
+  app.get('/api/admin/supplier-palettes/:id', ...adminGuard, (req,res)=>res.set('Cache-Control','no-store').json(supplierPalettes.detailAdmin(String(req.params.id))));
+  const supplierUpload=multer({storage:multer.memoryStorage(),limits:{fileSize:PALETTE_FILE_LIMIT,files:1,fields:2,fieldSize:512,parts:4}}).single('file');
+  app.post('/api/admin/supplier-palettes', ...adminGuard, uploadSlots(1), supplierUpload, (req,res)=>{
+    res.status(201).json(supplierPalettes.create(req.body?.name,req.body?.supplier,req.file));
+  });
+  app.patch('/api/admin/supplier-palettes/:id', ...adminGuard,(req,res)=>res.json(supplierPalettes.update(String(req.params.id),req.body)));
 
   const transferUrl = '/api/admin/transfer';
   const transferUpload = multer({limits:{fileSize:transferLimit, files:1, fields:6, fieldSize:128}}).single('file');
@@ -930,7 +959,7 @@ export function createApp(opts: AppOptions) {
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else if (err instanceof multer.MulterError) {
-      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : 20;
+      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : _req.path === '/api/admin/supplier-palettes' ? 3 : 20;
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
     } else if ((err as any)?.type === 'entity.too.large') {
       res.status(413).json({error:'Превышен размер запроса.'});

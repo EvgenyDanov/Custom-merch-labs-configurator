@@ -3,6 +3,8 @@
 
 import type { TextTypography } from './textTypography';
 export type { TextTypography } from './textTypography';
+import type { SupplierColorSelection } from './supplierPalettes';
+export type { SupplierColorSelection } from './supplierPalettes';
 
 export type Pt = [number, number];
 
@@ -133,6 +135,7 @@ export interface Project {
   productId: string;
   productVersion: number;
   color: string;
+  supplierColor?: SupplierColorSelection;
   size: string;
   technique: string;
   quantity: number;
@@ -262,6 +265,7 @@ export interface Order {
   size: string;
   color: string;
   colorName?: string;
+  supplierColor?: SupplierColorSelection;
   technique: string;
   quantity: number;
   sizeQuantities?: Record<string, number>;

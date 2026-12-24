@@ -25,6 +25,7 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
         size: order.size,
         sizeQuantities: order.sizeQuantities,
         color: order.color,
+        ...(order.supplierColor ? {colorName:order.colorName, supplierColor:order.supplierColor} : {}),
         technique: order.technique,
         quantity: order.quantity,
         total: order.price?.total ?? null,

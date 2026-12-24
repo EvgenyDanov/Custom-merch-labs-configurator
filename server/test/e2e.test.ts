@@ -22,6 +22,7 @@ import { gridProblem, moveLayers, ratios, sizedProduct } from '../../shared/sizi
 import { effectiveDpi } from '../../shared/prints';
 import { DEFAULT_PRICING } from '../lib/defaultPricing';
 import type { Layer, Product, Project } from '../../shared/types';
+import { fakeColorExpert, fakeColorExpertRecord } from './supplier-fixture';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
 const TOKEN = 'test-token-123456';
@@ -1415,4 +1416,215 @@ test('Библиотека шрифтов: защита загрузки, пос
     fs.renameSync(backupPath,boldPath);
   }
   assert.ok((await print(originalOrder)).equals(customPrint),'восстановленный файл возвращает прежний экспорт');
+});
+
+
+test('Палитры поставщика: безопасный импорт, область варианта, точный цвет и снимок заявки',async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'labs-synthetic-palettes-'));
+  let current:ReturnType<typeof createApp>|undefined;
+  let server:http.Server|undefined;
+  async function start(){
+    current=createApp({dataDir,adminToken:TOKEN});
+    server=current.app.listen(0,'127.0.0.1');
+    await new Promise<void>(resolve=>server!.once('listening',resolve));
+    return 'http://127.0.0.1:'+(server!.address() as AddressInfo).port;
+  }
+  async function stop(){
+    if(server) await new Promise<void>(resolve=>server!.close(()=>resolve()));
+    server=undefined;
+    current?.close();current=undefined;
+  }
+  t.after(async()=>{ await stop();fs.rmSync(dataDir,{recursive:true,force:true}); });
+  let base=await start();
+  const url='/api/admin/supplier-palettes', publicUrl='/api/supplier-palettes';
+  const baseHeaders={...admin,...JSON_H};
+  const get=async(suffix:string,headers?:Record<string,string>)=>j(await fetch(base+suffix,{headers}));
+  const request=async(suffix:string,method:string,body:unknown,headers:Record<string,string>=baseHeaders)=>
+    j(await fetch(base+suffix,{method,headers,body:JSON.stringify(body)}));
+  const post=async(suffix:string,body:unknown,method='POST')=>request(suffix,method,body,JSON_H);
+
+  const fakeRows=[
+    fakeColorExpertRecord('TEST-GRAY',25), fakeColorExpertRecord('TEST-WHITE',100,false),
+    fakeColorExpertRecord('TEST-BLACK',0),
+  ];
+  const form=(bytes=fakeColorExpert(fakeRows),name='Палитра A (тест)',supplier='Поставщик A (тест)',filename='synthetic.colors')=>{
+    const f=new FormData();
+    f.set('name',name);f.set('supplier',supplier);
+    f.set('file',new Blob([new Uint8Array(bytes)],{type:'application/octet-stream'}),filename);
+    return f;
+  };
+  const upload=(f:FormData,headers?:Record<string,string>)=>fetch(base+url,{method:'POST',headers,body:f}).then(j);
+  assert.equal((await get(url)).status,401);
+  assert.equal((await upload(form())).status,401);
+  assert.deepEqual((await get(url,admin)).body,[]);
+  for(const file of [
+    Buffer.from('not base64\n1'),fakeColorExpert(fakeRows,'2'),fakeColorExpert({colors:fakeRows}),
+    fakeColorExpert([]),
+    fakeColorExpert([fakeRows[0],{...fakeRows[1],name:'test-gray'}]),
+    fakeColorExpert([{...fakeRows[0],lab_data_l:101}]),
+    fakeColorExpert([{...fakeRows[0],spectral_info:'not json'}]),
+    fakeColorExpert([fakeColorExpertRecord('TEST-INVALID',201)]),
+    fakeColorExpert([{...fakeRows[0],spectral_info:JSON.stringify({...JSON.parse(fakeRows[0].spectral_info),spectral_data:[25]})}]),
+    fakeColorExpert([{...fakeRows[0],spectral_info:JSON.stringify({...JSON.parse(fakeRows[0].spectral_info),lab_only:true})}]),
+    fakeColorExpert([{...fakeRows[0],spectral_info:JSON.stringify({...JSON.parse(fakeRows[0].spectral_info),spectral_data:[9,0,0,0,...Array(31).fill(25),...Array(8).fill(0)]})}]),
+  ]){
+    const invalid=await upload(form(file),admin);
+    assert.equal(invalid.status,400,JSON.stringify(invalid.body));
+  }
+  assert.equal((await upload(form(fakeColorExpert(fakeRows),'Тест','Тест','synthetic.txt'),admin)).status,400);
+  assert.deepEqual((await get(url,admin)).body,[],'невалидный импорт не должен создавать палитру');
+
+  const created=await upload(form(),admin);
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const palette=created.body,id=palette.id;
+  assert.equal(palette.colorCount,3);
+  assert.equal(palette.active,true);
+  assert.deepEqual(palette.scope,[]);
+  assert.equal((await get(url+'/'+id)).status,401);
+  assert.equal((await request(url+'/'+id,'PATCH',{active:false},JSON_H)).status,401);
+  const created2=await upload(form(fakeColorExpert([fakeColorExpertRecord('TEST-SECOND',60)]),'Палитра B (тест)','Поставщик B (тест)'),admin);
+  assert.equal(created2.status,201,JSON.stringify(created2.body));
+  assert.equal((await get(url,admin)).body.length,2);
+
+  const {product:draft}=await makePublished(base);
+  const options=[
+    {id:'thin-test',name:'Лёгкая (тест)',properties:[],colors:[{name:'Белый',hex:'#ffffff'}],sewingMinimum:10,rates:[400,350,300,250]},
+    {id:'heavy-test',name:'Плотная (тест)',properties:[],colors:[{name:'Синий',hex:'#abcdef'}],sewingMinimum:30,rates:[600,550,500,450]},
+  ];
+  const edit='/api/admin/products/'+draft.id;
+  assert.equal((await request(edit,'PUT',{options})).status,200);
+  const pub=await request(edit+'/publish','POST',{});
+  assert.equal(pub.status,200,JSON.stringify(pub.body));const product=pub.body;
+  const front=product.pieces.find((p:any)=>p.side==='front');
+  const scopeQuery=(option:string,productId=product.id)=>'?productId='+encodeURIComponent(productId)+'&optionId='+encodeURIComponent(option);
+  const thin=scopeQuery('thin-test'),heavy=scopeQuery('heavy-test');
+
+  // До запроса палитры список изделий и карточка не содержат цветов поставщика.
+  for(const r of [await get('/api/products'),await get('/api/products/'+product.id)]){
+    assert.equal(r.status,200);
+    assert.ok(!JSON.stringify(r.body).includes('TEST-GRAY'));
+    assert.ok(!JSON.stringify(r.body).includes('spectral_info'));
+  }
+  const query=(suffix='',q=heavy)=>get(publicUrl+suffix+q);
+  const all=await query();
+  assert.equal(all.status,200);
+  assert.deepEqual(new Set(all.body.map((p:any)=>p.id)),new Set([id,created2.body.id]));
+  for(const summary of all.body){
+    assert.deepEqual(Object.keys(summary).sort(),['colorCount','id','name','supplier']);
+  }
+  const adminDetail=await get(url+'/'+id,admin);
+  assert.equal(adminDetail.status,200);
+  const detail=await query('/'+id);
+  assert.equal(detail.status,200);
+  assert.equal(detail.body.name,palette.name);
+  assert.equal(detail.body.supplier,palette.supplier);
+  assert.equal(detail.body.colors.length,3);
+  const rgb=Object.fromEntries(detail.body.colors.map((c:any)=>[c.code,c.hex.toLowerCase()]));
+  assert.deepEqual(rgb,{'TEST-GRAY':'#898989','TEST-WHITE':'#ffffff','TEST-BLACK':'#000000'});
+  for(const r of [detail.body,adminDetail.body]) for(const color of r.colors){
+    assert.deepEqual(Object.keys(color).sort(),['code','hex','id'],'публичный каталог не возвращает LAB/спектральные измерения');
+  }
+
+  // Один HEX складского цвета и образца поставщика не гарантирует совпадение физической ткани.
+  const white=detail.body.colors.find((c:any)=>c.code==='TEST-WHITE');
+  const whiteBody={productId:product.id,optionId:'thin-test',size:'M',quantity:5,color:'#ffffff',
+    layers:[{pieceId:front.id,type:'text',text:'Merch',color:'#112233',cx:front.width/2,cy:150,width:120,height:60}]};
+  const stock=await post('/api/projects',whiteBody);
+  assert.equal(stock.status,201);
+  const supplierWhite=await post('/api/projects',{...whiteBody,supplierColor:{paletteId:id,colorId:white.id}});
+  assert.equal(supplierWhite.status,201);
+  assert.deepEqual(supplierWhite.body.price,stock.body.price);
+  const placeWhite=async(projectId:string)=>{
+    const r=await post('/api/projects/'+projectId+'/order',{name:'Иван',phone:'+79001234567'});
+    assert.equal(r.status,201,JSON.stringify(r.body));
+    return (await get('/api/admin/orders/'+r.body.orderId,admin)).body;
+  };
+  const stockOrder=await placeWhite(stock.body.project.id),supplierOrder=await placeWhite(supplierWhite.body.project.id);
+  assert.equal(stockOrder.color,'#ffffff');
+  assert.equal(supplierOrder.color,'#ffffff');
+  assert.equal(stockOrder.madeToOrder,false);
+  assert.equal(supplierOrder.madeToOrder,true);
+  assert.equal(supplierOrder.sewingMinimum,10);
+  assert.equal(supplierOrder.needsApproval,true);
+  assert.equal((await get(publicUrl)).status,400);
+  assert.equal((await query('',scopeQuery('missing'))).status,400);
+  assert.equal((await query('',scopeQuery('heavy-test','missing'))).status,404);
+  const scopeAllVariants=await request(url+'/'+created2.body.id,'PATCH',{scope:[{productId:product.id}]});
+  assert.equal(scopeAllVariants.status,200);
+  assert.ok((await query('',thin)).body.some((p:any)=>p.id===created2.body.id));
+  assert.ok((await query('',heavy)).body.some((p:any)=>p.id===created2.body.id));
+  const invalidScope=await request(url+'/'+id,'PATCH',{scope:[{productId:product.id,optionId:'missing'}]});
+  assert.equal(invalidScope.status,400);
+  const scoped=await request(url+'/'+id,'PATCH',{scope:[{productId:product.id,optionId:'heavy-test'}]});
+  assert.equal(scoped.status,200,JSON.stringify(scoped.body));
+  assert.deepEqual(scoped.body.scope,[{productId:product.id,optionId:'heavy-test'}]);
+  assert.ok(!(await query('',thin)).body.some((p:any)=>p.id===id));
+  assert.ok((await query('',heavy)).body.some((p:any)=>p.id===id));
+  assert.equal((await query('/'+id,thin)).status,404);
+  assert.equal((await query('/'+id,heavy)).status,200);
+
+  const gray:any=detail.body.colors.find((c:any)=>c.code==='TEST-GRAY');
+  const canonical={paletteId:id,colorId:gray.id,supplier:palette.supplier,paletteName:palette.name,code:gray.code,hex:gray.hex.toLowerCase()};
+  const layers=[{pieceId:front.id,type:'text',text:'Merch',color:'#ffffff',cx:front.width/2,cy:150,width:120,height:60}];
+  const plain={productId:product.id,optionId:'heavy-test',size:'M',quantity:10,color:canonical.hex,layers};
+  const picked={...plain,color:canonical.hex.toUpperCase(),supplierColor:{...canonical,supplier:'spoof',paletteName:'spoof',code:'spoof'}};
+  const baseline=await post('/api/price',plain);
+  assert.equal(baseline.status,200);
+  assert.equal(baseline.body.price.garmentTotal,6000);
+  assert.equal((await post('/api/projects',{...picked,color:'#ff0000'})).status,400);
+  assert.equal((await post('/api/projects',{...picked,supplierColor:{...canonical,colorId:'unknown'}})).status,400);
+  assert.equal((await post('/api/projects',{...picked,optionId:'thin-test'})).status,400);
+
+  const saved=await post('/api/projects',picked);
+  assert.equal(saved.status,201,JSON.stringify(saved.body));
+  assert.equal(saved.body.project.color,canonical.hex);
+  assert.deepEqual(saved.body.project.supplierColor,canonical,'сервер сохраняет достоверные данные поставщика, а не подпись клиента');
+  assert.deepEqual(saved.body.price,baseline.body.price,'цвет поставщика не меняет расчёт ДТФ/изделия');
+  const projectUrl='/api/projects/'+saved.body.project.id;
+  assert.deepEqual((await get(projectUrl)).body.project.supplierColor,canonical);
+  const order=async()=>{
+    const r=await post(projectUrl+'/order',{name:'Иван',phone:'+79001234567'});
+    assert.equal(r.status,201,JSON.stringify(r.body));return Number(r.body.orderId);
+  };
+  const orderId=await order();
+  assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
+  const orderInfo=await get('/api/admin/orders/'+orderId,admin);
+  assert.equal(orderInfo.status,200);
+  assert.deepEqual(orderInfo.body.supplierColor,canonical);
+  assert.match(orderInfo.body.colorName,/TEST-GRAY/);
+  assert.match(orderCaption(orderInfo.body),/TEST-GRAY/);
+  const pdf=await fetch(base+'/api/admin/orders/'+orderId+'/export?format=pdf',{headers:admin});
+  assert.equal(pdf.status,200);
+  assert.ok((await PDFDocument.load(await pdf.arrayBuffer())).getPageCount()>=3);
+
+  // Скрытие и переименование библиотеки не должны изменять старые проекты и производственный снимок.
+  const hidden=await request(url+'/'+id,'PATCH',{active:false,name:'Палитра A (скрытая)',supplier:'Поставщик A (новый)'});
+  assert.equal(hidden.status,200,JSON.stringify(hidden.body));
+  assert.ok(!(await query()).body.some((p:any)=>p.id===id));
+  assert.equal((await query('/'+id)).status,404);
+  assert.equal((await get(url+'/'+id,admin)).status,200);
+  assert.equal((await post('/api/projects',picked)).status,400,'скрытый цвет нельзя выбрать в новом макете');
+  const retained=await post(projectUrl,{...picked,layers:saved.body.project.layers},'PUT');
+  assert.equal(retained.status,200,JSON.stringify(retained.body));
+  assert.deepEqual(retained.body.project.supplierColor,canonical);
+  assert.deepEqual(retained.body.price,baseline.body.price);
+  assert.equal((await post(projectUrl,{...picked,optionId:'thin-test',layers:saved.body.project.layers},'PUT')).status,400);
+  assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
+  const archivedOrder=await order();
+  assert.deepEqual(current!.db.getOrderSnapshot(archivedOrder)?.project.supplierColor,canonical);
+  assert.equal((await fetch(base+'/api/admin/orders/'+archivedOrder+'/export?format=pdf',{headers:admin})).status,200);
+
+  // После перезапуска существующий проект и скрытая палитра по-прежнему сохранены.
+  await stop();base=await start();
+  assert.deepEqual((await get(projectUrl)).body.project.supplierColor,canonical);
+  assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
+  assert.equal((await get(url+'/'+id,admin)).body.active,false);
+  assert.equal((await query('/'+id)).status,404);
+  const cleared=await post(projectUrl,{...plain,layers:saved.body.project.layers},'PUT');
+  assert.equal(cleared.status,200);
+  assert.equal(cleared.body.project.supplierColor,undefined,'ручной picker/складской цвет очищает ссылку на поставщика');
+  assert.equal(cleared.body.project.color,canonical.hex);
+  assert.deepEqual(cleared.body.price,baseline.body.price);
+  assert.equal((await post(projectUrl,picked,'PUT')).status,400);
+  assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
 });

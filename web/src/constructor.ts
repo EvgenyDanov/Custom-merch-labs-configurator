@@ -16,10 +16,13 @@ import { feedbackLink, panelControls } from './panels';
 import { cropPng, uploadPrint } from './printUpload';
 import { croppedPlacement } from '../../shared/printBounds';
 import type { Notice } from '../../shared/notice';
+import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
+import { openSupplierPalettePicker } from './supplierPalettePicker';
 
 interface State {
   optionId?: string;
   color: string;
+  supplierColor?: SupplierColorSelection;
   size: string;
   technique: string;
   quantity: number;
@@ -121,13 +124,13 @@ async function refreshPrice(requireSave = false) {
 
 // ---------- действия ----------
 // Одна запись на завершённый жест или редактирование поля. Тираж и просмотр вне истории.
-type Design = Pick<State,'layers'|'color'|'optionId'>;
+type Design = Pick<State,'layers'|'color'|'optionId'|'supplierColor'>;
 const edits: Design[] = [];
 let cursor = -1;
 let interacting = false;
 function rememberDesign() {
-  const {layers,color,optionId} = state;
-  const design = {layers,color,optionId};
+  const {layers,color,optionId,supplierColor} = state;
+  const design = {layers,color,optionId,supplierColor};
   if (JSON.stringify(edits[cursor]) === JSON.stringify(design)) return;
   edits.splice(cursor+1);
   edits.push(structuredClone(design));
@@ -541,7 +544,9 @@ function optionSection(p:Product) {
   const select=h('select',{'aria-label':'Вариант изделия'},...p.options.map(o=>
     h('option',{value:o.id,selected:selected?.id===o.id},o.name)));
   select.onchange=()=>{
+    if (state.optionId===select.value) return;
     state.optionId=select.value;
+    state.supplierColor=undefined;
     rememberDesign();
     // Оттенок остаётся частью макета. Склад и условия пересчитываем по новому варианту.
     renderSide();
@@ -559,6 +564,12 @@ function updateColorInfo() {
   box.textContent=info.message;
   const name=document.getElementById('color-name');
   if (name) name.textContent=info.stock?.name ?? state.color.toUpperCase();
+  const supplier=document.getElementById('supplier-color-name');
+  if (supplier) {
+    const source=state.supplierColor;
+    supplier.hidden=!source;
+    supplier.textContent=source?supplierColorLabel(source):'';
+  }
   document.querySelectorAll<HTMLButtonElement>('.swatches .sw').forEach(b=>
     b.setAttribute('aria-pressed',String(b.dataset.hex===state.color.toLowerCase())));
 }
@@ -575,9 +586,18 @@ function renderSide() {
     optionSection(p),
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
-        h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
-      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
+        h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
+      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
+      h('button',{type:'button',class:'small supplier-palette-button',onclick:()=>{
+        const productId=p.id, optionId=state.optionId;
+        openSupplierPalettePicker(productId,optionId,state.supplierColor,source=>{
+          if(product?.id!==productId||state.optionId!==optionId)return;
+          state.color=source.hex;state.supplierColor=source;rememberDesign();
+          editor.setColor(state.color);preview.setColor(state.color);renderSide();schedulePrice();
+        });
+      }},'Палитра ткани'),
+      h('div',{class:'small-t muted supplier-color-name',id:'supplier-color-name',hidden:true}),
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
     quantityTable(products.find(x=>x.id===p.id)!),
     h('div',{class:'row small-t'},h('span',{class:'muted grow'},'Техника печати'),h('strong',{},state.technique)),
@@ -935,8 +955,13 @@ function setProduct(p: Product, s: State) {
   if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
     toast('Некоторые шрифты макета недоступны. Проверьте надписи перед отправкой заявки.',true);
   }
-  if (!selectedOption(p,state.optionId)) state.optionId=p.options?.[0]?.id;
-  if (!/^#[a-f0-9]{6}$/i.test(state.color)) state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';
+  if (!selectedOption(p,state.optionId)) {
+    const optionId=p.options?.[0]?.id;
+    if(state.optionId!==optionId)state.supplierColor=undefined;
+    state.optionId=optionId;
+  }
+  if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
+  if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
   if (!p.techniques.includes(state.technique)) state.technique = p.techniques[0] ?? '';
   state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? 0]));
@@ -1111,7 +1136,7 @@ async function boot() {
       projectId = r.project.id;
       products = [r.product];
       const pr = r.project;
-      setProduct(r.product, { color: pr.color, optionId:pr.optionId, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers });
+      setProduct(r.product, { color: pr.color, supplierColor:pr.supplierColor, optionId:pr.optionId, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers });
       for (const l of pr.layers as Layer[]) if (l.file) labels.set(l.file, 'Изображение');
       priceResp = r;
       renderPrice();

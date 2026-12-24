@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
 import { DEFAULT_PRICING } from './defaultPricing';
 import { optionLabel, sewing } from '../../shared/productOptions';
+import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { DTF_NAME, initialRates } from '../../shared/dtf';
 import type { Notice } from '../../shared/notice';
 
@@ -279,7 +280,8 @@ export class Db {
       size: s.project.size,
       sizeQuantities: s.project.sizeQuantities,
       color: s.project.color,
-      colorName: info.stock?.name,
+      colorName: s.project.supplierColor ? supplierColorLabel(s.project.supplierColor) : info.stock?.name,
+      ...(s.project.supplierColor ? {supplierColor:s.project.supplierColor} : {}),
       technique: s.project.technique,
       quantity: s.project.quantity,
       price: s.price.price,

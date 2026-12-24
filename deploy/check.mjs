@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.ts';
+import { spectrumToHex } from '../server/lib/colorExpert.ts';
 import { BUILTIN_FONT_CATALOG, TYPOGRAPHY_FONTS } from '../shared/textTypography.ts';
 
 // Проверяем сборку после удаления dev-зависимостей, без рабочих данных и получателей.
@@ -31,6 +32,8 @@ try {
       assert.ok(assets.size, 'Нет ресурсов страницы ' + path);
       for (const asset of assets) await (await read(asset)).arrayBuffer();
     }
+    assert.equal(spectrumToHex(Array(31).fill(25)), '#898989');
+    assert.deepEqual(await (await read('/api/admin/supplier-palettes', { 'x-admin-token': adminToken })).json(), []);
     const catalog = await (await read('/api/fonts')).json();
     assert.deepEqual(catalog, BUILTIN_FONT_CATALOG);
     assert.deepEqual(await (await read('/api/admin/fonts', { 'x-admin-token': adminToken })).json(), catalog);
@@ -38,7 +41,7 @@ try {
       const bytes = await (await read('/fonts/' + file)).arrayBuffer();
       assert.ok(bytes.byteLength > 1000, file);
     }
-    console.log('Проверены SQLite, API, вход администратора, страницы, сборка и шрифты.');
+    console.log('Проверены SQLite, API, вход администратора, страницы, сборка, шрифты и палитры.');
   } finally {
     server.close();
     instance.close();

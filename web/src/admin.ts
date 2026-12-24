@@ -20,6 +20,8 @@ import { textileEditor } from './textileEditor';
 import { enableProductOrder } from './productOrder';
 import { proxyView } from './telegramProxy';
 import { fontSettingsView } from './fontSettings';
+import { supplierPaletteSettingsView } from './supplierPaletteSettings';
+import { supplierColorLabel } from '../../shared/supplierPalettes';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -855,6 +857,7 @@ function pricingView(main: HTMLElement) {
 const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
   { title:'Шрифты', render:(panel:HTMLElement)=>guarded(panel,()=>fontSettingsView(panel)) },
+  { title:'Палитры тканей', render:(panel:HTMLElement)=>guarded(panel,()=>supplierPaletteSettingsView(panel)) },
   { title:'Telegram', render:telegramView },
   { title:'Инфоокно', render:noticeView },
   { title:'SEO и индексация', render:(panel:HTMLElement)=>guarded(panel,()=>seoView(panel)) },
@@ -1086,6 +1089,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
     h('td', {}, o.productName,
       o.optionLabel && h('div',{class:'small-t'},o.optionLabel),
       o.madeToOrder && h('div',{class:'warn small-t'},sewingLabel(o)+' · '+o.color.toUpperCase()),
+      o.supplierColor && h('div',{class:'small-t supplier-color-name'},'Палитра: '+supplierColorLabel(o.supplierColor)+' · '+o.supplierColor.hex.toUpperCase()),
       h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт. · ${o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size}`)),
     h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),

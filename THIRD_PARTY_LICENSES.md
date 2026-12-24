@@ -25,3 +25,7 @@ JSZip выбран под лицензией MIT (пакет предлагае�
 
 - [Telegram](https://api.iconify.design/simple-icons/telegram.svg) и [VK](https://api.iconify.design/simple-icons/vk.svg) из Simple Icons, CC0 1.0.
 - [Конверт](https://api.iconify.design/bi/envelope-fill.svg) из Bootstrap Icons, [MIT](web/public/licenses/bootstrap-icons.txt).
+
+### Цветовые измерения
+
+`server/assets/colorimetry/d65-cie1931-10nm.json` — производная таблица весов для пересчёта измеренного спектра ткани в экранный sRGB. Источники: CIE 2019, [CIE 1931 colour-matching functions, 2 degree observer](https://doi.org/10.25039/CIE.DS.xvudnb9b), и CIE 2019, [CIE standard illuminant D65](https://doi.org/10.25039/CIE.DS.hjfjmt59), International Commission on Illumination, Vienna, AT. Лицензия на данные и адаптированную таблицу: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Исходные данные взяты с шагом 1 нм; вычислены нормированные веса 400–700 нм для линейной интерполяции измерений с шагом 10 нм. Контрольные суммы исходников указаны в JSON. Собственный программный код конвертера не является частью набора данных CIE.
