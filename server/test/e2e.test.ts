@@ -1620,6 +1620,48 @@ test('Палитры поставщика: безопасный импорт, о
   assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
   assert.equal((await get(url+'/'+id,admin)).body.active,false);
   assert.equal((await query('/'+id)).status,404);
+
+  // Правки и удаление образцов не ретушируют исходные измерения или старые проекты/заказы.
+  const edited=await request(url+'/'+id+'/colors/'+gray.id,'PATCH',{code:'TEST-GRAY-EDITED',name:'Серый (тест)',hex:'#123456',description:'Новая экранная настройка'});
+  assert.equal(edited.status,200,JSON.stringify(edited.body));
+  assert.equal(edited.body.colors.find((c:any)=>c.id===gray.id).hex,'#123456');
+  const rawMeasurements=JSON.parse(current!.db.getSetting('supplier-palette-measurements-v1:'+id)!);
+  assert.equal(rawMeasurements.find((c:any)=>c.id===gray.id).hex,canonical.hex);
+  assert.deepEqual(rawMeasurements.find((c:any)=>c.id===gray.id).spectrum.values,Array(31).fill(25));
+  const exported=await fetch(base+url+'/'+id+'/export?format=json',{headers:admin});
+  assert.equal(exported.status,200);
+  assert.match(exported.headers.get('content-disposition')??'',/attachment.*\.json/);
+  const exportJson=await exported.json();
+  const exportedGray=exportJson.colors.find((c:any)=>c.code==='TEST-GRAY-EDITED');
+  assert.equal(exportedGray.hex,'#123456');
+  assert.equal(exportedGray.measuredHex,canonical.hex);
+  assert.deepEqual(exportedGray.spectrum.values,Array(31).fill(25));
+  assert.equal((await request(url+'/'+id,'PATCH',{active:true})).status,200);
+  const publicEdit=(await query('/'+id)).body.colors.find((c:any)=>c.id===gray.id);
+  assert.deepEqual(publicEdit,{id:gray.id,code:'TEST-GRAY-EDITED',name:'Серый (тест)',hex:'#123456',description:'Новая экранная настройка'});
+  const updatedSelection=await post('/api/projects',{...picked,color:'#123456'});
+  assert.equal(updatedSelection.status,201,JSON.stringify(updatedSelection.body));
+  assert.equal(updatedSelection.body.project.supplierColor.name,'Серый (тест)');
+  assert.equal(updatedSelection.body.project.supplierColor.description,'Новая экранная настройка');
+  assert.equal((await post('/api/projects',picked)).status,400);
+  assert.deepEqual((await post(projectUrl,{...picked,layers:saved.body.project.layers},'PUT')).body.project.supplierColor,canonical);
+
+  const deleteColor=await fetch(base+url+'/'+id+'/colors/'+gray.id,{method:'DELETE',headers:admin}).then(j);
+  assert.equal(deleteColor.status,200);
+  assert.equal(deleteColor.body.colorCount,2);
+  assert.deepEqual((await post(projectUrl,{...picked,layers:saved.body.project.layers},'PUT')).body.project.supplierColor,canonical);
+  const removed=await fetch(base+url+'/'+id,{method:'DELETE',headers:admin}).then(j);
+  assert.equal(removed.status,200);
+  assert.equal((await get(url+'/'+id,admin)).status,404);
+  assert.equal((await query('/'+id)).status,404);
+  assert.ok(!(await query()).body.some((p:any)=>p.id===id));
+  assert.equal(current!.db.getSetting('supplier-palette-measurements-v1:'+id),null);
+  assert.equal(current!.db.getSetting('supplier-palette-colors-v1:'+id),null);
+  assert.deepEqual((await post(projectUrl,{...picked,layers:saved.body.project.layers},'PUT')).body.project.supplierColor,canonical);
+  assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
+  const afterDeleteOrder=await order();
+  assert.deepEqual(current!.db.getOrderSnapshot(afterDeleteOrder)?.project.supplierColor,canonical);
+
   const cleared=await post(projectUrl,{...plain,layers:saved.body.project.layers},'PUT');
   assert.equal(cleared.status,200);
   assert.equal(cleared.body.project.supplierColor,undefined,'ручной picker/складской цвет очищает ссылку на поставщика');
@@ -1627,4 +1669,68 @@ test('Палитры поставщика: безопасный импорт, о
   assert.deepEqual(cleared.body.price,baseline.body.price);
   assert.equal((await post(projectUrl,picked,'PUT')).status,400);
   assert.deepEqual(current!.db.getOrderSnapshot(orderId)?.project.supplierColor,canonical);
+});
+
+
+test('Ручные палитры: CRUD цвета, защищённый экспорт, импорт и отсутствие частичной перезаписи',async t=>{
+  const srv=startServer();
+  t.after(()=>srv.close());
+  const base=srv.base,url='/api/admin/supplier-palettes',headers={...admin,...JSON_H};
+  const rq=(suffix:string,method='GET',body?:unknown,auth:Record<string,string>=headers)=>fetch(base+url+suffix,{method,headers:auth,...(body===undefined?{}:{body:JSON.stringify(body)})}).then(j);
+  const imported=(id:string,bytes:Buffer,name:string)=>{const f=new FormData();f.set('file',new Blob([new Uint8Array(bytes)]),name);return fetch(base+url+'/'+id+'/import',{method:'POST',headers:admin,body:f}).then(j);};
+  assert.equal((await rq('','POST',{name:'Собственная',supplier:'Тест'},JSON_H)).status,401);
+  const manual=await rq('','POST',{name:'Собственная',supplier:'Тест'});
+  assert.equal(manual.status,201,JSON.stringify(manual.body));
+  assert.equal(manual.body.colorCount,0);
+  const id=manual.body.id,path='/'+id;
+  assert.deepEqual((await rq(path)).body.colors,[]);
+  const {product}=await makePublished(base);
+  assert.equal((await fetch(base+'/api/admin/products/'+product.id+'/publish',{method:'POST',headers:admin})).status,200);
+  const target='?productId='+encodeURIComponent(product.id);
+  const publicList=()=>fetch(base+'/api/supplier-palettes'+target).then(j);
+  assert.ok(!(await publicList()).body.some((p:any)=>p.id===id),'пустые палитры не показываются покупателю');
+  assert.equal((await fetch(base+'/api/supplier-palettes/'+id+target)).status,404);
+  assert.equal((await rq(path+'/colors','POST',{name:'Ручной',hex:'#XXYYY0'})).status,400);
+  const created=await rq(path+'/colors','POST',{name:'Ручной',description:'Описание\nтест',hex:'#ABCDEF'});
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  assert.equal(created.body.colorCount,1);
+  assert.ok((await publicList()).body.some((p:any)=>p.id===id));
+  const c=created.body.colors[0];
+  assert.deepEqual(c,{id:c.id,code:'Ручной',name:'Ручной',description:'Описание\nтест',hex:'#abcdef'});
+  assert.equal((await rq(path+'/colors','POST',{code:'ручной',hex:'#ffff00'})).status,400);
+  assert.equal((await rq(path+'/colors/'+c.id,'PATCH',{description:'a'.repeat(501)})).status,400);
+  const updated=await rq(path+'/colors/'+c.id,'PATCH',{name:'',description:'',hex:'#000000'});
+  assert.deepEqual(updated.body.colors,[{id:c.id,code:'Ручной',hex:'#000000'}]);
+  assert.equal((await rq(path+'/colors/'+c.id,'PATCH',{code:'x',hex:'#000000',lab:{}})).status,400);
+  assert.equal((await rq(path+'/colors/'+c.id,'DELETE',undefined,{})).status,401);
+  const rows=[fakeColorExpertRecord('OTHER',25),fakeColorExpertRecord('РУЧНОЙ',100)];
+  const dup=await imported(id,fakeColorExpert(rows),'sample.colors');
+  assert.equal(dup.status,400);
+  assert.equal((await rq(path)).body.colorCount,1,'проверка дубликатов до записи');
+  const good=await imported(id,fakeColorExpert([rows[0]]),'sample.colors');
+  assert.equal(good.status,200,JSON.stringify(good.body));
+  assert.equal(good.body.colorCount,2);
+  assert.equal((await rq(path+'/export?format=json','GET',undefined,{})).status,401);
+  assert.equal((await rq(path+'/export?format=invalid')).status,400);
+  assert.equal((await rq(path+'/export?format=json&format=csv')).status,400);
+  for(const format of ['json','csv','xls']){
+    const exportRes=await fetch(base+url+path+'/export?format='+format,{headers:admin});
+    assert.equal(exportRes.status,200);
+    assert.ok(exportRes.headers.get('content-disposition')?.includes('.'+format));
+    const exportBytes=Buffer.from(await exportRes.arrayBuffer());
+    const fresh=await rq('','POST',{name:'Копия '+format,supplier:'Тест'});
+    assert.equal(fresh.status,201);
+    const copy=await imported(fresh.body.id,exportBytes,'palette.'+format);
+    assert.equal(copy.status,200,JSON.stringify(copy.body));
+    assert.equal(copy.body.colorCount,2);
+    assert.deepEqual(copy.body.colors.map(({id,...color}:any)=>color),good.body.colors.map(({id,...color}:any)=>color));
+    const original=JSON.parse(srv.db.getSetting('supplier-palette-measurements-v1:'+fresh.body.id)!);
+    assert.deepEqual(original[0].spectrum.values,Array(31).fill(25));
+  }
+  const after=await rq(path+'/colors/'+c.id,'DELETE');
+  assert.equal(after.status,200);
+  assert.equal(after.body.colorCount,1);
+  assert.equal((await rq(path,'DELETE')).status,200);
+  assert.equal((await rq(path)).status,404);
+  assert.equal((await rq(path+'/export?format=json')).status,404);
 });

@@ -1,13 +1,21 @@
-import { api, h } from './api';
+import { api, download, h } from './api';
 import type { Product } from '../../shared/types';
-import type { AdminSupplierPalette, SupplierPaletteDetail, SupplierPaletteScope } from '../../shared/supplierPalettes';
-import { paletteColorGrid } from './supplierPalettePicker';
+import type { AdminSupplierPalette, SupplierPaletteColor, SupplierPaletteDetail, SupplierPaletteScope } from '../../shared/supplierPalettes';
+import { openPaletteColorEditor } from './paletteColorEditor';
+import './supplierPaletteSettings.css';
 
 const URL='/api/admin/supplier-palettes';
 type Patch={name?:string;supplier?:string;active?:boolean;scope?:SupplierPaletteScope[]};
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Не удалось сохранить палитру.';
 const field=(name:string,input:HTMLElement)=>h('label',{class:'f'},h('span',{},name),input);
-const publicLabels='Название палитры и поставщик будут видны клиенту. При необходимости укажите нейтральное название вместо названия компании.';
+const IMPORT_EXTENSIONS=['.colors','.xls','.json','.csv'];
+const EXPORT_FORMATS=[['json','JSON (полная палитра)'],['xls','Excel (.xls)'],['csv','CSV (таблица цветов)']];
+const MAX_FILE_BYTES=3*1024*1024;
+const IMPORT_LABEL=IMPORT_EXTENSIONS.join(', ');
+const fileValid=(file:File)=>file.size>0&&file.size<=MAX_FILE_BYTES&&IMPORT_EXTENSIONS.some(ext=>file.name.toLowerCase().endsWith(ext));
+const entryUrl=(id:string)=>URL+'/'+encodeURIComponent(id);
+type AdminDetail=AdminSupplierPalette&SupplierPaletteDetail;
+const publicLabels='Название палитры, поставщик, названия и описания цветов будут видны клиенту. При необходимости укажите нейтральное название вместо названия компании.';
 
 export async function supplierPaletteSettingsView(panel:HTMLElement) {
   let [catalog,products]=await Promise.all([
@@ -28,19 +36,127 @@ export async function supplierPaletteSettingsView(panel:HTMLElement) {
     const updated=await api<AdminSupplierPalette>(URL+'/'+encodeURIComponent(entry.id),{admin:true,method:'PATCH',json:changes});
     catalog=catalog.map(item=>item.id===updated.id?updated:item);renderList();return updated;
   }
-  const modal=(name:string,content:HTMLElement)=>{
-    const dialog=h('dialog',{class:'supplier-palette-dialog','aria-label':name},
-      h('div',{class:'row'},h('h2',{class:'grow'},name),h('button',{type:'button',class:'small','aria-label':'Закрыть',onclick:()=>dialog.close()},'✕')),content);
+  const modal=(name:string,content:HTMLElement,wide=false)=>{
+    const dialog=h('dialog',{class:'supplier-palette-dialog'+(wide?' supplier-palette-manage-dialog':''),'aria-label':name},
+      h('div',{class:'row'},h('h2',{class:'grow'},name),h('button',{type:'button',class:'small','aria-label':'Закрыть',onclick:()=>{if(dialog.dataset.busy!=='true')dialog.close();}},'✕')),content);
+    dialog.oncancel=e=>{if(dialog.dataset.busy==='true')e.preventDefault();};
     dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();return dialog;
   };
-  async function preview(entry:AdminSupplierPalette) {
+  function updateCatalog(detail:AdminDetail) {
+    // Каталожные метаданные не содержат массива цветов.
+    const {colors:_,...entry}=detail;
+    catalog=catalog.map(item=>item.id===entry.id?entry:item);renderList();
+  }
+  async function manage(entry:AdminSupplierPalette) {
+    let detail:AdminDetail|undefined;
+    let busy=false,shown=60;
+    const status=h('div',{class:'small-t',role:'status'});
+    const grid=h('div',{class:'supplier-manage-colors'});
+    const count=h('div',{class:'muted small-t',role:'status'});
+    const search=h('input',{type:'text',placeholder:'Поиск по названию, коду, описанию или HEX','aria-label':'Поиск цвета в палитре'});
+    const more=h('button',{type:'button',class:'small'},'Показать ещё');
+    const addColor=h('button',{type:'button',class:'primary'},'＋ Добавить цвет');
+    const importFile=h('input',{type:'file',required:true,accept:IMPORT_EXTENSIONS.join(','),'aria-label':'Файл для добавления цветов'});
+    const importBtn=h('button',{type:'submit',class:'small'},'Импортировать цвета');
+    const exportFormat=h('select',{'aria-label':'Формат экспорта'},...EXPORT_FORMATS.map(([value,label])=>h('option',{value},label)));
+    const exportBtn=h('button',{type:'button',class:'small'},'Скачать');
+    const importForm=h('form',{class:'supplier-manage-import'},h('b',{},'Добавить из файла'),
+      h('p',{class:'muted small-t'},IMPORT_LABEL+' · до 3 МБ и 1000 цветов в палитре. Названия и описания из файла видны клиенту.'),
+      importFile,importBtn);
+    const controls=h('div',{class:'supplier-manage-controls'},
+      h('div',{class:'supplier-manage-hint'},h('p',{class:'muted small-t'},'Изменяйте названия, описания и экранные оттенки (видно клиенту). Ранее сохранённые макеты и заявки сохраняют выбранный цвет. Точный цвет проверяется по физическому образцу.'),addColor),
+      importForm,
+      h('div',{class:'supplier-manage-export'},h('b',{},'Экспорт палитры'),exportFormat,exportBtn),status);
     const content=h('div',{class:'supplier-picker-body'},h('div',{class:'muted',role:'status'},'Загружаем оттенки…'));
-    const dialog=modal(entry.supplier+' · '+entry.name,content);
-    try {
-      const detail=await api<SupplierPaletteDetail>(URL+'/'+encodeURIComponent(entry.id),{admin:true,cache:'no-store'});
+    const dialog=modal(entry.supplier+' · '+entry.name,content,true);
+    function lock(value:boolean) {
+      busy=value;dialog.dataset.busy=String(value);
       if(!dialog.open)return;
-      content.replaceChildren(h('p',{class:'muted small-t'},'Экранное приближение, не физический образец ткани.'),paletteColorGrid(detail));
-    }catch(e){if(dialog.open)content.replaceChildren(h('p',{class:'err',role:'alert'},errorMessage(e)));}
+      addColor.disabled=importFile.disabled=importBtn.disabled=exportFormat.disabled=exportBtn.disabled=value;
+      for(const button of grid.querySelectorAll('button'))button.disabled=value;
+      const close=dialog.querySelector<HTMLButtonElement>('button[aria-label="Закрыть"]');
+      if(close)close.disabled=value;
+    }
+    function applyDetail(updated:AdminDetail) {
+      detail=updated;updateCatalog(updated);
+      if(dialog.open)renderGrid();
+    }
+    function renderGrid(reset=false) {
+      if(reset)shown=60;
+      if(!detail)return;
+      const query=search.value.trim().toLocaleLowerCase();
+      const matches=detail.colors.filter(c=>!query||[c.code,c.name,c.description,c.hex].some(v=>v?.toLocaleLowerCase().includes(query)));
+      if(query)matches.sort((a,b)=>Number(b.code.toLocaleLowerCase()===query)-Number(a.code.toLocaleLowerCase()===query));
+      const visible=matches.slice(0,shown);
+      grid.replaceChildren(...visible.map(color=>colorCard(color)));
+      more.hidden=shown>=matches.length;
+      count.textContent=matches.length?`Показано ${visible.length} из ${matches.length.toLocaleString('ru-RU')} цветов`
+        : query?'По этому запросу ничего не найдено.':'В палитре пока нет цветов. Добавьте вручную или импортируйте файл.';
+    }
+    function colorCard(color:SupplierPaletteColor) {
+      const title=color.name||color.code;
+      const editBtn=h('button',{type:'button',class:'supplier-manage-color-edit',disabled:busy,title:color.code+' · '+color.hex.toUpperCase(),
+        'aria-label':'Изменить цвет '+title,onclick:()=>void editColor(color)},
+        h('span',{class:'supplier-color-sample',style:{backgroundColor:color.hex},'aria-hidden':'true'}),
+        h('b',{class:'supplier-manage-color-name'},title),
+        color.name&&color.name!==color.code?h('span',{class:'small-t muted'},color.code):null,
+        h('span',{class:'supplier-manage-color-hex'},color.hex.toUpperCase()),
+        color.description?h('span',{class:'small-t muted supplier-manage-color-description',title:color.description},color.description):null);
+      const remove=h('button',{type:'button',class:'small supplier-manage-remove-color',disabled:busy,'aria-label':'Удалить цвет '+title,onclick:async()=>{
+        if(busy||!confirm('Удалить цвет «'+title+'» из палитры? Сохранённые макеты и заявки останутся без изменений.'))return;
+        lock(true);report(status,'Удаляем цвет…');
+        try {
+          applyDetail(await api<AdminDetail>(entryUrl(entry.id)+'/colors/'+encodeURIComponent(color.id),{admin:true,method:'DELETE'}));
+          report(status,'Цвет удалён.');
+        }catch(e){report(status,errorMessage(e),true);}
+        finally{lock(false);}
+      }},'Удалить');
+      return h('article',{class:'supplier-manage-color-card'},editBtn,remove);
+    }
+    async function editColor(color?:SupplierPaletteColor) {
+      if(busy)return;
+      await openPaletteColorEditor(color,async value=>{
+        lock(true);
+        try {
+          const url=entryUrl(entry.id)+'/colors'+(color?'/'+encodeURIComponent(color.id):'');
+          const updated=await api<AdminDetail>(url,{admin:true,method:color?'PATCH':'POST',json:value});
+          if(!color)search.value=updated.colorCount>shown?value.code:'';
+          else if(search.value.trim())search.value=value.code;
+          applyDetail(updated);
+          report(status,color?'Изменения цвета сохранены.':'Цвет добавлен.');
+        }finally{lock(false);}
+      });
+    }
+    addColor.onclick=()=>void editColor();
+    search.oninput=()=>renderGrid(true);more.onclick=()=>{shown+=60;renderGrid();};
+    importForm.onsubmit=async e=>{
+      e.preventDefault();if(busy)return;
+      const file=importFile.files?.[0];
+      if(!file||!fileValid(file)){report(status,'Выберите непустой файл '+IMPORT_LABEL+' размером до 3 МБ.',true);return;}
+      const body=new FormData();body.append('file',file);lock(true);report(status,'Импортируем цвета…');
+      const before=detail?.colorCount??0;
+      try {
+        const updated=await api<AdminDetail>(entryUrl(entry.id)+'/import',{admin:true,method:'POST',body});
+        search.value='';applyDetail(updated);importForm.reset();report(status,'Импортировано '+(updated.colorCount-before)+' цветов.');
+      }catch(e){report(status,errorMessage(e),true);}
+      finally{lock(false);}
+    };
+    exportBtn.onclick=async()=>{
+      if(busy)return;lock(true);report(status,'Подготавливаем файл…');
+      try {await download(entryUrl(entry.id)+'/export?format='+encodeURIComponent(exportFormat.value),true);report(status,'Файл передан браузеру.');}
+      catch(e){report(status,errorMessage(e),true);}
+      finally{lock(false);}
+    };
+    async function load() {
+      content.replaceChildren(h('div',{class:'muted',role:'status'},'Загружаем оттенки…'));
+      try {
+        detail=await api<AdminDetail>(entryUrl(entry.id),{admin:true,cache:'no-store'});
+        if(!dialog.open)return;
+        content.replaceChildren(controls,field('Поиск цвета',search),count,grid,more);renderGrid(true);
+      }catch(e){if(dialog.open)content.replaceChildren(h('p',{class:'err',role:'alert'},errorMessage(e)),
+        h('button',{type:'button',class:'small',onclick:()=>void load()},'Повторить'));}
+    }
+    await load();
   }
   function edit(entry:AdminSupplierPalette) {
     const name=h('input',{type:'text',required:true,value:entry.name,maxLength:100});
@@ -98,47 +214,80 @@ export async function supplierPaletteSettingsView(panel:HTMLElement) {
   function renderList(){
     list.replaceChildren(...catalog.map(entry=>{
       const toggle=h('button',{type:'button',class:'small','aria-label':(entry.active?'Скрыть ':'Показать ')+entry.name},entry.active?'Скрыть':'Показать');
+      const colors=h('button',{type:'button',class:'small',onclick:()=>void manage(entry)},'Цвета · '+entry.colorCount);
+      const settings=h('button',{type:'button',class:'small',onclick:()=>edit(entry)},'Настроить');
+      const remove=h('button',{type:'button',class:'small supplier-palette-remove','aria-label':'Удалить палитру '+entry.name},'Удалить');
+      const lock=(value:boolean)=>{colors.disabled=settings.disabled=toggle.disabled=remove.disabled=value;};
       toggle.onclick=async()=>{
-        toggle.disabled=true;
+        lock(true);
         try{await patch(entry,{active:!entry.active});report(listStatus,entry.active?'Палитра скрыта. Существующие макеты и заявки сохранены.':'Палитра доступна в конструкторе.');}
         catch(e){report(listStatus,errorMessage(e),true);}
-        finally{toggle.disabled=false;}
+        finally{lock(false);}
+      };
+      remove.onclick=async()=>{
+        if(!confirm('Удалить палитру «'+entry.name+'» со всеми цветами? Это действие нельзя отменить. Сохранённые макеты и заявки сохранят прежние оттенки. При необходимости сначала скачайте экспорт.'))return;
+        lock(true);
+        try {
+          await api(entryUrl(entry.id),{admin:true,method:'DELETE'});
+          catalog=catalog.filter(item=>item.id!==entry.id);renderList();report(listStatus,'Палитра удалена. Существующие макеты и заявки сохранены.');
+        }catch(e){report(listStatus,errorMessage(e),true);}
+        finally{lock(false);}
       };
       return h('article',{class:'supplier-palette-card'},
         h('div',{class:'row'},h('b',{class:'grow'},entry.name),h('span',{class:'badge '+(entry.active?'good':'')},entry.active?'Активна':'Скрыта')),
-        h('div',{class:'muted small-t'},entry.supplier+' · '+entry.colorCount.toLocaleString('ru-RU')+' оттенков'),
+        h('div',{class:'muted small-t'},entry.supplier+' · '+entry.colorCount.toLocaleString('ru-RU')+' цветов'),
         entry.scope.length ? h('div',{class:'small-t'},'Доступна: '+entry.scope.map(scopeLabel).join('; ')) : h('div',{class:'small-t'},'Все изделия и варианты'),
-        h('div',{class:'row'},h('button',{type:'button',class:'small',onclick:()=>void preview(entry)},'Оттенки'),
-          h('button',{type:'button',class:'small',onclick:()=>edit(entry)},'Настроить'),toggle));
+        h('div',{class:'row supplier-palette-card-actions'},colors,settings,toggle,remove));
     }));
-    if(!catalog.length)list.append(h('p',{class:'muted'},'Палитр пока нет. Импортируйте файл поставщика в формате .colors.'));
+    if(!catalog.length)list.append(h('p',{class:'muted'},'Палитр пока нет. Создайте свою палитру или импортируйте файл поставщика.'));
   }
   renderList();
   const supplier=h('input',{type:'text',required:true,maxLength:100,placeholder:'Название поставщика или нейтральный ярлык'});
   const name=h('input',{type:'text',required:true,maxLength:100,placeholder:'Например, Футер · коллекция 2026'});
-  const file=h('input',{type:'file',required:true,accept:'.colors'});
+  const file=h('input',{type:'file',accept:IMPORT_EXTENSIONS.join(',')});
+  const fileField=field('Файл палитры *',file);
   const submit=h('button',{type:'submit',class:'primary'},'Импортировать палитру');
   const status=h('div',{role:'status',class:'small-t'});
-  const form=h('form',{class:'card supplier-palette-upload'},h('h2',{},'Импорт палитры ColorExpert'),
-    h('p',{class:'muted small-t'},'Загрузите файл .colors размером до 3 МБ, не более 1000 оттенков. Для каждого оттенка сохраняются исходный код и вычисленный экранный HEX. Физический цвет ткани проверяется по образцу.'),
-    field('Поставщик (видно клиенту) *',supplier),field('Название палитры (видно клиенту) *',name),field('Файл .colors *',file),
-    h('p',{class:'muted small-t'},publicLabels+' После импорта палитра доступна для всех изделий; затем можно ограничить область показа или скрыть палитру в её настройках.'),
+  let mode:'import'|'manual'='import';
+  const importMode=h('button',{type:'button','aria-pressed':'true'},'Импорт из файла');
+  const manualMode=h('button',{type:'button','aria-pressed':'false'},'Создать вручную');
+  const hint=h('p',{class:'muted small-t'});
+  function setMode(next:typeof mode) {
+    mode=next;const importing=mode==='import';
+    fileField.hidden=!importing;file.disabled=!importing;file.required=importing;
+    importMode.setAttribute('aria-pressed',String(importing));manualMode.setAttribute('aria-pressed',String(!importing));
+    submit.textContent=importing?'Импортировать палитру':'Создать палитру';
+    hint.textContent=importing?'Загрузите файл '+IMPORT_LABEL+' размером до 3 МБ, не более 1000 цветов.':'Создайте пустую палитру, затем добавляйте цвета по одному или импортируйте файл.';
+    if(!importing){file.value='';if(!supplier.value.trim())supplier.value='Собственная';}
+    status.textContent='';
+  }
+  importMode.onclick=()=>setMode('import');manualMode.onclick=()=>setMode('manual');setMode('import');
+  const form=h('form',{class:'card supplier-palette-upload'},h('h2',{},'Новая палитра'),
+    h('div',{class:'row supplier-palette-mode','aria-label':'Способ создания палитры'},importMode,manualMode),hint,
+    field('Поставщик (видно клиенту) *',supplier),field('Название палитры (видно клиенту) *',name),fileField,
+    h('p',{class:'muted small-t'},publicLabels+' После создания палитра доступна для всех изделий; затем можно ограничить область показа или скрыть палитру в её настройках.'),
     h('div',{class:'row'},submit,status));
   form.onsubmit=async e=>{
     e.preventDefault();if(submit.disabled)return;
-    const source=file.files?.[0];
-    if(!supplier.value.trim()||!name.value.trim()||!source){report(status,'Заполните поставщика, название и выберите файл.',true);return;}
-    if(!/\.colors$/i.test(source.name)||!source.size||source.size>3*1024*1024){report(status,'Выберите непустой файл .colors размером до 3 МБ.',true);return;}
-    const body=new FormData();body.append('supplier',supplier.value.trim());body.append('name',name.value.trim());body.append('file',source);
-    submit.disabled=true;report(status,'Импортируем оттенки…');
+    const source=file.files?.[0],importing=mode==='import';
+    if(!supplier.value.trim()||!name.value.trim()){report(status,'Заполните поставщика и название.',true);return;}
+    if(importing&&(!source||!fileValid(source))){report(status,'Выберите непустой файл '+IMPORT_LABEL+' размером до 3 МБ.',true);return;}
+    const fields={supplier:supplier.value.trim(),name:name.value.trim()};
+    submit.disabled=manualMode.disabled=importMode.disabled=true;report(status,importing?'Импортируем оттенки…':'Создаём палитру…');
     try{
-      const created=await api<AdminSupplierPalette>(URL,{admin:true,method:'POST',body});
-      catalog=[created,...catalog];renderList();form.reset();report(status,'Импортировано '+created.colorCount+' оттенков.');
-      if(panel.isConnected)void preview(created);
+      let created:AdminSupplierPalette;
+      if(importing&&source){
+        const body=new FormData();body.append('supplier',fields.supplier);body.append('name',fields.name);body.append('file',source);
+        created=await api<AdminSupplierPalette>(URL,{admin:true,method:'POST',body});
+      }else created=await api<AdminSupplierPalette>(URL,{admin:true,method:'POST',json:fields});
+      catalog=[created,...catalog];renderList();form.reset();setMode(mode);
+      report(status,importing?'Импортировано '+created.colorCount+' цветов.':'Палитра создана.');
+      if(panel.isConnected)void manage(created);
     }catch(e){report(status,errorMessage(e),true);}
-    finally{submit.disabled=false;}
+    finally{submit.disabled=manualMode.disabled=importMode.disabled=false;}
   };
-  const jump=h('button',{type:'button',class:'primary',onclick:()=>{form.scrollIntoView({block:'start'});supplier.focus({preventScroll:true});}},'＋ Импортировать');
-  panel.replaceChildren(h('section',{class:'card'},h('div',{class:'row'},h('h2',{class:'grow'},'Палитры тканей'),jump),
-    h('p',{class:'muted small-t'},'Дополнительные оттенки поставщиков для пошива под заказ. Складские цвета, расценки и условия минимального тиража настраиваются отдельно.'),list,listStatus),form);
+  const jump=(next:typeof mode)=>{if(submit.disabled)return;setMode(next);form.scrollIntoView({block:'start'});supplier.focus({preventScroll:true});};
+  panel.replaceChildren(h('section',{class:'card'},h('div',{class:'row supplier-palette-heading'},h('h2',{class:'grow'},'Палитры тканей'),
+    h('button',{type:'button',class:'primary',onclick:()=>jump('manual')},'＋ Создать вручную'),h('button',{type:'button',onclick:()=>jump('import')},'＋ Импортировать')),
+    h('p',{class:'muted small-t'},'Дополнительные оттенки для пошива под заказ. Складские цвета, расценки и условия минимального тиража настраиваются отдельно.'),list,listStatus),form);
 }

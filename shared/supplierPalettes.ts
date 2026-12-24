@@ -23,6 +23,8 @@ export interface AdminSupplierPalette extends SupplierPaletteSummary {
 export interface SupplierPaletteColor {
   id: string;
   code: string;
+  name?: string;
+  description?: string;
   /** Приближённый экранный образец, не эталон физической ткани. */
   hex: string;
 }
@@ -38,10 +40,12 @@ export interface SupplierColorSelection {
   supplier: string;
   paletteName: string;
   code: string;
+  name?: string;
+  description?: string;
   hex: string;
 }
 
 /** Код выводим первым, чтобы он сохранился и в коротких уведомлениях. */
 export function supplierColorLabel(color: SupplierColorSelection): string {
-  return [color.code, color.supplier, color.paletteName].join(' · ');
+  return [color.code, ...(color.name && color.name!==color.code ? [color.name] : []), color.supplier, color.paletteName].join(' · ');
 }

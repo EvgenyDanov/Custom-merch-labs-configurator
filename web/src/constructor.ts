@@ -569,6 +569,7 @@ function updateColorInfo() {
     const source=state.supplierColor;
     supplier.hidden=!source;
     supplier.textContent=source?supplierColorLabel(source):'';
+    supplier.title=source?.description??'';
   }
   document.querySelectorAll<HTMLButtonElement>('.swatches .sw').forEach(b=>
     b.setAttribute('aria-pressed',String(b.dataset.hex===state.color.toLowerCase())));

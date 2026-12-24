@@ -6,19 +6,20 @@ type PaletteColor = SupplierPaletteDetail['colors'][number];
 
 /** A bounded grid: thousands of entries never produce thousands of DOM nodes at once. */
 export function paletteColorGrid(detail: SupplierPaletteDetail, selectColor?: (color: PaletteColor) => void, selectedId?: string) {
-  const search = h('input', {type:'text', placeholder:'Например, 101 или #AABBCC', 'aria-label':'Поиск по коду оттенка'});
+  const search = h('input', {type:'text', placeholder:'Например, 101 или #AABBCC', 'aria-label':'Поиск по коду или названию оттенка'});
   const status = h('div', {class:'small-t muted', role:'status'});
   const grid = h('div', {class:'supplier-colors'});
   const more = h('button', {type:'button', class:'small'}, 'Показать ещё');
   let offset=0;
   const matching=() => {
     const q=search.value.trim().toLocaleLowerCase();
-    return q ? detail.colors.filter(c=>c.code.toLocaleLowerCase().includes(q)||c.hex.toLowerCase().includes(q)) : detail.colors;
+    return q ? detail.colors.filter(c=>c.code.toLocaleLowerCase().includes(q)||c.hex.toLowerCase().includes(q)||(c.name??'').toLocaleLowerCase().includes(q)||(c.description??'').toLocaleLowerCase().includes(q)) : detail.colors;
   };
   const tile=(color:PaletteColor) => {
-    const title=color.code+' · '+color.hex.toUpperCase();
+    const title=[color.code, color.name && color.name!==color.code ? color.name : undefined, color.hex.toUpperCase(), color.description].filter(Boolean).join(' · ');
     const contents=[h('span',{class:'supplier-color-sample',style:{backgroundColor:color.hex},'aria-hidden':'true'}),
-      h('span',{class:'supplier-color-code'},color.code)];
+      h('span',{class:'supplier-color-code'},color.code),
+      ...(color.name && color.name!==color.code ? [h('span',{class:'supplier-color-code muted'},color.name)] : [])];
     return selectColor ? h('button',{type:'button',class:'supplier-color',title,'aria-label':'Выбрать цвет '+title,
       'aria-pressed':String(color.id===selectedId),onclick:()=>selectColor(color)},...contents)
       : h('div',{class:'supplier-color',title},...contents,h('small',{class:'muted supplier-color-hex'},color.hex.toUpperCase()));
@@ -35,7 +36,7 @@ export function paletteColorGrid(detail: SupplierPaletteDetail, selectColor?: (c
   more.onclick=()=>append();
   append(true);
   return h('div',{class:'supplier-grid-section'},
-    h('label',{class:'f'},h('span',{},'Поиск по коду или HEX'),search),status,grid,more);
+    h('label',{class:'f'},h('span',{},'Поиск по коду, названию или HEX'),search),status,grid,more);
 }
 
 export function openSupplierPalettePicker(productId:string, optionId:string|undefined, current: SupplierColorSelection|undefined,
@@ -60,7 +61,7 @@ export function openSupplierPalettePicker(productId:string, optionId:string|unde
       if(seq!==request||!dialog.open) return;
       body.replaceChildren(paletteColorGrid(detail,color=>{
         dialog.close();
-        onSelect({paletteId:detail.id,colorId:color.id,supplier:detail.supplier,paletteName:detail.name,code:color.code,hex:color.hex});
+        onSelect({paletteId:detail.id,colorId:color.id,supplier:detail.supplier,paletteName:detail.name,code:color.code,hex:color.hex,...(color.name?{name:color.name}:{}),...(color.description?{description:color.description}:{})});
       },current?.paletteId===detail.id?current.colorId:undefined));
     } catch(e) {
       if(seq!==request||!dialog.open) return;

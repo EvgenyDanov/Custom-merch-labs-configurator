@@ -1,0 +1,25 @@
+/* Редактор каталога палитр: только админка, без влияния на выбор цвета клиента. */
+.supplier-palette-manage-dialog { width:min(820px,94vw); }
+.supplier-palette-card-actions,.supplier-palette-heading,.supplier-palette-mode { flex-wrap:wrap; }
+.supplier-palette-mode button[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); }
+.supplier-palette-upload .f[hidden],.supplier-palette-manage-dialog button[hidden] { display:none; }
+.supplier-manage-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.supplier-manage-hint,.supplier-manage-controls > [role=status] { grid-column:1/-1; }
+.supplier-manage-hint { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+.supplier-manage-hint .primary { flex:none; }
+.supplier-manage-import,.supplier-manage-export { display:grid; align-content:start; gap:7px; padding:10px; min-width:0; border:1px solid var(--line); border-radius:var(--r); }
+.supplier-manage-import input[type=file] { min-width:0; width:100%; overflow:hidden; }
+.supplier-manage-colors { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(145px,100%),1fr)); gap:8px; min-width:0; }
+.supplier-manage-color-card { display:grid; grid-template-rows:1fr auto; gap:5px; background:var(--surface); border:1px solid var(--line); padding:7px; border-radius:10px; min-width:0; }
+.supplier-manage-color-edit { display:grid; align-content:start; gap:4px; background:transparent; padding:3px; border:1px solid transparent; text-align:left; box-shadow:none; min-width:0; overflow-wrap:anywhere; }
+.supplier-manage-color-edit:hover,.supplier-manage-color-edit:focus-visible { border-color:var(--accent); }
+.supplier-manage-color-edit .supplier-color-sample { height:42px; }
+.supplier-manage-color-name { font-size:12px; line-height:1.35; }
+.supplier-manage-color-hex { font-size:11px; font-variant-numeric:tabular-nums; }
+.supplier-manage-color-description { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.supplier-palette-remove,.supplier-manage-remove-color { color:var(--danger,#b91c1c); }
+@media(max-width:550px) {
+  .supplier-manage-controls { grid-template-columns:minmax(0,1fr); }
+  .supplier-manage-hint { align-items:flex-start; flex-direction:column; }
+  .supplier-manage-colors { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

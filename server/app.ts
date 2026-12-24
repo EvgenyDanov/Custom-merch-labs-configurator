@@ -411,10 +411,32 @@ export function createApp(opts: AppOptions) {
   app.get('/api/admin/supplier-palettes', ...adminGuard, (_req,res)=>res.set('Cache-Control','no-store').json(supplierPalettes.listAdmin()));
   app.get('/api/admin/supplier-palettes/:id', ...adminGuard, (req,res)=>res.set('Cache-Control','no-store').json(supplierPalettes.detailAdmin(String(req.params.id))));
   const supplierUpload=multer({storage:multer.memoryStorage(),limits:{fileSize:PALETTE_FILE_LIMIT,files:1,fields:2,fieldSize:512,parts:4}}).single('file');
-  app.post('/api/admin/supplier-palettes', ...adminGuard, uploadSlots(1), supplierUpload, (req,res)=>{
+  const paletteUploadSlot=uploadSlots(1);
+  app.post('/api/admin/supplier-palettes', ...adminGuard, paletteUploadSlot, supplierUpload, (req,res)=>{
+    if(req.is('multipart/form-data') && !req.file) throw new HttpError(400,'Выберите файл палитры.');
     res.status(201).json(supplierPalettes.create(req.body?.name,req.body?.supplier,req.file));
   });
   app.patch('/api/admin/supplier-palettes/:id', ...adminGuard,(req,res)=>res.json(supplierPalettes.update(String(req.params.id),req.body)));
+  app.post('/api/admin/supplier-palettes/:id/import', ...adminGuard, paletteUploadSlot, supplierUpload, (req,res)=>{
+    res.json(supplierPalettes.import(String(req.params.id),req.file));
+  });
+  app.get('/api/admin/supplier-palettes/:id/export', ...adminGuard, (req,res)=>{
+    if(req.query.format!==undefined && typeof req.query.format!=='string') throw new HttpError(400,'Некорректный формат экспорта.');
+    const file=supplierPalettes.export(String(req.params.id),(req.query.format as string|undefined)??'json');
+    res.set('Cache-Control','no-store').attachment('palette-'+String(req.params.id)+'.'+file.extension).type(file.contentType).send(file.buffer);
+  });
+  app.delete('/api/admin/supplier-palettes/:id', ...adminGuard,(req,res)=>{
+    supplierPalettes.delete(String(req.params.id));res.json({ok:true});
+  });
+  app.post('/api/admin/supplier-palettes/:id/colors', ...adminGuard,(req,res)=>{
+    res.status(201).json(supplierPalettes.addColor(String(req.params.id),req.body));
+  });
+  app.patch('/api/admin/supplier-palettes/:id/colors/:colorId', ...adminGuard,(req,res)=>{
+    res.json(supplierPalettes.editColor(String(req.params.id),String(req.params.colorId),req.body));
+  });
+  app.delete('/api/admin/supplier-palettes/:id/colors/:colorId', ...adminGuard,(req,res)=>{
+    res.json(supplierPalettes.deleteColor(String(req.params.id),String(req.params.colorId)));
+  });
 
   const transferUrl = '/api/admin/transfer';
   const transferUpload = multer({limits:{fileSize:transferLimit, files:1, fields:6, fieldSize:128}}).single('file');
@@ -959,7 +981,7 @@ export function createApp(opts: AppOptions) {
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else if (err instanceof multer.MulterError) {
-      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : _req.path === '/api/admin/supplier-palettes' ? 3 : 20;
+      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : _req.path.startsWith('/api/admin/supplier-palettes') ? 3 : 20;
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
     } else if ((err as any)?.type === 'entity.too.large') {
       res.status(413).json({error:'Превышен размер запроса.'});
