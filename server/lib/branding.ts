@@ -64,15 +64,20 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   }
   const title = text('title'), subtitle = text('subtitle');
   const current = getBranding(db);
-  const rawUrl=input.feedbackUrl ?? current.feedbackUrl;
-  if (typeof rawUrl!=='string') throw new HttpError(400,'Проверьте ссылку для пожеланий.');
-  const feedbackUrl=rawUrl.trim();
-  if (feedbackUrl) {
-    const url=URL.parse(feedbackUrl);
-    if (!url || !/^https?:\/\//i.test(feedbackUrl) || /[\s\\]/.test(feedbackUrl) ||
-        url.username || url.password || feedbackUrl.length>2048)
-      throw new HttpError(400,'Укажите ссылку для пожеланий с https:// или http:// без логина и пароля.');
+  function link(field: 'feedbackUrl' | 'offerUrl', label: string) {
+    const raw = input[field] ?? current[field];
+    if (typeof raw !== 'string') throw new HttpError(400, 'Проверьте ссылку ' + label + '.');
+    const value = raw.trim();
+    if (value) {
+      const url = URL.parse(value);
+      if (!url || !/^https?:\/\//i.test(value) || (field === 'offerUrl' && !/^https?:\/\/[^/\s\\]/i.test(value)) || /[\s\\]/.test(value) ||
+          url.username || url.password || value.length > 2048)
+        throw new HttpError(400, 'Укажите ссылку ' + label + ' с https:// или http:// без логина и пароля.');
+    }
+    return value;
   }
+  const feedbackUrl = link('feedbackUrl', 'для пожеланий');
+  const offerUrl = link('offerUrl', 'на публичную оферту');
   const style = input.appearance ?? current.appearance;
   if (typeof style !== 'string' || !Object.hasOwn(appearances, style))
     throw new HttpError(400, 'Неизвестный стиль интерфейса.');
@@ -84,7 +89,7 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   const png = file ? await logoPng(file) : undefined;
   const logoUrl = png ? iconPath + '?v=' + createHash('sha256').update(png).digest('hex').slice(0,16)
     : remove ? null : current.logoUrl;
-  const config = { title, subtitle, logoUrl, feedbackUrl, appearance:style as Appearance };
+  const config = { title, subtitle, logoUrl, feedbackUrl, offerUrl, appearance:style as Appearance };
   return () => {
     if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');

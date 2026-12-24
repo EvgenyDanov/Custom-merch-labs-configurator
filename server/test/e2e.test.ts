@@ -59,7 +59,7 @@ test('Перенос каталога защищён, сохраняет мес�
   src.db.setPricing(rates);
   const notice={enabled:true,title:'Окно',body:'Информация',closeText:'ОК',linkUrl:'',linkText:''};
   src.db.setNotice(notice);
-  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento'}));
+  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento',offerUrl:'https://example.org/offer'}));
   src.db.setSetting('pdf-logo',testPng(200,100).toString('base64'));
   const make=async (base:string)=>fetch(base+'/api/admin/products',{method:'POST',
     headers:{...admin,'content-type':'application/json'},body:JSON.stringify({blank:true})}).then(r=>r.json());
@@ -100,6 +100,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal(dst.db.getPricing().dtf!.A6[0],333);
   assert.equal(dst.db.getSetting('telegram'),'local-secret');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
+  assert.equal(JSON.parse(dst.db.getSetting('branding')!).offerUrl,'https://example.org/offer');
   assert.ok(dst.db.getSetting('pdf-logo'));
   assert.ok(dst.db.getProduct(original.id));
   for (const p of dst.db.listProducts().filter(p=>p.id!==original.id)) {
@@ -900,6 +901,31 @@ test('Оформление: SVG, favicon, растровая замена, со�
   assert.equal((await put({...defaultBranding,removeLogo:true})).status,200);
   assert.deepEqual(await read(),defaultBranding);
   assert.match((await fetch(base+iconPath)).headers.get('content-type')!,/image\/svg/);
+});
+
+test('Публичная оферта: настройки, обратная совместимость, проверка и очистка ссылки', async t => {
+  const {base, db, close, dataDir} = startServer();
+  t.after(close);
+  const endpoint = base + '/api/admin/branding';
+  const read = () => fetch(base + '/api/branding').then(r => r.json());
+  const put = (offerUrl: unknown) => fetch(endpoint, {method:'PUT', headers:{...admin,...JSON_H},
+    body:JSON.stringify({title:defaultBranding.title,subtitle:defaultBranding.subtitle,offerUrl})});
+  const {offerUrl: _, ...legacy} = defaultBranding;
+  db.setSetting('branding',JSON.stringify(legacy));
+  assert.equal((await read()).offerUrl,'');
+  const url = 'https://example.org/offer?lang=ru';
+  assert.equal((await put('  '+url+'  ')).status,200);
+  assert.equal((await read()).offerUrl,url);
+  assert.equal((await put(undefined)).status,200);
+  for (const invalid of ['javascript:alert(1)','data:text/html,test','//example.org','https:///example.org','https://user:pass@example.org','https://example.org/a b','https://example.org/'+ 'x'.repeat(2048),42]) {
+    assert.equal((await put(invalid)).status,400, String(invalid));
+    assert.equal((await read()).offerUrl,url);
+  }
+  assert.equal((await fetch(endpoint,{method:'PUT',headers:JSON_H,body:JSON.stringify({...defaultBranding,offerUrl:''})})).status,401);
+  const reopened = createApp({dataDir,adminToken:TOKEN});
+  try { assert.equal(JSON.parse(reopened.db.getSetting('branding')!).offerUrl,url); } finally { reopened.close(); }
+  assert.equal((await put('')).status,200);
+  assert.equal((await read()).offerUrl,'');
 });
 
 test('Инфоокно: только админ редактирует, публично доступна только включённая версия', async t => {

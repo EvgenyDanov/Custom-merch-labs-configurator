@@ -32,6 +32,7 @@ interface State {
 
 const DRAFT_KEY = 'labs-draft-sizes';
 const brand = h('div', {});
+const offerNote = h('div', { class: 'offer-note muted small-t' }, 'Сайт не является публичной офертой');
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let products: Product[] = [];
@@ -603,6 +604,7 @@ function renderSide() {
     quantityTable(products.find(x=>x.id===p.id)!),
     h('div',{class:'row small-t'},h('span',{class:'muted grow'},'Техника печати'),h('strong',{},state.technique)),
     h('div', { id: 'price' }),
+    offerNote,
     h('div', { class: 'actions', id: 'actions' }),
   );
   $('design').replaceChildren(layersSection(),h('div',{id:'props'}));
@@ -1172,5 +1174,10 @@ async function boot() {
 void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
   if (notice?.enabled && !document.querySelector('dialog[open]')) showNotice(notice);
 }).catch(() => console.warn('Не удалось загрузить информационное окно.'));
-watchBranding(brand,b=>feedbackLink(b.feedbackUrl));
+watchBranding(brand, b => {
+  feedbackLink(b.feedbackUrl);
+  offerNote.replaceChildren(b.offerUrl
+    ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')
+    : 'Сайт не является публичной офертой');
+});
 boot();
