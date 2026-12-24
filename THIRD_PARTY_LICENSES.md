@@ -1,6 +1,7 @@
 # Сторонние компоненты
 
 Проверено 2026-11-27 по package.json установленных пакетов. Исходный шрифт DejaVu Sans: server/assets/fonts/DejaVu-LICENSE.txt. Дополнительные начертания DejaVu Sans, Serif и Sans Mono 2.37 получены из [официального релиза](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37); лицензия: server/assets/fonts/DejaVu-2.37-LICENSE.txt. Исходный ttf не заменён для сохранения старых макетов.
+Дополнительные семейства Russo One, Lobster, Rubik Mono One и Play поставляются из [Google Fonts, фиксированный коммит](https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl), без изменения оригинальных TTF. Лицензии SIL Open Font License 1.1 сохранены рядом с файлами: `RussoOne-OFL.txt`, `Lobster-OFL.txt`, `RubikMonoOne-OFL.txt`, `Play-OFL.txt` в `server/assets/fonts`. Для проверки загрузки OTF используется `fixtures/Lobster-Regular.otf` из [репозитория Lobster](https://github.com/googlefonts/lobster/tree/2cb456902bee835fa064fbf7a1ff6b856edc2de8), под той же лицензией `Lobster-OFL.txt`.
 
 | Пакет | Версия | Лицензия | Где |
 | --- | --- | --- | --- |

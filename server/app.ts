@@ -8,7 +8,8 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { validTextile,validMeshTextiles,type Textile,type MeshTextile } from '../shared/textile';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
 import { parseContacts } from '../shared/contact';
-import { normalizeTypography } from '../shared/textTypography';
+import { FontCatalog, FONT_FILE_LIMIT } from './lib/fonts';
+import type { TypographyFontId } from '../shared/textTypography';
 import { parseNotice } from '../shared/notice';
 import { iconPath, logoMaxBytes } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding } from './lib/branding';
@@ -67,6 +68,7 @@ function sniffImage(buf: Buffer): 'png' | 'jpg' | 'svg' | null {
 export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
   const db = new Db(opts.dataDir);
+  const fonts = new FontCatalog(db);
   const app = express();
   const exportSlot = limiter(2);
   const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
@@ -122,7 +124,7 @@ export function createApp(opts: AppOptions) {
       } else {
         layer.text = str(l?.text, 100);
         layer.color = HEX.test(l?.color ?? '') ? String(l.color).toLowerCase() : '#000000';
-        const typography = normalizeTypography(l?.typography);
+        const typography = fonts.normalize(l?.typography);
         if (typography) layer.typography = typography;
       }
       return layer;
@@ -180,6 +182,7 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true });
   });
 
+  app.get('/api/fonts', (_req, res) => res.set('Cache-Control','no-store').json(fonts.list()));
   app.get('/api/branding', (_req, res) => {
     res.set('Cache-Control', 'no-store').json(getBranding(db));
   });
@@ -310,7 +313,11 @@ export function createApp(opts: AppOptions) {
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
     if (!variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length)) throw new HttpError(422, 'В заявке нет принтов.');
     const logo=db.getSetting('pdf-logo');
-    return { ...snap, pdfLogo:logo ? Buffer.from(logo,'base64') : undefined, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
+    const checkedFonts=new Set<TypographyFontId>();
+    const registerCustomFont=(id:TypographyFontId)=>{
+      if (!checkedFonts.has(id)) {fonts.ensureRegistered(id);checkedFonts.add(id);}
+    };
+    return { ...snap, registerCustomFont, pdfLogo:logo ? Buffer.from(logo,'base64') : undefined, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
       order: { id: order.id, date: order.createdAt, comment: order.customer.comment } };
   }
   const exportName = (order: Order) => `labs-${slug(order.productName)}-order-${order.id}`;
@@ -370,6 +377,16 @@ export function createApp(opts: AppOptions) {
   });
 
   // ================= админ API =================
+  app.get('/api/admin/fonts', ...adminGuard, (_req,res)=>res.set('Cache-Control','no-store').json(fonts.list()));
+  const fontUpload=multer({storage:multer.memoryStorage(),limits:{fileSize:FONT_FILE_LIMIT,files:4,fields:1,fieldSize:512,parts:6}}).fields([
+    {name:'regular',maxCount:1},{name:'bold',maxCount:1},{name:'italic',maxCount:1},{name:'boldItalic',maxCount:1},
+  ]);
+  app.post('/api/admin/fonts', ...adminGuard, uploadSlots(1), fontUpload, (req,res)=>{
+    const files=Array.isArray(req.files)?undefined:req.files;
+    res.status(201).json(fonts.create(req.body?.name,files));
+  });
+  app.patch('/api/admin/fonts/:id', ...adminGuard, (req,res)=>res.json(fonts.update(String(req.params.id),req.body)));
+
   const transferUrl = '/api/admin/transfer';
   const transferUpload = multer({limits:{fileSize:transferLimit, files:1, fields:6, fieldSize:128}}).single('file');
   const transferSlot=uploadSlots(1);
@@ -871,6 +888,12 @@ export function createApp(opts: AppOptions) {
   });
 
   // Шрифт, которым сервер рисует надписи в принтах: тот же отдаём в превью, чтобы совпадала ширина.
+  app.get('/fonts/custom/:id/:file', (req,res)=>{
+    const filename=String(req.params.file);
+    const data=fonts.publicFile(String(req.params.id),filename);
+    if (!data) return res.sendStatus(404);
+    res.set('Cache-Control','public, max-age=31536000, immutable').type(filename.endsWith('.ttf')?'font/ttf':'font/otf').send(data);
+  });
   app.use('/fonts', express.static(path.join(HERE, 'assets', 'fonts'), { index: false, dotfiles: 'deny', maxAge: '7d' }));
 
   // ---- клиент (сборка Vite) ----
@@ -907,7 +930,7 @@ export function createApp(opts: AppOptions) {
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else if (err instanceof multer.MulterError) {
-      const limit = _req.path === transferUrl ? 256 : 20;
+      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : 20;
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
     } else if ((err as any)?.type === 'entity.too.large') {
       res.status(413).json({error:'Превышен размер запроса.'});

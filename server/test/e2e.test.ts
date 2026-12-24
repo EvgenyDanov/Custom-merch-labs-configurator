@@ -1219,3 +1219,200 @@ test('Текст: старые макеты, типографика, тариф 
   assert.ok(!Object.hasOwn(badShape.body.project.layers[0],'typography'));
   assert.deepEqual(db.getOrderSnapshot(styledOrder)?.project.layers[0].typography,typography);
 });
+
+test('Библиотека шрифтов: защита загрузки, постоянное хранение, скрытие и старые макеты', async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'labs-font-library-'));
+  let current:ReturnType<typeof startServer>|null=null;
+  const start=()=>{ current=startServer({dataDir}); return current; };
+  const stop=()=>{ if(current){current.close();current=null;} };
+  t.after(()=>{stop();fs.rmSync(dataDir,{recursive:true,force:true});});
+  let base=start().base;
+  const fonts='/api/admin/fonts';
+  const baseHeaders={...admin,...JSON_H};
+  const get=async(suffix:string,headers?:Record<string,string>)=>j(await fetch(base+suffix,{headers}));
+  const request=async(suffix:string,method:string,body:unknown,headers:Record<string,string>=baseHeaders)=>
+    j(await fetch(base+suffix,{method,headers,body:JSON.stringify(body)}));
+  const regular=fs.readFileSync(path.join(ROOT,'server','assets','fonts','DejaVuSansMono.ttf'));
+  const bold=fs.readFileSync(path.join(ROOT,'server','assets','fonts','DejaVuSansMono-Bold.ttf'));
+  const form=(bytes:Buffer=regular,filename='sample.ttf',mime='font/ttf',withBold=false)=>{
+    const f=new FormData();
+    f.set('name','Тестовый моноширинный шрифт');
+    f.set('regular',new Blob([new Uint8Array(bytes)],{type:mime}),filename);
+    if(withBold) f.set('bold',new Blob([new Uint8Array(bold)],{type:'font/ttf'}),'sample-bold.ttf');
+    return f;
+  };
+  const upload=(f:FormData,headers?:Record<string,string>)=>fetch(base+fonts,{method:'POST',headers,body:f});
+
+  const initial=await get('/api/fonts');
+  assert.equal(initial.status,200);
+  assert.ok(Array.isArray(initial.body));
+  const builtinIds=['sans','serif','mono','russo','lobster','rubik-mono','play'];
+  for(const id of builtinIds){
+    const builtin:any=initial.body.find((f:any)=>f.id===id);
+    assert.ok(builtin && builtin.builtin && builtin.active,id);
+    const face=builtin.faces.find((f:any)=>f.weight==='normal' && f.italic===false);
+    assert.ok(face,JSON.stringify(builtin));
+    const asset=await fetch(base+face.url);
+    assert.equal(asset.status,200,face.url);
+    assert.ok((await asset.arrayBuffer()).byteLength>1000);
+  }
+  assert.equal((await get(fonts)).status,401);
+  assert.equal((await upload(form())).status,401);
+  assert.equal((await request(fonts+'/sans','PATCH',{active:false},JSON_H)).status,401);
+  const immutable=await request(fonts+'/sans','PATCH',{active:false});
+  assert.equal(immutable.status,400,JSON.stringify(immutable.body));
+  assert.equal((await get('/api/fonts')).body.find((f:any)=>f.id==='sans').active,true);
+
+  // MIME/расширение не заменяют проверку содержимого настоящего TTF/OTF.
+  for(const f of [
+    form(Buffer.from('not a font'),'fake.ttf','font/ttf'),
+    form(regular,'sample.png','image/png'),
+    form(regular.subarray(0,128),'truncated.ttf','font/ttf'),
+  ]){
+    const bad=await upload(f,admin);
+    assert.equal(bad.status,400,await bad.text());
+  }
+  assert.deepEqual((await get('/api/fonts')).body,initial.body,'невалидные загрузки не создают библиотечные записи');
+
+  // Браузеры присылают разные MIME для шрифтов; реальные TTF-байты и расширение определяют тип.
+  const fourFaces=form(regular,'sample.ttf','application/octet-stream',true);
+  fourFaces.set('italic',new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT,'server','assets','fonts','DejaVuSansMono-Oblique.ttf')))],{type:'font/ttf'}),'italic.ttf');
+  fourFaces.set('boldItalic',new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT,'server','assets','fonts','DejaVuSansMono-BoldOblique.ttf')))],{type:'font/ttf'}),'bold-italic.ttf');
+  const created=await j(await upload(fourFaces,admin));
+  assert.equal(created.status,201,JSON.stringify(created.body));
+  const custom=created.body, id=custom.id;
+  assert.match(id,/^custom:[0-9a-f-]{36}$/i);
+  assert.equal(custom.name,'Тестовый моноширинный шрифт');
+  assert.equal(custom.builtin,false);
+  assert.equal(custom.active,true);
+  assert.equal(custom.faces.length,4);
+  assert.ok(!custom.family.includes('sample.ttf'));
+  const customFace=custom.faces.find((f:any)=>f.weight==='bold' && !f.italic);
+  assert.ok(customFace);
+  const regularFace=custom.faces.find((f:any)=>f.weight==='normal' && !f.italic);
+  assert.ok(regularFace);
+  const regPath='/fonts/custom/'+id.slice('custom:'.length)+'/regular.ttf';
+  assert.equal(regularFace.url,regPath);
+  const readFont=async(url:string,expected:Buffer)=>{
+    const r=await fetch(base+url);
+    assert.equal(r.status,200,url);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(expected),url+' bytes');
+  };
+  await readFont(regularFace.url,regular);
+  await readFont(customFace.url,bold);
+  const publicCatalog=(await get('/api/fonts')).body;
+  assert.deepEqual(publicCatalog.find((f:any)=>f.id===id),custom);
+  assert.deepEqual((await get(fonts,admin)).body.find((f:any)=>f.id===id),custom);
+
+  const otfBytes=fs.readFileSync(path.join(ROOT,'fixtures','Lobster-Regular.otf'));
+  const otfForm=form(otfBytes,'sample.otf','font/otf');
+  otfForm.set('name','Тестовый OTF');
+  const otfCreated=await j(await upload(otfForm,admin));
+  assert.equal(otfCreated.status,201,JSON.stringify(otfCreated.body));
+  const otf=otfCreated.body,otfFace=otf.faces[0];
+  assert.ok(otfFace.url.endsWith('/regular.otf'));
+  await readFont(otfFace.url,otfBytes);
+  const {product:draft}=await makePublished(base);
+  const publish=await request('/api/admin/products/'+draft.id+'/publish','POST',{});
+  assert.equal(publish.status,200);
+  const product=publish.body,front=product.pieces.find((p:any)=>p.side==='front');
+  const typography={font:id,weight:'bold',italic:false,align:'right',lineHeight:1.2,letterSpacing:0.03};
+  const layer={pieceId:front.id,type:'text',text:'Широкая строка\nЯ',color:'#000000',
+    cx:front.width/2,cy:150,width:120,height:60,rotation:0,typography};
+  const body={productId:product.id,size:'M',quantity:10,layers:[layer]};
+  const post=async(suffix:string,data:unknown,method='POST')=>request(suffix,method,data,JSON_H);
+  const project=await post('/api/projects',body);
+  assert.equal(project.status,201,JSON.stringify(project.body));
+  const saved=project.body.project,projectUrl='/api/projects/'+saved.id;
+  assert.deepEqual(saved.layers[0].typography,typography);
+  assert.deepEqual((await get(projectUrl)).body.project.layers[0].typography,typography);
+  const order=async()=>{
+    const r=await post(projectUrl+'/order',{name:'Иван',phone:'+79001234567'});
+    assert.equal(r.status,201,JSON.stringify(r.body));return Number(r.body.orderId);
+  };
+  const print=async(orderId:number)=>{
+    const r=await fetch(base+'/api/admin/orders/'+orderId+'/export',{headers:admin});
+    assert.equal(r.status,200);
+    const zip=await JSZip.loadAsync(Buffer.from(await r.arrayBuffer()));
+    const names=Object.keys(zip.files).filter(f=>f.startsWith('prints/')&&f.endsWith('.png'));
+    assert.equal(names.length,1);
+    const png=await zip.file(names[0])!.async('nodebuffer');
+    assert.match(names[0],/_120x60mm\.png$/);
+    assert.ok((await PDFDocument.load(await zip.file('techcard.pdf')!.async('nodebuffer'))).getPageCount()>=3);
+    return png;
+  };
+  const originalOrder=await order();
+  const customPrint=await print(originalOrder);
+
+  // У загруженного TTF реальная отрисовка не отличается от точно такого же встроенного файла,
+  // и не подменяется гарнитурой по умолчанию. Габариты и ДТФ-тариф неизменны.
+  const variant=async(font:string)=>{
+    const update=await post(projectUrl,{...body,layers:[{...saved.layers[0],typography:{...typography,font}}]},'PUT');
+    assert.equal(update.status,200,JSON.stringify(update.body));
+    assert.deepEqual(update.body.price,project.body.price);
+    return print(await order());
+  };
+  const monoPrint=await variant('mono'),sansPrint=await variant('sans'),russoPrint=await variant('russo');
+  assert.ok(!russoPrint.equals(sansPrint),'новый встроенный Russo One реально применяется при экспорте');
+  assert.ok(!customPrint.equals(sansPrint),'пользовательский шрифт не должен заменяться DejaVu Sans');
+  assert.ok(customPrint.equals(monoPrint),'загруженный и встроенный идентичный TTF должны давать один производственный PNG');
+  assert.ok(!(await variant(otf.id)).equals(sansPrint),'настоящий OTF также должен отрисовываться в производственном PNG');
+  const unsupported=await post(projectUrl,{...body,layers:[{...saved.layers[0],typography:{...typography,font:otf.id,italic:true}}]},'PUT');
+  assert.equal(unsupported.status,200);
+  assert.deepEqual(unsupported.body.project.layers[0].typography,{...typography,font:otf.id,weight:'normal',italic:false});
+  const unknown=await post(projectUrl,{...body,layers:[{...saved.layers[0],typography:{...typography,font:'custom:12345678-1234-4234-8234-123456789abc'}}]},'PUT');
+  assert.equal(unknown.status,400);
+  const malformed=await post(projectUrl,{...body,layers:[{...saved.layers[0],typography:{...typography,font:'../../evil.ttf'}}]},'PUT');
+  assert.equal(malformed.status,200);
+  assert.equal(malformed.body.project.layers[0].typography.font,'sans');
+
+  const restored=await post(projectUrl,{...body,layers:saved.layers},'PUT');
+  assert.equal(restored.status,200);
+  assert.deepEqual(restored.body.project.layers[0].typography,typography);
+
+  const renamed=await request(fonts+'/'+encodeURIComponent(id),'PATCH',{name:'Архивный шрифт',active:false});
+  assert.equal(renamed.status,200,JSON.stringify(renamed.body));
+  assert.deepEqual(renamed.body,{...custom,name:'Архивный шрифт',active:false});
+  const hidden=(await get('/api/fonts')).body;
+  assert.ok(!hidden.filter((f:any)=>f.active).some((f:any)=>f.id===id),'скрытая гарнитура недоступна для нового выбора');
+  assert.equal(hidden.find((f:any)=>f.id===id).active,false,'старая гарнитура по-прежнему разрешается через каталог');
+  await readFont(regularFace.url,regular);
+  assert.deepEqual((await get(projectUrl)).body.project.layers[0].typography,typography);
+  assert.ok((await print(originalOrder)).equals(customPrint),'скрытие и переименование не меняют производство по старой заявке');
+
+  // Повторный запуск приложения с прежней папкой базы сохраняет каталог, файлы и ссылки макетов.
+  stop(); base=start().base;
+  const afterRestart=await get('/api/fonts');
+  assert.equal(afterRestart.status,200);
+  assert.deepEqual(afterRestart.body.find((f:any)=>f.id===id),renamed.body);
+  await readFont(regularFace.url,regular);
+  await readFont(customFace.url,bold);
+  assert.deepEqual((await get(projectUrl)).body.project.layers[0].typography,typography);
+  assert.ok((await print(originalOrder)).equals(customPrint),'после перезапуска производственный файл тот же');
+  const resaved=await post(projectUrl,{...body,layers:saved.layers},'PUT');
+  assert.equal(resaved.status,200);
+  assert.deepEqual(resaved.body.project.layers[0].typography,typography,'старый макет со скрытой гарнитурой остаётся редактируемым');
+  const reactivated=await request(fonts+'/'+encodeURIComponent(id),'PATCH',{active:true});
+  assert.equal(reactivated.status,200);
+  assert.equal(reactivated.body.active,true);
+  assert.ok((await get('/api/fonts')).body.filter((f:any)=>f.active).some((f:any)=>f.id===id));
+  await readFont(otfFace.url,otfBytes);
+  const boldPath=path.join(dataDir,'fonts',id.slice('custom:'.length),'bold.ttf');
+  const backupPath=boldPath+'.test-backup';
+  // Потеря или повреждение файла в старой заявке не должны приводить к печати заменяющим шрифтом.
+  fs.renameSync(boldPath,backupPath);
+  try {
+    const exportUrl=base+'/api/admin/orders/'+originalOrder+'/export';
+    assert.equal((await fetch(base+customFace.url)).status,404);
+    const missing=await fetch(exportUrl,{headers:admin});
+    assert.ok(!missing.ok,'при отсутствии файла нельзя подменять шрифт');
+    fs.writeFileSync(boldPath,Buffer.from('corrupt'));
+    assert.equal((await fetch(base+customFace.url)).status,404);
+    const corrupt=await fetch(exportUrl,{headers:admin});
+    assert.ok(!corrupt.ok,'при повреждении файла нельзя подменять шрифт');
+  } finally {
+    fs.rmSync(boldPath,{force:true});
+    fs.renameSync(backupPath,boldPath);
+  }
+  assert.ok((await print(originalOrder)).equals(customPrint),'восстановленный файл возвращает прежний экспорт');
+});

@@ -19,6 +19,7 @@ import { updatesView } from './updates';
 import { textileEditor } from './textileEditor';
 import { enableProductOrder } from './productOrder';
 import { proxyView } from './telegramProxy';
+import { fontSettingsView } from './fontSettings';
 
 type AdminProduct = Product & { dirty: boolean; problems: string[] };
 type PatternInfo = { id: string; originalName: string; createdAt: string; pieceCount: number };
@@ -853,6 +854,7 @@ function pricingView(main: HTMLElement) {
 // Новые системные настройки регистрируются в одном меню.
 const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
+  { title:'Шрифты', render:(panel:HTMLElement)=>guarded(panel,()=>fontSettingsView(panel)) },
   { title:'Telegram', render:telegramView },
   { title:'Инфоокно', render:noticeView },
   { title:'SEO и индексация', render:(panel:HTMLElement)=>guarded(panel,()=>seoView(panel)) },

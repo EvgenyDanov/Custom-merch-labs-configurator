@@ -1,15 +1,3 @@
-@font-face { font-family: "CMLabs Sans"; src: url("/fonts/DejaVuSans.ttf") format("truetype"); font-weight: normal; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Sans"; src: url("/fonts/DejaVuSans-Bold.ttf") format("truetype"); font-weight: bold; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Sans"; src: url("/fonts/DejaVuSans-Oblique.ttf") format("truetype"); font-weight: normal; font-style: italic; font-display: block; }
-@font-face { font-family: "CMLabs Sans"; src: url("/fonts/DejaVuSans-BoldOblique.ttf") format("truetype"); font-weight: bold; font-style: italic; font-display: block; }
-@font-face { font-family: "CMLabs Serif"; src: url("/fonts/DejaVuSerif.ttf") format("truetype"); font-weight: normal; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Serif"; src: url("/fonts/DejaVuSerif-Bold.ttf") format("truetype"); font-weight: bold; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Serif"; src: url("/fonts/DejaVuSerif-Italic.ttf") format("truetype"); font-weight: normal; font-style: italic; font-display: block; }
-@font-face { font-family: "CMLabs Serif"; src: url("/fonts/DejaVuSerif-BoldItalic.ttf") format("truetype"); font-weight: bold; font-style: italic; font-display: block; }
-@font-face { font-family: "CMLabs Mono"; src: url("/fonts/DejaVuSansMono.ttf") format("truetype"); font-weight: normal; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Mono"; src: url("/fonts/DejaVuSansMono-Bold.ttf") format("truetype"); font-weight: bold; font-style: normal; font-display: block; }
-@font-face { font-family: "CMLabs Mono"; src: url("/fonts/DejaVuSansMono-Oblique.ttf") format("truetype"); font-weight: normal; font-style: italic; font-display: block; }
-@font-face { font-family: "CMLabs Mono"; src: url("/fonts/DejaVuSansMono-BoldOblique.ttf") format("truetype"); font-weight: bold; font-style: italic; font-display: block; }
 @font-face { font-family: "DejaVu Sans"; src: url("/fonts/DejaVuSans.ttf") format("truetype"); font-display: block; }
 
 .layout-tools { flex-wrap: wrap; }
@@ -599,3 +587,17 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .text-style-button.text-align-left::before { background-position:left 1px,left 6px,left 11px; }
 .text-style-button.text-align-right::before { background-position:right 1px,right 6px,right 11px; }
 .props .layer-title { min-width:0; overflow-wrap:anywhere; }
+
+/* Каталог шрифтов и фактические образцы локальных начертаний. */
+.text-font-sample { padding:8px; min-height:40px; background:var(--surface); border:1px solid var(--line); border-radius:10px; text-align:center; font-size:19px; line-height:1.35; overflow-wrap:anywhere; }
+.font-list { display:grid; gap:9px; }
+.font-list-item { display:grid; gap:8px; min-width:0; border:1px solid var(--line); border-radius:var(--r); padding:12px; }
+.font-list-item .row > b { overflow-wrap:anywhere; }
+.font-list-item .font-preview { font-size:22px; overflow-wrap:anywhere; font-synthesis:none; }
+.font-upload-form .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.font-upload-form input[type=file] { display:block; min-width:0; width:100%; overflow:hidden; }
+.font-upload-license { display:flex; gap:8px; align-items:flex-start; }
+.font-upload-license input { flex:none; }
+@media(max-width:620px) { .font-upload-form .grid2 { grid-template-columns:minmax(0,1fr); } }
+
+.font-rename-form:not([hidden]) { display:grid; gap:8px; min-width:0; }

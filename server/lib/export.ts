@@ -11,7 +11,7 @@ import type { PriceResponse, Pricing, Product, Project } from '../../shared/type
 import { calcPrice } from '../../shared/pricing';
 import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
 import { printPalette } from '../../shared/colors';
-import { drawStyledText, TYPOGRAPHY_FONTS } from '../../shared/textTypography';
+import { CUSTOM_FONT_ID, drawStyledText, TYPOGRAPHY_FONTS, type TypographyFontId } from '../../shared/textTypography';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FONT_PATH = path.join(HERE, '..', 'assets', 'fonts', 'DejaVuSans.ttf');
@@ -121,7 +121,7 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
   const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
   const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
@@ -160,6 +160,10 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
       }
     } else if (l.type === 'text' && l.text && l.typography) {
       ensureTypographyFonts();
+      if (CUSTOM_FONT_ID.test(l.typography.font)) {
+        if (!registerCustomFont) throw new Error('Шрифт заказа не найден.');
+        registerCustomFont(l.typography.font);
+      }
       drawStyledText(ctx, l);
     } else if (l.type === 'text' && l.text) {
       ctx.font = `${l.height}px "${FONT_FAMILY}"`;
@@ -195,6 +199,7 @@ interface ExportOptions {
   project: Project;
   pricing: Pricing;
   uploadsDir: string;
+  registerCustomFont?: (id:TypographyFontId)=>void;
   price?: PriceResponse;
   order?: { id: number; comment: string; date: string };
 }
@@ -259,7 +264,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
       prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label});
       continue;
     }
-    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly);
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont);
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
     if (!shared) files.set(key,pf);
     prints.push(pf);

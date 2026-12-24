@@ -1,8 +1,10 @@
 import type { Layer } from './types';
 
 /** Форматирование нового текста. У старых слоёв поля typography нет. */
+export type BuiltinTypographyFontId = 'sans' | 'serif' | 'mono' | 'russo' | 'lobster' | 'rubik-mono' | 'play';
+export type TypographyFontId = BuiltinTypographyFontId | `custom:${string}`;
 export interface TextTypography {
-  font: 'sans' | 'serif' | 'mono';
+  font: TypographyFontId;
   weight: 'normal' | 'bold';
   italic: boolean;
   align: 'left' | 'center' | 'right';
@@ -20,6 +22,10 @@ const FAMILIES = {
   sans: 'CMLabs Sans',
   serif: 'CMLabs Serif',
   mono: 'CMLabs Mono',
+  russo: 'CMLabs Russo One',
+  lobster: 'CMLabs Lobster',
+  'rubik-mono': 'CMLabs Rubik Mono One',
+  play: 'CMLabs Play',
 } as const;
 
 export interface TypographyFontFace {
@@ -43,7 +49,48 @@ export const TYPOGRAPHY_FONTS: readonly TypographyFontFace[] = [
   { family: FAMILIES.mono, file: 'DejaVuSansMono-Bold.ttf', weight: 'bold', italic: false },
   { family: FAMILIES.mono, file: 'DejaVuSansMono-Oblique.ttf', weight: 'normal', italic: true },
   { family: FAMILIES.mono, file: 'DejaVuSansMono-BoldOblique.ttf', weight: 'bold', italic: true },
+  { family: FAMILIES.russo, file: 'RussoOne-Regular.ttf', weight: 'normal', italic: false },
+  { family: FAMILIES.lobster, file: 'Lobster-Regular.ttf', weight: 'normal', italic: false },
+  { family: FAMILIES['rubik-mono'], file: 'RubikMonoOne-Regular.ttf', weight: 'normal', italic: false },
+  { family: FAMILIES.play, file: 'Play-Regular.ttf', weight: 'normal', italic: false },
+  { family: FAMILIES.play, file: 'Play-Bold.ttf', weight: 'bold', italic: false },
 ];
+
+export interface TypographyCatalogEntry {
+  id: TypographyFontId;
+  name: string;
+  family: string;
+  active: boolean;
+  builtin: boolean;
+  faces: Array<{weight: TextTypography['weight']; italic: boolean; url: string; cyrillic?: boolean}>;
+}
+
+const NAMES: Record<BuiltinTypographyFontId, string> = {
+  sans: 'DejaVu Sans', serif: 'DejaVu Serif', mono: 'DejaVu Sans Mono',
+  russo: 'Russo One', lobster: 'Lobster', 'rubik-mono': 'Rubik Mono One', play: 'Play',
+};
+
+export const BUILTIN_FONT_CATALOG: readonly TypographyCatalogEntry[] = (Object.keys(FAMILIES) as BuiltinTypographyFontId[]).map(id => ({
+  id, name: NAMES[id], family: FAMILIES[id], active: true, builtin: true,
+  faces: TYPOGRAPHY_FONTS.filter(face => face.family === FAMILIES[id]).map(face => ({
+    weight: face.weight, italic: face.italic, url: '/fonts/' + face.file, cyrillic: true,
+  })),
+}));
+
+export const CUSTOM_FONT_ID = /^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function isTypographyFontId(raw: unknown): raw is TypographyFontId {
+  return typeof raw === 'string' && (Object.hasOwn(FAMILIES, raw) || CUSTOM_FONT_ID.test(raw));
+}
+
+/** Не имитируем начертания, отсутствующие в выбранном семействе. */
+export function withSupportedTypography(t: TextTypography, entry: TypographyCatalogEntry): TextTypography {
+  const match = entry.faces.find(f => f.weight === t.weight && f.italic === t.italic)
+    ?? entry.faces.find(f => f.weight === t.weight && !f.italic)
+    ?? entry.faces.find(f => f.weight === 'normal' && f.italic === t.italic)
+    ?? entry.faces.find(f => f.weight === 'normal' && !f.italic);
+  return {...t, font: entry.id, weight: match?.weight ?? 'normal', italic: match?.italic ?? false};
+}
 
 const bounded = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -53,7 +100,7 @@ export function normalizeTypography(raw: unknown): TextTypography | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const r = raw as Partial<TextTypography>;
   return {
-    font: r.font === 'serif' || r.font === 'mono' ? r.font : 'sans',
+    font: isTypographyFontId(r.font) ? r.font : 'sans',
     weight: r.weight === 'bold' ? 'bold' : 'normal',
     italic: r.italic === true,
     align: r.align === 'left' || r.align === 'right' ? r.align : 'center',
@@ -63,7 +110,7 @@ export function normalizeTypography(raw: unknown): TextTypography | undefined {
 }
 
 export function typographyFontFamily(t: TextTypography): string {
-  return FAMILIES[t.font];
+  return CUSTOM_FONT_ID.test(t.font) ? 'CMLabs Custom ' + t.font.slice(7) : FAMILIES[t.font as BuiltinTypographyFontId] ?? FAMILIES.sans;
 }
 
 export function typographyFontCss(t: TextTypography, size: number): string {

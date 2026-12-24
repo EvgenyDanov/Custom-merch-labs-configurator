@@ -5,8 +5,8 @@ import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
 import { garmentPrice, selectedOption, sewing, stockColors, optionLabel } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
-import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded } from './api';
-import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, type TextTypography } from '../../shared/textTypography';
+import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded, getTextFontCatalog, getTextFontEntry, refreshTextFontCatalog } from './api';
+import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, typographyFontFamily, withSupportedTypography, type TextTypography, type TypographyFontId } from '../../shared/textTypography';
 import { channels, channelKeys, contactProblem, formatPhone, telegramProfile, type Channel } from '../../shared/contact';
 import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
@@ -256,7 +256,27 @@ function moveLayer(id: string, dir: -1 | 1) {
   sync();
 }
 
+async function verifyVisibleTextFonts() {
+  const fonts=()=>state.layers.flatMap(l=>{
+    const t=l.type==='text'&&l.visible&&l.text?normalizeTypography(l.typography):undefined;
+    return t?[t]:[];
+  });
+  // Пока загружаются шрифты, пользователь может успеть изменить слой.
+  // Проверяем текущую версию видимых надписей, а не только снимок в начале.
+  for (;;) {
+    const current=fonts(), signature=JSON.stringify(current);
+    if (!current.length) return;
+    if (current.some(t=>!getTextFontEntry(t.font))) await refreshTextFontCatalog();
+    const results=await Promise.all(current.map(t=>ensureTextFont(t,true)));
+    if (signature!==JSON.stringify(fonts())) continue;
+    const failed=current.find((_,i)=>!results[i]);
+    if (failed) throw new ApiError('Шрифт «'+(getTextFontEntry(failed.font)?.name??'недоступный')+'» не загружен. Выберите другой шрифт или повторите попытку после восстановления соединения.');
+    return;
+  }
+}
+
 async function ensureSaved(): Promise<string> {
+  await verifyVisibleTextFonts();
   if (projectId) {
     clearTimeout(priceTimer);
     await refreshPrice(true);
@@ -631,24 +651,79 @@ function setDisplayUnit(u: 'mm' | 'cm' | 'in') {
   redrawRulers();
 }
 
+function setFontOptions(select:HTMLSelectElement, id:TypographyFontId) {
+  const entries=getTextFontCatalog().filter(entry=>entry.active||entry.id===id);
+  select.replaceChildren(...entries.map(entry=>h('option',{value:entry.id,selected:entry.id===id},entry.name+(entry.active?'':' (скрыт)'))));
+  if (!entries.some(entry=>entry.id===id)) select.append(h('option',{value:id,selected:true},'Шрифт недоступен'));
+  select.value=id;
+}
+
 function textControls(l: Layer, apply: () => void, title:HTMLElement) {
   let t = normalizeTypography(l.typography) ?? {...DEFAULT_TYPOGRAPHY};
-  const buttons: Array<{button:HTMLButtonElement; active:() => boolean}> = [];
+  const getEntry = () => getTextFontEntry(t.font);
+  const hasFace = (weight:TextTypography['weight'],italic:boolean) => !!getEntry()?.faces.some(face=>face.weight===weight&&face.italic===italic);
+  const buttons: Array<{button:HTMLButtonElement; active:() => boolean; enabled:()=>boolean}> = [];
+  const sample=h('div',{class:'text-font-sample','aria-label':'Пример шрифта'},'');
+  let sampleSeq=0;
+  const coverage=h('div',{class:'warn small-t',hidden:true});
+  const refreshSample = (retry=false) => {
+    const seq=++sampleSeq, current={...t}, entry=getEntry();
+    sample.style.fontFamily='';
+    sample.style.fontWeight='';
+    sample.style.fontStyle='';
+    sample.textContent=entry?'Загрузка шрифта…':'Шрифт недоступен';
+    coverage.hidden=true;
+    if (!entry) return;
+    const supported=withSupportedTypography(current,entry);
+    const cyrillic=entry.faces.find(face=>face.weight===supported.weight&&face.italic===supported.italic)?.cyrillic;
+    coverage.hidden=cyrillic!==false;
+    coverage.textContent='У этого начертания неполная кириллица. Проверьте надпись или выберите другой шрифт.';
+    void ensureTextFont(supported,retry).then(ok=>{
+      if (seq!==sampleSeq || !sample.isConnected) return;
+      if (!ok) { sample.textContent='Не удалось загрузить шрифт'; return; }
+      sample.style.fontFamily=JSON.stringify(typographyFontFamily(supported));
+      sample.style.fontWeight=supported.weight;
+      sample.style.fontStyle=supported.italic?'italic':'normal';
+      sample.textContent=cyrillic===false?'Aa Bb 123':'Аа Бб Aa 123';
+    });
+  };
   const update = (patch:Partial<TextTypography>) => {
-    t = {...t, ...patch};
+    const next={...t, ...patch};
+    const entry=getTextFontEntry(next.font);
+    if (!entry) return;
+    t=withSupportedTypography(next,entry);
     l.typography = t;
-    void ensureTextFont(t);
+    void ensureTextFont(t,true);
     apply();
     rememberDesign();
-    for (const {button,active} of buttons) button.setAttribute('aria-pressed',String(active()));
+    setFontOptions(family,t.font);
+    updateControls();
+    refreshSample(true);
   };
-  const button = (label:string, caption:string, active:() => boolean, patch:() => Partial<TextTypography>, cls='') => {
+  const button = (label:string, caption:string, active:() => boolean, patch:() => Partial<TextTypography>, cls='', enabled=()=>true) => {
     const b = h('button',{type:'button',class:'chip text-style-button '+cls,title:label,'aria-label':label,'aria-pressed':String(active()),onclick:()=>update(patch())},caption);
-    buttons.push({button:b,active});
+    buttons.push({button:b,active,enabled});
     return b;
   };
-  const family = h('select',{'aria-label':'Шрифт',onchange:(e:Event)=>update({font:(e.target as HTMLSelectElement).value as TextTypography['font']})},
-    ...([['sans','DejaVu Sans'],['serif','DejaVu Serif'],['mono','DejaVu Sans Mono']] as const).map(([v,label])=>h('option',{value:v,selected:v===t.font},label)));
+  const family = h('select',{'aria-label':'Шрифт','data-text-font':'1',onchange:(e:Event)=>update({font:(e.target as HTMLSelectElement).value as TypographyFontId})});
+  setFontOptions(family,t.font);
+  const catalogChanged=()=>{
+    if (family.isConnected) { setFontOptions(family,t.font); updateControls(); refreshSample(true); }
+  };
+  family.addEventListener('fontcatalogchange',catalogChanged);
+  family.addEventListener('focus',()=>void refreshTextFontCatalog().then(catalogChanged));
+  // Редкое семейство с одним Regular и одним Bold Italic не позволяет
+  // включить комбинированное начертание через отдельные кнопки.
+  const combination=h('button',{type:'button',class:'small',onclick:()=>update({weight:t.weight==='bold'?'normal':'bold',italic:t.weight!=='bold'}),'aria-label':'Комбинированное начертание'},'');
+  function updateControls() {
+    for (const {button,active,enabled} of buttons) {
+      button.setAttribute('aria-pressed',String(active()));
+      button.disabled=!enabled();
+    }
+    const comboOnly=hasFace('bold',true)&&!hasFace('bold',false)&&!hasFace('normal',true);
+    combination.hidden=!comboOnly;
+    combination.textContent=t.weight==='bold'?'Обычное начертание':'Полужирный курсив';
+  }
   const number = (label:string, key:'lineHeight'|'letterSpacing', min:number,max:number,step:number) => {
     const input = h('input',{type:'number','aria-label':label,min,max,step,value:t[key],onchange:()=>{
       if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) { input.value=String(t[key]); return; }
@@ -668,18 +743,23 @@ function textControls(l: Layer, apply: () => void, title:HTMLElement) {
     apply();
     renderLayers();
   }});
-  return h('div',{class:'text-controls'},
+  const controls=h('div',{class:'text-controls'},
     h('label',{class:'f'},h('span',{},'Текст'),text),
     h('div',{class:'row'},h('label',{class:'f grow'},h('span',{},'Шрифт'),family),
       h('label',{class:'f'},h('span',{},'Цвет'),h('input',{type:'color',value:l.color??'#000000','aria-label':'Цвет',oninput:(e:Event)=>{l.color=(e.target as HTMLInputElement).value;apply();}}))),
+    sample,coverage,
     h('div',{class:'text-style-buttons',role:'group','aria-label':'Начертание и выравнивание'},
-      button('Полужирный','Ж',()=>t.weight==='bold',()=>({weight:t.weight==='bold'?'normal':'bold'}),'text-style-bold'),
-      button('Курсив','К',()=>t.italic,()=>({italic:!t.italic}),'text-style-italic'),
+      button('Полужирный','Ж',()=>t.weight==='bold',()=>({weight:t.weight==='bold'?'normal':'bold'}),'text-style-bold',()=>hasFace(t.weight==='bold'?'normal':'bold',t.italic)),
+      button('Курсив','К',()=>t.italic,()=>({italic:!t.italic}),'text-style-italic',()=>hasFace(t.weight,!t.italic)),
       button('По левому краю текста','≡',()=>t.align==='left',()=>({align:'left'}),'text-align-left'),
       button('По центру текста','≡',()=>t.align==='center',()=>({align:'center'}),'text-align-center'),
       button('По правому краю текста','≡',()=>t.align==='right',()=>({align:'right'}),'text-align-right')),
+    combination,
     h('div',{class:'grid2'},number('Интервал строк','lineHeight',1,2,0.1),number('Межбуквенный (em)','letterSpacing',0,0.3,0.01)),
-    h('div',{class:'muted small-t'},'Размер надписи для печати задаётся шириной и высотой ниже. Выравнивание влияет на строки внутри надписи.'));
+    h('div',{class:'muted small-t'},'Размер надписи для печати задаётся шириной и высотой ниже. Выравнивание влияет на строки внутри надписи. Не все шрифты имеют полужирное или курсивное начертание.'));
+  updateControls();
+  refreshSample(true);
+  return controls;
 }
 
 function renderProps() {
@@ -852,6 +932,9 @@ async function switchProduct(id: string) {
 function setProduct(p: Product, s: State) {
   product = p;
   state = s;
+  if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
+    toast('Некоторые шрифты макета недоступны. Проверьте надписи перед отправкой заявки.',true);
+  }
   if (!selectedOption(p,state.optionId)) state.optionId=p.options?.[0]?.id;
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
@@ -879,7 +962,7 @@ function setProduct(p: Product, s: State) {
 async function boot() {
   const side = $('side');
   try {
-    await document.fonts.load('30px "DejaVu Sans"', 'Аа');
+    await Promise.all([document.fonts.load('30px "DejaVu Sans"', 'Аа'), refreshTextFontCatalog()]);
     if (!await ensureTextFont(DEFAULT_TYPOGRAPHY)) toast('Не удалось загрузить шрифт. Проверьте соединение и обновите страницу.',true);
   } catch {
     /* шрифт подтянется позже */
@@ -977,6 +1060,14 @@ async function boot() {
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
   };
   editor.onSelect = () => { renderLayers(); renderProps(); };
+  window.addEventListener('focus',()=>void refreshTextFontCatalog().then(changed=>{
+    if (!changed) return;
+    const select=document.querySelector<HTMLSelectElement>('select[data-text-font]');
+    select?.dispatchEvent(new Event('fontcatalogchange'));
+    if (product && !interacting) editor.refresh();
+    else if (product) textFontRefreshPending=true;
+    preview.redrawTextures();
+  }));
   $('face-front').onclick = () => preview.face('front');
   $('face-back').onclick = () => preview.face('back');
 

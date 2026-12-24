@@ -1,5 +1,5 @@
 import type { Layer } from '../../shared/types';
-import { drawStyledText, normalizeTypography, typographyFontCss, type TextTypography } from '../../shared/textTypography';
+import { BUILTIN_FONT_CATALOG, drawStyledText, normalizeTypography, typographyFontFamily, typographyFontCss, withSupportedTypography, type TextTypography, type TypographyCatalogEntry, type TypographyFontId } from '../../shared/textTypography';
 
 export class ApiError extends Error {
   constructor(message: string, public status = 0, public details: string[] = []) {
@@ -138,32 +138,80 @@ export function getImage(file: string): CanvasImageSource | null {
 
 export const FONT_FAMILY = '"DejaVu Sans", sans-serif';
 
-// Шрифты загружаются только при первом использовании конкретного начертания.
-// После загрузки обновляем оба предпросмотра, не дожидаясь следующей правки слоя.
+// Каталог содержит и скрытые семейства: старые проекты остаются доступными.
+// Файлы начертаний неизменяемы, загружаем их по одному только при использовании.
+let textFontCatalog: readonly TypographyCatalogEntry[] = BUILTIN_FONT_CATALOG;
+let catalogPending: Promise<boolean> | undefined;
+export const getTextFontCatalog = () => textFontCatalog;
+export const getTextFontEntry = (id: TypographyFontId) => textFontCatalog.find(item=>item.id===id);
+export function setTextFontCatalog(items: readonly TypographyCatalogEntry[]): boolean {
+  if (JSON.stringify(textFontCatalog)===JSON.stringify(items)) return false;
+  textFontCatalog=items;
+  return true;
+}
+export function refreshTextFontCatalog(): Promise<boolean> {
+  if (!catalogPending) {
+    catalogPending=api<TypographyCatalogEntry[]>('/api/fonts',{cache:'no-store'}).then(setTextFontCatalog)
+      .catch(()=>false).finally(()=>{catalogPending=undefined;});
+  }
+  return catalogPending;
+}
 const textFontLoads = new Map<string, Promise<boolean>>();
+const readyTextFaces = new Set<string>();
+const failedTextFaces = new Set<string>();
 const textFontListeners = new Set<(ok:boolean) => void>();
 let loadedTextFontEpoch = 0;
+const textFaceKey = (t:TextTypography) => JSON.stringify([t.font,t.weight,t.italic]);
 export const textFontEpoch = () => loadedTextFontEpoch;
 export function onTextFontLoaded(fn: (ok:boolean) => void): () => void {
   textFontListeners.add(fn);
   return () => textFontListeners.delete(fn);
 }
-export function ensureTextFont(t: TextTypography): Promise<boolean> {
-  const descriptor = typographyFontCss(t, 30);
-  let pending = textFontLoads.get(descriptor);
+export function ensureTextFont(t: TextTypography, retry=false): Promise<boolean> {
+  const entry=getTextFontEntry(t.font);
+  if (!entry) {
+    // Не подменяем неизвестное семейство системным шрифтом.
+    return Promise.resolve(false);
+  }
+  t=withSupportedTypography(t,entry);
+  const key=textFaceKey(t);
+  if (retry && failedTextFaces.delete(key)) textFontLoads.delete(key);
+  let pending = textFontLoads.get(key);
   if (!pending) {
-    pending = document.fonts.load(descriptor, 'АаAa').then(faces => {
-      if (!faces.length) throw new Error('Шрифт не найден');
+    pending=Promise.resolve().then(async()=>{
+      const face=entry.faces.find(f=>f.weight===t.weight&&f.italic===t.italic);
+      if (!face) throw new Error('Начертание не найдено');
+      const source=new URL(face.url,location.origin);
+      if (source.origin!==location.origin) throw new Error('Недопустимый адрес шрифта');
+      // FontFace принимает название семейства, а не CSS-строку:
+      // кавычки стали бы частью имени и привели бы к подмене системным шрифтом.
+      const font=new FontFace(typographyFontFamily(t),`url(${JSON.stringify(source.href)})`,{weight:t.weight,style:t.italic?'italic':'normal'});
+      await font.load();
+      document.fonts.add(font);
+      try {
+        const matched=await document.fonts.load(typographyFontCss(t,30),'Aa');
+        if (!matched.includes(font)) throw new Error('Начертание не выбрано браузером');
+      } catch(e) {
+        document.fonts.delete(font);
+        throw e;
+      }
+      readyTextFaces.add(key);
+      failedTextFaces.delete(key);
       loadedTextFontEpoch++;
       for (const listener of textFontListeners) listener(true);
       return true;
     }).catch(() => {
+      failedTextFaces.add(key);
       for (const listener of textFontListeners) listener(false);
       return false;
     });
-    textFontLoads.set(descriptor, pending);
+    textFontLoads.set(key, pending);
   }
   return pending;
+}
+export function isTextFontReady(t:TextTypography):boolean {
+  const entry=getTextFontEntry(t.font);
+  return !!entry && readyTextFaces.has(textFaceKey(withSupportedTypography(t,entry)));
 }
 
 /** Рисует слой в системе координат детали (единицы = мм). Так же, как это делает серверный экспорт. */
@@ -177,8 +225,14 @@ export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer) {
   } else if (l.type === 'text' && l.text) {
     const typography=normalizeTypography(l.typography);
     if (typography) {
-      void ensureTextFont(typography);
-      drawStyledText(ctx, l);
+      const entry=getTextFontEntry(typography.font);
+      if (entry) {
+        const supported=withSupportedTypography(typography,entry);
+        void ensureTextFont(supported);
+        // До загрузки точного начертания слой имеет рамку, но не рисуется
+        // чужим либо синтетическим шрифтом.
+        if (isTextFontReady(supported)) drawStyledText(ctx,{...l,typography:supported});
+      }
       ctx.restore();
       return;
     }
