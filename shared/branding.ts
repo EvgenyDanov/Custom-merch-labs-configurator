@@ -1,3 +1,5 @@
+import { DEFAULT_SAFE_MARGIN_MM } from './printSafeZoneSettings';
+
 export const appearances = {
   neo:'Неоморфизм',
   light:'легкий',
@@ -7,6 +9,7 @@ export type Appearance = keyof typeof appearances;
 export interface Branding {
   feedbackUrl: string;
   offerUrl: string;
+  safeMarginMm: number;
   appearance: Appearance;
   title: string;
   subtitle: string;
@@ -16,6 +19,7 @@ export interface Branding {
 export const defaultBranding: Branding = {
   feedbackUrl: '',
   offerUrl: '',
+  safeMarginMm: DEFAULT_SAFE_MARGIN_MM,
   appearance: 'neo',
   title: 'Конструктор',
   subtitle: 'макет на выкройке, принты в реальном размере',

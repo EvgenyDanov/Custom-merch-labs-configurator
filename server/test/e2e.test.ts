@@ -59,7 +59,7 @@ test('Перенос каталога защищён, сохраняет мес�
   src.db.setPricing(rates);
   const notice={enabled:true,title:'Окно',body:'Информация',closeText:'ОК',linkUrl:'',linkText:''};
   src.db.setNotice(notice);
-  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento',offerUrl:'https://example.org/offer'}));
+  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento',offerUrl:'https://example.org/offer',safeMarginMm:12}));
   src.db.setSetting('pdf-logo',testPng(200,100).toString('base64'));
   const make=async (base:string)=>fetch(base+'/api/admin/products',{method:'POST',
     headers:{...admin,'content-type':'application/json'},body:JSON.stringify({blank:true})}).then(r=>r.json());
@@ -101,6 +101,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal(dst.db.getSetting('telegram'),'local-secret');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).offerUrl,'https://example.org/offer');
+  assert.equal(JSON.parse(dst.db.getSetting('branding')!).safeMarginMm,12);
   assert.ok(dst.db.getSetting('pdf-logo'));
   assert.ok(dst.db.getProduct(original.id));
   for (const p of dst.db.listProducts().filter(p=>p.id!==original.id)) {
@@ -926,6 +927,28 @@ test('Публичная оферта: настройки, обратная со
   try { assert.equal(JSON.parse(reopened.db.getSetting('branding')!).offerUrl,url); } finally { reopened.close(); }
   assert.equal((await put('')).status,200);
   assert.equal((await read()).offerUrl,'');
+});
+
+test('Безопасный отступ: настройка защищена, сохранена и совместима со старой базой', async t=>{
+  const {base,db,close}=startServer();
+  t.after(close);
+  const {safeMarginMm:_,...legacy}=defaultBranding;
+  db.setSetting('branding',JSON.stringify(legacy));
+  const read=()=>fetch(base+'/api/branding').then(r=>r.json());
+  const put=(value:unknown)=>fetch(base+'/api/admin/branding',{method:'PUT',headers:{...admin,...JSON_H},
+    body:JSON.stringify({title:legacy.title,subtitle:legacy.subtitle,safeMarginMm:value})});
+  assert.equal((await read()).safeMarginMm,10);
+  assert.equal((await put('15')).status,200);
+  assert.equal((await read()).safeMarginMm,15);
+  assert.equal((await put(undefined)).status,200);
+  assert.equal((await read()).safeMarginMm,15);
+  for (const bad of [-1,51,'',2.5,'NaN',true]) {
+    assert.equal((await put(bad)).status,400);
+    assert.equal((await read()).safeMarginMm,15);
+  }
+  assert.equal((await fetch(base+'/api/admin/branding',{method:'PUT',headers:JSON_H,body:JSON.stringify({...defaultBranding,safeMarginMm:0})})).status,401);
+  assert.equal((await put(0)).status,200);
+  assert.equal((await read()).safeMarginMm,0);
 });
 
 test('Инфоокно: только админ редактирует, публично доступна только включённая версия', async t => {

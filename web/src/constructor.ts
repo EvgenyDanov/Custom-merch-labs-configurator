@@ -1176,6 +1176,7 @@ void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
 }).catch(() => console.warn('Не удалось загрузить информационное окно.'));
 watchBranding(brand, b => {
   feedbackLink(b.feedbackUrl);
+  editor?.setSafeMargin(b.safeMarginMm);
   offerNote.replaceChildren(b.offerUrl
     ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')
     : 'Сайт не является публичной офертой');

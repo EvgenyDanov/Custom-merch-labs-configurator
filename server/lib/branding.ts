@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createCanvas, Image, loadImage } from '@napi-rs/canvas';
 import { appearances, type Appearance, brandLimits, defaultBranding, iconPath, logoFormats, logoMaxBytes, type Branding } from '../../shared/branding';
+import { validSafeMargin } from '../../shared/printSafeZoneSettings';
 import type { Db } from './db';
 import { HttpError } from './guards';
 
@@ -78,6 +79,9 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   }
   const feedbackUrl = link('feedbackUrl', 'для пожеланий');
   const offerUrl = link('offerUrl', 'на публичную оферту');
+  const rawMargin = input.safeMarginMm ?? current.safeMarginMm;
+  const safeMarginMm = typeof rawMargin === 'string' && /^\d+$/.test(rawMargin.trim()) ? Number(rawMargin) : rawMargin;
+  if (!validSafeMargin(safeMarginMm)) throw new HttpError(400, 'Укажите безопасный отступ целым числом от 0 до 50 мм.');
   const style = input.appearance ?? current.appearance;
   if (typeof style !== 'string' || !Object.hasOwn(appearances, style))
     throw new HttpError(400, 'Неизвестный стиль интерфейса.');
@@ -89,7 +93,7 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   const png = file ? await logoPng(file) : undefined;
   const logoUrl = png ? iconPath + '?v=' + createHash('sha256').update(png).digest('hex').slice(0,16)
     : remove ? null : current.logoUrl;
-  const config = { title, subtitle, logoUrl, feedbackUrl, offerUrl, appearance:style as Appearance };
+  const config = { title, subtitle, logoUrl, feedbackUrl, offerUrl, safeMarginMm, appearance:style as Appearance };
   return () => {
     if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');

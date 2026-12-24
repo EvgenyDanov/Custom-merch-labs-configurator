@@ -3,12 +3,32 @@ import type { Layer, Piece, Product } from '../../shared/types';
 import { printMetrics } from '../../shared/measure';
 import { arrange } from '../../shared/layout';
 import { getImage, onImageLoaded, renderTextCanvas } from './api';
+import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
+import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
+
+interface SafePreview {
+  margin: number;
+  zone: PrintSafeZone;
+  inner: Path2D;
+  ring: Path2D;
+}
+
+function addOutlines(path:Path2D,outlines:PrintSafeZone['outer']) {
+  for (const outline of outlines) {
+    if (!outline.length) continue;
+    path.moveTo(...outline[0]);
+    for (let i=1;i<outline.length;i++) path.lineTo(...outline[i]);
+    path.closePath();
+  }
+}
 
 interface View {
   piece: Piece;
   group: Konva.Group;
   gx: number;
   gy: number;
+  safe?: SafePreview;
+  seam?: Konva.Shape;
 }
 
 const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -68,6 +88,8 @@ export class Editor2D {
   private k = 1;
   private zoom = 1;
   private garmentScale = 1;
+  private safeMarginMm = DEFAULT_SAFE_MARGIN_MM;
+  private safeCache = new WeakMap<Piece['contour'],SafePreview>();
   private measurementUnit: 'mm' | 'cm' | 'in' = 'mm';
   private measurementFactor = 1;
   private insetL = 0;
@@ -194,6 +216,34 @@ export class Editor2D {
   setGarmentScale(value: number) {
     this.garmentScale = Number.isFinite(value) && value > 0 ? value : 1;
     this.build();
+  }
+
+  setSafeMargin(value:unknown) {
+    const margin=validSafeMargin(value) ? value : DEFAULT_SAFE_MARGIN_MM;
+    if (margin===this.safeMarginMm) return;
+    this.safeMarginMm=margin;
+    this.build();
+  }
+
+  private safePreview(piece:Piece):SafePreview|undefined {
+    if (!this.safeMarginMm || piece.printable===false) return;
+    // В современной размерной сетке контур уже дан в мм выбранного размера.
+    const margin=this.safeMarginMm/this.garmentScale;
+    const cached=this.safeCache.get(piece.contour);
+    if (cached?.margin===margin) return cached;
+    const zone=printSafeZone(piece.contour,margin);
+    const inner=new Path2D(),ring=new Path2D();
+    addOutlines(inner,zone.inner);
+    addOutlines(ring,zone.outer);
+    addOutlines(ring,zone.inner);
+    const result={margin,zone,inner,ring};
+    this.safeCache.set(piece.contour,result);
+    return result;
+  }
+
+  private updateSeam(view:View) {
+    if (!view.safe || !view.seam) return;
+    view.seam.visible(this.layers.some(l=>l.visible && l.pieceId===view.piece.id && printTouchesMargin(view.safe!.zone,l)));
   }
 
   setMeasurementUnit(unit: 'mm' | 'cm' | 'in', factor: number) {
@@ -325,11 +375,25 @@ export class Editor2D {
       const view: View = { piece, group, gx, gy };
       this.views.push(view);
 
-      for (const l of this.layers) {
-        if (l.pieceId !== piece.id || !l.visible) continue;
-        const node = this.makeLayerNode(l);
-        group.add(node);
-        this.nodes.set(l.id, node);
+      const prints=this.layers.filter(l=>l.pieceId===piece.id && l.visible);
+      if (prints.length) {
+        const safe=view.safe=this.safePreview(piece);
+        if (safe) {
+          view.seam=new Konva.Shape({
+            listening:false, visible:false,
+            sceneFunc:context=>{
+              context.setAttr('fillStyle','rgba(226,62,60,0.28)');
+              context.fill(safe.ring,'evenodd');
+            },
+          });
+          group.add(view.seam);
+        }
+        for (const l of prints) {
+          const node=this.makeLayerNode(l,safe);
+          group.add(node);
+          this.nodes.set(l.id,node);
+        }
+        this.updateSeam(view);
       }
     });
     this.attachTransformer();
@@ -338,7 +402,7 @@ export class Editor2D {
     this.onViewChange(this.zoom, this.viewState());
   }
 
-  private makeLayerNode(l: Layer): Konva.Shape {
+  private makeLayerNode(l: Layer, safe?:SafePreview): Konva.Shape {
     let node: Konva.Shape;
     const common = { x: l.cx, y: l.cy, width: l.width, height: l.height, offsetX: l.width / 2, offsetY: l.height / 2, rotation: l.rotation, draggable: true };
     if (l.type === 'text') {
@@ -346,6 +410,30 @@ export class Editor2D {
     } else {
       const img = l.file ? getImage(l.file) : null;
       node = img ? new Konva.Image({ ...common, image: img }) : new Konva.Rect({ ...common, fill: 'rgba(120,120,120,0.25)' });
+    }
+    if (safe) {
+      // Только сцена: исходный слой, размеры и hit-box остаются полными.
+      // Даже целиком скрытый принт можно захватить или выбрать в списке слоёв.
+      const draw=node.getSceneFunc();
+      node.sceneFunc((context,shape)=>{
+        const transform=node.getTransform();
+        const inverse=transform.copy().invert().getMatrix();
+        const m=transform.getMatrix();
+        context.save();
+        try {
+          context.transform(inverse[0],inverse[1],inverse[2],inverse[3],inverse[4],inverse[5]);
+          context.clip(safe.inner,'evenodd');
+          context.transform(m[0],m[1],m[2],m[3],m[4],m[5]);
+          draw.call(node,context,shape);
+        } finally { context.restore(); }
+      });
+      // Явная hit-функция не применяет визуальный клип к области перетаскивания.
+      node.hitFunc((context,shape)=>{
+        context.beginPath();
+        context.rect(0,0,node.width(),node.height());
+        context.closePath();
+        context.fillStrokeShape(shape);
+      });
     }
     node.on('click tap', (e: any) => {
       e.cancelBubble = true;
@@ -444,6 +532,7 @@ export class Editor2D {
     const l = this.selectedId ? this.layers.find((x) => x.id === this.selectedId) : undefined;
     const view = l && l.visible ? this.views.find((v) => v.piece.id === l.pieceId) : undefined;
     if (l && view) {
+      this.updateSeam(view);
       const g = new Konva.Group({ listening: false });
       view.group.add(g);
       this.measureGroup = g;
