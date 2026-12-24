@@ -994,7 +994,7 @@ async function boot() {
     /* шрифт подтянется позже */
   }
   editor = new Editor2D($('host2d'));
-  preview = new Preview3D($('host3d'));
+  preview = new Preview3D($('host3d'), true);
   // Инструменты масштаба располагаются поверх рабочей области, не перекрывая лекала.
   // Линейки и панель инструментов 2D-редактора.
   const ruler = h('canvas', { class: 'ruler-overlay', 'aria-hidden': 'true' }) as HTMLCanvasElement;

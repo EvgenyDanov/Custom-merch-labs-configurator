@@ -7,6 +7,7 @@ import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared
 import { drawLayerMm, onImageLoaded, textFontEpoch } from './api';
 import { TextileMap } from './textileMap';
 import { forMesh } from '../../shared/textile';
+import { ViewIndicator } from './viewIndicator';
 
 interface PrintZone {
   key: string;
@@ -53,6 +54,7 @@ export class Preview3D {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(35, 1, 1, 2000);
   private controls: OrbitControls;
+  private viewIndicator?: ViewIndicator;
   private group = new THREE.Group();
   private printZones: PrintZone[] = [];
   private garmentModel: THREE.Group | null = null;
@@ -79,7 +81,7 @@ export class Preview3D {
   /** Вызывается после загрузки модели: список мешей и выбранные роли. */
   onModelLoaded: (r: ModelReport) => void = () => {};
 
-  constructor(private container: HTMLElement) {
+  constructor(private container: HTMLElement, showViewIndicator = false) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setClearColor(0x000000, 0); // фон даёт страница, снимки рисуются на светлой подложке
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -121,7 +123,13 @@ export class Preview3D {
     this.controls.dampingFactor = 0.12;
     this.controls.minDistance = 50;
     this.controls.maxDistance = 600;
-    this.controls.addEventListener('change', () => (this.dirty = true));
+    if (showViewIndicator) this.viewIndicator = new ViewIndicator(container);
+    this.controls.addEventListener('change', () => {
+      this.dirty = true;
+      this.viewIndicator?.update(this.controls.getAzimuthalAngle());
+    });
+    this.controls.addEventListener('start', () => this.viewIndicator?.start());
+    this.controls.addEventListener('end', () => this.viewIndicator?.end());
 
     // Исправлено: стрелочная функция сохраняет контекст this
     this.ro = new ResizeObserver(() => this.resize());
@@ -604,6 +612,7 @@ export class Preview3D {
   }
 
   face(side: 'front' | 'back') {
+    this.viewIndicator?.pulse();
     const t = this.controls.target;
     const d = this.camera.position.distanceTo(t);
     this.camera.position.set(t.x, t.y, t.z + (side === 'front' ? d : -d));
@@ -658,6 +667,7 @@ export class Preview3D {
     this.ro.disconnect();
     this.offImage();
     this.controls.dispose();
+    this.viewIndicator?.dispose();
     this.clearGarmentModel();
     this.renderer.dispose();
     this.renderer.domElement.remove();

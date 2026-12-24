@@ -622,3 +622,17 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .supplier-scope-controls { display:grid; gap:8px; }
 .supplier-palette-upload input[type=file] { min-width:0; width:100%; overflow:hidden; }
 @media(max-width:430px) { .supplier-palette-dialog { padding:14px; } .supplier-colors { grid-template-columns:repeat(auto-fill,minmax(68px,1fr)); } }
+
+/* Ориентир ракурса — только клиентское 3D-окно, поверх canvas и вне снимков. */
+.view3d-indicator { position:absolute; top:12px; right:14px; z-index:2; display:grid;
+  justify-items:center; gap:0; width:70px; pointer-events:none; user-select:none;
+  color:var(--muted); opacity:.94; transition:opacity .2s ease; }
+.view3d-indicator canvas { width:68px; height:68px; display:block; }
+.view3d-indicator span { font-size:11px; font-weight:650; letter-spacing:.01em; line-height:1.15; white-space:nowrap; }
+.view3d-indicator.is-interacting { opacity:.28; }
+@media(max-width:620px) {
+  .view3d-indicator { top:9px; right:9px; width:58px; }
+  .view3d-indicator canvas { width:56px; height:56px; }
+  .view3d-indicator span { font-size:10px; }
+}
+@media(prefers-reduced-motion:reduce) { .view3d-indicator { transition:none; } }
