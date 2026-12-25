@@ -52,7 +52,7 @@ test('Узкие детали и разделение внутренней об�
 });
 
 test('Офсет реальных лекал CLO остаётся внутри исходного контура',()=>{
-  const {pieces}=parsePatternSvg(fs.readFileSync(new URL('../../fixtures/clo-tshirt-300dpi.svg',import.meta.url),'utf8'),{mmPerUnit:25.4/300});
+  const {pieces}=parsePatternSvg(fs.readFileSync(new URL('../../examples/test-tshirt-clo-300dpi.svg',import.meta.url),'utf8'),{mmPerUnit:25.4/300});
   for(const p of pieces) {
     const z=printSafeZone(p.contour,10);
     for(const inner of z.inner) {

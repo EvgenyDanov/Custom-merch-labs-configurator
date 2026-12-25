@@ -179,7 +179,7 @@ function testPng(w: number, h: number): Buffer {
 }
 
 test('parser: масштаб, имена, пропуск меток и вспомогательных элементов', () => {
-  const svg = fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg'), 'utf8');
+  const svg = fs.readFileSync(path.join(ROOT, 'examples', 'test-tshirt-synthetic.svg'), 'utf8');
   const r = parsePatternSvg(svg);
   assert.equal(r.mmPerUnit, 1);
   const names = r.pieces.map((p) => p.name).sort();
@@ -552,7 +552,7 @@ test('Стартовое изделие сохраняется при добав
 
 async function makePublished(base: string) {
   const fd = new FormData();
-  fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
+  fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'examples', 'test-tshirt-synthetic.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
   const pat = await j(await fetch(`${base}/api/admin/patterns`, { method: 'POST', headers: admin, body: fd }));
   assert.equal(pat.status, 201);
   assert.equal(pat.body.pieces.length, 4);

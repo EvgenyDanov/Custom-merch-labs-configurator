@@ -12,8 +12,8 @@ import { garmentSideViews } from '../lib/garmentViews';
 const TOKEN = 'test-token-123456';
 const admin = { 'x-admin-token': TOKEN };
 const JSON_H = { 'content-type': 'application/json' };
-const SVG = path.join(import.meta.dirname, '..', '..', 'fixtures', 'clo-tshirt-300dpi.svg');
-const GLB = process.env.CLO_GLB ?? '/tmp/model.glb';
+const SVG = path.join(import.meta.dirname, '..', '..', 'examples', 'test-tshirt-clo-300dpi.svg');
+const GLB = process.env.CLO_GLB ?? path.join(import.meta.dirname, '..', '..', 'examples', 'test-tshirt-clo.glb');
 
 async function j(r: Response) {
   return { status: r.status, body: await r.json().catch(() => null) };

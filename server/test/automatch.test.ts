@@ -8,7 +8,7 @@ import { duplicatePiece, mirrorPiece, scalePiece } from '../lib/pieceOps';
 import { mapUv } from '../../shared/glbBinding';
 import type { Piece } from '../../shared/types';
 
-const svg = fs.readFileSync(new URL('../../fixtures/clo-tshirt-300dpi.svg', import.meta.url), 'utf8');
+const svg = fs.readFileSync(new URL('../../examples/test-tshirt-clo-300dpi.svg', import.meta.url), 'utf8');
 const toPieces = (mm?: number): Piece[] => parsePatternSvg(svg, { mmPerUnit: mm }).pieces.map((p, i) => ({ ...p, id: `p${i + 1}`, side: 'other', glbKey: `k${i}` }) as Piece);
 
 /** Синтетический меш: контур детали, повёрнутый/отражённый как у CLO, веером из центра. UV в метрах. */
@@ -73,7 +73,7 @@ test('automatch: перед определяется по более глубо�
   assert.equal(s.find((x) => x.name === 'Спинка')?.pieceId, 'p1');
 });
 
-const glbPath = process.env.CLO_GLB ?? '/tmp/model.glb';
+const glbPath = process.env.CLO_GLB ?? new URL('../../examples/test-tshirt-clo.glb', import.meta.url);
 test('automatch: реальный GLB из CLO (если файл лежит рядом)', { skip: !fs.existsSync(glbPath) }, () => {
   const meshes = readGlbGeometry(fs.readFileSync(glbPath));
   assert.equal(meshes.length, 5);
