@@ -3,17 +3,20 @@ import { parseMetrikaCounterId, type MetrikaSettings } from '../../shared/counte
 
 export async function renderMetrikaSettings(panel:HTMLElement) {
   const endpoint='/api/admin/metrika';
-  const saved=await api<MetrikaSettings>(endpoint,{admin:true,cache:'no-store'});
+  let saved=await api<MetrikaSettings>(endpoint,{admin:true,cache:'no-store'});
   const input=h('input',{type:'text',inputMode:'numeric',maxLength:16,autocomplete:'off',spellcheck:false,
     placeholder:'Например, 12345678',value:saved.counterId});
+  const replay=h('input',{type:'checkbox',checked:saved.webvisor===true});
   const save=h('button',{type:'submit',class:'primary'},'Сохранить');
   const clear=h('button',{type:'button',class:'ghost'},'Отключить счётчик');
   const status=h('div',{role:'status',class:'small-t'});
   const state=h('div',{class:'muted small-t'});
-  function draw(id:string) {
-    input.value=id;
-    state.textContent=id ? 'Настроен счётчик № '+id : 'Счётчик отключён.';
-    clear.disabled=!id;
+  function draw() {
+    input.value=saved.counterId;
+    replay.checked=!!saved.counterId && saved.webvisor;
+    state.textContent=saved.counterId ? 'Настроен счётчик № '+saved.counterId+(saved.webvisor?' · Вебвизор включён':' · Вебвизор выключен') : 'Счётчик отключён.';
+    clear.disabled=!saved.counterId;
+    replay.disabled=!saved.counterId;
   }
   async function persist(value:string) {
     if(save.disabled) return;
@@ -23,19 +26,19 @@ export async function renderMetrikaSettings(panel:HTMLElement) {
       status.textContent='Укажите номер счётчика (только цифры).';
       return;
     }
-    input.disabled=save.disabled=clear.disabled=true;
+    const webvisor=!!id&&replay.checked;
+    input.disabled=save.disabled=clear.disabled=replay.disabled=true;
     status.className='muted small-t';
     status.textContent='Сохраняем…';
     try {
-      const current=await api<MetrikaSettings>(endpoint,{method:'PUT',admin:true,json:{counterId:id}});
-      saved.counterId=current.counterId;
-      draw(current.counterId);
+      saved=await api<MetrikaSettings>(endpoint,{method:'PUT',admin:true,json:{counterId:id,webvisor}});
+      draw();
       status.className='ok small-t';
-      status.textContent=id ? 'Сохранено. Счётчик подключится при следующем открытии конструктора.' : 'Счётчик отключён для новых загрузок конструктора.';
+      status.textContent=id ? 'Сохранено. Настройки применятся при следующем открытии конструктора.' : 'Счётчик отключён для новых загрузок конструктора.';
     } catch (error) {
       status.className='err small-t';
       status.textContent=error instanceof ApiError || error instanceof Error ? error.message : 'Не удалось сохранить настройки.';
-    } finally {input.disabled=save.disabled=false;clear.disabled=!saved.counterId;}
+    } finally {input.disabled=save.disabled=false;clear.disabled=!saved.counterId;replay.disabled=!parseMetrikaCounterId(input.value);}
   }
   const form=h('form',{class:'card safe-zone-settings'},
     h('h2',{},'Яндекс Метрика'),
@@ -43,14 +46,17 @@ export async function renderMetrikaSettings(panel:HTMLElement) {
     state,
     h('label',{class:'f'},h('span',{},'Номер счётчика'),input,
       h('span',{class:'muted small-t'},'Достаточно номера счётчика из Яндекс Метрики. Код вставлять не нужно. Пустое поле отключает аналитику.')),
+    h('label',{class:'row'},replay,h('strong',{},'Включить Вебвизор')),
+    h('div',{class:'muted small-t'},'Запись действий в публичном конструкторе. Контактные поля, пользовательские надписи и имена файлов отмечены как скрытые. Запись не запускается на сохранённых макетах и завершается при появлении ссылки на макет. Содержимое окон 2D и 3D (canvas) Вебвизор не воспроизводит.'),
     h('div',{class:'row'},save,clear),
     status,
-    h('div',{class:'muted small-t'},'Вебвизор, карта кликов и отслеживание внешних ссылок не включаются. Перед подключением отключите автоматические цели, сбор контактных данных и Advanced Matching в кабинете Метрики. Проверьте политику конфиденциальности и необходимость согласия на аналитику.'),
+    h('div',{class:'muted small-t'},'Для записи включите Вебвизор также в кабинете Яндекс Метрики и отключите «Записывать все поля». Автоматические цели, сбор контактных данных и Advanced Matching рекомендуем отключить. Проверьте политику конфиденциальности и необходимость согласия на аналитику. Карта кликов и внешние ссылки кодом не включаются.'),
     h('a',{href:'https://metrika.yandex.ru/',target:'_blank',rel:'noopener noreferrer'},'Открыть Яндекс Метрику ↗'),
-    h('a',{href:'https://yandex.ru/support/metrica/ru/general/creating-counter',target:'_blank',rel:'noopener noreferrer'},'Как создать счётчик ↗'));
+    h('a',{href:'https://yandex.ru/support/metrica/ru/webvisor/settings',target:'_blank',rel:'noopener noreferrer'},'Как настроить Вебвизор ↗'));
   form.onsubmit=e=>{e.preventDefault();void persist(input.value);};
   clear.onclick=()=>void persist('');
-  input.oninput=()=>{status.textContent='';};
-  draw(saved.counterId);
+  input.oninput=()=>{status.textContent='';replay.disabled=!parseMetrikaCounterId(input.value);};
+  replay.onchange=()=>{status.textContent='';};
+  draw();
   panel.replaceChildren(form);
 }

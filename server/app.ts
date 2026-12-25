@@ -990,7 +990,12 @@ export function createApp(opts: AppOptions) {
       const seo=seoSettings(db,opts.publicUrl);
       if (!seo.indexing) res.set('X-Robots-Tag','noindex, nofollow');
       const metrika=metrikaSettings(db);
-      if (metrika.counterId) res.set('Content-Security-Policy',webCsp(true));
+      if (metrika.counterId) {
+        res.set('Content-Security-Policy',webCsp(true,metrika.webvisor));
+        // XFO DENY блокирует воспроизведение. Ограничение для всех прочих
+        // источников сохраняет точный список frame-ancestors данной страницы.
+        if (metrika.webvisor) res.removeHeader('X-Frame-Options');
+      }
       res.set('Cache-Control','no-cache').type('html').send(metrikaPage(pageHtml(template,seo),metrika));
     });
     app.get('/admin.html',(_req,res)=>res.sendFile(path.join(dist,'admin.html')));
