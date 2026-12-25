@@ -12,6 +12,7 @@ import { Editor2D, type ViewState } from './editor2d';
 import { Preview3D } from './preview3d';
 import { showNotice } from './notice';
 import { watchBranding } from './branding';
+import { defaultBranding, parsePrivacyPolicyUrl } from '../../shared/branding';
 import { feedbackLink, panelControls } from './panels';
 import { cropPng, uploadPrint } from './printUpload';
 import { croppedPlacement } from '../../shared/printBounds';
@@ -46,6 +47,7 @@ let busy = false;
 const labels = new Map<string, string>(); // подписи слоёв-изображений: имя файла, как загрузил клиент
 
 let safeZoneConfig={...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
+let privacyPolicyUrl=defaultBranding.privacyPolicyUrl;
 let editor: Editor2D;
 let preview: Preview3D;
 let priceTimer = 0;
@@ -436,7 +438,7 @@ function orderDialog() {
       h('label', { class: 'f' }, hint, contact),
       h('label', { class: 'f' }, h('span', {}, 'Комментарий'), comment),
       h('div', { class: 'muted small-t privacy-note' }, 'Заполняя форму, вы даете согласие на ',
-        h('a', { href: 'https://custom-merch.ru/privacy-policy', target: '_blank', rel: 'noopener noreferrer' },
+        h('a', { href: privacyPolicyUrl, target: '_blank', rel: 'noopener noreferrer' },
           h('strong', {}, 'обработку персональных данных и соглашаетесь с политикой конфиденциальности'))),
       err,
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { dlg.close(); dlg.remove(); } }, 'Отмена'), h('span', { class: 'grow' }), send),
@@ -1196,6 +1198,8 @@ void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
 let brandingLoaded=false;
 watchBranding(brand, b => {
   feedbackLink(b.feedbackUrl);
+  privacyPolicyUrl=parsePrivacyPolicyUrl(b.privacyPolicyUrl) ?? defaultBranding.privacyPolicyUrl;
+  document.querySelectorAll<HTMLAnchorElement>('.privacy-note a').forEach(a=>a.href=privacyPolicyUrl);
   const next=normalizePrintSafeZoneSettings(b);
   const marginChanged=brandingLoaded && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
   brandingLoaded=true;

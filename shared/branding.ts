@@ -6,9 +6,24 @@ export const appearances = {
   bento:'Бенто',
 } as const;
 export type Appearance = keyof typeof appearances;
+export const defaultPrivacyPolicyUrl = 'https://custom-merch.ru/privacy-policy';
+
+/** Пустое поле возвращает стандартную ссылку, некорректный адрес не публикуется. */
+export function parsePrivacyPolicyUrl(raw:unknown):string|null {
+  if (typeof raw !== 'string') return null;
+  const value=raw.trim();
+  if (!value) return defaultPrivacyPolicyUrl;
+  if (value.length>2048 || !/^https?:\/\/[^/\s\\?#]/i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value)) return null;
+  try {
+    const url=new URL(value);
+    return url.hostname && !url.username && !url.password ? value : null;
+  } catch { return null; }
+}
+
 export interface Branding extends PrintSafeZoneSettings {
   feedbackUrl: string;
   offerUrl: string;
+  privacyPolicyUrl: string;
   appearance: Appearance;
   title: string;
   subtitle: string;
@@ -18,6 +33,7 @@ export interface Branding extends PrintSafeZoneSettings {
 export const defaultBranding: Branding = {
   feedbackUrl: '',
   offerUrl: '',
+  privacyPolicyUrl: defaultPrivacyPolicyUrl,
   ...DEFAULT_PRINT_SAFE_ZONE_SETTINGS,
   appearance: 'neo',
   title: 'Конструктор',

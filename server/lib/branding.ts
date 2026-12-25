@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createCanvas, Image, loadImage } from '@napi-rs/canvas';
-import { appearances, type Appearance, brandLimits, defaultBranding, iconPath, logoFormats, logoMaxBytes, type Branding } from '../../shared/branding';
+import { appearances, type Appearance, brandLimits, defaultBranding, parsePrivacyPolicyUrl, iconPath, logoFormats, logoMaxBytes, type Branding } from '../../shared/branding';
 import { normalizePrintSafeZoneSettings, parsePrintSafeZoneSettings, type PrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import type { Db } from './db';
 import { HttpError } from './guards';
@@ -49,7 +49,7 @@ export function getBranding(db: Db): Branding {
   const raw = db.getSetting('branding');
   if (!raw) return {...defaultBranding};
   const config={...defaultBranding,...JSON.parse(raw)};
-  return {...config,...normalizePrintSafeZoneSettings(config)};
+  return {...config,...normalizePrintSafeZoneSettings(config),privacyPolicyUrl:parsePrivacyPolicyUrl(config.privacyPolicyUrl) ?? defaultBranding.privacyPolicyUrl};
 }
 
 function checkedSafeZone(input:unknown, current?:PrintSafeZoneSettings):PrintSafeZoneSettings {
@@ -95,6 +95,8 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
   }
   const feedbackUrl = link('feedbackUrl', 'для пожеланий');
   const offerUrl = link('offerUrl', 'на публичную оферту');
+  const privacyPolicyUrl=Object.hasOwn(input,'privacyPolicyUrl') ? parsePrivacyPolicyUrl(input.privacyPolicyUrl) : undefined;
+  if (privacyPolicyUrl===null) throw new HttpError(400,'Укажите ссылку на политику конфиденциальности с https:// или http:// без логина и пароля.');
   const zone=checkedSafeZone(input,current);
   const zonePatch:Partial<PrintSafeZoneSettings>={};
   for (const field of Object.keys(zone) as Array<keyof PrintSafeZoneSettings>) {
@@ -113,7 +115,9 @@ export async function prepareBranding(db: Db, input: Record<string, unknown>, fi
     : remove ? null : current.logoUrl;
   return () => {
     // Другой экран настроек мог сохранить параметры во время декодирования логотипа.
-    const config = { ...normalizePrintSafeZoneSettings(getBranding(db)), ...zonePatch, title, subtitle, logoUrl, feedbackUrl, offerUrl, appearance:style as Appearance };
+    const latest=getBranding(db);
+    const config:Branding = { ...normalizePrintSafeZoneSettings(latest), ...zonePatch, title, subtitle, logoUrl, feedbackUrl, offerUrl,
+      privacyPolicyUrl:privacyPolicyUrl ?? latest.privacyPolicyUrl, appearance:style as Appearance };
     if (pdfLogo || resetPdf) db.setSetting('pdf-logo',pdfLogo?.toString('base64') ?? '');
     if (png || remove) db.setSetting('branding-logo', png?.toString('base64') ?? '');
     db.setSetting('branding', JSON.stringify(config));

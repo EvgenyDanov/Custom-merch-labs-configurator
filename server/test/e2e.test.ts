@@ -59,7 +59,8 @@ test('Перенос каталога защищён, сохраняет мес�
   src.db.setPricing(rates);
   const notice={enabled:true,title:'Окно',body:'Информация',closeText:'ОК',linkUrl:'',linkText:''};
   src.db.setNotice(notice);
-  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento',offerUrl:'https://example.org/offer',safeMarginMm:12}));
+  src.db.setSetting('branding',JSON.stringify({...defaultBranding,title:'Проверка',appearance:'bento',offerUrl:'https://example.org/offer',privacyPolicyUrl:'https://example.org/privacy',safeMarginMm:12}));
+  dst.db.setSetting('branding',JSON.stringify({...defaultBranding,privacyPolicyUrl:'https://example.net/privacy'}));
   src.db.setSetting('pdf-logo',testPng(200,100).toString('base64'));
   const make=async (base:string)=>fetch(base+'/api/admin/products',{method:'POST',
     headers:{...admin,'content-type':'application/json'},body:JSON.stringify({blank:true})}).then(r=>r.json());
@@ -92,6 +93,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.notEqual(dst.db.getPricing().dtf!.A6[0],333);
   assert.equal(dst.db.getNotice(),null);
   assert.equal(dst.db.getSetting('pdf-logo'),null);
+  assert.equal(JSON.parse(dst.db.getSetting('branding')!).privacyPolicyUrl,'https://example.net/privacy');
   form.set('pricing','true');
   form.set('settings','true');
   assert.equal((await send()).status,200);
@@ -101,6 +103,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal(dst.db.getSetting('telegram'),'local-secret');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).offerUrl,'https://example.org/offer');
+  assert.equal(JSON.parse(dst.db.getSetting('branding')!).privacyPolicyUrl,'https://example.org/privacy');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).safeMarginMm,12);
   assert.ok(dst.db.getSetting('pdf-logo'));
   assert.ok(dst.db.getProduct(original.id));
@@ -930,6 +933,46 @@ test('Публичная оферта: настройки, обратная со
   try { assert.equal(JSON.parse(reopened.db.getSetting('branding')!).offerUrl,url); } finally { reopened.close(); }
   assert.equal((await put('')).status,200);
   assert.equal((await read()).offerUrl,'');
+});
+
+test('Политика конфиденциальности: прежний адрес, сохранение, проверка и возврат по умолчанию', async t=>{
+  const {base,db,close,dataDir}=startServer();
+  t.after(close);
+  const endpoint=base+'/api/admin/branding';
+  const read=()=>fetch(base+'/api/branding').then(r=>r.json());
+  const {privacyPolicyUrl:original,...legacy}=defaultBranding;
+  assert.equal(original,'https://custom-merch.ru/privacy-policy');
+  db.setSetting('branding',JSON.stringify({...legacy,offerUrl:'https://example.org/offer'}));
+  assert.equal((await read()).privacyPolicyUrl,original);
+  const put=(value:unknown)=>fetch(endpoint,{method:'PUT',headers:{...admin,...JSON_H},
+    body:JSON.stringify({title:legacy.title,subtitle:legacy.subtitle,privacyPolicyUrl:value})});
+  const address='https://example.org/privacy?lang=ru#consent';
+  const form=new FormData();
+  form.set('title',legacy.title);
+  form.set('subtitle',legacy.subtitle);
+  form.set('privacyPolicyUrl',' '+address+' ');
+  assert.equal((await fetch(endpoint,{method:'PUT',headers:admin,body:form})).status,200);
+  assert.equal((await read()).privacyPolicyUrl,address);
+  assert.equal((await read()).offerUrl,'https://example.org/offer');
+  assert.equal((await put(undefined)).status,200); // старый клиент не меняет новую настройку
+  assert.equal((await read()).privacyPolicyUrl,address);
+  for(const bad of [null,42,'javascript:alert(1)','data:text/html,test','//example.org','https:///example.org','https://user:pass@example.org','https://example.org/a b','https://example.org/a\\b','https://example.org/a\u0000b','https://example.org/'+'x'.repeat(2048)]){
+    assert.equal((await put(bad)).status,400,String(bad));
+    assert.equal((await read()).privacyPolicyUrl,address);
+  }
+  assert.equal((await fetch(endpoint,{method:'PUT',headers:JSON_H,body:JSON.stringify({...legacy,privacyPolicyUrl:'https://example.net/policy'})})).status,401);
+  const state=await read();
+  assert.equal((await fetch(base+'/api/admin/print-safe-zone',{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({
+    safeMarginMm:15,safeZoneColor:state.safeZoneColor,safeZoneMessage:state.safeZoneMessage,safeZoneSeconds:state.safeZoneSeconds
+  })})).status,200);
+  assert.equal((await read()).privacyPolicyUrl,address);
+  const reopened=createApp({dataDir,adminToken:TOKEN});
+  try {assert.equal(JSON.parse(reopened.db.getSetting('branding')!).privacyPolicyUrl,address);} finally {reopened.close();}
+  assert.equal((await put('')).status,200);
+  assert.equal((await read()).privacyPolicyUrl,original);
+  // Повреждённая или слишком старая запись не публикует небезопасную ссылку.
+  db.setSetting('branding',JSON.stringify({...legacy,privacyPolicyUrl:'javascript:alert(1)'}));
+  assert.equal((await read()).privacyPolicyUrl,original);
 });
 
 test('Безопасный отступ: настройка защищена, сохранена и совместима со старой базой', async t=>{

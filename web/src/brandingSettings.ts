@@ -31,6 +31,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
   const subtitle = h('textarea', { rows:2, maxLength:brandLimits.subtitle, value:saved.subtitle });
   const feedback = h('input',{type:'url',maxLength:2048,placeholder:'https://…',value:saved.feedbackUrl});
   const offer = h('input',{type:'url',maxLength:2048,placeholder:'https://…',value:saved.offerUrl ?? ''});
+  const privacy = h('input',{type:'url',maxLength:2048,placeholder:defaultBranding.privacyPolicyUrl,value:saved.privacyPolicyUrl ?? defaultBranding.privacyPolicyUrl});
   const picker = h('input', { type:'file', class:'hidden', accept:'.svg,.png,.jpg,.jpeg,.webp,.gif,.avif' });
   const pdfPicker=picker.cloneNode() as HTMLInputElement;
   const pdfBox=h('div',{class:'logo-box'});
@@ -69,6 +70,8 @@ export async function renderBrandingSettings(panel: HTMLElement) {
       h('span',{class:'muted small-t'},'Появится внизу левой панели. Оставьте поле пустым, чтобы скрыть ссылку.')),
     h('label',{class:'f'},h('span',{},'Ссылка на публичную оферту'),offer,
       h('span',{class:'muted small-t'},'Появится под расчётом цены. Если поле пустое, будет надпись «Сайт не является публичной офертой».')),
+    h('label',{class:'f'},h('span',{},'Ссылка на политику конфиденциальности'),privacy,
+      h('span',{class:'muted small-t'},'Появится в тексте согласия при оформлении заявки. Если поле пустое, используется стандартная ссылка.')),
     h('div', { class:'logo-editor' }, logoBox,
       h('div', {}, h('div', { class:'row' }, choose, remove, picker),
         h('div', { class:'muted small-t' }, logoFormats + ' до 5 МБ. Этот же логотип станет значком вкладки (favicon).'))),
@@ -92,7 +95,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
   }
   function busy(value: boolean) {
     form.querySelector('fieldset')!.disabled=value;
-    for (const control of [title, subtitle, feedback, offer, choose, remove, pdfChoose, pdfReset, defaults, save]) control.disabled = value;
+    for (const control of [title, subtitle, feedback, offer, privacy, choose, remove, pdfChoose, pdfReset, defaults, save]) control.disabled = value;
   }
   title.oninput = subtitle.oninput = draw;
   for (const input of [picker,pdfPicker]) input.onchange = async () => {
@@ -129,6 +132,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
     body.set('subtitle', subtitle.value);
     body.set('feedbackUrl',feedback.value.trim());
     body.set('offerUrl',offer.value.trim());
+    body.set('privacyPolicyUrl',privacy.value.trim());
     if (pdfFile) body.set('pdfLogo',pdfFile);
     else if (resetPdf) body.set('resetPdfLogo','true');
     if (file) body.set('logo', file);
@@ -145,6 +149,7 @@ export async function renderBrandingSettings(panel: HTMLElement) {
       title.value = saved.title;
       subtitle.value = saved.subtitle;
       offer.value = saved.offerUrl;
+      privacy.value = saved.privacyPolicyUrl ?? defaultBranding.privacyPolicyUrl;
       draw();
       brandingSaved(saved);
       status.className = 'ok small-t';
