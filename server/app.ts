@@ -32,8 +32,9 @@ import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { trimPrint } from './lib/trimPrint';
-import { HttpError, limiter, rateLimit, uploadSlots, webGuard } from './lib/guards';
+import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './lib/guards';
 import { pageHtml, saveSeo, seoSettings } from './lib/seo';
+import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
 import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
@@ -488,6 +489,9 @@ export function createApp(opts: AppOptions) {
   }
   app.get('/api/admin/seo', ...adminGuard, (_req,res)=>res.json(seoSettings(db,opts.publicUrl)));
   app.put('/api/admin/seo', ...adminGuard, (req,res)=>res.json(saveSeo(db,req.body,opts.publicUrl)));
+
+  app.get('/api/admin/metrika', ...adminGuard, (_req,res)=>res.json(metrikaSettings(db)));
+  app.put('/api/admin/metrika', ...adminGuard, (req,res)=>res.json(saveMetrikaSettings(db,req.body)));
 
   app.get('/api/admin/branding/pdf-logo', ...adminGuard, (_req,res)=>{
     const logo=db.getSetting('pdf-logo');
@@ -985,7 +989,9 @@ export function createApp(opts: AppOptions) {
     app.get('/',(req,res)=>{
       const seo=seoSettings(db,opts.publicUrl);
       if (!seo.indexing) res.set('X-Robots-Tag','noindex, nofollow');
-      res.set('Cache-Control','no-cache').type('html').send(pageHtml(template,seo));
+      const metrika=metrikaSettings(db);
+      if (metrika.counterId) res.set('Content-Security-Policy',webCsp(true));
+      res.set('Cache-Control','no-cache').type('html').send(metrikaPage(pageHtml(template,seo),metrika));
     });
     app.get('/admin.html',(_req,res)=>res.sendFile(path.join(dist,'admin.html')));
     app.use('/licenses',express.static(path.join(dist,'licenses'),{index:false}));

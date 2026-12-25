@@ -13,6 +13,7 @@ import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { renderBrandingSettings } from './brandingSettings';
 import { renderPrintSafeZoneSettings } from './printSafeZoneSettings';
+import { renderMetrikaSettings } from './metrikaSettings';
 import { transferView } from './transfer';
 import { seoView } from './seo';
 import { portView } from './port';
@@ -861,6 +862,7 @@ const settingsSections = [
   { title:'Шрифты', render:(panel:HTMLElement)=>guarded(panel,()=>fontSettingsView(panel)) },
   { title:'Палитры тканей', render:(panel:HTMLElement)=>guarded(panel,()=>supplierPaletteSettingsView(panel)) },
   { title:'Telegram', render:telegramView },
+  { title:'Яндекс Метрика', render:(panel:HTMLElement)=>guarded(panel,()=>renderMetrikaSettings(panel)) },
   { title:'Инфоокно', render:noticeView },
   { title:'SEO и индексация', render:(panel:HTMLElement)=>guarded(panel,()=>seoView(panel)) },
   { title:'Сервер и порт', render:(panel:HTMLElement)=>guarded(panel,()=>portView(panel)) },

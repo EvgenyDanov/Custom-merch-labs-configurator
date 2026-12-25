@@ -54,6 +54,8 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal((await fetch(dst.base+url,{method:'POST'})).status,401);
   src.db.setSetting('telegram','private-secret');
   dst.db.setSetting('telegram','local-secret');
+  src.db.setSetting('metrika-counter-id','12345678');
+  dst.db.setSetting('metrika-counter-id','87654321');
   const rates=src.db.getPricing();
   rates.dtf!.A6[0]=333;
   src.db.setPricing(rates);
@@ -101,6 +103,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.deepEqual(dst.db.getNotice(),notice);
   assert.equal(dst.db.getPricing().dtf!.A6[0],333);
   assert.equal(dst.db.getSetting('telegram'),'local-secret');
+  assert.equal(dst.db.getSetting('metrika-counter-id'),'87654321');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).offerUrl,'https://example.org/offer');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).privacyPolicyUrl,'https://example.org/privacy');

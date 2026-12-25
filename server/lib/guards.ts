@@ -1,6 +1,21 @@
 import type { NextFunction, Request, Response } from 'express';
 import { isIPv4 } from 'node:net';
 
+// Разрешения Метрики применяются только к HTML конструктора с настроенным счётчиком.
+// Без Webvisor и без ослабления frame-ancestors, inline-script или административной CSP.
+const metrikaHosts=['ru','az','by','co.il','com','com.am','com.ge','com.tr','ee','fr','kg','kz','lt','lv','md','tj','tm','uz'];
+const metrikaOrigins=metrikaHosts.map(tld=>'https://mc.yandex.'+tld).join(' ');
+const metrikaSockets=metrikaHosts.map(tld=>'wss://mc.yandex.'+tld).join(' ');
+export function webCsp(metrika=false) {
+  return "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'"+
+    (metrika?' '+metrikaOrigins+' https://yastatic.net':'')+
+    "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"+
+    (metrika?' '+metrikaOrigins+' https://yastatic.net':'')+
+    "; font-src 'self'; connect-src 'self' blob: data:"+
+    (metrika?' '+metrikaOrigins+' '+metrikaSockets+' https://yastatic.net':'')+
+    "; worker-src 'self' blob:";
+}
+
 export function webGuard(proxyIp?:string, publicUrl?:string) {
   if (proxyIp && !isIPv4(proxyIp)) throw new Error('PROXY_IP должен содержать один IPv4-адрес Nginx.');
   const origin=publicUrl ? new URL(publicUrl).origin : undefined;
@@ -11,7 +26,7 @@ export function webGuard(proxyIp?:string, publicUrl?:string) {
       'Referrer-Policy':'no-referrer',
       'Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()',
       'Cross-Origin-Resource-Policy':'same-origin',
-      'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data:; worker-src 'self' blob:",
+      'Content-Security-Policy':webCsp(),
     });
     if (req.path!=='/') res.set('X-Robots-Tag','noindex, nofollow');
     if (/^\/(api\/|admin\.html)/i.test(req.path)) res.set('Cache-Control','private, no-store');

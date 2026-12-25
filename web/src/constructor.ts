@@ -21,6 +21,12 @@ import { supplierColorLabel, type SupplierColorSelection } from '../../shared/su
 import { openSupplierPalettePicker } from './supplierPalettePicker';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 
+// Не связываем критический код конструктора со сторонней аналитикой:
+// блокировщик может не пропустить как библиотеку Метрики, так и её загрузчик.
+if (document.querySelector('meta[name="cml-metrika-counter"]')) {
+  void import('./metrika').then(m=>m.startMetrika()).catch(()=>{});
+}
+
 interface State {
   optionId?: string;
   color: string;
