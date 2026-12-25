@@ -62,7 +62,7 @@ export function dtfEditor(pricing: Pricing, errorBlock:(e:unknown)=>HTMLElement,
   const field = (label:string,input:HTMLElement)=>h('label',{class:'f'},h('span',{},label),input);
   body.append(
     h('div',{class:'card'},h('header',{},h('h2',{},'ДТФ-печать'),h('span',{class:'muted small-t'},'₽ за одно нанесение')),
-      h('div',{class:'muted'},'Столбцы — тираж в штуках. Для каждого принта выбирается наименьший подходящий формат с учётом поворота.'),
+      h('div',{class:'muted'},'Столбцы — тираж в штуках. Формат рассчитывается по габаритам нанесения с учётом поворота. Близкие принты на одной детали могут объединяться в более выгодный формат.'),
       matrix,
       h('div',{class:'dtf-check'},h('div',{},h('h3',{},'Проверить цену'),h('span',{class:'small-t muted'},'Одно нанесение без изделия')),
         field('Ширина, см',width),field('Высота, см',height),field('Тираж, шт.',qty),result)),

@@ -91,7 +91,7 @@ function loginView(error = '') {
 
 // ================= каркас =================
 function shell() {
-  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['pricing', 'Цены'], ['orders', 'Заявки'], ['settings', 'Настройки']];
+  const names: Array<[typeof tab, string]> = [['products', 'Изделия'], ['pricing', 'Нанесения'], ['orders', 'Заявки'], ['settings', 'Настройки']];
   const nav = h('nav', { class: 'nav', 'aria-label': 'Разделы' }, ...names.map(([k, n]) => h('button', { 'aria-current': String(k === tab), onclick: () => { tab = k; shell(); } }, n)));
   const main = h('main', { id: 'main' });
   root.replaceChildren(h('header', {}, h('h1', { style: { fontSize: '18px' } }, 'Конструктор: админка'), nav, h('span', { class: 'grow' }), h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Открыть конструктор'), h('button', { class: 'small', onclick: () => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ничего */ } setAdminToken(''); loginView(); } }, 'Выйти')), main);
@@ -921,12 +921,47 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
   }
 }
 
-// ================= цены =================
-function pricingView(main: HTMLElement) {
-  guarded(main, async () => {
-    const pricing = await api<Pricing>('/api/admin/pricing', {admin:true});
-    main.replaceChildren(dtfEditor(pricing, errorBlock, toast));
-  });
+// ================= Нанесения =================
+const applicationSections = [
+  { id:'dtf', title:'ДТФ', render:(panel:HTMLElement)=>guarded(panel, async()=>{
+    const pricing=await api<Pricing>('/api/admin/pricing',{admin:true});
+    panel.replaceChildren(dtfEditor(pricing,errorBlock,toast));
+  }) },
+  { id:'screen', title:'Шелкография' },
+  { id:'embroidery', title:'Вышивка' },
+  { id:'sublimation', title:'Сублимация' },
+];
+
+function pricingView(main:HTMLElement) {
+  const menu=h('nav',{class:'settings-nav application-nav','aria-label':'Технологии нанесения'});
+  const content=h('div',{class:'settings-content application-content'});
+  const panels=new Map(applicationSections.map(section=>[section.id,
+    h('section',{'aria-label':section.title,id:'application-'+section.id,hidden:true})]));
+  content.append(...panels.values());
+  const rendered=new Set<string>();
+  function select(section:typeof applicationSections[number]) {
+    buttons.forEach((button,i)=>button.setAttribute('aria-current',String(applicationSections[i]===section)));
+    const panel=panels.get(section.id)!;
+    // Keep an edited DTF price list mounted while navigating within this menu.
+    if(!rendered.has(section.id)) {
+      rendered.add(section.id);
+      if(section.render) {
+        panel.append(h('div',{class:'muted'},'Загрузка…'));
+        section.render(panel);
+      } else {
+        panel.append(h('div',{class:'card application-placeholder'},
+          h('header',{},h('h2',{},section.title),h('span',{class:'application-badge'},'В разработке')),
+          h('p',{class:'muted'},'Здесь появятся настройки этой технологии и её расчёта стоимости. Пока настройки недоступны.')));
+      }
+    }
+    for(const [id,element] of panels) element.hidden=id!==section.id;
+  }
+  const buttons=applicationSections.map(section=>h('button',{type:'button',
+    'aria-controls':'application-'+section.id,onclick:()=>select(section)},section.title,
+    ...(!section.render?[h('span',{class:'application-badge'},'Скоро')]:[])));
+  menu.append(h('h3',{},'Технологии нанесения'),...buttons);
+  main.replaceChildren(h('div',{class:'settings-layout application-layout'},menu,content));
+  select(applicationSections[0]);
 }
 
 // Новые системные настройки регистрируются в одном меню.
