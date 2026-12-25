@@ -8,6 +8,7 @@ import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@
 import { createTechCard } from './techCard';
 import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
+import { HttpError } from './guards';
 import type { DtfGroupPlan, Layer, PriceResponse, Pricing, Product, Project, Pt } from '../../shared/types';
 import { pointInPolygon } from '../../shared/geometry';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
@@ -308,6 +309,8 @@ function hasInk(canvas:Canvas) {
 
 interface ExportOptions {
   includePreview?: boolean;
+  /** Необязательный лимит только для общего архива: обычный экспорт не меняется. */
+  maxArchiveBytes?: number;
   pdfLogo?: Buffer;
   product: Product;
   project: Project;
@@ -318,7 +321,17 @@ interface ExportOptions {
   order?: { id: number; comment: string; date: string };
 }
 
-async function prepare(opts: ExportOptions, pdfOnly: boolean) {
+interface ArchiveBudget { max:number; used:number }
+function archiveBudgetExceeded() {
+  return new HttpError(413,'Общий архив превышает безопасный размер. Скачайте сводный PDF или разделите заказ на несколько заявок.');
+}
+function reserveArchive(budget:ArchiveBudget|undefined,bytes:number) {
+  if(!budget)return;
+  if(!Number.isSafeInteger(bytes)||bytes<0||budget.used+bytes>budget.max)throw archiveBudgetExceeded();
+  budget.used+=bytes;
+}
+
+async function prepare(opts: ExportOptions, pdfOnly: boolean,budget?:ArchiveBudget) {
   const rows = variants(opts.product,opts.project);
   if (!rows.length) throw new Error('В заказе не указаны размеры.');
   const price = opts.price ?? calcPrice(opts);
@@ -330,7 +343,7 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean) {
   for (const [i,row] of rows.entries()) {
     const main=i===reference;
     const data = await prepareSize({...opts,product:row.product,project:row.project,price,
-      includePreview:main && opts.includePreview},pdfOnly,files,main);
+      includePreview:main && opts.includePreview},pdfOnly,files,main,budget);
     sizes.push(data);
     warnings.push(...data.warnings);
   }
@@ -350,7 +363,7 @@ function printKey(g:PrintGroup, layers:string, scale:number, crop?: {marginMm:nu
     ...(crop ? [[crop.marginMm,crop.inner.map(r=>r.map(([x,y])=>[mm(x-g.x0),mm(y-g.y0)]))]] : [])]);
 }
 
-async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<string,PrintFile>,first:boolean) {
+async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<string,PrintFile>,first:boolean,budget?:ArchiveBudget) {
   const { product, project, pricing, uploadsDir } = opts;
   const scale = sizeScale(product, project.size);
   const priceResp = opts.price ?? calcPrice({ project, product, pricing });
@@ -401,7 +414,10 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     }
     const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan,forceClip||printPricingMode(product)==='quote');
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
-    if (!shared) files.set(key,pf);
+    if (!shared) {
+      reserveArchive(budget,pf.png.length+(pf.originalPng?.length??0));
+      files.set(key,pf);
+    }
     prints.push(pf);
     if (pf.rasterDpi && !shared) warnings.push(`Нанесение «${pf.name}»: большая зона; PNG сохранён в физическом размере при ${pf.rasterDpi} dpi. Для производства проверьте качество по исходникам в originals.`);
     if (pf.safeCropMm!==undefined && !shared && forceClip &&
@@ -450,7 +466,7 @@ export async function buildPdf(opts: ExportOptions): Promise<Omit<ExportResult, 
 // Отдельный неизменённый исходник каждого размещённого слоя, включая текст
 // и те слои, которые безопасная зона полностью исключила из производственного плана.
 // Для смешанного тиража масштаб слоёв постоянен: одному слою нужен один исходник.
-async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string>) {
+async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string>,archiveBudget?:ArchiveBudget) {
   const rows=variants(opts.product,opts.project);
   const seen=new Set<string>(), imgCache=new Map<string,Image>();
   const layers:unknown[]=[];
@@ -476,19 +492,23 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
       const png=cost<=budget
         ? (await renderPrint(group,String(i),scale,opts.uploadsDir,imgCache,[],undefined,false,opts.registerCustomFont)).png
         : null;
-      if(png) { zip.file(name,png); budget-=cost; }
+      if(png) { reserveArchive(archiveBudget,png.length);zip.file(name,png); budget-=cost; }
       layers.push({index:i,size:project.size,scale,layer:l,originalPng:png?name:null,
         ...(!png?{originalPngNote:'Растровая копия не создана из-за лимита дополнительных растров; сохранён исходник.'}:{}),
         originalUpload:l.file && uploadPath(opts.uploadsDir,l.file)?'originals/uploads/'+path.basename(l.file):null});
     }
   }
-  zip.file('originals/manifest.json',JSON.stringify({version:1,layers,groups:opts.price?.dtfGroups},null,2));
+  const manifest=JSON.stringify({version:1,layers,groups:opts.price?.dtfGroups},null,2);
+  reserveArchive(archiveBudget,Buffer.byteLength(manifest));
+  zip.file('originals/manifest.json',manifest);
 }
 
 export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   const price=opts.price ?? calcPrice(opts);
   opts={...opts,price};
-  const { prints, pdf, warnings, preview } = await prepare(opts, false);
+  if(opts.maxArchiveBytes!==undefined&&(!Number.isSafeInteger(opts.maxArchiveBytes)||opts.maxArchiveBytes<=0))throw archiveBudgetExceeded();
+  const budget=opts.maxArchiveBytes===undefined?undefined:{max:opts.maxArchiveBytes,used:0};
+  const { prints, pdf, warnings, preview } = await prepare(opts, false,budget);
   const zip = new JSZip();
   const sources=new Set<string>();
   for (const p of prints) {
@@ -503,13 +523,24 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
     }
     for(const f of p.originalFiles ?? []) sources.add(f);
   }
-  if (price.dtfGroups!==undefined) await addLayerOriginals(zip,opts,sources);
+  if (price.dtfGroups!==undefined) await addLayerOriginals(zip,opts,sources,budget);
   for(const f of sources) {
     const source=uploadPath(opts.uploadsDir,f);
-    if(source && fs.existsSync(source)) zip.file('originals/uploads/'+path.basename(source),fs.readFileSync(source));
+    if(source && fs.existsSync(source)) {
+      if(budget&&fs.statSync(source).size>budget.max-budget.used)throw archiveBudgetExceeded();
+      const bytes=fs.readFileSync(source);
+      reserveArchive(budget,bytes.length);
+      zip.file('originals/uploads/'+path.basename(source),bytes);
+    }
   }
+  reserveArchive(budget,pdf.byteLength);
   zip.file('techcard.pdf', pdf);
-  if (warnings.length) zip.file('warnings.txt', warnings.join('\n') + '\n');
+  if (warnings.length) {
+    const text=warnings.join('\n') + '\n';
+    reserveArchive(budget,Buffer.byteLength(text));
+    zip.file('warnings.txt',text);
+  }
   const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  if(budget&&buf.length>budget.max)throw archiveBudgetExceeded();
   return { zip: buf, pdf, prints, warnings, preview };
 }

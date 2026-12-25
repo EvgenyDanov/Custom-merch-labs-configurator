@@ -7,6 +7,7 @@ import multer from 'multer';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { validTextile,validMeshTextiles,type Textile,type MeshTextile } from '../shared/textile';
 import type { Customer, Layer, Order, OrderStatus, Pattern, Piece, Product, Project } from '../shared/types';
+import { isMultiOrderSnapshot, summarizeMultiOrderLine } from '../shared/multiOrder';
 import { parseContacts } from '../shared/contact';
 import { FontCatalog, FONT_FILE_LIMIT } from './lib/fonts';
 import { SupplierPalettes, PALETTE_FILE_LIMIT } from './lib/supplierPalettes';
@@ -30,6 +31,8 @@ import { readGlbGeometry } from './lib/glbGeometry';
 import { matchMeshesToPieces } from './lib/shapeMatch';
 import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
+import { OrderDrafts, draftRevision } from './lib/orderDrafts';
+import { buildMultiOrderPdf, buildMultiOrderExport } from './lib/multiOrderExport';
 import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
@@ -193,6 +196,8 @@ export function createApp(opts: AppOptions) {
     if (!p) throw new HttpError(404, 'Изделие проекта не найдено.');
     return forConstructor(p);
   };
+
+  const orderDrafts=new OrderDrafts(db,buildProject,latestProduct,projectProduct);
 
   // ================= публичный API =================
   app.get('/api/health', (_req, res) => {
@@ -371,20 +376,47 @@ export function createApp(opts: AppOptions) {
     res.json({ project, product:catalogProduct(product), ...livePrice(project, product) });
   });
 
+  // Набор хранится отдельно от одиночных проектов. Каждая строка имеет
+  // независимый макет, исходную версию изделия и собственный расчёт.
+  app.post('/api/order-drafts',rateLimit({windowMs:3600_000,max:120,message:'Слишком много новых наборов.'}),(req,res)=>{
+    const draft=orderDrafts.prepare(req.body);
+    const response=orderDrafts.response(draft);
+    db.insertOrderDraft(draft);
+    res.status(201).json(response);
+  });
+  function readDraft(id:string) {
+    const draft=db.getOrderDraft(id);
+    if(!draft)throw new HttpError(404,'Набор изделий не найден.');
+    return draft;
+  }
+  app.get('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые запросы набора.'}),(req,res)=>{
+    res.json(orderDrafts.response(readDraft(String(req.params.id))));
+  });
+  app.put('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые изменения набора.'}),(req,res)=>{
+    const current=readDraft(String(req.params.id)),revision=draftRevision(req.body?.revision);
+    if(current.revision!==revision)throw new HttpError(409,'Набор уже изменился. Обновите страницу, чтобы не потерять изменения.');
+    const draft=orderDrafts.prepare(req.body,current);
+    const response=orderDrafts.response(draft);
+    if(!db.updateOrderDraft(draft,revision))throw new HttpError(409,'Набор уже изменился. Обновите страницу, чтобы не потерять изменения.');
+    res.json(response);
+  });
+
   // Производственные файлы строятся только по неизменяемому снимку заявки.
   function exportOptions(order: Order) {
-    const snap = db.getOrderSnapshot(order.id);
+    const snap = db.getStoredOrderSnapshot(order.id);
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
-    const planned=!isApparel(snap.product)||printPricingMode(snap.product)==='quote';
-    if (planned ? !snap.price.dtfGroups?.length : !variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length))
-      throw new HttpError(422, 'В заявке нет принтов.');
     const logo=db.getSetting('pdf-logo');
     const checkedFonts=new Set<TypographyFontId>();
     const registerCustomFont=(id:TypographyFontId)=>{
       if (!checkedFonts.has(id)) {fonts.ensureRegistered(id);checkedFonts.add(id);}
     };
-    return { ...snap, registerCustomFont, pdfLogo:logo ? Buffer.from(logo,'base64') : undefined, pricing: db.getPricing(), uploadsDir: db.uploadsDir,
-      order: { id: order.id, date: order.createdAt, comment: order.customer.comment } };
+    const common={registerCustomFont,pdfLogo:logo ? Buffer.from(logo,'base64') : undefined,pricing:db.getPricing(),uploadsDir:db.uploadsDir,
+      order:{id:order.id,date:order.createdAt,comment:order.customer.comment}};
+    if(isMultiOrderSnapshot(snap))return {kind:'multi' as const,options:{snapshot:snap,...common}};
+    const planned=!isApparel(snap.product)||printPricingMode(snap.product)==='quote';
+    if (planned ? !snap.price.dtfGroups?.length : !variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length))
+      throw new HttpError(422, 'В заявке нет принтов.');
+    return {kind:'legacy' as const,options:{...snap,...common}};
   }
   const exportName = (order: Order) => `labs-${slug(order.productName)}-order-${order.id}`;
 
@@ -394,7 +426,10 @@ export function createApp(opts: AppOptions) {
       try {
         const order = db.getOrder(id)!;
         await telegram.deliver(order, () => exportSlot(async () => {
-          const { pdf, zip, preview } = await buildExport({ ...exportOptions(order), includePreview: true });
+          const source=exportOptions(order);
+          const {pdf,zip,preview}=source.kind==='multi'
+            ? await buildMultiOrderExport({...source.options,includePreview:true})
+            : await buildExport({...source.options,includePreview:true});
           return { pdf, zip, preview, basename: exportName(order) };
         }));
         if (!closed) db.finishTelegram(id);
@@ -450,6 +485,37 @@ export function createApp(opts: AppOptions) {
     const order = db.getOrder(id)!;
     await deliverWebhook(order);
     res.status(201).json({ orderId: id, price: price.price, problems: price.problems });
+  });
+
+  function submittedDraftResponse(orderId:number,customer:Customer) {
+    const snapshot=db.getStoredOrderSnapshot(orderId),order=db.getOrder(orderId);
+    if(!snapshot||!isMultiOrderSnapshot(snapshot)||!order)throw new HttpError(404,'Заявка набора не найдена.');
+    // Повтор отправки не должен незаметно отбросить контакты другого покупателя
+    // или исправленный комментарий. Не раскрываем предыдущие данные/номер.
+    if((['name','phone','email','telegram','vk','comment'] as const).some(key=>(order.customer[key]??'')!==(customer[key]??'')))
+      throw new HttpError(409,'Эта версия набора уже отправлена с другими контактами или комментарием. Создайте новый набор для новой заявки.');
+    return {orderId,totals:snapshot.totals,items:snapshot.items.map(summarizeMultiOrderLine)};
+  }
+  app.post('/api/order-drafts/:id/order',rateLimit({windowMs:3600_000,max:10,message:'Слишком много заявок с вашего адреса.'}),async(req,res)=>{
+    const draft=readDraft(String(req.params.id)),revision=draftRevision(req.body?.revision);
+    let customer:Customer;
+    try{customer=parseContacts(req.body??{});}
+    catch(e){throw new HttpError(400,e instanceof Error?e.message:'Проверьте контактные данные.');}
+    // Даже если после отправки пользователь уже изменил набор, повтор доставки
+    // того же запроса с теми же контактами возвращает тот же номер заявки.
+    const previous=db.getDraftSubmission(draft.id,revision);
+    if(previous!==null)return res.json(submittedDraftResponse(previous,customer));
+    if(draft.revision!==revision)throw new HttpError(409,'Набор изменился. Обновите страницу и проверьте позиции перед отправкой.');
+    const snapshot=orderDrafts.snapshot(draft,req.body?.safeMargins);
+    const notify=telegram.settings().connected;
+    const saved=db.insertMultiOrder(draft.id,revision,customer,snapshot,nowIso(),notify);
+    if(!saved)throw new HttpError(409,'Набор изменился. Обновите страницу и проверьте позиции перед отправкой.');
+    if(saved.created) {
+      if(notify)enqueue(saved.orderId);
+      const order=db.getOrder(saved.orderId)!;
+      await deliverWebhook(order);
+    }
+    res.status(saved.created?201:200).json(submittedDraftResponse(saved.orderId,customer));
   });
 
   // ================= админ API =================
@@ -1100,7 +1166,11 @@ export function createApp(opts: AppOptions) {
     const order = db.getOrder(Number(req.params.id));
     if (!order) throw new HttpError(404, 'Заявка не найдена.');
     const pdfOnly = req.query.format === 'pdf';
-    const result = await exportSlot(() => pdfOnly ? buildPdf(exportOptions(order)) : buildExport(exportOptions(order)));
+    const result = await exportSlot(async()=>{
+      const source=exportOptions(order);
+      return source.kind==='multi'?(pdfOnly?await buildMultiOrderPdf(source.options):await buildMultiOrderExport(source.options))
+        :(pdfOnly?await buildPdf(source.options):await buildExport(source.options));
+    });
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Type', pdfOnly ? 'application/pdf' : 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${exportName(order)}.${pdfOnly ? 'pdf' : 'zip'}"`);

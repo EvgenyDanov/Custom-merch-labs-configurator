@@ -1,4 +1,5 @@
-import type { Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
+import type { MultiOrderItemSummary, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
+import './multiOrderAdmin.css';
 import { sewingLabel } from '../../shared/productOptions';
 import { DTF_NAME } from '../../shared/dtf';
 import { isSleeve, sleeveAxis } from '../../shared/sizing';
@@ -854,7 +855,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
       h('span', { class: ed.status === 'published' ? 'ok' : 'muted' }, ed.status === 'published' ? `Опубликовано, версия ${ed.version}${ed.dirty ? ', есть неопубликованные правки' : ''}` : 'Черновик'),
       h('button', { onclick: () => act(save, 'Сохранено') }, 'Сохранить черновик'),
       h('button', { class: 'primary', onclick: () => act(async () => { await save(); return api<AdminProduct>(`/api/admin/products/${ed.id}/publish`, { method: 'POST', admin: true }); }, 'Опубликовано: клиенты видят новую версию') }, ed.status === 'published' ? 'Опубликовать правки' : 'Опубликовать'),
-      ...(ed.status === 'published' ? [h('button', { onclick: () => act(() => api<AdminProduct>(`/api/admin/products/${ed.id}/unpublish`, { method: 'POST', admin: true }), 'Снято с публикации') }, 'Снять с публикации')] : !ed.id ? [] : [h('button', { class: 'danger', onclick: async () => { if (!confirm(`Удалить изделие «${ed.name}» и все его сохранённые макеты? Ссылки на них перестанут работать. Действие необратимо.`)) return; act(async () => { await api(`/api/admin/products/${ed.id}?includeProjects=true`, { method: 'DELETE', admin: true }); return null; }, 'Удалено'); } }, 'Удалить')])),
+      ...(ed.status === 'published' ? [h('button', { onclick: () => act(() => api<AdminProduct>(`/api/admin/products/${ed.id}/unpublish`, { method: 'POST', admin: true }), 'Снято с публикации') }, 'Снять с публикации')] : !ed.id ? [] : [h('button', { class: 'danger', onclick: async () => { if (!confirm(`Удалить изделие «${ed.name}» и все его сохранённые макеты? Ссылки на них перестанут работать. Если изделие входит в неотправленный набор, весь сохранённый набор, включая его остальные макеты, будет удалён. Чтобы оставить макеты, снимите изделие с публикации. Действие необратимо.`)) return; act(async () => { await api(`/api/admin/products/${ed.id}?includeProjects=true`, { method: 'DELETE', admin: true }); return null; }, 'Удалено'); } }, 'Удалить')])),
     ...(ed.problems.length ? [h('div', { class: 'warn small-t' }, 'Перед публикацией: ' + ed.problems.join(' '))] : []),
     status);
 
@@ -1150,11 +1151,12 @@ function ordersView(main: HTMLElement) {
   guarded(main, async () => {
     const orders = await api<Order[]>('/api/admin/orders', { admin: true });
     const focus = Number(/order=(\d+)/.exec(location.hash)?.[1] ?? 0);
+    const expanded=new Map(Array.from(main.querySelectorAll<HTMLDetailsElement>('details[data-order-items]'),d=>[Number(d.dataset.orderItems),d.open] as const));
     const card = h('div', { class: 'card' }, h('header', {}, h('h2', {}, 'Заявки'),
       h('button', { class: 'small', onclick: () => ordersView(main) }, 'Обновить')),
       orders.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {},
         ...['№', 'Дата', 'Клиент', 'Изделие', 'Цена', 'Статус', 'Уведомления', 'Документы'].map(t => h('th', {}, t)))),
-        h('tbody', {}, ...orders.map(o => orderRow(o, main, o.id === focus))))) : h('div', { class: 'muted' }, 'Заявок пока нет.'));
+        h('tbody', {}, ...orders.map(o => orderRow(o, main, o.id === focus,expanded.get(o.id)))))) : h('div', { class: 'muted' }, 'Заявок пока нет.'));
     main.replaceChildren(card);
     if (orders.some(o => o.telegram === 'pending' || o.telegram === 'sending')) {
       window.setTimeout(() => { if (card.isConnected) ordersView(main); }, 4000);
@@ -1162,7 +1164,61 @@ function ordersView(main: HTMLElement) {
   });
 }
 
-function orderRow(o: Order, main: HTMLElement, focused: boolean) {
+/** Multi-item summaries carry immutable prices and placement properties, not current product data. */
+function orderItemRow(item:MultiOrderItemSummary,index:number) {
+  const result=item.price.price;
+  const sizes=sizeMode(item)==='fixed'?'':item.sizeQuantities
+    ? Object.entries(item.sizeQuantities).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(', ')
+    : item.size;
+  const color=item.color.toUpperCase();
+  const ordinaryName=item.colorName&&item.colorName.toUpperCase()!==color?item.colorName+' · ':'';
+  const diagnostics=[
+    ...item.price.problems.map(text=>h('li',{class:'warn'},text)),
+    ...item.price.warnings.map(text=>h('li',{class:'warn'},text)),
+  ];
+  return h('section',{class:'multi-order-item'},
+    h('div',{class:'multi-order-item-head'},
+      h('b',{},(index+1)+'. '+item.productName),
+      h('strong',{},item.quantity+' шт.')),
+    item.optionLabel?h('div',{class:'small-t'},item.optionLabel):null,
+    sizes?h('div',{class:'muted small-t'},'Размеры: '+sizes):null,
+    item.supplierColor?h('div',{class:'small-t supplier-color-name'},'Палитра: '+supplierColorLabel(item.supplierColor)+' · '+item.supplierColor.hex.toUpperCase())
+      :h('div',{class:'small-t'},'Цвет: '+ordinaryName+color),
+    h('div',{class:'small-t muted'},'Нанесение: '+item.technique),
+    item.madeToOrder?h('div',{class:'warn small-t'},sewingLabel(item)):item.needsApproval?h('div',{class:'warn small-t'},'Нужно согласование'):null,
+    result?h('div',{class:'multi-order-item-price'},
+      h('b',{},rub(result.total)),
+      result.garmentTotal===null?h('span',{class:'warn small-t'},'Только печать · стоимость изделия по запросу'):null)
+      :h('div',{class:'warn small-t'},'Стоимость позиции по запросу'),
+    diagnostics.length?h('details',{class:'multi-order-diagnostics'},h('summary',{class:'warn small-t'},
+      'Замечаний: '+diagnostics.length),h('ul',{class:'small-t'},...diagnostics)):null);
+}
+
+function multiOrderProduct(o:Order,focused:boolean,expanded?:boolean) {
+  const items=o.items!;
+  const details=h('details',{class:'multi-order-items',open:expanded??(focused||items.length<=3),'data-order-items':String(o.id)},
+    h('summary',{},h('b',{},'Позиций: '+items.length+' · '+(o.multiTotals?.quantity??o.quantity)+' шт.')),
+    h('div',{class:'multi-order-items-list'},...items.map(orderItemRow)));
+  // A collapsed long cart still identifies its first positions, never the first item as the whole order.
+  return h('td',{class:'multi-order-product'},
+    h('div',{class:'multi-order-overview small-t muted'},items.slice(0,2).map(item=>item.productName).join(' · ')+
+      (items.length>2?' · ещё '+(items.length-2):'')),
+    details);
+}
+
+function multiOrderPrice(o:Order) {
+  const totals=o.multiTotals;
+  const complete=totals?.total!==null&&totals?.total!==undefined;
+  return h('td',{class:'multi-order-total'},
+    complete?h('strong',{},rub(totals!.total!)):h('strong',{class:'warn'},'Стоимость по запросу'),
+    !complete&&totals&&totals.knownTotal>0?h('div',{class:'small-t'},'Известная часть: '+rub(totals.knownTotal)):null,
+    totals&&totals.knownPrintTotal>0?h('div',{class:'muted small-t'},'Печать: '+rub(totals.knownPrintTotal)):null,
+    totals&&totals.knownGarmentTotal>0?h('div',{class:'muted small-t'},'Изделия: '+rub(totals.knownGarmentTotal)):null,
+    !complete&&totals?h('div',{class:'warn small-t'},'Нужен расчёт позиций: '+totals.unpricedItems):null,
+    o.warnings.length?h('div',{class:'warn small-t'},'Предупреждений: '+o.warnings.length):null);
+}
+
+function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boolean) {
   const sel = h('select', { 'aria-label': 'Статус' }, ...(Object.keys(STATUS) as OrderStatus[]).map((s) => h('option', { value: s, selected: s === o.status }, STATUS[s])));
   sel.addEventListener('change', async () => { try { await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', admin: true, json: { status: sel.value } }); toast('Статус обновлён'); } catch (e) { toast(msg(e), true); } });
   const notice = h('div', { class: 'order-notice small-t' });
@@ -1199,12 +1255,12 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
   return h('tr', { class: focused ? 'sel' : '' },
     h('td', {}, String(o.id)), h('td', {}, fmtDate(o.createdAt)),
     contact,
-    h('td', {}, o.productName,
+    o.items?.length?multiOrderProduct(o,focused,expanded):h('td', {}, o.productName,
       o.optionLabel && h('div',{class:'small-t'},o.optionLabel),
       o.madeToOrder && h('div',{class:'warn small-t'},sewingLabel(o)+' · '+o.color.toUpperCase()),
       o.supplierColor && h('div',{class:'small-t supplier-color-name'},'Палитра: '+supplierColorLabel(o.supplierColor)+' · '+o.supplierColor.hex.toUpperCase()),
       h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт.${sizeMode(o)==='fixed'?'':' · '+(o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size)}`)),
-    h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
+    o.items?.length?multiOrderPrice(o):h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
     h('td', {}, sel),
@@ -1216,7 +1272,8 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
       catch (e) { toast(msg(e), true); }
       finally { button.disabled = false; }
     } }, label)), h('button',{class:'small danger',onclick:async()=>{
-      if (!confirm('Удалить заявку №'+o.id+' на «'+o.productName+'» вместе с контактами и ТЗ? Действие необратимо. Ссылка на макет сохранится.')) return;
+      const target=o.items?.length?' с '+o.items.length+' позициями':' на «'+o.productName+'»';
+      if (!confirm('Удалить заявку №'+o.id+target+' вместе с контактами и ТЗ? Действие необратимо. '+(o.items?.length?'Ссылки на макеты сохранятся.':'Ссылка на макет сохранится.'))) return;
       try {
         await api('/api/admin/orders/'+o.id,{admin:true,method:'DELETE'});
         if (focused) history.replaceState(null,'',location.pathname+location.search);

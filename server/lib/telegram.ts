@@ -1,4 +1,5 @@
 import { sewingLabel } from '../../shared/productOptions';
+import { multiOrderCaption } from './telegramMultiOrder';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import type { Order, TelegramSettings } from '../../shared/types';
 import { telegramProfile } from '../../shared/contact';
@@ -34,6 +35,7 @@ const rub = (amount: number) => amount.toLocaleString('ru-RU', { maximumFraction
 const copyable = (s: string) => '<code>' + escapeHtml(s) + '</code>';
 
 export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
+  if(order.items?.length)return multiOrderCaption(order,target);
   const { customer: c, price } = order;
   const value = (s: string, max: number) => escapeHtml(short(s, max));
   const hex = order.color.toUpperCase();

@@ -1,0 +1,12 @@
+/* Scoped to multi-item orders; historical single-item rows retain their current layout. */
+table.t td.multi-order-product,table.t td.multi-order-total {vertical-align:top;overflow-wrap:anywhere}
+.multi-order-product {min-width:240px;max-width:380px}
+.multi-order-total {min-width:140px}
+.multi-order-overview {margin-bottom:5px}
+.multi-order-items > summary,.multi-order-diagnostics > summary {cursor:pointer}
+.multi-order-items-list {display:grid;gap:8px;margin-top:8px}
+.multi-order-item {display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
+.multi-order-item-head,.multi-order-item-price {display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.multi-order-item-head {justify-content:space-between}
+.multi-order-item-head strong {white-space:nowrap}
+.multi-order-diagnostics ul {padding-inline-start:18px;margin:4px 0}

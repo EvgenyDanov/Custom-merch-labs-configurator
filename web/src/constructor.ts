@@ -1,4 +1,4 @@
-import type { Layer, PriceResponse, Product } from '../../shared/types';
+import type { Layer, PriceResponse, Product, MultiOrderDraftResponse, MultiOrderTotals } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
@@ -20,6 +20,9 @@ import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
 import { openSupplierPalettePicker } from './supplierPalettePicker';
 import { catalogTrigger, openProductCatalog, openVariantCatalog } from './productCatalog';
+import { MultiOrderSession, lineFromResponse, lineProblem, type LocalOrderLine } from './multiOrderState';
+import { orderPanel, linePriceText, multiTotalsText } from './multiOrder';
+import { MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
 
@@ -85,7 +88,7 @@ const fmt = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 
 const rub = (n: number) => `${fmt(n)} ₽`;
 
 function saveDraft() {
-  if (!product || projectId) return;
+  if (!product || projectId || multi) return;
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify({ productId: product.id, version: product.version, state, labels: [...labels] }));
   } catch {
@@ -108,12 +111,294 @@ function clearDraft() {
   }
 }
 
+// ---------- multi-item order draft ----------
+// A single configured product remains the legacy project until the customer explicitly adds a line.
+const SINGLE_LINE='current';
+let multi:MultiOrderSession|null=null;
+let orderPanelExpanded=false;
+const activeLineId=()=>multi?.activeId??SINGLE_LINE;
+const originalProduct=(p:Product)=>multi?.active?.product??products.find(x=>x.id===p.id&&x.version===p.version)??p;
+const otherQuantity=()=>multi?multi.items.reduce((sum,line)=>sum+(line.id===multi!.activeId?0:line.state.quantity),0):0;
+const allLayerCount=()=>multi?multi.items.reduce((sum,line)=>sum+line.state.layers.length,0):state.layers.length;
+const currentQuantityLimit=()=>Math.max(0,100000-otherQuantity());
+const canAddLayer=()=>!multi||allLayerCount()<MAX_ORDER_DRAFT_LAYERS;
+
+function singleLine(id=SINGLE_LINE):LocalOrderLine {
+  return {id,product:originalProduct(product!),state:structuredClone(state),price:priceResp,stamp:0,
+    ...(projectId?{sourceProjectId:projectId}:{}),labels:[...labels],edits:structuredClone(edits),cursor,
+    selectedId:editor.selectedId,activePieceId:editor.activePieceId,zoom:lastView?.scale??1,panel:$('app').dataset.panel};
+}
+function captureActive() {
+  const line=multi?.active;
+  if(!line)return;
+  line.state=state;
+  line.labels=[...labels];
+  line.edits=structuredClone(edits);
+  line.cursor=cursor;
+  line.selectedId=editor.selectedId;
+  line.activePieceId=editor.activePieceId;
+  line.zoom=lastView?.scale??1;
+  line.panel=$('app').dataset.panel;
+}
+function blankLine(p:Product):LocalOrderLine {
+  return {id:uuid(),product:p,state:{color:'',size:baseSize(p),technique:printTechniqueName(p),quantity:0,layers:[]},
+    price:null,stamp:0,labels:[],edits:[],cursor:-1,panel:'order',zoom:1};
+}
+function cloneLine(line:LocalOrderLine,sourceLineId?:string):LocalOrderLine {
+  return {id:uuid(),product:line.product,state:structuredClone(line.state),price:line.price,stamp:0,
+    ...(sourceLineId?{sourceLineId}:line.sourceProjectId?{sourceProjectId:line.sourceProjectId}:{}),
+    labels:structuredClone(line.labels),edits:[],cursor:-1,
+    selectedId:line.selectedId,activePieceId:line.activePieceId,zoom:line.zoom,panel:line.panel};
+}
+function activateOrderLine(id:string,capture=true) {
+  const session=multi, line=session?.items.find(item=>item.id===id);
+  if(!session||!line)return;
+  if(capture&&id===session.activeId)return;
+  if(capture)captureActive();
+  session.activeId=id;
+  labels.clear();for(const [file,name] of line.labels)labels.set(file,name);
+  setProduct(line.product,line.state,false);
+  line.state=state;
+  if(line.edits.length){edits.splice(0,edits.length,...structuredClone(line.edits));cursor=Math.min(line.cursor,edits.length-1);}
+  editor.resetView();
+  if(line.zoom&&line.zoom!==1)editor.zoomBy(line.zoom);
+  if(line.activePieceId&&product?.pieces.some(p=>p.id===line.activePieceId))editor.setActivePiece(line.activePieceId);
+  if(line.selectedId&&state.layers.some(l=>l.id===line.selectedId))editor.select(line.selectedId);
+  showPanel(line.panel??'order');
+  priceResp=line.price;priceError='';
+  renderPrice();renderActions();renderMultiPanel();
+}
+function multiUpdated() {
+  const session=multi;
+  if(!session)return;
+  if(session.id&&location.hash!=='#order='+session.id) {
+    // Stop optional replay before putting the private order capability in the address.
+    window.dispatchEvent(new Event('cml-before-project-link'));
+    history.replaceState(null,'','#order='+session.id);
+    clearDraft();
+  }
+  const line=session.active;
+  // Only an untouched new line may adopt a newly published version from the server.
+  if(line&&state!==line.state){activateOrderLine(line.id,false);return;}
+  priceResp=line?.price??null;
+  priceError='';
+  renderPrice();renderActions();renderMultiPanel();
+}
+function installMulti(response:MultiOrderDraftResponse) {
+  clearTimeout(priceTimer);priceSeq++;projectId=null;
+  const items=response.items.map(lineFromResponse);
+  if(!items.length)throw new ApiError('Заказ не содержит позиций.');
+  multi=new MultiOrderSession(items,items[0].id,multiUpdated,response);
+  orderPanelExpanded=true;
+  products=items.map(line=>line.product);
+  activateOrderLine(items[0].id,false);
+}
+function startMulti(first:LocalOrderLine,next:LocalOrderLine) {
+  clearTimeout(priceTimer);priceSeq++;
+  // Copy the current legacy project; never PUT it as part of conversion.
+  projectId=null;
+  multi=new MultiOrderSession([first,next],next.id,multiUpdated);
+  orderPanelExpanded=true;
+  activateOrderLine(next.id,false);
+  queueMultiSave(0);
+}
+function queueMultiSave(delay=350) {
+  clearTimeout(priceTimer);
+  if(!multi||multi.conflict||multi.staleSelection)return;
+  priceTimer=window.setTimeout(()=>void refreshMulti(),delay);
+}
+async function refreshMulti(requireSave=false):Promise<MultiOrderDraftResponse|undefined> {
+  const session=multi;
+  if(!session)return;
+  captureActive();
+  try {
+    return await session.flush((id,payload)=>api<MultiOrderDraftResponse>(id?'/api/order-drafts/'+encodeURIComponent(id):'/api/order-drafts',
+      {method:id?'PUT':'POST',json:payload}));
+  } catch(error) {
+    if(requireSave)throw error;
+    return undefined;
+  }
+}
+function markMultiChanged(line?:LocalOrderLine,delay=350) {
+  if(!multi)return;
+  multi.touch(line);
+  if(line?.id===multi.activeId){priceResp=null;priceError='';}
+  renderPrice();renderActions();renderMultiPanel();queueMultiSave(delay);
+}
+async function ensureMultiSaved() {
+  if(!multi)throw new ApiError('Сначала добавьте изделие.');
+  clearTimeout(priceTimer);captureActive();
+  await verifyVisibleTextFonts();
+  const response=await refreshMulti(true);
+  if(!response||!multi||multi.dirty)throw new ApiError('Заказ ещё не сохранён. Повторите попытку.');
+  return response;
+}
+async function chooseOrderAddition() {
+  const anchor=activeLineId();
+  if(!product||busy||interacting)return;
+  const productId=product.id,version=product.version;
+  if(multi&&multi.items.length>=MAX_ORDER_DRAFT_ITEMS)return toast('В заказе может быть не более 10 позиций.',true);
+  try{
+    if(!publishedCatalog)publishedCatalog=await api<Product[]>('/api/products');
+    if(anchor!==activeLineId()||product?.id!==productId||product.version!==version)return;
+    if(!publishedCatalog.length)return toast('Нет доступных изделий для добавления.',true);
+    openProductCatalog(publishedCatalog,'',id=>{
+      const p=publishedCatalog?.find(item=>item.id===id);
+      if(!p||!product||anchor!==activeLineId()||busy||interacting)return false;
+      const next=blankLine(p);
+      if(!multi){startMulti(singleLine(uuid()),next);return;}
+      if(multi.items.length>=MAX_ORDER_DRAFT_ITEMS)return false;
+      captureActive();
+      multi.items.push(next);orderPanelExpanded=true;
+      activateOrderLine(next.id,false);
+      markMultiChanged(next,0);
+    });
+  }catch(error){toast(error instanceof ApiError?error.message:'Не удалось загрузить каталог.',true);}
+}
+async function duplicateOrderLine(id:string) {
+  if(busy||interacting)return;
+  if(!multi){
+    if(!product)return;
+    const first=singleLine(uuid());
+    if(first.state.layers.length*2>MAX_ORDER_DRAFT_LAYERS || first.state.quantity*2>100000)
+      return toast('Дублирование превысит лимит слоёв или количества в заказе.',true);
+    startMulti(first,cloneLine(first));return;
+  }
+  const session=multi;
+  if(session.items.length>=MAX_ORDER_DRAFT_ITEMS)return;
+  captureActive();
+  const line=session.items.find(item=>item.id===id);
+  if(!line)return;
+  if(allLayerCount()+line.state.layers.length>MAX_ORDER_DRAFT_LAYERS || session.items.reduce((n,x)=>n+x.state.quantity,0)+line.state.quantity>100000)
+    return toast('Дублирование превысит лимит слоёв или количества в заказе.',true);
+  // A new copied item must refer to an already accepted draft line so its original
+  // published version is retained even if the catalog has since changed.
+  await guard(async()=>{
+    await refreshMulti(true);
+    if(multi!==session||!session.items.includes(line))return;
+    captureActive();
+    const next=cloneLine(line,line.id);
+    session.items.splice(session.items.indexOf(line)+1,0,next);
+    orderPanelExpanded=true;
+    activateOrderLine(next.id,false);
+    markMultiChanged(next,0);
+  });
+}
+function moveOrderLine(id:string,delta:-1|1) {
+  if(!multi||busy||interacting)return;
+  const items=multi.items,index=items.findIndex(line=>line.id===id),target=index+delta;
+  if(index<0||target<0||target>=items.length)return;
+  captureActive();
+  [items[index],items[target]]=[items[target],items[index]];
+  markMultiChanged(undefined,0);
+}
+function removeOrderLine(id:string) {
+  if(!multi||multi.items.length<=1||busy||interacting)return;
+  const index=multi.items.findIndex(line=>line.id===id);
+  if(index<0)return;
+  const line=multi.items[index];
+  if(!confirm('Удалить позицию «'+line.product.name+'» вместе с её макетом и количеством?'))return;
+  captureActive();
+  multi.items.splice(index,1);
+  if(multi.activeId===id)activateOrderLine(multi.items[Math.min(index,multi.items.length-1)].id,false);
+  markMultiChanged(undefined,0);
+}
+function replaceOrderLine(p:Product) {
+  if(!multi)return;
+  captureActive();
+  const index=multi.items.findIndex(line=>line.id===multi!.activeId);
+  if(index<0)return;
+  const next=blankLine(p);
+  multi.items.splice(index,1,next);
+  activateOrderLine(next.id,false);
+  markMultiChanged(next,0);
+}
+async function reloadOrderDraft() {
+  if(!multi)return;
+  if(multi.id){
+    if(!confirm('Загрузить сохранённую версию заказа? Несохранённые изменения в этой вкладке будут потеряны.'))return;
+    const id=multi.id;
+    await guard(async()=>installMulti(await api<MultiOrderDraftResponse>('/api/order-drafts/'+encodeURIComponent(id))));
+    return;
+  }
+  // An initial draft has no saved version to reload. Refresh the public catalog;
+  // never reinterpret layers from an old geometry as if they were made on a new one.
+  const session=multi;
+  await guard(async()=>{
+    publishedCatalog=await api<Product[]>('/api/products');
+    const changed=session.items.filter(line=>!line.sourceProjectId&&!publishedCatalog!.some(p=>p.id===line.product.id&&p.version===line.product.version));
+    const unavailable=changed.filter(line=>!publishedCatalog!.some(p=>p.id===line.product.id));
+    if(unavailable.length)throw new ApiError('Эти изделия больше недоступны: '+unavailable.map(line=>line.product.name).join(', ')+'. Удалите или замените соответствующие позиции.');
+    if(changed.length&&!confirm('Обновились изделия: '+changed.map(line=>line.product.name).join(', ')+'. Заменить только эти позиции на актуальные версии без макетов и количества?'))return;
+    captureActive();
+    let nextActive=session.activeId;
+    for(const line of changed) {
+      const current=publishedCatalog.find(p=>p.id===line.product.id)!;
+      const next=blankLine(current);
+      session.items.splice(session.items.indexOf(line),1,next);
+      if(nextActive===line.id)nextActive=next.id;
+    }
+    session.staleSelection=false;
+    session.error='';
+    if(nextActive!==session.activeId)activateOrderLine(nextActive,false);
+    markMultiChanged(undefined,0);
+  });
+}
+function renderMultiPanel() {
+  const box=document.getElementById('multi-order-host');
+  if(!box||!product)return;
+  const scroll=box.querySelector<HTMLElement>('.multi-order-lines')?.scrollTop??0;
+  const focused=box.contains(document.activeElement)?document.activeElement as HTMLElement:null;
+  const action=focused?.dataset.orderAction,lineId=focused?.closest<HTMLElement>('[data-line-id]')?.dataset.lineId;
+  const thumbnails=new Map([...box.querySelectorAll<HTMLElement>('[data-line-id]')].flatMap(row=>{
+    const thumb=row.querySelector<HTMLElement>('.multi-order-thumb');
+    return thumb&&row.dataset.lineId?[[row.dataset.lineId,thumb] as [string,HTMLElement]]:[];
+  }));
+  const lightweight:LocalOrderLine={id:SINGLE_LINE,product:originalProduct(product),state,price:priceResp,stamp:0,labels:[],edits:[],cursor:-1};
+  box.replaceChildren(orderPanel(multi?.items??[lightweight],activeLineId(),multi,orderPanelExpanded,busy||interacting,{
+    toggle:()=>{orderPanelExpanded=!orderPanelExpanded;renderMultiPanel()},
+    add:()=>void chooseOrderAddition(),
+    edit:id=>{if(multi&&id!==multi.activeId&&!busy&&!interacting)activateOrderLine(id);},
+    duplicate:id=>void duplicateOrderLine(id),
+    move:moveOrderLine,remove:removeOrderLine,
+    retry:()=>void refreshMulti(),reload:()=>void reloadOrderDraft()
+  },thumbnails));
+  const list=box.querySelector<HTMLElement>('.multi-order-lines');if(list)list.scrollTop=scroll;
+  if(action){
+    const row=lineId?[...box.querySelectorAll<HTMLElement>('[data-line-id]')].find(el=>el.dataset.lineId===lineId):box;
+    [...(row?.querySelectorAll<HTMLButtonElement>('[data-order-action]')??[])].find(el=>el.dataset.orderAction===action&&!el.disabled)?.focus({preventScroll:true});
+  }
+}
+function multiCheckoutDisabled() {
+  return !multi||multi.dirty||!!multi.saving||!!multi.error||multi.items.some(line=>!!lineProblem(line));
+}
+function multiCheckoutSummary() {
+  const session=multi!;
+  return h('div',{class:'multi-order-checkout-summary ym-hide-content'},
+    h('strong',{},'Позиций: '+session.items.length+' · '+session.items.reduce((n,l)=>n+l.state.quantity,0)+' шт.'),
+    ...session.items.map((line,index)=>h('div',{class:'multi-order-checkout-line'},
+      h('strong',{},(index+1)+'. '+line.product.name),
+      h('span',{},line.state.quantity+' шт. · '+linePriceText(line.price,line.state.quantity)),
+      optionLabel(line.product,line.state.optionId)?h('span',{},optionLabel(line.product,line.state.optionId)!):null)),
+    session.totals?h('strong',{},multiTotalsText(session.totals)):null);
+}
+
 // ---------- цена и автосохранение ----------
 function body() {
   return { productId: product!.id, ...state };
 }
 
 function schedulePrice() {
+  if(multi) {
+    // The active state object belongs only to its own line. No single-project save here.
+    const line=multi.active;
+    if(line)line.state=state;
+    // Drag/resize can fire every animation frame. Keep the queue dirty, but don't
+    // rebuild the order list or reset buttons repeatedly while its price is pending.
+    if(interacting&&multi.dirty&&line&&!line.price){multi.touch(line);queueMultiSave();return;}
+    markMultiChanged(line);
+    return;
+  }
   saveDraft();
   clearTimeout(priceTimer);
   // Не показываем цену предыдущего тиража во время ожидания нового расчёта.
@@ -124,9 +409,11 @@ function schedulePrice() {
     renderPrice();
   }
   priceTimer = window.setTimeout(refreshPrice, 350);
+  if(orderPanelExpanded)renderMultiPanel();
 }
 
 async function refreshPrice(requireSave = false) {
+  if(multi){await refreshMulti(requireSave);return;}
   if (!product) return;
   const seq = ++priceSeq;
   try {
@@ -145,6 +432,7 @@ async function refreshPrice(requireSave = false) {
   }
   renderPrice();
   if(product && !isApparel(product)) renderActions();
+  if(orderPanelExpanded)renderMultiPanel();
 }
 
 // ---------- действия ----------
@@ -214,12 +502,16 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
 
 async function addImage(file: File) {
   if (!product || !editor.placementArea()) return;
+  if(!canAddLayer())return toast('В заказе может быть не более 150 слоёв.',true);
+  const targetLine=activeLineId();
   const targetProduct=product;
   const targetZone=!isApparel(product)?editor.placementArea()?.piece.id:undefined;
   if (state.layers.length >= 50) return toast('Слишком много слоёв (максимум 50).', true);
   try {
     const up = await uploadPrint(file);
-    if(targetZone && (!product || product.id!==targetProduct.id || product.version!==targetProduct.version)) return;
+    if(targetLine!==activeLineId() || !product || product.id!==targetProduct.id || product.version!==targetProduct.version)
+      return toast('Позиция была изменена во время загрузки. Выберите нужную позицию и добавьте изображение повторно.',true);
+    if(!canAddLayer()||state.layers.length>=50)return toast('Достигнут лимит слоёв.',true);
     const z = editor.placementArea(targetZone);
     if (!z) return;
     const ratio = up.heightPx / up.widthPx;
@@ -257,6 +549,7 @@ async function trimLayer(layer:Layer,button:HTMLButtonElement) {
 }
 
 function addText(text: string, color: string) {
+  if(!canAddLayer()){toast('В заказе может быть не более 150 слоёв.',true);return false;}
   const z = editor.placementArea();
   text = text.trim();
   if (!z || !text) return false;
@@ -289,7 +582,7 @@ function moveLayer(id: string, dir: -1 | 1) {
 }
 
 async function verifyVisibleTextFonts() {
-  const fonts=()=>state.layers.flatMap(l=>{
+  const fonts=()=>(multi?multi.items.flatMap(line=>line.state.layers):state.layers).flatMap(l=>{
     const t=l.type==='text'&&l.visible&&l.text?normalizeTypography(l.typography):undefined;
     return t?[t]:[];
   });
@@ -327,23 +620,23 @@ async function ensureSaved(): Promise<string> {
 async function guard(fn: () => Promise<void>) {
   if (busy) return;
   busy = true;
-  renderActions();
+  renderActions();renderMultiPanel();
   try {
     await fn();
   } catch (e) {
     toast(e instanceof ApiError ? e.message : 'Что-то пошло не так.', true);
   } finally {
     busy = false;
-    renderActions();
+    renderActions();renderMultiPanel();
   }
 }
 
 async function copyLink() {
-  const id = await ensureSaved();
-  const url = `${location.origin}${location.pathname}#p=${id}`;
+  const id=multi?(await ensureMultiSaved()).id:await ensureSaved();
+  const url = `${location.origin}${location.pathname}#${multi?'order':'p'}=${id}`;
   try {
     await navigator.clipboard.writeText(url);
-    toast('Ссылка скопирована. По ней макет откроется на любом устройстве.');
+    toast(multi?'Ссылка на весь заказ скопирована.':'Ссылка скопирована. По ней макет откроется на любом устройстве.');
   } catch {
     window.prompt('Скопируйте ссылку на макет:', url);
   }
@@ -376,6 +669,8 @@ function phoneField() {
 }
 
 function orderDialog() {
+  if(multi && multiCheckoutDisabled()){toast('Проверьте количество и нанесения всех позиций и дождитесь сохранения.',true);return;}
+  const combined=multi;
   const err = h('div', { class: 'err small-t', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', class:'ym-disable-keys', required: true, autocomplete: 'name', maxLength: 100, placeholder: 'Как к вам обращаться' });
   const phone = phoneField();
@@ -433,14 +728,25 @@ function orderDialog() {
           send.textContent = 'Отправляем…';
           err.textContent = '';
           try {
-            const id = await ensureSaved();
-            const r = await api<{ orderId: number; price: { total: number } | null }>(`/api/projects/${id}/order`, {
-              method: 'POST',
-              json: { ...body(), safeMarginMm:currentMargin(), ...values, comment: comment.value },
-            });
-            dlg.close();
-            dlg.remove();
-            toast(`Заявка №${r.orderId} отправлена. Мы свяжемся с вами${r.price ? '' : ' и уточним стоимость'}.`);
+            if(combined){
+              if(multi!==combined)throw new ApiError('Заказ был изменён. Откройте форму ещё раз.');
+              const response=await ensureMultiSaved();
+              if(combined.items.some(line=>!!lineProblem(line)))throw new ApiError('Укажите количество и видимый принт для каждой позиции.');
+              const safeMargins=Object.fromEntries(combined.items.map(line=>[line.id,effectiveSafeMargin(line.product,safeZoneConfig.safeMarginMm)]));
+              const r=await api<{orderId:number;totals:MultiOrderTotals}>('/api/order-drafts/'+encodeURIComponent(response.id)+'/order',{
+                method:'POST',json:{revision:response.revision,safeMargins,...values,comment:comment.value}
+              });
+              dlg.close();dlg.remove();
+              toast(`Заявка №${r.orderId} отправлена. Мы свяжемся с вами${r.totals.total!==null?'':' и уточним стоимость'}.`);
+            }else{
+              const id = await ensureSaved();
+              const r = await api<{ orderId: number; price: { total: number } | null }>(`/api/projects/${id}/order`, {
+                method: 'POST',
+                json: { ...body(), safeMarginMm:currentMargin(), ...values, comment: comment.value },
+              });
+              dlg.close();dlg.remove();
+              toast(`Заявка №${r.orderId} отправлена. Мы свяжемся с вами${r.price ? '' : ' и уточним стоимость'}.`);
+            }
           } catch (ex) {
             err.textContent = ex instanceof ApiError ? ex.message : 'Не удалось отправить заявку.';
             send.disabled = false;
@@ -449,12 +755,12 @@ function orderDialog() {
         },
       },
       h('h2', {}, 'Оставить заявку'),
-      h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт.${sizeMode(product!)==='fixed'?'':' · '+sizeSummary()}`,
+      combined?multiCheckoutSummary():h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт.${sizeMode(product!)==='fixed'?'':' · '+sizeSummary()}`,
         priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
           : 'Ориентировочно ' + rub(priceResp.price.total))),
-      optionLabel(product!,state.optionId) && h('div',{class:'small-t'},optionLabel(product!,state.optionId)),
-      sewing(product!,state).message && h('div',{class:'warn small-t'},sewing(product!,state).message),
+      !combined && optionLabel(product!,state.optionId) && h('div',{class:'small-t'},optionLabel(product!,state.optionId)),
+      !combined && sewing(product!,state).message && h('div',{class:'warn small-t'},sewing(product!,state).message),
       h('div', { class: 'grid2 order-required' },
         h('label', { class: 'f' }, h('span', {}, 'Имя *'), name),
         h('label', { class: 'f' }, h('span', {}, 'Телефон *'), phone)),
@@ -500,7 +806,7 @@ function quantityTable(p:Product) {
       value:state.quantity,'aria-label':'Количество изделий'});
     input.onfocus=()=>input.select();
     input.oninput=()=>{
-      const n=Math.min(100000,Math.max(0,Math.floor(Number(input.value)||0)));
+      const n=Math.min(currentQuantityLimit(),Math.max(0,Math.floor(Number(input.value)||0)));
       if (input.value!=='' && Number(input.value)!==n) input.value=String(n);
       counts[state.size]=n;
       update();
@@ -544,7 +850,7 @@ function quantityTable(p:Product) {
       value:counts[s.name] ?? 0,'aria-label':'Количество '+s.name});
     input.onfocus=()=>input.select();
     input.oninput=()=>{
-      const available=100000-state.quantity+(counts[s.name] ?? 0);
+      const available=currentQuantityLimit()-state.quantity+(counts[s.name] ?? 0);
       const n=Math.min(available,Math.max(0,Math.floor(Number(input.value)||0)));
       if (input.value!=='' && Number(input.value)!==n) input.value=String(n);
       counts[s.name]=n;
@@ -588,9 +894,10 @@ function showPanel(panel:string) {
 function optionSection(p:Product) {
   if (!p.options?.length) return document.createDocumentFragment();
   const selected=selectedOption(p,state.optionId);
+  const itemId=activeLineId();
   const trigger=catalogTrigger('variant',selected?.name??'Выбрать вариант',()=>{
     openVariantCatalog(p,state.optionId,state.quantity,id=>{
-      if(!product || product.id!==p.id || product.version!==p.version || !selectedOption(product,id))return false;
+      if(itemId!==activeLineId()||!product || product.id!==p.id || product.version!==p.version || !selectedOption(product,id))return false;
       if(state.optionId===id)return;
       if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
       state.optionId=id;
@@ -609,22 +916,27 @@ function productCatalogTrigger(p:Product) {
   const trigger=catalogTrigger('product',p.name,()=>void chooseProduct(),p.kind||undefined);
   async function chooseProduct() {
     if(trigger.disabled)return;
-    const original=products.find(x=>x.id===p.id)??p;
+    const itemId=activeLineId(), original=originalProduct(p);
     if(!publishedCatalog) {
       trigger.disabled=true;trigger.setAttribute('aria-busy','true');
       try{publishedCatalog=await api<Product[]>('/api/products');}
       catch(e){toast('Не удалось загрузить каталог. Доступно текущее изделие.',true);}
       finally{trigger.disabled=false;trigger.removeAttribute('aria-busy');}
     }
-    if(!trigger.isConnected||product?.id!==p.id||product.version!==p.version)return;
+    if(!trigger.isConnected||itemId!==activeLineId()||product?.id!==p.id||product.version!==p.version)return;
     const available=publishedCatalog??products;
     // В диалоге текущий сохранённый макет остаётся на своей версии, даже если
     // товар был обновлён или снят с публикации после создания ссылки.
-    const catalog=projectId?[original,...available.filter(x=>x.id!==original.id)]:available;
+    const catalog=(projectId||multi)?[original,...available.filter(x=>x.id!==original.id)]:available;
     openProductCatalog(catalog,p.id,id=>{
       if(id===p.id)return;
-      if(!product || product.id!==p.id || product.version!==p.version || !available.some(x=>x.id===id))return false;
+      if(itemId!==activeLineId()||!product || product.id!==p.id || product.version!==p.version || !available.some(x=>x.id===id))return false;
       if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
+      if(multi) {
+        if((state.layers.length>0||state.quantity>0)&&!confirm('Заменить эту позицию? Её макет и количество будут удалены; другие позиции сохранятся.'))return false;
+        replaceOrderLine(available.find(x=>x.id===id)!);
+        return;
+      }
       if((state.layers.length>0 || state.quantity>0) && !confirm(projectId
         ?'Перейти к другому изделию? Текущий сохранённый макет останется доступен по своей ссылке.'
         :'Перейти к другому изделию? Текущий несохранённый макет и тираж будут заменены.'))return false;
@@ -662,6 +974,7 @@ function renderSide() {
 
   side.append(
     h('header',{},brand),
+    h('div',{id:'multi-order-host',class:'ym-hide-content'}),
     section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
     section('Цвет изделия',
@@ -670,16 +983,16 @@ function renderSide() {
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
       productMode(p)!=='volume' && h('button',{type:'button',class:'small supplier-palette-button',onclick:()=>{
-        const productId=p.id, optionId=state.optionId;
+        const productId=p.id, optionId=state.optionId, itemId=activeLineId();
         openSupplierPalettePicker(productId,optionId,state.supplierColor,source=>{
-          if(product?.id!==productId||state.optionId!==optionId)return;
+          if(itemId!==activeLineId()||product?.id!==productId||state.optionId!==optionId)return;
           state.color=source.hex;state.supplierColor=source;rememberDesign();
           editor.setColor(state.color);preview.setColor(state.color);renderSide();schedulePrice();
         });
       }},'Палитра ткани'),
       h('div',{class:'small-t muted supplier-color-name',id:'supplier-color-name',hidden:true}),
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
-    quantityTable(products.find(x=>x.id===p.id)!),
+    quantityTable(originalProduct(p)),
     h('div',{class:'row small-t'},h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique)),
     h('div', { id: 'price' }),
     offerNote,
@@ -694,6 +1007,7 @@ function renderSide() {
   renderProps();
   renderPrice();
   renderActions();
+  renderMultiPanel();
 }
 
 function section(title: string, ...children: Array<Node | string | null | false>) {
@@ -1046,12 +1360,12 @@ function renderPrice() {
 function renderActions() {
   const box = document.getElementById('actions');
   if (!box) return;
-  const approval=product && sewing(product,state).needsApproval;
+  const approval=multi?multi.items.some(line=>sewing(line.product,line.state).needsApproval):product && sewing(product,state).needsApproval;
   const hasPrints = state.layers.some((l) => l.visible) &&
     (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0);
   box.replaceChildren(
-    h('button', { class: 'primary', disabled: busy || !hasPrints || !state.quantity, onclick: orderDialog }, approval ? 'Отправить на согласование' : 'Оставить заявку'),
-    h('button', { disabled: busy, onclick: () => guard(copyLink) }, 'Скопировать ссылку'),
+    h('button', { class: 'primary', disabled: busy || (multi?multiCheckoutDisabled():!hasPrints || !state.quantity), onclick: orderDialog }, approval ? 'Отправить на согласование' : multi?'Оставить заявку на весь заказ':'Оставить заявку'),
+    h('button', { disabled: busy, onclick: () => guard(copyLink) }, multi?'Скопировать ссылку на заказ':'Скопировать ссылку'),
   );
 }
 
@@ -1066,7 +1380,7 @@ async function switchProduct(id: string) {
   setProduct(p, { color: '', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 0, layers: [] });
 }
 
-function setProduct(p: Product, s: State) {
+function setProduct(p: Product, s: State, save=true) {
   product = p;
   state = s;
   if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
@@ -1106,7 +1420,7 @@ function setProduct(p: Product, s: State) {
   priceResp = null;
   priceError = '';
   renderAll();
-  schedulePrice();
+  if(save)schedulePrice();
 }
 
 async function boot() {
@@ -1197,7 +1511,7 @@ async function boot() {
     drawRulers();
   });
   editor.setInsets(RULER_LEFT, RULER_TOP + 44); // ниже панели инструментов
-  if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__cm', { get: () => ({ editor, preview, state }) });
+  if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__cm', { get: () => ({ editor, preview, state, multi }) });
   editor.onChange = (final) => sync(final);
   let textFontRefreshPending = false;
   onTextFontLoaded(ok => {
@@ -1210,6 +1524,7 @@ async function boot() {
   editor.onInteract = (active) => {
     interacting=active; preview.setInteracting(active);
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
+    if(!active&&multi)renderMultiPanel();
   };
   editor.onSelect = () => { renderLayers(); renderProps(); };
   editor.onPiece = () => { renderZonePicker(); renderProps(); };
@@ -1270,8 +1585,17 @@ async function boot() {
     if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId) { e.preventDefault(); removeLayer(editor.selectedId); }
   });
   window.addEventListener('hashchange', () => location.reload());
+  window.addEventListener('beforeunload',event=>{
+    if(multi?.dirty){event.preventDefault();event.returnValue='';}
+  });
 
   try {
+    const draftLink=/^#order=([\w-]{8,64})$/.exec(location.hash);
+    if(draftLink) {
+      const response=await api<MultiOrderDraftResponse>('/api/order-drafts/'+encodeURIComponent(draftLink[1]));
+      installMulti(response);
+      return;
+    }
     const m = /^#p=([\w-]{8,64})$/.exec(location.hash);
     if (m) {
       const r = await api<{ project: any; product: Product } & PriceResponse>(`/api/projects/${m[1]}`);
@@ -1321,11 +1645,14 @@ watchBranding(brand, b => {
   privacyPolicyUrl=parsePrivacyPolicyUrl(b.privacyPolicyUrl) ?? defaultBranding.privacyPolicyUrl;
   document.querySelectorAll<HTMLAnchorElement>('.privacy-note a').forEach(a=>a.href=privacyPolicyUrl);
   const next=normalizePrintSafeZoneSettings(b);
-  const marginChanged=brandingLoaded && (!product || isApparel(product)) && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
+  const marginChanged=brandingLoaded && (multi?multi.items.some(line=>isApparel(line.product)):!product||isApparel(product)) && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
   brandingLoaded=true;
   safeZoneConfig=next;
   applySafeZoneSettings();
-  if (marginChanged && product) schedulePrice();
+  if (marginChanged && product) {
+    if(multi)for(const line of multi.items)if(line.id!==multi.activeId&&isApparel(line.product))multi.touch(line);
+    schedulePrice();
+  }
   offerNote.replaceChildren(b.offerUrl
     ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')
     : 'Сайт не является публичной офертой');

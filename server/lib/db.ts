@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import type { Customer, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
+import type { Customer, MultiOrderSnapshot, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
+import { isMultiOrderSnapshot, summarizeMultiOrderLine } from '../../shared/multiOrder';
+import type { OrderDraftRecord } from './orderDrafts';
 import { DEFAULT_PRICING } from './defaultPricing';
 import { optionLabel, sewing } from '../../shared/productOptions';
 import { productMode, sizeMode } from '../../shared/productMode';
@@ -68,6 +70,23 @@ const MIGRATIONS: string[] = [
   ALTER TABLE orders ADD COLUMN telegram_error TEXT NOT NULL DEFAULT '';
   `,
   `ALTER TABLE orders ADD COLUMN telegram_preview TEXT;`,
+  `
+  CREATE TABLE order_drafts (
+    id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX order_drafts_updated ON order_drafts(updated_at);
+  CREATE INDEX orders_project_id ON orders(project_id);
+  CREATE TABLE order_draft_submissions (
+    draft_id TEXT NOT NULL REFERENCES order_drafts(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+    PRIMARY KEY (draft_id, revision)
+  );
+  `,
 ];
 
 export interface UploadRow {
@@ -223,10 +242,25 @@ export class Db {
     return this.db.transaction(() => {
       const order = this.db.prepare('SELECT o.id FROM orders o JOIN projects p ON p.id=o.project_id WHERE p.product_id=? LIMIT 1').get(id) as {id:number}|undefined;
       if (order) return {error:'С изделием связана заявка №'+order.id+'. Сначала удалите её в разделе «Заявки».'};
+      // Состав отправленного набора может отличаться от живого черновика.
+      // Проверяем именно неизменяемые снимки всех заявок, а не только первую позицию.
+      const multi=this.db.prepare(`SELECT o.id FROM orders o WHERE json_extract(o.snapshot,'$.kind')='multi'
+        AND EXISTS(SELECT 1 FROM json_each(o.snapshot,'$.items') i WHERE json_extract(i.value,'$.project.productId')=?) LIMIT 1`).get(id) as {id:number}|undefined;
+      if(multi)return {error:'С изделием связана заявка №'+multi.id+'. Сначала удалите её в разделе «Заявки».'};
+      const draftOrder=this.db.prepare(`SELECT o.id FROM orders o JOIN order_drafts d ON d.id=o.project_id
+        WHERE EXISTS(SELECT 1 FROM json_each(d.data) i WHERE json_extract(i.value,'$.project.productId')=?) LIMIT 1`).get(id) as {id:number}|undefined;
+      if(draftOrder)return {error:'Изделие входит в сохранённый набор, связанный с заявкой №'+draftOrder.id+'. Сначала исключите изделие из набора или удалите заявку.'};
+      const draft=this.db.prepare(`SELECT 1 FROM order_drafts d WHERE EXISTS(SELECT 1 FROM json_each(d.data) i
+        WHERE json_extract(i.value,'$.project.productId')=?) LIMIT 1`).get(id);
+      if (!includeProjects && draft) return {error:'Подтвердите удаление сохранённых макетов изделия (в том числе наборов).'};
       if (!includeProjects && this.db.prepare('SELECT 1 FROM projects WHERE product_id=? LIMIT 1').get(id)) {
         return {error:'Подтвердите удаление сохранённых макетов изделия.'};
       }
       this.db.prepare('DELETE FROM projects WHERE product_id=?').run(id);
+      // Подтверждённое удаление сохранённых макетов удаляет черновик набора
+      // целиком, не превращая его незаметно в другую композицию.
+      this.db.prepare(`DELETE FROM order_drafts WHERE EXISTS(SELECT 1 FROM json_each(order_drafts.data) i
+        WHERE json_extract(i.value,'$.project.productId')=?)`).run(id);
       this.db.prepare('DELETE FROM products WHERE id=?').run(id);
       return {ok:true};
     })();
@@ -248,6 +282,39 @@ export class Db {
     return r ? (JSON.parse(r.data) as Project) : null;
   }
 
+  // ---- наборы изделий ----
+  insertOrderDraft(draft:OrderDraftRecord) {
+    this.db.prepare('INSERT INTO order_drafts(id,revision,data,created_at,updated_at) VALUES(?,?,?,?,?)')
+      .run(draft.id,draft.revision,JSON.stringify(draft.items),draft.createdAt,draft.updatedAt);
+  }
+  getOrderDraft(id:string):OrderDraftRecord|null {
+    const row=this.db.prepare('SELECT * FROM order_drafts WHERE id=?').get(id) as
+      {id:string;revision:number;data:string;created_at:string;updated_at:string}|undefined;
+    return row?{id:row.id,revision:row.revision,items:JSON.parse(row.data),createdAt:row.created_at,updatedAt:row.updated_at}:null;
+  }
+  updateOrderDraft(draft:OrderDraftRecord,previousRevision:number):boolean {
+    return this.db.prepare('UPDATE order_drafts SET revision=?, data=?, updated_at=? WHERE id=? AND revision=?')
+      .run(draft.revision,JSON.stringify(draft.items),draft.updatedAt,draft.id,previousRevision).changes===1;
+  }
+  getDraftSubmission(draftId:string,revision:number):number|null {
+    const row=this.db.prepare('SELECT order_id FROM order_draft_submissions WHERE draft_id=? AND revision=?')
+      .get(draftId,revision) as {order_id:number}|undefined;
+    return row?.order_id??null;
+  }
+  /** Снимок заказа и ключ идемпотентности одной версии создаются в одной транзакции. */
+  insertMultiOrder(draftId:string,revision:number,customer:Customer,snapshot:MultiOrderSnapshot,at:string,queueTelegram=false):
+    {orderId:number;created:boolean}|null {
+    return this.db.transaction(()=>{
+      const previous=this.getDraftSubmission(draftId,revision);
+      if(previous!==null)return {orderId:previous,created:false};
+      const current=this.db.prepare('SELECT revision FROM order_drafts WHERE id=?').get(draftId) as {revision:number}|undefined;
+      if(!current||current.revision!==revision)return null;
+      const orderId=this.insertOrder(draftId,customer,snapshot,at,queueTelegram);
+      this.db.prepare('INSERT INTO order_draft_submissions(draft_id,revision,order_id) VALUES(?,?,?)').run(draftId,revision,orderId);
+      return {orderId,created:true};
+    }).immediate();
+  }
+
   // ---- загрузки ----
   insertUpload(u: UploadRow) {
     this.db.prepare('INSERT INTO uploads(file, width_px, height_px, palette, created_at) VALUES(?,?,?,?,?)').run(u.file, u.widthPx, u.heightPx, JSON.stringify(u.palette), u.createdAt);
@@ -258,7 +325,7 @@ export class Db {
   }
 
   // ---- заявки ----
-  insertOrder(projectId: string, customer: Customer, snapshot: OrderSnapshot, at: string, queueTelegram = false): number {
+  insertOrder(projectId: string, customer: Customer, snapshot: OrderSnapshot|MultiOrderSnapshot, at: string, queueTelegram = false): number {
     return Number(
       this.db
         .prepare("INSERT INTO orders(project_id, status, customer, snapshot, webhook, webhook_error, created_at, telegram) VALUES(?, 'new', ?, ?, 'none', '', ?, ?)")
@@ -266,7 +333,20 @@ export class Db {
     );
   }
   private orderRow(r: any): Order {
-    const s = JSON.parse(r.snapshot) as OrderSnapshot;
+    const s = JSON.parse(r.snapshot) as OrderSnapshot|MultiOrderSnapshot;
+    if(isMultiOrderSnapshot(s)) {
+      const items=s.items.map(summarizeMultiOrderLine);
+      const messages=(kind:'problems'|'warnings')=>s.items.flatMap((item,i)=>
+        item.price[kind].map(message=>'Позиция '+(i+1)+' «'+item.product.name+'»: '+message));
+      return {
+        id:r.id,projectId:r.project_id,customer:JSON.parse(r.customer),status:r.status,
+        productName:'Набор изделий ('+items.length+' поз.)',items,multiTotals:s.totals,
+        size:'',color:'',technique:'',quantity:s.totals.quantity,price:null,
+        problems:messages('problems'),warnings:messages('warnings'),
+        ...(items.some(item=>item.needsApproval)?{needsApproval:true}:{}),
+        webhook:r.webhook,webhookError:r.webhook_error,telegram:r.telegram,telegramError:r.telegram_error,createdAt:r.created_at,
+      };
+    }
     const info=sewing(s.product,s.project);
     return {
       id: r.id,
@@ -303,9 +383,14 @@ export class Db {
     const r = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     return r ? this.orderRow(r) : null;
   }
+  getStoredOrderSnapshot(id:number):OrderSnapshot|MultiOrderSnapshot|null {
+    const r=this.db.prepare('SELECT snapshot FROM orders WHERE id=?').get(id) as {snapshot:string}|undefined;
+    return r?JSON.parse(r.snapshot) as OrderSnapshot|MultiOrderSnapshot:null;
+  }
+  // Тип старого метода оставляем прежним; набор читается через union-метод.
   getOrderSnapshot(id: number): OrderSnapshot | null {
-    const r = this.db.prepare('SELECT snapshot FROM orders WHERE id = ?').get(id) as { snapshot: string } | undefined;
-    return r ? (JSON.parse(r.snapshot) as OrderSnapshot) : null;
+    const snapshot=this.getStoredOrderSnapshot(id);
+    return snapshot&&!isMultiOrderSnapshot(snapshot)?snapshot:null;
   }
   setOrderStatus(id: number, status: OrderStatus) {
     this.db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, id);
@@ -337,16 +422,20 @@ export class Db {
   // ---- уборка ----
   /** Удаляет неоформленные проекты, не менявшиеся дольше срока; проекты с заявками не трогает. Возвращает число удалённых. */
   purgeProjects(olderThanIso: string): number {
-    return this.db
-      .prepare('DELETE FROM projects WHERE updated_at < ? AND id NOT IN (SELECT project_id FROM orders)')
-      .run(olderThanIso).changes;
+    return this.db.transaction(()=>{
+      const projects=this.db.prepare('DELETE FROM projects WHERE updated_at < ? AND id NOT IN (SELECT project_id FROM orders)')
+        .run(olderThanIso).changes;
+      const drafts=this.db.prepare('DELETE FROM order_drafts WHERE updated_at < ? AND id NOT IN (SELECT project_id FROM orders)')
+        .run(olderThanIso).changes;
+      return projects+drafts;
+    })();
   }
   /** Имена файлов, на которые ещё ссылаются проекты или заявки. */
   referencedUploads(): Set<string> {
     const used = new Set<string>();
     const re = /[a-f0-9-]{36}\.(?:png|jpg|svg|glb)/gi;
-    for (const table of ['projects', 'orders', 'products', 'product_versions'] as const) {
-      const col = table === 'projects' || table === 'products' || table === 'product_versions' ? 'data' : 'snapshot';
+    for (const table of ['projects', 'order_drafts', 'orders', 'products', 'product_versions'] as const) {
+      const col = table === 'orders' ? 'snapshot' : 'data';
       for (const r of this.db.prepare(`SELECT ${col} AS t FROM ${table}`).iterate() as Iterable<{ t: string }>) {
         for (const m of r.t.matchAll(re)) used.add(m[0]);
       }

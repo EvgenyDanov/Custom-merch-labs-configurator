@@ -286,7 +286,58 @@ export interface OrderSnapshot {
   price: PriceResponse;
 }
 
+/** One independent configured design within a customer's multi-item draft. */
+export interface MultiOrderLine extends OrderSnapshot {
+  id: string;
+}
+
+export interface MultiOrderTotals {
+  quantity: number;
+  /** Sum of actually calculated portions only; not a final total when any item is unpriced. */
+  knownTotal: number;
+  knownPrintTotal: number;
+  knownGarmentTotal: number;
+  total: number | null;
+  unpricedItems: number;
+}
+
+export interface MultiOrderDraftResponse {
+  id: string;
+  revision: number;
+  items: MultiOrderLine[];
+  totals: MultiOrderTotals;
+}
+
+/** Immutable multi-item order, alongside the exact legacy OrderSnapshot shape. */
+export interface MultiOrderSnapshot {
+  kind: 'multi';
+  draftId: string;
+  items: MultiOrderLine[];
+  totals: MultiOrderTotals;
+}
+
+export interface MultiOrderItemSummary {
+  id: string;
+  productName: string;
+  productMode?: ProductMode;
+  sizeMode?: SizeMode;
+  optionLabel?: string;
+  madeToOrder?: boolean;
+  sewingMinimum?: number;
+  needsApproval?: boolean;
+  size: string;
+  color: string;
+  colorName?: string;
+  supplierColor?: SupplierColorSelection;
+  technique: string;
+  quantity: number;
+  sizeQuantities?: Record<string, number>;
+  price: PriceResponse;
+}
+
 export interface Order {
+  items?: MultiOrderItemSummary[];
+  multiTotals?: MultiOrderTotals;
   id: number;
   projectId: string;
   customer: Customer;
