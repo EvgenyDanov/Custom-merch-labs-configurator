@@ -917,8 +917,22 @@ function renderPrice() {
       h('table', {class:'breakdown'}, h('tbody',{},
         h('tr',{},h('td',{},'Изделия'),h('td',{},printOnly ? 'по запросу' : rub(p.garmentTotal!))),
         h('tr',{},h('td',{},'ДТФ-печать'),h('td',{},rub(p.printTotal ?? p.total))),
-        ...p.lines.map(l=>h('tr',{class:'muted'},h('td',{},l.label+' · '+l.format,
-          h('div',{},fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см')), h('td',{},rub(l.perItemRub)+'/шт.'))))),
+        ...p.lines.flatMap(l=>{
+          const dims=fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см';
+          // Старые ответы сервера и одиночные нанесения сохраняют прежнюю компактную строку.
+          if (!l.members || l.members.length < 2) return [
+            h('tr',{class:'muted'},h('td',{},l.label+' · '+l.format,h('div',{},dims)),h('td',{},rub(l.perItemRub)+'/шт.'))
+          ];
+          return [
+            h('tr',{class:'price-print-group'},h('td',{},h('b',{},l.label+' · '+l.format),
+              h('div',{class:'muted price-group-dims'},dims,l.count!==undefined && l.count!==p.qty ? ' · '+l.count+' шт.' : '')),
+              h('td',{},rub(l.perItemRub)+'/шт.')),
+            h('tr',{},h('td',{colSpan:2,class:'price-members-cell'},
+              h('ul',{class:'price-members','aria-label':'Принты в одном нанесении'},
+                ...l.members.map(m=>h('li',{},h('span',{class:'price-member-label'},m.label),
+                  h('span',{class:'price-member-dims'},fmt(m.widthMm/10)+' × '+fmt(m.heightMm/10)+' см'))))))
+          ];
+        }))),
       ...p.notes.map((n) => h('div', { class: 'muted small-t' }, n)),
       h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
@@ -1178,11 +1192,17 @@ async function boot() {
 void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
   if (notice?.enabled && !document.querySelector('dialog[open]')) showNotice(notice);
 }).catch(() => console.warn('Не удалось загрузить информационное окно.'));
+// Первичный расчёт уже использует текущие настройки сервера. Повторный нужен лишь при смене отступа.
+let brandingLoaded=false;
 watchBranding(brand, b => {
   feedbackLink(b.feedbackUrl);
-  safeZoneConfig=normalizePrintSafeZoneSettings(b);
+  const next=normalizePrintSafeZoneSettings(b);
+  const marginChanged=brandingLoaded && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
+  brandingLoaded=true;
+  safeZoneConfig=next;
   editor?.setSafeZoneSettings(safeZoneConfig);
   preview?.setSafeMargin(safeZoneConfig.safeMarginMm);
+  if (marginChanged && product) schedulePrice();
   offerNote.replaceChildren(b.offerUrl
     ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')
     : 'Сайт не является публичной офертой');

@@ -7,11 +7,11 @@ import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@
 import { createTechCard } from './techCard';
 import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
-import type { PriceResponse, Pricing, Product, Project, Pt } from '../../shared/types';
+import type { DtfGroupPlan, Layer, PriceResponse, Pricing, Product, Project, Pt } from '../../shared/types';
 import { pointInPolygon } from '../../shared/geometry';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
 import { calcPrice } from '../../shared/pricing';
-import { effectiveDpi, groupPrints, sizeScale, type PrintGroup } from '../../shared/prints';
+import { effectiveDpi, groupPrints, isPrintable, isPrintPlaced, layerExtent, sizeScale, type PrintGroup } from '../../shared/prints';
 import { printPalette } from '../../shared/colors';
 import { CUSTOM_FONT_ID, drawStyledText, TYPOGRAPHY_FONTS, type TypographyFontId } from '../../shared/textTypography';
 
@@ -21,6 +21,10 @@ const FONT_FAMILY = 'DejaVu Sans';
 const DPI = 300;
 const PX_PER_MM = DPI / 25.4;
 const MAX_SIDE_PX = 12000;
+// Дополнительные исходники не должны требовать сотни мегабайт на один растр.
+// Большой исходник сохраняется как точная загрузка или как текст в манифесте.
+// 38×48 см при 300 dpi — около 25,5 млн пикселей: любой штатный формат помещается.
+const MAX_ORIGINAL_PIXELS=32_000_000;
 
 let fontRegistered = false;
 function ensureFont() {
@@ -117,7 +121,12 @@ export interface PrintFile {
   safeCropMm?: number;
   emptyAfterCrop?: boolean;
   originalPng?: Buffer;
+  originalSize?: {w:number;h:number};
   originalFiles?: string[];
+  /** Новые заявки: группа и её габарит точно соответствуют снимку расчёта. */
+  planned?: boolean;
+  memberCount?: number;
+  format?: string;
 }
 
 export interface ExportResult {
@@ -128,7 +137,7 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}, plan?:DtfGroupPlan): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
   const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
   const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
@@ -202,14 +211,25 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
 
   // Сохраняем uncut PNG до обрезки. Повторно рисуем в той же плоскости, чтобы
   // обрезка совпадала с 2D/3D, включая прозрачность и повороты всех слоёв.
-  let originalPng:Buffer|undefined;
-  if (crop && !pdfOnly) {
+  let originalPng:Buffer|undefined, originalSize:PrintFile['originalSize'];
+  if (crop && !pdfOnly && !plan) {
     await draw(undefined,true);
     originalPng=withDpi(canvas.toBuffer('image/png'),DPI);
     ctx.setTransform(1,0,0,1,0,0);
     ctx.clearRect(0,0,wPx,hPx);
     await draw(crop.inner,false);
   } else await draw(crop?.inner,true);
+  // Новый габарит уже включает обрезку. Исходник группы рисуем отдельно
+  // с полным габаритом: иначе часть исходного изображения будет потеряна.
+  // Если полный файл слишком велик, исходные загрузки и отдельные слои остаются в архиве.
+  if (plan && crop && !pdfOnly) {
+    const original={...g,...layerBounds(g.layers)};
+    if (renderable(original,scale)) {
+      const source=await renderPrint(original,layerKey,scale,uploadsDir,imgCache,[],undefined,false,registerCustomFont);
+      originalPng=source.png;
+      originalSize={w:source.w,h:source.h};
+    }
+  }
   const emptyAfterCrop=!!crop && !hasInk(canvas);
 
   // В ТЗ и на модели показываем тот же отрисованный принт, включая поворот и прозрачность.
@@ -227,7 +247,45 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   if (originalPng?.equals(png)) originalPng=undefined; // нет видимой разницы — не дублируем файл
   const originalFiles=crop ? [...new Set(g.layers.flatMap(l=>l.type==='image' && l.file && uploadPath(uploadsDir,l.file) ? [l.file] : []))] : undefined;
   return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail,
-    ...(crop ? {safeCropMm:crop.marginMm,emptyAfterCrop,originalPng,originalFiles} : {}) };
+    ...(crop ? {safeCropMm:crop.marginMm,emptyAfterCrop,originalPng,originalFiles,...(originalPng && originalSize?{originalSize}:{})} : {}),
+    ...(plan ? {planned:true,memberCount:g.layers.length,format:plan.format} : {}) };
+}
+
+function layerBounds(layers:Layer[]) {
+  const ext=layers.map(layerExtent);
+  return {x0:Math.min(...ext.map(e=>e.x0)),y0:Math.min(...ext.map(e=>e.y0)),
+    x1:Math.max(...ext.map(e=>e.x1)),y1:Math.max(...ext.map(e=>e.y1))};
+}
+function originalPixels(g:Pick<PrintGroup,'x0'|'x1'|'y0'|'y1'>,scale:number) {
+  const w=Math.round((g.x1-g.x0)*scale*PX_PER_MM), h=Math.round((g.y1-g.y0)*scale*PX_PER_MM);
+  return w>0 && h>0 && w<=MAX_SIDE_PX && h<=MAX_SIDE_PX && w*h<=MAX_ORIGINAL_PIXELS ? w*h : Infinity;
+}
+function renderable(g:Pick<PrintGroup,'x0'|'x1'|'y0'|'y1'>,scale:number) {
+  return Number.isFinite(originalPixels(g,scale));
+}
+
+/** Снимок расчёта — единственный источник состава групп новых заявок.
+ * Старые снимки не получили dtfGroups и сохраняют прежнюю группировку.
+ */
+function plannedGroups(product:Product,project:Project,plans:DtfGroupPlan[]) {
+  const used=new Set<number>();
+  return plans.filter(p=>p.size===project.size).map(plan=>{
+    const piece=product.pieces.find(p=>p.id===plan.pieceId);
+    if (!piece || !isPrintable(piece) || !plan.layerIndices.length ||
+        plan.layerIndices.length!==plan.layerIds.length ||
+        ![plan.x0,plan.y0,plan.x1,plan.y1].every(Number.isFinite) ||
+        plan.x1<=plan.x0 || plan.y1<=plan.y0) throw new Error('В снимке заявки повреждён план печати.');
+    const layers=plan.layerIndices.map((i,j)=>{
+      const l=project.layers[i];
+      if (!Number.isInteger(i) || used.has(i) || !l || !l.visible || l.id!==plan.layerIds[j] ||
+          l.pieceId!==piece.id || !isPrintPlaced(piece,l) || (j && i<=plan.layerIndices[j-1]))
+        throw new Error('В снимке заявки повреждён состав нанесения.');
+      used.add(i);
+      return l;
+    });
+    const group:PrintGroup={piece,layers,label:plan.label,x0:plan.x0,y0:plan.y0,x1:plan.x1,y1:plan.y1,outsideRatio:0};
+    return {group,plan};
+  });
 }
 
 // Читаем небольшими полосами: не создаём дополнительный буфер всей картинки 300 dpi.
@@ -293,7 +351,10 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   const imgCache = new Map<string, Image>();
 
   const textures = new Map<string, Canvas>();
-  const groups = groupPrints(product, project).prints;
+  const entries: {group:PrintGroup;plan?:DtfGroupPlan}[] = priceResp.dtfGroups===undefined
+    ? groupPrints(product, project).prints.map(group=>({group}))
+    : plannedGroups(product,project,priceResp.dtfGroups);
+  const groups=entries.map(e=>e.group);
   // У старых снимков нет safeMarginMm: экспорт и архив остаются прежними.
   const margin=project.safeMarginMm;
   const marginMm=typeof margin==='number' && Number.isFinite(margin) && margin>0 ? margin : 0;
@@ -308,7 +369,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     return outside ? {marginMm,inner:zone.inner} : undefined;
   }
   const resolution = Math.min(1400, Math.floor(4000 / Math.sqrt(new Set(groups.map(g => g.piece.id)).size)));
-  for (const g of groups) {
+  for (const {group:g,plan} of entries) {
     const piece = g.piece;
     let texture = textures.get(piece.id);
     if (!texture && first) {
@@ -325,15 +386,17 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     const key=printKey(g,layerKey,scale,crop);
     const shared=files.get(key);
     if (shared && !texture) {
-      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label});
+      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{})});
       if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
-    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop);
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan);
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
     if (!shared) files.set(key,pf);
     prints.push(pf);
-    if (pf.safeCropMm && !shared) warnings.push(`Нанесение «${pf.name}»: за безопасным отступом ${pf.safeCropMm} мм принт скрыт. Габариты и положение относятся к исходному файлу. В папке prints — производственная версия; оригинал, если он отличается, — originals/prints.`);
+    if (pf.safeCropMm && !shared) warnings.push(plan
+      ? `Нанесение «${pf.name}»: принт ограничен безопасным отступом ${pf.safeCropMm} мм. Габариты и положение соответствуют производственному файлу в prints; исходники — originals.`
+      : `Нанесение «${pf.name}»: за безопасным отступом ${pf.safeCropMm} мм принт скрыт. Габариты и положение относятся к исходному файлу. В папке prints — производственная версия; оригинал, если он отличается, — originals/prints.`);
     if (pf.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${pf.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
     if (pf.minDpi !== null && pf.minDpi < 150) warnings.push(`Низкое разрешение у принта «${pf.name}»: ${pf.minDpi} dpi (нужно не меньше 150, лучше 300).`);
     else if (pf.minDpi !== null && pf.minDpi < 300) warnings.push(`Разрешение принта «${pf.name}» ${pf.minDpi} dpi: ниже 300, печать может быть мягче.`);
@@ -369,15 +432,63 @@ export async function buildPdf(opts: ExportOptions): Promise<Omit<ExportResult, 
   return prepare(opts, true);
 }
 
+// Отдельный неизменённый исходник каждого размещённого слоя, включая текст
+// и те слои, которые безопасная зона полностью исключила из производственного плана.
+// Для смешанного тиража масштаб слоёв постоянен: одному слою нужен один исходник.
+async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string>) {
+  const rows=variants(opts.product,opts.project);
+  const seen=new Set<string>(), imgCache=new Map<string,Image>();
+  const layers:unknown[]=[];
+  // Ограничиваем суммарный объём дополнительных растров (50 наложенных
+  // слоёв могут иначе создать десятки больших дублирующих PNG).
+  let budget=180_000_000;
+  for (const row of rows) {
+    const {product,project}=row, scale=sizeScale(product,project.size);
+    for (const [i,l] of project.layers.entries()) {
+      if (!l.visible) continue;
+      const piece=product.pieces.find(p=>p.id===l.pieceId);
+      if (!piece || !isPrintable(piece) || !isPrintPlaced(piece,l)) continue;
+      const key=i+'|'+scale;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const group:PrintGroup={piece,layers:[l],label:piece.name,...layerExtent(l),outsideRatio:0};
+      if (l.type==='image' && l.file && uploadPath(opts.uploadsDir,l.file)) sources.add(l.file);
+      const name='originals/layers/'+String(i+1).padStart(2,'0')+'_'+slug(piece.name)+
+        (scale===1?'':'_'+slug(project.size))+'_'+l.type+'.png';
+      // То, что нельзя растрировать в допустимых лимитах, остаётся в исходном
+      // формате загрузки (изображение) либо как текст с типографикой (манифест).
+      const cost=originalPixels(group,scale);
+      const png=cost<=budget
+        ? (await renderPrint(group,String(i),scale,opts.uploadsDir,imgCache,[],undefined,false,opts.registerCustomFont)).png
+        : null;
+      if(png) { zip.file(name,png); budget-=cost; }
+      layers.push({index:i,size:project.size,scale,layer:l,originalPng:png?name:null,
+        ...(!png?{originalPngNote:'Растровая копия не создана из-за лимита дополнительных растров; сохранён исходник.'}:{}),
+        originalUpload:l.file && uploadPath(opts.uploadsDir,l.file)?'originals/uploads/'+path.basename(l.file):null});
+    }
+  }
+  zip.file('originals/manifest.json',JSON.stringify({version:1,layers,groups:opts.price?.dtfGroups},null,2));
+}
+
 export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
+  const price=opts.price ?? calcPrice(opts);
+  opts={...opts,price};
   const { prints, pdf, warnings, preview } = await prepare(opts, false);
   const zip = new JSZip();
   const sources=new Set<string>();
   for (const p of prints) {
     zip.file(`prints/${p.name}`, p.png);
-    if(p.originalPng) zip.file(`originals/prints/${p.name}`,p.originalPng);
+    if(p.originalPng) {
+      // У нового обрезанного файла исходный габарит может отличаться: не
+      // называем необрезанное изображение размером производственной версии.
+      const originalName=p.originalSize
+        ? p.name.replace(/_\d+x\d+mm\.png$/,`_${Math.round(p.originalSize.w)}x${Math.round(p.originalSize.h)}mm_uncut.png`)
+        : p.name;
+      zip.file(`originals/prints/${originalName}`,p.originalPng);
+    }
     for(const f of p.originalFiles ?? []) sources.add(f);
   }
+  if (price.dtfGroups!==undefined) await addLayerOriginals(zip,opts,sources);
   for(const f of sources) {
     const source=uploadPath(opts.uploadsDir,f);
     if(source && fs.existsSync(source)) zip.file('originals/uploads/'+path.basename(source),fs.readFileSync(source));

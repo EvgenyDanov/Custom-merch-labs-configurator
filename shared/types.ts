@@ -195,7 +195,26 @@ export interface Pricing {
   minOrderBelowQty: number;
 }
 
+/** Сохранённый состав и габариты одного производственного нанесения ДТФ.
+ * Координаты в системе детали выбранного размера, до legacy-масштаба.
+ * Индексы слоёв однозначны даже для старых макетов с повторяющимися ID.
+ */
+export interface DtfGroupPlan {
+  size: string;
+  pieceId: string;
+  layerIds: string[];
+  layerIndices: number[];
+  label: string;
+  format?: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 export interface PriceLine {
+  /** Слои, входящие в одно нанесение ДТФ, в фактических мм. Цена только у группы. */
+  members?: Array<{label:string; widthMm:number; heightMm:number}>;
   count?: number;
   format?: string;
   widthMm?: number;
@@ -221,6 +240,8 @@ export interface PriceResult {
 }
 
 export interface PriceResponse {
+  /** План новых заявок; отсутствие поля отличает прежний неизменяемый снимок. */
+  dtfGroups?: DtfGroupPlan[];
   /** null — прайс не настроен или посчитать нельзя; причины в problems. */
   price: PriceResult | null;
   problems: string[];

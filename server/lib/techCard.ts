@@ -244,7 +244,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     for (const card of sizes) for (const file of card.prints) {
       // Для разных градаций с разной маской показываем отдельный лист.
       // Незатронутые безопасной зоной нанесения сохраняют прежнюю группировку.
-      const key=file.safeCropMm ? file.layerKey+'|'+file.name : file.layerKey;
+      const key=file.planned || file.safeCropMm ? file.layerKey+'|'+file.name : file.layerKey;
       const rows=groups.get(key) ?? [];
       rows.push(measurements(card,file));
       groups.set(key,rows);
@@ -337,7 +337,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       if (combined.has(piece.id)) continue;
       index++;
       const siblings=byPiece.get(piece.id)!;
-      if (siblings.length===2 && (piece.side==='front'||piece.side==='back') && piece.necklineY!==undefined &&
+      if (!p.planned && siblings.length===2 && (piece.side==='front'||piece.side==='back') && piece.necklineY!==undefined &&
           siblings.every(g=>g.length===sizes.length && g.every(r=>r.file.name===g[0].file.name &&
             r.left>=0 && r.left+r.pw<=r.width && r.gap>=0 && r.top+r.ph<=r.height))) {
         const [left,right]=[...siblings].sort((a,b)=>a[0].left-b[0].left);
@@ -369,7 +369,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       if (p.palette.length>6) paragraph('Нанесение '+pad(index)+' · Все цвета макета — '+p.palette.join('   '));
       for (let start=0; start<group.length; start+=8) {
         const rows=group.slice(start,start+8);
-        const pg=sheet('Нанесение '+pad(index)+'   /   '+p.label+(start?'   ·   продолжение':''));
+        const title=p.planned && p.format ? p.label+' · '+p.format : p.label;
+        const pg=sheet('Нанесение '+pad(index)+'   /   '+title+(start?'   ·   продолжение':''));
         const {left,top,pw,ph,width,height,axis,baseline,rotation}=sample;
         const x0=Math.min(0,left), y0=Math.min(0,top);
         const spanX=Math.max(width,left+pw)-x0, spanY=Math.max(height,top+ph)-y0;
@@ -425,7 +426,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const frameX=photo?670:508, frameW=812-frameX;
         rect(pg,frameX,117,frameW,144,fabric);
         printAt(pg,frameX+frameW/2,189,Math.min((frameW-18)/pw,126/ph));
-        text(pg,'Ориентация при нанесении',frameX,275,9,muted,frameW,true);
+        text(pg,p.planned && (p.memberCount??0)>1 ? 'Ориентация · слоёв: '+p.memberCount : 'Ориентация при нанесении',frameX,275,9,muted,frameW,true);
         p.palette.slice(0,6).forEach((hex,j)=>{
           const x=510+(j%3)*98, y=293+Math.floor(j/3)*14;
           pg.drawRectangle({x,y:H-y-1,width:9,height:9,color:colorOf(hex),borderColor:line,borderWidth:.5});
@@ -458,7 +459,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           text(pg,'На указанные размеры — '+rows.reduce((n,r)=>n+r.count,0)+' шт.',x+7,394+height/2+11,9,muted);
         }
         const dpi=p.minDpi==null?'':'   /   '+p.minDpi+' dpi';
-        const note=p.safeCropMm ? 'Файл ограничен безопасной зоной '+mm(p.safeCropMm)+' мм. Габарит и смещение исходные. Сверьте на образце.' : 'Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии. Направление Б — как на схеме.';
+        const note=p.safeCropMm ? 'Файл ограничен безопасной зоной '+mm(p.safeCropMm)+' мм. '+(p.planned?'Габарит и смещение производственные.':'Габарит и смещение исходные.')+' Сверьте на образце.' : 'Расчёт по лекалам без поправки на припуски. Сверьте на первом изделии. Направление Б — как на схеме.';
         text(pg,note+dpi,M,546,9,muted);
       }
     }

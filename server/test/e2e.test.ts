@@ -479,9 +479,12 @@ test('Карточка изделия, черновик, замена лекал
   // Общий обзор, одна раскладка и один лист нанесения сразу для XS и M.
   assert.equal(pdf.getPageCount(),3);
   // Два независимых принта по разным сторонам оси получают один лист с двумя парами замеров.
-  const pair=await buildExport({product:{...published,glbUrl:undefined},pricing:DEFAULT_PRICING,
-    project:{...result.project,layers:[-90,110].map((dx,i)=>({...result.project.layers[0],id:'pair'+i,
-      cx:(front.centerlineX ?? front.width/2)+dx,cy:200+i*40,width:60,height:40}))},uploadsDir:''});
+  const pairProduct={...published,glbUrl:undefined};
+  const pairProject={...result.project,layers:[-90,110].map((dx,i)=>({...result.project.layers[0],id:'pair'+i,
+    cx:(front.centerlineX ?? front.width/2)+dx,cy:200+i*40,width:60,height:40}))};
+  // Исторический снимок не содержит плана: прежние два отдельных PNG и общий лист сохраняются.
+  const {dtfGroups:_,...legacyPrice}=calcPrice({project:pairProject,product:pairProduct,pricing:DEFAULT_PRICING});
+  const pair=await buildExport({product:pairProduct,pricing:DEFAULT_PRICING,project:pairProject,price:legacyPrice,uploadsDir:''});
   assert.equal(pair.prints.length,2);
   assert.equal((await PDFDocument.load(pair.pdf)).getPageCount(),3);
   // Внешний габарит одинаков, но при градации маленькая надпись внутри смещается.
@@ -1817,5 +1820,68 @@ test('Безопасная зона: защита от устаревшей на
   const oldClient=await order();
   assert.equal(oldClient.status,201,JSON.stringify(oldClient.body));
   assert.equal(db.getOrderSnapshot(oldClient.body.orderId)?.project.safeMarginMm,20);
-  assert.deepEqual(oldClient.body.price,first.body.price);
+  // Фактические габариты могут уменьшиться из-за нового отступа, но этот пример остаётся A6.
+  assert.equal(oldClient.body.price.total,first.body.price.total);
+  assert.equal(oldClient.body.price.lines[0].format,first.body.price.lines[0].format);
+});
+
+test('ДТФ: живая группировка, снимок тарифа и производственные файлы согласованы', async t=>{
+  const {base,db,close}=startServer();
+  t.after(close);
+  const {product:draft}=await makePublished(base);
+  const product=(await j(await fetch(base+'/api/admin/products/'+draft.id+'/publish',{method:'POST',headers:admin}))).body;
+  const front=product.pieces.find((p:any)=>p.side==='front');
+  const back=product.pieces.find((p:any)=>p.side==='back');
+  const uploaded=await upPng(base);
+  assert.equal(uploaded.status,200);
+  const body={productId:product.id,size:'M',quantity:1,color:'#ffffff',layers:[
+    {id:'image1',pieceId:front.id,type:'image',file:uploaded.body.file,cx:105,cy:430,width:200,height:300},
+    {id:'text2',pieceId:front.id,type:'text',text:'Merch',color:'#112233',cx:315,cy:430,width:200,height:300}
+  ]};
+  const request=async (route:string,data:unknown,method='POST',headers:Record<string,string>=JSON_H)=>j(await fetch(base+route,{method,headers,body:JSON.stringify(data)}));
+  const live=await request('/api/price',{...body,safeMarginMm:999});
+  assert.equal(live.status,200,JSON.stringify(live.body));
+  assert.equal(live.body.price.printTotal,540);
+  assert.equal(live.body.price.lines.length,1);
+  assert.equal(live.body.price.lines[0].format,'A3');
+  assert.equal(live.body.price.lines[0].members.length,2);
+  assert.deepEqual(live.body.dtfGroups[0].layerIds,['image1','text2']);
+  const separated=await request('/api/price',{...body,layers:[body.layers[0],{...body.layers[1],pieceId:back.id}]});
+  assert.equal(separated.body.price.printTotal,860);
+  assert.equal(separated.body.dtfGroups.length,2);
+  const created=await request('/api/projects',body);
+  assert.equal(created.status,201);
+  assert.deepEqual(created.body.price,live.body.price);
+  assert.deepEqual(created.body.dtfGroups,live.body.dtfGroups);
+  const route='/api/projects/'+created.body.project.id;
+  const order=await request(route+'/order',{name:'Иван',phone:'+79001234567',safeMarginMm:10});
+  assert.equal(order.status,201,JSON.stringify(order.body));
+  assert.deepEqual(order.body.price,live.body.price);
+  const snap=db.getOrderSnapshot(order.body.orderId)!;
+  assert.deepEqual(snap.price.dtfGroups,live.body.dtfGroups);
+  const exportUrl=base+'/api/admin/orders/'+order.body.orderId+'/export';
+  const getZip=async()=>{
+    const res=await fetch(exportUrl,{headers:admin});
+    assert.equal(res.status,200,await (res.status===200 ? Promise.resolve('') : res.text()));
+    return JSZip.loadAsync(await res.arrayBuffer());
+  };
+  const zip=await getZip(), prod=zip.file(/^prints\/.+\.png$/), originals=zip.file(/^originals\/layers\/.+\.png$/);
+  assert.equal(prod.length,1);
+  assert.equal(originals.length,2);
+  assert.ok(zip.file('originals/uploads/'+uploaded.body.file));
+  const print=await prod[0].async('nodebuffer');
+  assert.equal(print.readUInt32BE(print.indexOf(Buffer.from('pHYs'))+4),11811);
+  const before=await PDFDocument.load(await zip.file('techcard.pdf')!.async('uint8array'));
+  assert.equal(before.getPageCount(),3);
+  const pricing=db.getPricing();
+  db.setPricing({...pricing,dtf:{...pricing.dtf!,A3:pricing.dtf!.A3.map(()=>1000),max:pricing.dtf!.max.map(()=>1100)}});
+  const changed=await request('/api/price',body);
+  assert.equal(changed.body.price.printTotal,860);
+  assert.equal(changed.body.dtfGroups.length,2);
+  const read=await j(await fetch(base+route));
+  assert.deepEqual(read.body.price,changed.body.price);
+  const after=await getZip();
+  assert.equal(after.file(/^prints\/.+\.png$/).length,1);
+  assert.deepEqual(await after.file(prod[0].name)!.async('nodebuffer'),print);
+  assert.deepEqual(db.getOrderSnapshot(order.body.orderId),snap);
 });

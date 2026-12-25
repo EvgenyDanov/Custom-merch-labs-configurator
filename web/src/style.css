@@ -199,6 +199,13 @@ label.f > span { display: block; color: var(--muted); font-size: 12px; margin-bo
 .price table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .price td { padding: 3px 0; vertical-align: top; }
 .price td:last-child { text-align: right; white-space: nowrap; padding-left: 8px; }
+.price .price-print-group td:first-child { overflow-wrap: anywhere; }
+.price .price-group-dims { margin-top: 2px; line-height: 1.35; }
+.price td.price-members-cell { padding: 0 0 5px; text-align: left; white-space: normal; }
+.price-members { list-style: none; margin: 0 0 0 4px; padding: 2px 0 2px 8px; border-left: 1px solid var(--line); font-size: 11px; color: var(--muted); line-height: 1.35; }
+.price-members li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 5px; padding: 2px 0; }
+.price-member-label, .price-member-dims { min-width: 0; overflow-wrap: anywhere; }
+.price-member-dims { font-variant-numeric: tabular-nums; }
 .msgs { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .actions { display: flex; flex-direction: column; gap: 9px; }
 

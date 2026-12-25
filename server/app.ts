@@ -296,18 +296,23 @@ export function createApp(opts: AppOptions) {
     express.static(db.uploadsDir, { index: false, dotfiles: 'deny', maxAge: '1h' }),
   );
 
+  // Цена живого проекта использует тот же актуальный безопасный отступ, что и новая заявка.
+  const livePrice = (project: Project, product: Product) => calcPrice({
+    project: {...project,safeMarginMm:getBranding(db).safeMarginMm}, product, pricing:db.getPricing()
+  });
+
   // Цена по текущему состоянию макета, без сохранения.
   app.post('/api/price', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые запросы цены.' }), (req, res) => {
     const product = latestProduct(req.body?.productId);
     const project = buildProject(req.body, product);
-    res.json(calcPrice({ project, product, pricing: db.getPricing() }));
+    res.json(livePrice(project, product));
   });
 
   app.post('/api/projects', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много проектов. Попробуйте позже.' }), (req, res) => {
     const product = latestProduct(req.body?.productId);
     const project = buildProject(req.body, product);
     db.insertProject(project);
-    res.status(201).json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+    res.status(201).json({ project, product, ...livePrice(project, product) });
   });
 
   // Обновление проекта по его исходной версии изделия. Нельзя перескакивать на новую опубликованную версию.
@@ -317,7 +322,7 @@ export function createApp(opts: AppOptions) {
     const product = projectProduct(current);
     const project = buildProject(req.body, product, current);
     db.saveProject(project);
-    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+    res.json({ project, product, ...livePrice(project, product) });
   });
 
   app.get('/api/projects/:id', (req, res) => {
@@ -325,7 +330,7 @@ export function createApp(opts: AppOptions) {
     if (!project) throw new HttpError(404, 'Проект не найден.');
     project.technique = DTF_NAME;
     const product = projectProduct(project);
-    res.json({ project, product, ...calcPrice({ project, product, pricing: db.getPricing() }) });
+    res.json({ project, product, ...livePrice(project, product) });
   });
 
   // Производственные файлы строятся только по неизменяемому снимку заявки.
@@ -390,9 +395,13 @@ export function createApp(opts: AppOptions) {
     for (const row of variants(product,project)) {
       if (!groupPrints(row.product,row.project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати. Размер '+row.project.size);
     }
+    const price = calcPrice({ project, product, pricing: db.getPricing() });
+    if (price.dtfGroups) for (const row of variants(product,project)) {
+      if (!price.dtfGroups.some(group=>group.size===row.project.size))
+        throw new HttpError(422, 'На размере '+row.project.size+' нет видимых принтов в безопасной зоне. Переместите принты внутрь лекала.');
+    }
     project.orderedAt = nowIso();
     db.saveProject(project);
-    const price = calcPrice({ project, product, pricing: db.getPricing() });
     const notify = telegram.settings().connected;
     const id = db.insertOrder(project.id, customer, { project, product, price }, nowIso(), notify);
     if (notify) enqueue(id);

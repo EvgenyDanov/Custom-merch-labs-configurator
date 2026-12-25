@@ -1,9 +1,10 @@
-import type { Pricing, PriceLine, PriceResponse, Product, Project } from './types';
+import type { DtfGroupPlan, Pricing, PriceLine, PriceResponse, Product, Project } from './types';
 import { isDarkColor, printColorCount } from './colors';
 import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
-import { DTF_NAME, dtfFormat, initialRates, tier, validRates, validGarments } from './dtf';
+import { DTF_NAME, initialRates, qtySteps, tier, validRates, validGarments } from './dtf';
+import { planDtfGroups } from './dtfGrouping';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -28,7 +29,9 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
   const { project, product, pricing } = input;
   const problems: string[] = [];
   const warnings: string[] = [];
-  if (project.quantity === 0 && project.sizeQuantities) return { price:null, problems:[], warnings:[] };
+  const dtf = project.technique === DTF_NAME;
+  const dtfGroups: DtfGroupPlan[] = [];
+  if (project.quantity === 0 && project.sizeQuantities) return { price:null, problems:[], warnings:[], ...(dtf?{dtfGroups}:{}) };
   if (project.sizeQuantities) {
     // Каждое нанесение проверяем на своём лекале, ставку берём по сумме всех размеров.
     const rows = variants(product,project);
@@ -40,51 +43,65 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
       const prefix = row.project.size+' · ';
       warnings.push(...result.warnings.map(m=>prefix+m));
       problems.push(...result.problems.map(m=>prefix+m));
+      if (result.dtfGroups) dtfGroups.push(...result.dtfGroups);
       if (!result.price) continue;
       garmentTotal=result.price.garmentTotal ?? null;
       printTotal += (result.price.printTotal ?? result.price.total)*row.count/qty;
       lines.push(...result.price.lines.map(line=>({...line,label:prefix+line.label,count:row.count})));
     }
-    if (!qty || problems.length) return {price:null,problems,warnings};
+    if (!qty || problems.length) return {price:null,problems,warnings,...(dtf?{dtfGroups}:{})};
     printTotal=rub2(printTotal);
     const total=rub2(printTotal+(garmentTotal ?? 0));
-    return {price:{qty,total,perItem:rub2(total/qty),printTotal,garmentTotal,lines,notes:[]},problems,warnings};
+    return {price:{qty,total,perItem:rub2(total/qty),printTotal,garmentTotal,lines,notes:[]},problems,warnings,...(dtf?{dtfGroups}:{})};
   }
   const qty = Math.max(1, Math.floor(project.quantity || 1));
 
-  const tech = pricing.techniques.find((t) => t.name === project.technique);
-  const dtf = project.technique === DTF_NAME;
-  if (!dtf && !tech) problems.push(`Техники «${project.technique}» нет в прайсе.`);
-  const fabric = pricing.fabrics.find((f) => f.name === product.fabric);
-  if (!dtf && !fabric) problems.push(`Ткани «${product.fabric}» нет в прайсе.`);
-
   const scale = sizeScale(product, project.size);
-  const { prints, outside } = groupPrints(product, project);
-  for (const o of outside) warnings.push(o.reason === 'not-printable' ? `На детали «${o.piece.name}» печать не предусмотрена: слой не напечатается и в цену не входит.` : `Слой на детали «${o.piece.name}» стоит за её пределами: он не напечатается и в цену не входит.`);
-  for (const p of prints) if (p.outsideRatio > 0.05) warnings.push(`Принт на детали «${p.piece.name}» частично выходит за контур детали (${Math.round(p.outsideRatio * 100)}%).`);
-  if (!prints.length) problems.push('В макете нет принтов.');
-  if (dtf && prints.length) {
+  if (dtf) {
     const rates = pricing.dtf ?? initialRates;
     const index = tier(qty);
+    // Даже для индивидуального расчёта план сохраняется в заказе, чтобы ТЗ
+    // не менялось при следующем изменении прайса. Берём последний тариф.
+    const {prints, outside, approximate} = planDtfGroups(product,project,scale,rates,index<0?qtySteps.length-1:index);
+    dtfGroups.push(...prints.map(p=>p.plan));
+    for (const o of outside) warnings.push(o.reason === 'not-printable'
+      ? `На детали «${o.piece.name}» печать не предусмотрена: слой не напечатается и в цену не входит.`
+      : o.reason === 'fully-clipped'
+        ? `Слой на детали «${o.piece.name}» полностью скрыт безопасной зоной: он не напечатается и в цену не входит.`
+        : `Слой на детали «${o.piece.name}» стоит за её пределами: он не напечатается и в цену не входит.`);
+    for (const p of prints) if (p.outsideRatio > 0.05) warnings.push(`Принт на детали «${p.piece.name}» частично выходит за контур детали (${Math.round(p.outsideRatio * 100)}%).`);
+    if (approximate) warnings.push('Для сложной раскладки из большого количества принтов подобран экономичный вариант объединения. Итог подтвердит менеджер.');
+    if (!prints.length) problems.push('В макете нет принтов внутри зоны печати.');
+    if (index < 0 && prints.length) problems.push('Для тиража свыше 1000 шт. стоимость уточнит менеджер.');
     const lines: PriceLine[] = [];
-    if (index < 0) return { price:null, problems:['Для тиража свыше 1000 шт. стоимость уточнит менеджер.'], warnings };
     for (const p of prints) {
       const widthMm = (p.x1 - p.x0) * scale, heightMm = (p.y1 - p.y0) * scale;
-      const format = dtfFormat(widthMm, heightMm);
+      const format = p.format;
       if (!format) {
         problems.push(`«${p.label}» не помещается в формат 38 × 48 см. Уменьшите принт или запросите расчёт.`);
         continue;
       }
-      lines.push({ label:p.label, format:format.name, widthMm, heightMm,
+      if(index<0)continue;
+      lines.push({ label:p.label, format:format.name, widthMm, heightMm, members:p.members,
         areaMm2:Math.round(widthMm * heightMm), colors:0, setupRub:0, perItemRub:rates[format.key][index] });
     }
-    if (problems.length) return { price:null, problems, warnings };
+    if (problems.length) return { price:null, problems, warnings, dtfGroups };
     const printUnit = rub2(lines.reduce((sum, line) => sum + line.perItemRub, 0));
     const garment = garmentPrice(product,project,qty,pricing);
     const perItem = rub2(printUnit + (garment ?? 0));
     const garmentTotal = garment === null ? null : rub2(garment * qty);
-    return { price:{ qty, perItem, total:rub2(perItem * qty), printTotal:rub2(printUnit * qty), garmentTotal, lines, notes:[] }, problems, warnings };
+    return { price:{ qty, perItem, total:rub2(perItem * qty), printTotal:rub2(printUnit * qty), garmentTotal, lines, notes:[] }, problems, warnings, dtfGroups };
   }
+
+  // Шелкография и другие способы нанесения сохраняют прежнюю группировку.
+  const tech = pricing.techniques.find((t) => t.name === project.technique);
+  if (!tech) problems.push(`Техники «${project.technique}» нет в прайсе.`);
+  const fabric = pricing.fabrics.find((f) => f.name === product.fabric);
+  if (!fabric) problems.push(`Ткани «${product.fabric}» нет в прайсе.`);
+  const { prints, outside } = groupPrints(product, project);
+  for (const o of outside) warnings.push(o.reason === 'not-printable' ? `На детали «${o.piece.name}» печать не предусмотрена: слой не напечатается и в цену не входит.` : `Слой на детали «${o.piece.name}» стоит за её пределами: он не напечатается и в цену не входит.`);
+  for (const p of prints) if (p.outsideRatio > 0.05) warnings.push(`Принт на детали «${p.piece.name}» частично выходит за контур детали (${Math.round(p.outsideRatio * 100)}%).`);
+  if (!prints.length) problems.push('В макете нет принтов.');
   if (!tech || !fabric || !prints.length) return { price: null, problems, warnings };
 
   const dark = product.colors.find((c) => c.hex.toLowerCase() === project.color.toLowerCase())?.dark ?? isDarkColor(project.color);
