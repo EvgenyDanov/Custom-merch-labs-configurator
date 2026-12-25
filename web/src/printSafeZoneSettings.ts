@@ -13,11 +13,15 @@ export async function renderPrintSafeZoneSettings(panel:HTMLElement) {
   const defaults=h('button',{type:'button',class:'ghost'},'Вернуть стандартные настройки');
   const status=h('div',{role:'status',class:'small-t'});
   const colorValue=h('span',{class:'muted small-t'});
-  const sample=h('div',{style:{border:'10px solid transparent',borderRadius:'8px',padding:'8px',background:'#ffffff',color:'#1b1d21',fontSize:'13px',overflowWrap:'anywhere'}});
+  const sample=h('div',{class:'safe-zone-notice safe-zone-notice--sample'});
+  const disabledHint=h('span',{class:'muted small-t',hidden:true},'Безопасная зона выключена.');
+  const preview=h('div',{class:'safe-zone-preview'},sample,disabledHint);
   function draw() {
     colorValue.textContent=color.value.toUpperCase();
-    sample.style.borderColor=margin.value==='0'?'transparent':color.value+'99';
-    sample.textContent=margin.value==='0'?'Безопасная зона выключена.':message.value || 'Текст предупреждения';
+    sample.style.setProperty('--seam-warning-color',color.value);
+    sample.hidden=margin.valueAsNumber===0;
+    disabledHint.hidden=!sample.hidden;
+    sample.textContent=message.value.trim() || DEFAULT_PRINT_SAFE_ZONE_SETTINGS.safeZoneMessage;
   }
   function load(settings:PrintSafeZoneSettings) {
     margin.value=String(settings.safeMarginMm);
@@ -35,7 +39,7 @@ export async function renderPrintSafeZoneSettings(panel:HTMLElement) {
       field('Время показа предупреждения, сек.',seconds,'1–30 секунд; затем подсветка и сообщение постепенно исчезнут.')),
     h('label',{class:'f'},h('span',{},'Цвет подсветки'),color,colorValue),
     field('Текст предупреждения',message,'Появится при пересечении безопасной зоны. До 200 символов.'),
-    h('div',{},h('h3',{},'Предпросмотр'),sample),
+    h('div',{class:'safe-zone-preview-group'},h('h3',{},'Предпросмотр сообщения'),preview),
     h('div',{class:'row'},save,defaults),
     status,
   );
