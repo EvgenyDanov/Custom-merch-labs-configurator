@@ -1,5 +1,6 @@
 import ClipperLib from 'clipper-lib';
 import { dtfFormat, type DtfRates } from './dtf';
+import { isApparel } from './productMode';
 import { pointInPolygon } from './geometry';
 import { CLUSTER_GAP_MM, isPrintable, isPrintPlaced, layerExtent, outsideContourRatio, type PrintGroup } from './prints';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from './printSafeZone';
@@ -55,14 +56,14 @@ function rectangle(l:Layer):Pt[] {
     [l.cx+x*cos-y*sin,l.cy+x*sin+y*cos]);
 }
 
-function footprint(layer:Layer,index:number,label:string,scale:number,zone?:PrintSafeZone,inner?:ClipperLib.Paths):Footprint|undefined {
+function footprint(layer:Layer,index:number,label:string,scale:number,zone?:PrintSafeZone,inner?:ClipperLib.Paths,forceClip=false):Footprint|undefined {
   const box=layerExtent(layer);
   if (!(extentWidth(box)>0 && extentHeight(box)>0)) return undefined;
   let paths=[intPath(rectangle(layer))], bounds=box;
   if (zone) {
     const centerInside=zone.inner.reduce((inside,path)=>inside!==pointInPolygon(layer.cx,layer.cy,path),false);
     // Внутренние слои сохраняют точные прежние габариты, в частности на границах A4/A3.
-    if (!centerInside || printTouchesMargin(zone,layer)) {
+    if (forceClip || !centerInside || printTouchesMargin(zone,layer)) {
       paths=intersection(paths,inner??[]);
       if (!hasArea(paths)) return undefined;
       const rect=ClipperLib.JS.BoundsOfPaths(paths);
@@ -166,13 +167,20 @@ function economicalPartition(atoms:Atom[],cost:(b:Bounds)=>number):Atom[] {
  * детали и каждого размера; печатный формат учитывает реальное положение слоёв.
  * Перекрывающиеся рисунки — неделимые компоненты: нельзя нарушать наложение.
  */
-export function planDtfGroups(product:Pick<Product,'pieces'>,project:Pick<Project,'layers'|'size'|'safeMarginMm'>,
-    scale:number,rates:DtfRates,rateIndex:number):DtfGrouping {
+export function planQuoteGroups(product:Pick<Product,'pieces'|'productMode'|'printMarginMm'>,
+    project:Pick<Project,'layers'|'size'|'safeMarginMm'>, scale:number):DtfGrouping {
+  return planDtfGroups(product,project,scale,undefined,0);
+}
+
+export function planDtfGroups(product:Pick<Product,'pieces'|'productMode'|'printMarginMm'>,project:Pick<Project,'layers'|'size'|'safeMarginMm'>,
+    scale:number,rates:DtfRates|undefined,rateIndex:number):DtfGrouping {
   const result:DtfGrouping={prints:[],outside:[],approximate:false};
-  const formatFor=(b:Bounds)=>dtfFormat(extentWidth(b)*scale,extentHeight(b)*scale);
-  const cost=(b:Bounds)=>{const f=formatFor(b);return f?Math.round(rates[f.key][rateIndex]*100):Infinity;};
-  const minimumCost=Math.min(...Object.values(rates).map(row=>Math.round(row[rateIndex]*100)));
-  const margin=typeof project.safeMarginMm==='number' && project.safeMarginMm>0 ? project.safeMarginMm/scale : 0;
+  const formatFor=(b:Bounds)=>rates?dtfFormat(extentWidth(b)*scale,extentHeight(b)*scale):undefined;
+  const cost=(b:Bounds)=>{const f=formatFor(b);return f&&rates?Math.round(rates[f.key][rateIndex]*100):Infinity;};
+  const minimumCost=rates?Math.min(...Object.values(rates).map(row=>Math.round(row[rateIndex]*100))):Infinity;
+  const forceClip=!isApparel(product);
+  const requestedMargin=project.safeMarginMm ?? (forceClip?product.printMarginMm:0);
+  const margin=typeof requestedMargin==='number' && requestedMargin>0 ? requestedMargin/scale : 0;
   for (const piece of product.pieces) {
     const items:Footprint[]=[];
     let zone:PrintSafeZone|undefined, inner:ClipperLib.Paths|undefined;
@@ -180,23 +188,23 @@ export function planDtfGroups(product:Pick<Product,'pieces'>,project:Pick<Projec
     for(const [index,layer] of project.layers.entries()){
       if(layer.pieceId!==piece.id||!layer.visible)continue;
       if(!isPrintable(piece)){result.outside.push({piece,layer,reason:'not-printable'});continue;}
-      if(!isPrintPlaced(piece,layer)){result.outside.push({piece,layer,reason:'off-piece'});continue;}
+      if(!forceClip&&!isPrintPlaced(piece,layer)){result.outside.push({piece,layer,reason:'off-piece'});continue;}
       // На детали без размещённых видимых слоёв дорогая геометрия не нужна.
-      if(margin>0&&!zone){zone=printSafeZone(piece.contour,margin);inner=zone.inner.map(intPath);}
-      const item=footprint(layer,index,'Принт '+(++ordinal),scale,zone,inner);
+      if((forceClip||margin>0)&&!zone){zone=printSafeZone(piece.contour,margin);inner=zone.inner.map(intPath);}
+      const item=footprint(layer,index,'Принт '+(++ordinal),scale,zone,inner,forceClip);
       if(item)items.push(item);
       else if(zone)result.outside.push({piece,layer,reason:'fully-clipped'});
     }
     if(!items.length)continue;
     // Компоненты реального перекрытия (не произвольный зазор из старой группировки).
     // Сохраняем исходную последовательность слоёв внутри финальной группы.
-    const atoms=components(items,(a,b)=>boundsOverlap(a,b)&&hasArea(intersection(a.paths,b.paths))).map(toAtom).sort(positionKey);
+    const atoms=rates?components(items,(a,b)=>boundsOverlap(a,b)&&hasArea(intersection(a.paths,b.paths))).map(toAtom).sort(positionKey):[];
     const oversized=atoms.filter(a=>!formatFor(a));
     const fit=atoms.filter(a=>!!formatFor(a));
-    const built:Atom[]=[...oversized];
+    const built:Atom[]=rates?[...oversized]:[toAtom(items)];
     // Если пара не помещается ни в один формат, они не могут оказаться в одной
     // группе. Независимые компоненты можно оптимизировать отдельно.
-    for(const unit of components(fit,(a,b)=>!!formatFor(unite(a,b)))){
+    for(const unit of rates?components(fit,(a,b)=>!!formatFor(unite(a,b))):[]){
       if(unit.length===1){built.push(unit[0]);continue;}
       const all=unit.reduce(merge);
       // Доказуемый минимум, в т.ч. при большом числе слоёв.

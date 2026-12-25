@@ -1,6 +1,7 @@
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import { arrange, box } from '../../shared/layout';
 import type { Product } from '../../shared/types';
+import { isApparel } from '../../shared/productMode';
 
 /** Собираем одну фотографию из тех же ракурсов и текстур, которые попали в ТЗ. */
 export async function orderPreview(id: number, product: Product, color: string, textures: Map<string, Canvas>, views: Buffer[]) {
@@ -34,13 +35,13 @@ export async function orderPreview(id: number, product: Product, color: string, 
       ctx.shadowOffsetY = 13;
       ctx.drawImage(img, x - w / 2, 440 - h / 2, w, h);
       ctx.restore();
-      ctx.fillText(i ? 'Спинка' : 'Перед', x, 832);
+      ctx.fillText(isApparel(product) ? (i ? 'Спинка' : 'Перед') : (i ? 'Вид сзади' : 'Вид спереди'), x, 832);
     }
   } else {
     // У старых изделий может не быть GLB. Показываем реальные лекала с нанесениями.
-    const layout = arrange(product.pieces);
+    const layout = arrange(product.pieces,isApparel(product));
     const scale = Math.min(1320 / layout.width, 660 / layout.height);
-    ctx.fillText('Макет на лекалах', width / 2, 832);
+    ctx.fillText(isApparel(product)?'Макет на лекалах':'Зоны нанесения', width / 2, 832);
     ctx.translate((width - layout.width * scale) / 2, 440 - layout.height * scale / 2);
     ctx.scale(scale, scale);
     for (const { piece, x, y, rotation } of layout.items) {

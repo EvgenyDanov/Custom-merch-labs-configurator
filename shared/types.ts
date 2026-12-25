@@ -61,7 +61,18 @@ export interface ProductOption {
   rates: (number | null)[];
 }
 
+export type ProductMode = 'apparel' | 'flat' | 'volume';
+export type SizeMode = 'apparel' | 'dimensions' | 'fixed';
+export type PrintPricingMode = 'dtf' | 'quote';
+
 export interface Product {
+  /** Optional for existing garment records; mode determines the configuration workflow. */
+  productMode?: ProductMode;
+  sizeMode?: SizeMode;
+  printPricing?: PrintPricingMode;
+  printTechnique?: string;
+  /** Extra inward print margin on non-apparel zones; zero means boundary only. */
+  printMarginMm?: number;
   options?: ProductOption[];
   sewingMinimum?: number;
   kind?: string;
@@ -281,6 +292,8 @@ export interface Order {
   customer: Customer;
   status: OrderStatus;
   productName: string;
+  productMode?: ProductMode;
+  sizeMode?: SizeMode;
   optionLabel?: string;
   madeToOrder?: boolean;
   sewingMinimum?: number;

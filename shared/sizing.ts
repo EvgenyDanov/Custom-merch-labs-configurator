@@ -1,4 +1,5 @@
 import type { Product, Project, Layer, Piece, SizeOption } from './types';
+import { sizeMode, FIXED_SIZE } from './productMode';
 
 export function baseSize(p:Product) {
   return (p.sizes.find(s=>s.name===p.baseSize) ?? p.sizes.find(s=>s.scale===1) ?? p.sizes[0])?.name ?? '';
@@ -25,6 +26,8 @@ export function sleeveAxis(p:Piece, lengthCm?:number):'x'|'y' {
 }
 
 export function referenceMeasures(p:Product,base:SizeOption) {
+  // Product dimensions are not the dimensions of the printable zone.
+  if(sizeMode(p)!=='apparel') return {widthCm:base?.widthCm,lengthCm:base?.lengthCm,sleeveCm:undefined};
   const body=p.pieces.find(pc=>pc.side==='front') ?? p.pieces.find(pc=>pc.side==='back')
     ?? p.pieces.filter(pc=>!isSleeve(pc)).sort((a,b)=>b.width*b.height-a.width*a.height)[0];
   const arm=p.pieces.find(isSleeve);
@@ -36,13 +39,32 @@ export function referenceMeasures(p:Product,base:SizeOption) {
 }
 
 export function ratios(p:Product,base:SizeOption,row:SizeOption) {
+  if(sizeMode(p)==='fixed') return {width:1,length:1,sleeve:undefined};
   const ref=referenceMeasures(p,base);
   const ratio=(key:typeof measures[number])=>row===base && ref[key] ? 1 :
     row[key] && ref[key] ? row[key]/ref[key] : undefined;
-  return {width:ratio('widthCm'),length:ratio('lengthCm'),sleeve:ratio('sleeveCm')};
+  return {width:ratio('widthCm'),length:ratio('lengthCm'),sleeve:sizeMode(p)==='apparel'?ratio('sleeveCm'):undefined};
 }
 
 export function gridProblem(p:Product,base:SizeOption,publishing=false) {
+  const mode=sizeMode(p);
+  if(mode==='fixed') {
+    if(publishing && (p.sizes.length!==1 || p.sizes[0]?.name!==FIXED_SIZE || p.sizes[0].scale!==1))
+      return 'Для изделия без размерной сетки должен быть один фиксированный размер.';
+    return;
+  }
+  if(mode==='dimensions') {
+    for(const row of p.sizes) {
+      const k=ratios(p,base,row);
+      for(const [field,label,scale] of [['widthCm','Ширина',k.width],['lengthCm','Высота',k.length]] as const) {
+        const n=row[field];
+        if(n!==undefined && !(n>=.1 && n<=1000)) return row.name+' — проверьте поле «'+label+'».';
+        if(scale!==undefined && !(scale>=.3&&scale<=3)) return row.name+' — '+label+' вне диапазона 30–300% от базы.';
+        if(publishing && (n===undefined||scale===undefined)) return row.name+' — заполните поле «'+label+'» в габаритах изделия.';
+      }
+    }
+    return;
+  }
   const sleeves=p.pieces.some(isSleeve);
   if (publishing && !sleeves && p.sizes.some(row=>row.sleeveCm)) return 'Укажите левый или правый рукав в разделе «Детали и 3D» либо уберите мерку C.';
   const dimensions=['ширина','длина','длина рукава'];
@@ -58,12 +80,14 @@ export function gridProblem(p:Product,base:SizeOption,publishing=false) {
 }
 
 function factors(p:Product,size:string) {
-  const base=p.sizes.find(s=>s.name===baseSize(p))!;
+  const mode=sizeMode(p);
+  const base=p.sizes.find(s=>s.name===baseSize(p));
+  if(mode==='fixed'||!base) return (_pc:Piece)=>({x:1,y:1});
   const row=p.sizes.find(s=>s.name===size) ?? base;
   const k=ratios(p,base,row);
   const width=k.width ?? 1, length=k.length ?? 1;
   return (pc:Piece)=>{
-    if (!isSleeve(pc)) return {x:width,y:length};
+    if (mode!=='apparel'||!isSleeve(pc)) return {x:width,y:length};
     const sleeve=k.sleeve ?? 1;
     return sleeveAxis(pc,base.sleeveCm)==='x' ? {x:sleeve,y:width} : {x:width,y:sleeve};
   };
@@ -95,7 +119,7 @@ export function moveLayers(p:Product,layers:Layer[],from:string,to:string):Layer
 }
 
 export function variants(p:Product,project:Project) {
-  if (!project.sizeQuantities) return [{product:p,project,count:project.quantity}];
+  if (!project.sizeQuantities) return [{product:sizeMode(p)==='dimensions'?sizedProduct(p,project.size):p,project,count:project.quantity}];
   return p.sizes.flatMap(({name})=>{
     const count=project.sizeQuantities![name];
     if (!count) return [];

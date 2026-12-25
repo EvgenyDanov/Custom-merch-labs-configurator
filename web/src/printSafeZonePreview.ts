@@ -22,8 +22,8 @@ function addOutlines(path:Path2D,outlines:PrintSafeZone['outer']) {
 // нанесения и повторно лишь при изменении контура или физического отступа.
 const cache=new WeakMap<Piece['contour'],SafePreview>();
 let serial=0;
-export function getSafePreview(piece:Piece,margin:number):SafePreview|undefined {
-  if (!(margin>0) || piece.printable===false) return;
+export function getSafePreview(piece:Piece,margin:number,forceContour=false):SafePreview|undefined {
+  if ((!forceContour && !(margin>0)) || piece.printable===false) return;
   const cached=cache.get(piece.contour);
   if (cached?.margin===margin) return cached;
   const zone=printSafeZone(piece.contour,margin);

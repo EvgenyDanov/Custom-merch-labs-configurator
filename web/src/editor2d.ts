@@ -1,8 +1,10 @@
 import Konva from 'konva';
 import type { Layer, Piece, Product } from '../../shared/types';
 import { printMetrics } from '../../shared/measure';
-import { isPrintPlaced } from '../../shared/prints';
+import { isPrintPlaced, outsideContourRatio } from '../../shared/prints';
+import { isApparel } from '../../shared/productMode';
 import { arrange } from '../../shared/layout';
+import { pointInPolygon } from '../../shared/geometry';
 import { getImage, onImageLoaded, renderTextCanvas } from './api';
 import { printTouchesMargin } from '../../shared/printSafeZone';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
@@ -229,7 +231,11 @@ export class Editor2D {
   }
 
   private updateSeam(view:View,now=performance.now()) {
-    const hits=view.safe ? this.layers.filter(l=>l.visible && l.pieceId===view.piece.id && printTouchesMargin(view.safe!.zone,l)).map(l=>l.id) : [];
+    const generic=this.product && !isApparel(this.product);
+    const zone=view.safe?.zone;
+    const detection=zone && generic && zone.outer===zone.inner ? {...zone,inner:[...zone.inner]} : zone;
+    const hits=detection ? this.layers.filter(l=>l.visible && l.pieceId===view.piece.id &&
+      (printTouchesMargin(detection,l) || (generic && outsideContourRatio(view.piece,l)>0))).map(l=>l.id) : [];
     let pulse=this.seamPulses.get(view.piece.id);
     if (!pulse && !hits.length) return;
     if (!pulse) {
@@ -339,7 +345,8 @@ export class Editor2D {
     this.views = [];
     this.nodes.clear();
     if (!this.product) { this.paintSeams(); return this.layer.draw(); }
-    const layout = arrange(this.product.pieces);
+    const generic=!isApparel(this.product);
+    const layout = arrange(this.product.pieces,!generic);
     const W = Math.max(1, this.stage.width() - this.insetL - 24);
     const H = Math.max(1, this.stage.height() - this.insetT - 144);
     const k = this.k = Math.min(W / layout.width, H / layout.height);
@@ -367,7 +374,7 @@ export class Editor2D {
       });
       group.add(poly);
       // Контрольные линии видны всегда, не только при выделенном принте.
-      if (piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
+      if (!generic && piece.necklineY !== undefined) group.add(new Konva.Line({ points: [0, piece.necklineY, piece.width, piece.necklineY], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       if (piece.centerlineX !== undefined) group.add(new Konva.Line({ points: [piece.centerlineX, 0, piece.centerlineX, piece.height], stroke: '#2476c7', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4], opacity: active ? 0.7 : 0.35, listening: false }));
       this.layer.add(group);
       const gap = Math.min(34, ...layout.items.filter(t => t.x < x+w && t.x+t.w > x && t.y < y)
@@ -392,16 +399,20 @@ export class Editor2D {
       const view: View = { piece, group, gx, gy };
       this.views.push(view);
 
-      const prints=this.layers.filter(l=>l.pieceId===piece.id && l.visible);
+      const prints=this.layers.filter(l=>l.pieceId===piece.id && l.visible && (!generic || piece.printable!==false));
       if (prints.length) {
         // Контур уже в миллиметрах выбранного размера; дополнительный масштаб учитываем для старых макетов.
-        const safe=view.safe=getSafePreview(piece,this.safeSettings.safeMarginMm/this.garmentScale);
+        const safe=view.safe=getSafePreview(piece,this.safeSettings.safeMarginMm/this.garmentScale,generic);
         if (safe) {
           view.seam=new Konva.Shape({
             listening:false, visible:false, opacity:0, perfectDrawEnabled:false,
             sceneFunc:context=>{
               context.setAttr('fillStyle',this.safeSettings.safeZoneColor);
-              context.fill(safe.ring,'evenodd');
+              if(generic && safe.margin===0) {
+                context.setAttr('strokeStyle',this.safeSettings.safeZoneColor);
+                context.setAttr('lineWidth',3/(this.k*this.zoom));
+                context.stroke(safe.inner);
+              } else context.fill(safe.ring,'evenodd');
             },
           });
           group.add(view.seam);
@@ -435,7 +446,7 @@ export class Editor2D {
       // Даже целиком скрытый принт можно захватить или выбрать в списке слоёв.
       const draw=node.getSceneFunc();
       node.sceneFunc((context,shape)=>{
-        if (!isPrintPlaced(piece,l)) return; // тот же критерий, что при подготовке ТЗ
+        if ((!this.product || isApparel(this.product)) && !isPrintPlaced(piece,l)) return; // старый критерий для одежды
         const transform=node.getTransform();
         const inverse=transform.copy().invert().getMatrix();
         const m=transform.getMatrix();
@@ -467,8 +478,14 @@ export class Editor2D {
       const piece = this.views.find((v) => v.piece.id === l.pieceId)?.piece;
       let x = node.x(), y = node.y();
       if (piece) {
-        x = Math.min(piece.width, Math.max(0, x));
-        y = Math.min(piece.height, Math.max(0, y));
+        // На универсальных зонах разрешаем выход центра за границу, пока часть
+        // габарита остаётся на поверхности. Для одежды оставляем старое ограничение.
+        const generic=this.product && !isApparel(this.product);
+        const angle=node.rotation()*Math.PI/180;
+        const padX=generic?Math.max(0,(Math.abs(Math.cos(angle))*l.width+Math.abs(Math.sin(angle))*l.height)/2-0.1):0;
+        const padY=generic?Math.max(0,(Math.abs(Math.sin(angle))*l.width+Math.abs(Math.cos(angle))*l.height)/2-0.1):0;
+        x = Math.min(piece.width+padX, Math.max(-padX, x));
+        y = Math.min(piece.height+padY, Math.max(-padY, y));
         const cx = piece.centerlineX ?? piece.width/2, cy = piece.height/2;
         const tolerance = free ? 0 : 7 / Math.max(this.k*this.zoom,0.001);
         const guide = (points:number[]) => guides.add(new Konva.Line({
@@ -611,7 +628,7 @@ export class Editor2D {
     side(corners[3], corners[0], 37 * inv, this.fmtLen(l.height));
 
     // Отступ от линии горловины до верха принта.
-    if (m.neckline) {
+    if (this.product && isApparel(this.product) && m.neckline) {
       const topCorner = rotated ? corners.reduce((a, c) => (c[1] < a[1] ? c : a)) : null;
       const x = topCorner ? topCorner[0] : l.cx;
       const y1 = m.neckline.y, y2 = m.top;
@@ -665,11 +682,26 @@ export class Editor2D {
    * Область для первого размещения нового слоя: центр по центральной линии (или детали), ниже горловины.
    * Это только стартовая точка: принт потом можно поставить в любое место детали.
    */
-  placementArea(): { piece: Piece; x: number; y: number; w: number; h: number } | null {
+  pieceAtScreenPoint(x:number,y:number):string|undefined {
+    const rect=this.stage.container().getBoundingClientRect();
+    for(const view of [...this.views].reverse()) {
+      if(view.piece.printable===false)continue;
+      const p=view.group.getAbsoluteTransform().copy().invert().point({x:x-rect.left,y:y-rect.top});
+      if(pointInPolygon(p.x,p.y,view.piece.contour))return view.piece.id;
+    }
+  }
+
+  placementArea(pieceId?:string): { piece: Piece; x: number; y: number; w: number; h: number } | null {
     const printable = (this.product?.pieces ?? []).filter((p) => p.printable !== false);
-    const piece = printable.find((p) => p.id === this.activePieceId) ?? printable[0];
+    const piece = printable.find((p) => p.id === (pieceId??this.activePieceId)) ?? (pieceId?undefined:printable[0]);
     if (!piece) return null;
-    const top = piece.necklineY !== undefined ? piece.necklineY + piece.height * 0.04 : piece.height * 0.1;
+    if(this.product && !isApparel(this.product)) {
+      const margin=this.safeSettings.safeMarginMm/this.garmentScale;
+      const w=Math.min(piece.width*.8,Math.max(1,piece.width-2*margin));
+      const h=Math.min(piece.height*.8,Math.max(1,piece.height-2*margin));
+      return {piece,x:(piece.width-w)/2,y:(piece.height-h)/2,w,h};
+    }
+    const top = (!this.product || isApparel(this.product)) && piece.necklineY !== undefined ? piece.necklineY + piece.height * 0.04 : piece.height * 0.1;
     const w = piece.width * 0.8;
     const h = Math.max(piece.height * 0.2, (piece.height - top) * 0.6);
     const cx = piece.centerlineX ?? piece.width / 2;

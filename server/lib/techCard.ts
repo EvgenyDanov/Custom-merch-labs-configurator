@@ -4,6 +4,7 @@ import { PDFDocument, rgb, type PDFImage, type PDFPage, pushGraphicsState, popGr
 import fontkit from '@pdf-lib/fontkit';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import type { Piece, PriceResponse, Product, Project } from '../../shared/types';
+import { isApparel, productMode, sizeMode } from '../../shared/productMode';
 import { hexToRgb } from '../../shared/colors';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { arrange, box } from '../../shared/layout';
@@ -82,6 +83,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     pg.drawRectangle({ x, y: H-top-height, width, height, color });
   async function render(data:Card, sizes:Card[]) {
     const { product, project, warnings, priceResp, scale, textures, views, order } = data;
+    const apparel=isApparel(product), fixed=sizeMode(product)==='fixed';
+    const dimensionMode=sizeMode(product)==='dimensions';
     const ref = order ? 'Заявка №' + order.id : 'Проект ' + project.id.slice(0,8);
     const date = (order?.date ?? project.updatedAt).slice(0,10).split('-').reverse().join('.');
     function sheet(title: string) {
@@ -133,7 +136,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
 
     const info=sewing(product,project);
     const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
-      sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval}),
+      sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval,productMode:productMode(product)}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
     const description = wrap(notes || product.name+' · '+project.technique, W-2*M-16, 10.5);
     const photos=await Promise.all(views.map(buffer=>pdf.embedPng(buffer)));
@@ -146,7 +149,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       const rows = [
         ['Тираж', project.quantity + ' шт.', 110],
         ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 225],
-        [project.optionId ? 'Вариант' : 'Ткань', selectedOption(product,project.optionId)?.name ?? product.fabric, 240],
+        [project.optionId ? 'Вариант' : apparel?'Ткань':'Материал', selectedOption(product,project.optionId)?.name ?? (apparel?product.fabric:'—'), 240],
         ['Техника нанесения', project.technique, 207],
       ] as const;
       rect(first,M,113,W-2*M,55);
@@ -162,19 +165,21 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         ? product.sizes.map(s=>[s.name,project.sizeQuantities![s.name]] as const).filter(([,n])=>n>0)
         : [[project.size,project.quantity] as const];
       // До 30 размеров. Таблица растёт вверх за счёт свободного места под 3D.
-      const columns=Math.min(10,sizes.length);
-      const tableTop=479-40*Math.ceil(sizes.length/columns);
+      const columns=Math.max(1,Math.min(10,sizes.length));
+      const tableTop=fixed?479:479-40*Math.ceil(sizes.length/columns);
       const cell=Math.min(110,(W-2*M-110)/columns);
-      sizes.forEach(([name,n],index)=>{
+      if(!fixed) sizes.forEach(([name,n],index)=>{
         const col=index%columns, y=tableTop+40*Math.floor(index/columns);
         if (!col) {
           rect(first,M,y,110,36,ink);
-          text(first,'Размер',M+12,y+13,9,rgb(1,1,1));
+          text(first,dimensionMode?'Габариты':'Размер',M+12,y+13,9,rgb(1,1,1));
           text(first,'Количество, шт.',M+12,y+29,9,rgb(1,1,1));
         }
         const x=M+110+col*cell;
         rect(first,x,y,cell-1,36,pale);
-        text(first,name,x+3,y+13,10,muted,cell-6,true);
+        const row=dimensionMode?product.sizes.find(s=>s.name===name):undefined;
+        const label=row?.widthCm && row.lengthCm ? `${name} · ${mm(row.widthCm)} × ${mm(row.lengthCm)} см` : name;
+        text(first,label,x+3,y+13,10,muted,cell-6,true);
         text(first,String(n),x+3,y+30,12,ink,cell-6,true);
       });
       const imageHeight=tableTop-200;
@@ -183,16 +188,16 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const {width,height} = img.scaleToFit(366,imageHeight);
         const x = M + 391*i;
         first.drawImage(img, { x: x+(391-width)/2, y:H-175-(imageHeight+height)/2, width,height });
-        text(first,i ? 'СПИНКА' : 'ПЕРЕД',x,tableTop-9,10,muted,391,true);
+        text(first,apparel ? (i ? 'СПИНКА' : 'ПЕРЕД') : (i?'ВИД СЗАДИ':'ВИД СПЕРЕДИ'),x,tableTop-9,10,muted,391,true);
       }
-      if (!views.length) text(first,'3D-превью недоступно. Макет на лекалах — на следующем листе.',M,175+imageHeight/2,14,muted,W-2*M,true);
+      if (!views.length) text(first,apparel?'3D-превью недоступно. Макет на лекалах — на следующем листе.':'3D-превью недоступно. Зоны нанесения — на следующем листе.',M,175+imageHeight/2,14,muted,W-2*M,true);
       rect(first,M,490,3,53,orange);
       description.slice(0,3).forEach((row,i) => text(first,row,M+13,503+i*15,10.5));
       if (description.length>3) text(first,'Полное описание на листе «Параметры заказа».',M,550,8,blue);
     }
 
-    const layout = arrange(product.pieces);
-    const rack = sheet('Макет на лекалах');
+    const layout = arrange(product.pieces,apparel);
+    const rack = sheet(apparel?'Макет на лекалах':'Зоны нанесения');
     const k = Math.min(484/layout.width,420/layout.height);
     const x = M+(484-layout.width*k)/2, y = 316-layout.height*k/2;
     const sorted = [...layout.items].sort((a,b) => a.y-b.y || a.x-b.x);
@@ -202,7 +207,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       const ox = x+(px-layout.left)*k, oy = y+(py-layout.top)*k;
       drawPiece(rack,piece,ox,oy,k,rotation);
       text(rack,pad(i+1),ox,oy-5,9,blue,w*k,true);
-      if (i && i%count === 0) legend = sheet('Перечень деталей');
+      if (i && i%count === 0) legend = sheet(apparel?'Перечень деталей':'Перечень зон нанесения');
       const left = legend === rack ? 542 : M;
       const ty = 101 + i%count*34;
       text(legend,pad(i+1),left,ty,10,blue);
@@ -210,7 +215,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       text(legend,dimensions(w*scale,h*scale)+(images.has(piece.id) ? '   /   с нанесением' : ''),left+25,ty+13,9,muted);
       rule(legend,left,ty+20,W-M,ty+20);
     });
-    text(rack,'Общая раскладка · Размер ' + project.size + ' · Схема не в масштабе 1:1',M,543,9,muted,490);
+    text(rack,'Общая раскладка'+(fixed?'':(dimensionMode?' · Габариты ':' · Размер ')+project.size)+' · Схема не в масштабе 1:1',M,543,9,muted,490);
 
     // На коротких отрезках выносим наконечники наружу. Цифры всегда за пределами макета.
     const blocks: Array<{ value: string; heading: boolean; color: typeof ink }> = [];
@@ -237,7 +242,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       const name=card.project.size;
       const count=card.project.sizeQuantities?.[name] ?? card.project.quantity;
       const length=card.product.sizes.find(s=>s.name===name)?.sleeveCm;
-      return {piece,name,count,file,...placement(piece,file,card.scale,length)};
+      return {piece,name,count,file,scale:card.scale,
+        ...placement(apparel?piece:{...piece,side:'other',name:'Зона',necklineY:undefined,centerlineX:undefined},file,card.scale,length)};
     }
     type Row=ReturnType<typeof measurements>;
     const groups=new Map<string,Row[]>();
@@ -277,7 +283,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         rule(pg,cx,oy-25,cx,oy+height*k,gapColor,true);
         rect(pg,428,73,384,26,ink);
         text(pg,project.technique,438,90,11,white,155);
-        text(pg,'Вид снаружи   /   '+sample.name,620,90,10,white,181,true);
+        text(pg,'Вид снаружи'+(fixed?'':'   /   '+sample.name),620,90,10,white,181,true);
         if (photo) {
           const fit=photo.scaleToFit(165,200);
           pg.drawImage(photo,{...fit,x:513-fit.width/2,y:H-205-fit.height/2});
@@ -322,7 +328,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         left.slice(start,start+8).forEach((l,j)=>{
           const r=right[start+j], y=394+j*17;
           if (j%2===0) rect(pg,M,y,W-2*M,17,pale);
-          [l.name,String(l.count),mm(l.gap),mm(-l.offset),mm(r.gap),mm(r.offset)].forEach((v,i)=>
+          [fixed?'—':l.name,String(l.count),mm(l.gap),mm(-l.offset),mm(r.gap),mm(r.offset)].forEach((v,i)=>
             text(pg,v,cols[i]+9,y+12,10,i===3||i===5?gapColor:ink,cols[i+1]-cols[i]-12));
         });
         const crop=pair.find(r=>r.file.safeCropMm)?.file.safeCropMm;
@@ -337,6 +343,55 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       if (combined.has(piece.id)) continue;
       index++;
       const siblings=byPiece.get(piece.id)!;
+      if (!apparel) {
+        // Для произвольной зоны абсолютные координаты X/Y от её левого верхнего угла.
+        // Они не зависят от поворота раскладки и не предполагают швов, рукавов или горловины.
+        const thumb=await pdf.embedPng(p.thumbnail);
+        const {width,height,left,top,pw,ph}=sample;
+        const k=Math.min(350/width,194/height);
+        const ox=250-width*k/2, oy=218-height*k/2;
+        for(let start=0;start<group.length;start+=8) {
+          const rows=group.slice(start,start+8);
+          const title=p.format ? p.label+' · '+p.format : p.label;
+          const pg=sheet('Нанесение '+pad(index)+'   /   '+title+(start?'   ·   Продолжение':''));
+          text(pg,'Начало координат: левый верхний угол зоны',M,85,11,ink,420);
+          drawPiece(pg,piece,ox,oy,k*sample.scale,0,false);
+          pg.drawImage(thumb,{x:ox+left*k,y:H-oy-(top+ph)*k,width:pw*k,height:ph*k});
+          pg.drawRectangle({x:ox+left*k,y:H-oy-(top+ph)*k,width:pw*k,height:ph*k,
+            borderWidth:1,borderColor:blue,borderDashArray:[3,2]});
+          const leftX=ox+left*k,topY=oy+top*k;
+          rule(pg,ox,oy-5,ox,oy+height*k,gapColor,true);
+          rule(pg,leftX,oy-5,leftX,topY,gapColor,true);
+          dimension(pg,ox,leftX,oy-11,false,-1,'X',gapColor);
+          rule(pg,ox-10,oy,ox+width*k,oy,gapColor,true);
+          rule(pg,ox-10,topY,leftX,topY,gapColor,true);
+          dimension(pg,oy,topY,ox-17,true,-1,'Y',gapColor);
+          text(pg,'Зона: '+dimensions(width,height),M,346,10,muted,420,true);
+          rect(pg,508,75,304,33,ink);
+          text(pg,project.technique,519,96,12,rgb(1,1,1),280);
+          rect(pg,508,117,304,142,fabric);
+          const fit=thumb.scaleToFit(280,124);
+          pg.drawImage(thumb,{...fit,x:660-fit.width/2,y:H-188-fit.height/2});
+          text(pg,'Файл нанесения · '+dimensions(p.w,p.h),508,275,10,muted,304,true);
+          text(pg,'Слоёв: '+(p.memberCount??1),508,296,10,ink,304);
+          text(pg,'Смещение X = '+mm(left)+' мм, Y = '+mm(top)+' мм',508,313,10,ink,304);
+          text(pg,'Развёртка в физических размерах. Ориентация согласно UV 3D.',508,330,10,muted,304);
+          const columns=[30,120,176,265,350,482];
+          rect(pg,M,373,W-2*M,21,ink);
+          [fixed?'Изделие':dimensionMode?'Габариты':'Размер','Шт.','X, мм','Y, мм','Файл, мм','Файл в папке prints'].forEach((s,i)=>text(pg,s,columns[i]+7,387,9,rgb(1,1,1)));
+          rows.forEach((row,j)=>{
+            const y=394+j*17;
+            if(j%2===0) rect(pg,M,y,W-2*M,17,pale);
+            const f=row.file;
+            [fixed?'—':row.name,String(row.count),mm(row.left),mm(row.top),mm(f.w)+' × '+mm(f.h),f.name].forEach((s,i)=>
+              text(pg,s,columns[i]+7,y+12,i===5?9:10,ink,(columns[i+1]??W-M)-columns[i]-12));
+          });
+          const note='Границы зоны учтены в производственном файле. Исходники слоёв в originals.'+
+            (p.rasterDpi?' PNG '+p.rasterDpi+' dpi; проверьте качество по исходникам.':'');
+          text(pg,note,M,546,9,muted);
+        }
+        continue;
+      }
       if (!p.planned && siblings.length===2 && (piece.side==='front'||piece.side==='back') && piece.necklineY!==undefined &&
           siblings.every(g=>g.length===sizes.length && g.every(r=>r.file.name===g[0].file.name &&
             r.left>=0 && r.left+r.pw<=r.width && r.gap>=0 && r.top+r.ph<=r.height))) {
@@ -404,7 +459,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         rect(pg,M,listTop,86,20+18*rows.length,rgb(1,.95,.9));
         text(pg,'А   /   мм',M+8,listTop+13,9,gapColor);
         rows.forEach((row,j)=>{
-          text(pg,row.name,M+8,listTop+29+j*18,10,ink,33);
+          text(pg,fixed?'—':row.name,M+8,listTop+29+j*18,10,ink,33);
           text(pg,uncertain?'—':mm(row.gap),M+44,listTop+29+j*18,11,gapColor,39);
         });
         for (const x of [a,endX]) rule(pg,x,endY,x,lower+4,blue,true);
@@ -412,7 +467,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         pg.drawRectangle({x:a,y:H-endY,width:endX-a,height:endY-b,borderWidth:1,borderColor:blue,borderDashArray:[3,2]});
         dimension(pg,a,endX,lower,false,1,mm(pw)+' мм',blue);
         dimension(pg,b,endY,east,true,1,mm(ph)+' мм',blue);
-        text(pg,'Схема · '+sample.name+'   /   '+(uncertain?'Проверьте низ рукава':rotation?'Файл повёрнут на '+rotation+'° по часовой стрелке':'Вид снаружи'),M,363,10,muted,435,true);
+        text(pg,'Схема'+(fixed?'':' · '+sample.name)+'   /   '+(uncertain?'Проверьте низ рукава':rotation?'Файл повёрнут на '+rotation+'° по часовой стрелке':'Вид снаружи'),M,363,10,muted,435,true);
 
         rect(pg,508,75,304,33,ink);
         text(pg,project.technique,518,96,12,rgb(1,1,1),144);
@@ -449,7 +504,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           const y=394+j*17;
           if (j%2===0) rect(pg,M,y,common?columns[4]-M:W-2*M,17,pale);
           const f=row.file;
-          [row.name,String(row.count),row.uncertain?'—':(sameRef?'':row.reference+' · ')+shift(row),mm(f.w)+' × '+mm(f.h),common?'':f.name].forEach((s,i)=>
+          [fixed?'—':row.name,String(row.count),row.uncertain?'—':(sameRef?'':row.reference+' · ')+shift(row),mm(f.w)+' × '+mm(f.h),common?'':f.name].forEach((s,i)=>
             text(pg,s,columns[i]+7,y+12,i===4?8.5:10,i===2?gapColor:ink,(columns[i+1]??W-M)-columns[i]-12));
         });
         if (common) {

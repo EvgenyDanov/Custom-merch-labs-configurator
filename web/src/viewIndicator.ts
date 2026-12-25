@@ -28,6 +28,7 @@ export class ViewIndicator {
   private readonly canvas = document.createElement('canvas');
   private readonly ctx: CanvasRenderingContext2D | null;
   private yaw = Infinity;
+  private generic = false;
   private held = false;
   private fading = false;
   private timer?: number;
@@ -57,7 +58,15 @@ export class ViewIndicator {
     const delta = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));
     if (Number.isFinite(delta) && Math.abs(delta) < .008) return;
     this.yaw = yaw;
-    if (this.ctx) drawPerson(this.ctx, yaw);
+    if (this.ctx) (this.generic?drawCube:drawPerson)(this.ctx, yaw);
+  }
+
+  setGeneric(value:boolean) {
+    if(this.generic===value)return;
+    this.generic=value;
+    const yaw=Number.isFinite(this.yaw)?this.yaw:0;
+    this.yaw=Infinity;
+    this.update(yaw);
   }
 
   start() {
@@ -163,5 +172,37 @@ function drawPerson(ctx: CanvasRenderingContext2D, yaw: number) {
     ctx.fillStyle='#ffbc50';ctx.beginPath();ctx.arc(p.x,p.y,1.7,0,Math.PI*2);ctx.fill();
   }
   // Ближняя дуга проходит перед фигурой и подчёркивает объём.
+  arc(.26,Math.PI-.21,'#efaa43');
+}
+
+
+/** Компактный индикатор ориентации предмета: лицевая грань помечена точкой. */
+function drawCube(ctx:CanvasRenderingContext2D,yaw:number) {
+  const {sin,cos}=orientationForYaw(yaw);
+  ctx.setTransform(2,0,0,2,0,0);
+  ctx.clearRect(0,0,72,72);
+  ctx.lineCap=ctx.lineJoin='round';
+  const project=([x,y,z]:Point)=>({x:36+x*cos-z*sin,y:32+y+(x*sin+z*cos)*.26});
+  const polygon=(points:Point[],fill:string)=>{
+    ctx.beginPath();points.forEach((v,i)=>{const p=project(v);if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);});
+    ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle='#93531b';ctx.lineWidth=1;ctx.stroke();
+  };
+  const arc=(start:number,end:number,color:string)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(36,43,30,11,0,start,end);ctx.stroke();
+    const x=36+30*Math.cos(end),y=43+11*Math.sin(end),dx=-30*Math.sin(end),dy=11*Math.cos(end),len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-ux*6-uy*3.1,y-uy*6+ux*3.1);ctx.moveTo(x,y);ctx.lineTo(x-ux*6+uy*3.1,y-uy*6-ux*3.1);ctx.stroke();
+  };
+  arc(Math.PI+.22,Math.PI*2-.25,'#c38b44');
+  const top=(x:number,z:number):Point=>[x,-16,z],bottom=(x:number,z:number):Point=>[x,16,z];
+  const s=13;
+  if(sin>.001) polygon([top(s,-s),top(s,s),bottom(s,s),bottom(s,-s)],'#cb812b');
+  if(sin<-.001) polygon([top(-s,s),top(-s,-s),bottom(-s,-s),bottom(-s,s)],'#cb812b');
+  if(cos>.001) polygon([top(-s,s),top(s,s),bottom(s,s),bottom(-s,s)],'#ffb742');
+  if(cos<-.001) polygon([top(s,-s),top(-s,-s),bottom(-s,-s),bottom(s,-s)],'#e4a247');
+  polygon([top(-s,-s),top(s,-s),top(s,s),top(-s,s)],'#ffdc85');
+  if(cos>.2) {
+    const p=project([0,2,s+.1]);
+    ctx.fillStyle='#96551e';ctx.beginPath();ctx.ellipse(p.x,p.y,3*cos,3,0,0,2*Math.PI);ctx.fill();
+  }
   arc(.26,Math.PI-.21,'#efaa43');
 }

@@ -1,7 +1,8 @@
 import { createCanvas, type Canvas } from '@napi-rs/canvas';
 import { Box3, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
-import type { Product } from '../../shared/types';
+import type { Product, GlbBinding } from '../../shared/types';
+import { isApparel } from '../../shared/productMode';
 import { glbReader } from './glbGeometry';
 
 type Texture = ReturnType<ReturnType<Canvas['getContext']>['getImageData']>;
@@ -57,11 +58,13 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
     if (!mesh?.primitives) return;
     const key = keys[node.mesh];
     const material = json.materials?.[mesh.primitives[0]?.material ?? -1]?.name ?? '';
-    const meshBinding = resolveBinding(product.glbBindings, key, mesh.name ?? '', material, product.pieces, taken);
+    const meshBinding:GlbBinding = isApparel(product)
+      ? resolveBinding(product.glbBindings, key, mesh.name ?? '', material, product.pieces, taken)
+      : product.glbBindings?.find(b=>b.mesh===key) ?? {mesh:key,role:'static'};
     if (meshBinding.role === 'hidden') return;
     const normalMatrix = new Matrix3().getNormalMatrix(world);
     // В ранних GLB один меш мог содержать сразу несколько материалов print_<ключ>.
-    const legacy = !product.glbBindings?.length && mesh.primitives.some(p =>
+    const legacy = isApparel(product) && !product.glbBindings?.length && mesh.primitives.some(p =>
       json.materials?.[p.material ?? -1]?.name?.startsWith('print_'));
     const batches = legacy ? mesh.primitives.map(p => [p]) : [mesh.primitives];
     for (const primitives of batches) {

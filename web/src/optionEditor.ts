@@ -1,6 +1,7 @@
 import type { Product, ProductOption } from '../../shared/types';
 import { emptyRates, garmentRanges, optionProblem, validMinimum, validRow } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
+import { isApparel, sizeMode } from '../../shared/productMode';
 import { ApiError, h, uuid } from './api';
 
 export function optionEditor(ed:Product) {
@@ -25,7 +26,7 @@ export function optionEditor(ed:Product) {
       })))));
   }
   function stock(item:Product|ProductOption) {
-    const minimum=h('input',{type:'number',min:1,max:100000,step:1,value:item.sewingMinimum ?? '',placeholder:'Не задан','aria-label':'Минимальный тираж пошива'});
+    const minimum=h('input',{type:'number',min:1,max:100000,step:1,value:item.sewingMinimum ?? '',placeholder:'Не задан','aria-label':isApparel(ed)?'Минимальный тираж пошива':'Минимальный тираж под заказ'});
     minimum.oninput=()=>item.sewingMinimum=minimum.value==='' && !minimum.validity.badInput ? undefined : minimum.valueAsNumber;
     const colors=h('div',{class:'option-colors'});
     function draw() {
@@ -42,7 +43,7 @@ export function optionEditor(ed:Product) {
     }
     draw();
     return h('div',{class:'grid2'},h('div',{class:'f'},h('span',{},'Складские цвета'),colors),
-      label('Минимальный тираж пошива, шт.',minimum));
+      label(isApparel(ed)?'Минимальный тираж пошива, шт.':'Минимальный тираж под заказ, шт.',minimum));
   }
   function card(o:ProductOption,index:number) {
     const props=h('div',{class:'option-fields'});
@@ -71,8 +72,8 @@ export function optionEditor(ed:Product) {
   }
   function render(focus?:ProductOption) {
     box.replaceChildren(h('h2',{},'Варианты и цены изделия'),
-      h('div',{class:'muted small-t'},'Цена в рублях за штуку без печати по сумме всех размеров. Пустая ячейка означает «по запросу».'),
-      h('div',{class:'muted small-t'},'У вариантов общие лекала и размерная сетка. Для каждого можно задать ткань, плотность и другие свойства. Цвета вне склада доступны под пошив. При тираже ниже минимума клиент сможет отправить заявку на согласование.'),
+      h('div',{class:'muted small-t'},sizeMode(ed)==='fixed'?'Цена в рублях за штуку без печати по общему тиражу. Пустая ячейка означает «по запросу».':'Цена в рублях за штуку без печати по сумме всех размеров. Пустая ячейка означает «по запросу».'),
+      h('div',{class:'muted small-t'},isApparel(ed)?'У вариантов общие лекала и размерная сетка. Для каждого можно задать ткань, плотность и другие свойства. Цвета вне склада доступны под пошив. При тираже ниже минимума клиент сможет отправить заявку на согласование.':'У вариантов общие зоны нанесения и модель. Можно задать материал, объём, характеристики и цвета. Цвета вне склада доступны под заказ. При тираже ниже минимума клиент сможет отправить заявку на согласование.'),
       ...(previousRates ? [h('div',{class:'warn'},'У этой модели были цены по прежней сетке тиражей. Заполните новые ставки перед публикацией.')] : []),
       ...(options.length ? options.map(card) : [ratesTable(baseRates),stock(ed)]),
       h('div',{},h('button',{class:'small',disabled:options.length>=50,onclick:()=>{
@@ -83,7 +84,7 @@ export function optionEditor(ed:Product) {
     if (focus) box.querySelectorAll<HTMLInputElement>('input[aria-label="Название варианта"]')[options.indexOf(focus)]?.focus();
   }
   render();
-  return {ratesBox:box,validateOptions(){
+  return {ratesBox:box,refreshMode:()=>render(),validateOptions(){
     const problem=optionProblem(options);
     if (problem) throw new ApiError(problem);
     if (!validRow(baseRates)) throw new ApiError('Укажите положительные цены с точностью до копейки.');

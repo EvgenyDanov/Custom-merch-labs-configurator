@@ -4,7 +4,8 @@ import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
 import { DTF_NAME, initialRates, qtySteps, tier, validRates, validGarments } from './dtf';
-import { planDtfGroups } from './dtfGrouping';
+import { planDtfGroups, planQuoteGroups } from './dtfGrouping';
+import { printPricingMode, sizeMode } from './productMode';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -26,10 +27,36 @@ export function formRub(pricing: Pricing, areaMm2: number): number | null {
  * Цвета: краски изображений и надписей + подложка на тёмной ткани + цвета самой техники.
  */
 export function calcPrice(input: { project: Project; product: Product; pricing: Pricing }): PriceResponse {
+  return calculate(input,false);
+}
+
+function calculate(input: {project:Project; product:Product; pricing:Pricing}, rowIsSized:boolean):PriceResponse {
   const { project, product, pricing } = input;
   const problems: string[] = [];
   const warnings: string[] = [];
+  const quote=printPricingMode(product)==='quote';
+  if(quote) {
+    // Без форматных ограничений и тарифов ДТФ. Сохраняем единый производственный план для зоны.
+    const dtfGroups:DtfGroupPlan[]=[];
+    if(project.quantity===0) return {price:null,problems,warnings,dtfGroups};
+    for(const row of variants(product,project)) {
+      if(row.count<=0) continue;
+      const result=planQuoteGroups(row.product,row.project,sizeScale(row.product,row.project.size));
+      dtfGroups.push(...result.prints.map(p=>p.plan));
+      const prefix=sizeMode(product)==='fixed'?'':row.project.size+' · ';
+      if(!result.prints.length) problems.push(prefix+'В макете нет принтов внутри зоны нанесения.');
+      for(const o of result.outside) warnings.push(prefix+ (o.reason==='not-printable'
+        ? `На зоне «${o.piece.name}» нанесение отключено.`
+        : o.reason==='fully-clipped' ? `Принт на зоне «${o.piece.name}» полностью вне границ печати.`
+        : `Принт на зоне «${o.piece.name}» находится за пределами зоны.`));
+    }
+    if(!dtfGroups.length && !problems.length) problems.push('В макете нет принтов внутри зоны нанесения.');
+    if(dtfGroups.length) warnings.push('Стоимость нанесения уточнит менеджер.');
+    return {price:null,problems,warnings,dtfGroups};
+  }
   const dtf = project.technique === DTF_NAME;
+  if(!rowIsSized && sizeMode(product)==='dimensions' && !project.sizeQuantities)
+    return calculate({...input,project:{...project,sizeQuantities:{[project.size]:project.quantity}}},false);
   const dtfGroups: DtfGroupPlan[] = [];
   if (project.quantity === 0 && project.sizeQuantities) return { price:null, problems:[], warnings:[], ...(dtf?{dtfGroups}:{}) };
   if (project.sizeQuantities) {
@@ -39,8 +66,8 @@ export function calcPrice(input: { project: Project; product: Product; pricing: 
     const lines: PriceLine[] = [];
     let printTotal=0, garmentTotal:number|null=null;
     for (const row of rows) {
-      const result = calcPrice({pricing,product:row.product,project:{...row.project,quantity:qty,sizeQuantities:undefined}});
-      const prefix = row.project.size+' · ';
+      const result = calculate({pricing,product:row.product,project:{...row.project,quantity:qty,sizeQuantities:undefined}},true);
+      const prefix = sizeMode(product)==='fixed'?'':row.project.size+' · ';
       warnings.push(...result.warnings.map(m=>prefix+m));
       problems.push(...result.problems.map(m=>prefix+m));
       if (result.dtfGroups) dtfGroups.push(...result.dtfGroups);

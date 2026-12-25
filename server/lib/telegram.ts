@@ -58,6 +58,7 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
   const detailsFor = (optionLimit:number, sizeLimit:number, compactSupplier=false) => [
     `<b>Заявка №${order.id} · ${value(order.productName, 100)}</b>`,
     ...(order.optionLabel ? ['Вариант · '+value(order.optionLabel,optionLimit)] : []),
+    order.sizeMode==='fixed' ? `Тираж <b>${order.quantity} шт.</b>` :
     order.sizeQuantities ? 'Тираж <b>' + order.quantity + ' шт.</b>\n' +
       value(sizes,sizeLimit)+(sizes.length>sizeLimit && target==='media'?' (все размеры в ТЗ)':'') :
     `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,

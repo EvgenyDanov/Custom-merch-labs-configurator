@@ -10,7 +10,8 @@ import { optionProblem, validMinimum, validRow } from '../../shared/productOptio
 import { getBranding, prepareBranding } from './branding';
 import { HttpError } from './guards';
 import type { Db } from './db';
-import { nowIso, uuid, publishProblems, HEX } from './sanitize';
+import { nowIso, uuid, publishProblems, productModeProblem, HEX } from './sanitize';
+import { sizeMode, FIXED_SIZE } from '../../shared/productMode';
 import { validateProductGlb } from './glb';
 import { textileUrl, validTextile,validMeshTextiles,type Textile } from '../../shared/textile';
 
@@ -153,6 +154,15 @@ function unpack(data: Buffer) {
       validatePieces(p);
       check(p.pieces.every(x=>typeof x.id==='string' && typeof x.glbKey==='string' && ['front','back','left','right','other'].includes(x.side)));
       check(Array.isArray(p.sizes) && p.sizes.every(s=>typeof s.name==='string' && Number.isFinite(s.scale) && s.scale>0));
+      check(!productModeProblem(p as unknown as Record<string,unknown>));
+      if (sizeMode(p)==='fixed') check(p.sizes.length===1 && p.sizes[0]?.name===FIXED_SIZE && p.sizes[0]?.scale===1);
+      if (sizeMode(p)==='dimensions') {
+        check(p.sizes.length>0 && p.sizes.length<=30 && new Set(p.sizes.map(s=>s.name)).size===p.sizes.length);
+        for (const row of p.sizes) {
+          check(row.sleeveCm===undefined);
+          for (const value of [row.widthCm,row.lengthCm]) check(value===undefined || (typeof value==='number' && Number.isFinite(value) && value>=.1 && value<=1000));
+        }
+      }
       check(Array.isArray(p.colors) && p.colors.every(x=>HEX.test(x.hex)) && typeof p.fabric==='string' &&
         Array.isArray(p.techniques) && p.techniques.every(t=>typeof t==='string'));
       check(!optionProblem(p.options ?? []) && validMinimum(p.sewingMinimum) && (!p.garmentRates || validRow(p.garmentRates)));
@@ -236,7 +246,7 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
         db.insertProduct(item);
         if (published) {
           const snapshot = copy(published);
-          const issues = publishProblems(snapshot,next);
+          const issues = publishProblems(snapshot,next,true);
           if (!issues.length) issues.push(...validateProductGlb(path.join(db.uploadsDir,path.basename(snapshot.glbUrl!)),snapshot));
           if (issues.length) throw new HttpError(422,'Проверьте опубликованное изделие «'+snapshot.name+'».',issues);
           const saved = db.publishProduct(snapshot,time);

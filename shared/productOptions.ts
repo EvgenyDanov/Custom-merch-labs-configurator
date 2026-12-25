@@ -1,5 +1,6 @@
 import type { Product, ProductOption, Pricing, Project } from './types';
 import { tier, validRub } from './dtf';
+import { isApparel } from './productMode';
 
 export const garmentRanges = ['1–25','26–100','101–300','301+'];
 export const emptyRates = () => garmentRanges.map(():number|null=>null);
@@ -64,14 +65,22 @@ export function sewing(p:Product,s:Pick<Project,'optionId'|'color'|'quantity'|'s
   const stock=s.supplierColor ? undefined : item.colors.find(c=>c.hex.toLowerCase()===s.color.toLowerCase());
   const minimum=stock ? undefined : item.sewingMinimum;
   const needsApproval=!!minimum && s.quantity<minimum;
+  if(!isApparel(p)) {
+    const message=stock ? '' : 'Этот цвет доступен только под заказ.'+
+      (minimum ? ' Минимальный тираж — '+minimum+' шт.' : '')+
+      (needsApproval ? ' Можно отправить заявку на согласование меньшего тиража.' : '');
+    return {stock,minimum,needsApproval,message};
+  }
   const message=stock ? '' : 'Этот цвет доступен только под пошив.'+
     (minimum ? ' Минимальный тираж — '+minimum+' шт.' : '')+
     (needsApproval ? ' Можно отправить заявку на согласование меньшего тиража.' : '');
   return {stock,minimum,needsApproval,message};
 }
 
-export function sewingLabel(order:{madeToOrder?:boolean;sewingMinimum?:number;needsApproval?:boolean}) {
+export function sewingLabel(order:{madeToOrder?:boolean;sewingMinimum?:number;needsApproval?:boolean;productMode?:Product['productMode']}) {
   if (!order.madeToOrder) return '';
+  if(!isApparel(order))return 'Под заказ'+(order.sewingMinimum?' от '+order.sewingMinimum+' шт.':'')+
+    (order.needsApproval?' — нужно согласование тиража':'');
   return 'Пошив под заказ'+(order.sewingMinimum?' от '+order.sewingMinimum+' шт.':'')+
     (order.needsApproval?' · Нужно согласовать тираж':'');
 }

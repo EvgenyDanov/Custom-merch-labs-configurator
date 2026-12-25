@@ -18,6 +18,7 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
         createdAt: order.createdAt,
         customer: order.customer,
         product: order.productName,
+        ...(order.productMode ? {productMode:order.productMode,sizeMode:order.sizeMode} : {}),
         option: order.optionLabel,
         madeToOrder: order.madeToOrder,
         sewingMinimum: order.sewingMinimum,

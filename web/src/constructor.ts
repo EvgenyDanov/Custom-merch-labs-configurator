@@ -20,6 +20,7 @@ import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
 import { openSupplierPalettePicker } from './supplierPalettePicker';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
+import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
 // блокировщик может не пропустить как библиотеку Метрики, так и её загрузчик.
@@ -53,6 +54,14 @@ let busy = false;
 const labels = new Map<string, string>(); // подписи слоёв-изображений: имя файла, как загрузил клиент
 
 let safeZoneConfig={...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
+const currentMargin=()=>product ? effectiveSafeMargin(product,safeZoneConfig.safeMarginMm) : safeZoneConfig.safeMarginMm;
+function applySafeZoneSettings() {
+  const margin=currentMargin();
+  const generic=product && !isApparel(product);
+  editor?.setSafeZoneSettings({...safeZoneConfig,safeMarginMm:margin,
+    ...(generic ? {safeZoneMessage:'Принт выходит за границы зоны нанесения. Часть изображения будет обрезана.'} : {})});
+  preview?.setSafeMargin(margin);
+}
 let privacyPolicyUrl=defaultBranding.privacyPolicyUrl;
 let editor: Editor2D;
 let preview: Preview3D;
@@ -131,6 +140,7 @@ async function refreshPrice(requireSave = false) {
     priceError = e instanceof ApiError ? e.message : 'Не удалось посчитать цену.';
   }
   renderPrice();
+  if(product && !isApparel(product)) renderActions();
 }
 
 // ---------- действия ----------
@@ -189,7 +199,7 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
   const n = state.layers.filter((x) => x.pieceId === l.pieceId).length % 6;
   l = { ...l, cx: l.cx + n * 10, cy: l.cy + n * 10 };
   const piece = product?.pieces.find(p => p.id === l.pieceId);
-  const angle = piece ? piece.layout?.rotation ?? defaultRotation(piece) : 0;
+  const angle = piece ? piece.layout?.rotation ?? defaultRotation(piece,!product||isApparel(product)) : 0;
   const layer: Layer = { id: uuid(), visible: true, rotation: angle === 270 ? 90 : -angle, ...l } as Layer;
   state.layers.push(layer);
   editor.setLayers(state.layers);
@@ -200,12 +210,16 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
 
 async function addImage(file: File) {
   if (!product || !editor.placementArea()) return;
+  const targetProduct=product;
+  const targetZone=!isApparel(product)?editor.placementArea()?.piece.id:undefined;
   if (state.layers.length >= 50) return toast('Слишком много слоёв (максимум 50).', true);
   try {
     const up = await uploadPrint(file);
-    const z = editor.placementArea()!;
+    if(targetZone && (!product || product.id!==targetProduct.id || product.version!==targetProduct.version)) return;
+    const z = editor.placementArea(targetZone);
+    if (!z) return;
     const ratio = up.heightPx / up.widthPx;
-    const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
+    const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece,!product||isApparel(product))) % 180 !== 0;
     const w = Math.min((sideways ? z.h : z.w)*0.7, (sideways ? z.w : z.h)*0.9/ratio);
     labels.set(up.file, file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Изображение');
     addLayer({ pieceId: z.piece.id, type: 'image', file: up.file, cx: z.x + z.w / 2, cy: z.y + z.h / 2, width: w, height: w * ratio, srcWidthPx: up.widthPx, srcHeightPx: up.heightPx });
@@ -244,7 +258,7 @@ function addText(text: string, color: string) {
   if (!z || !text) return false;
   if (state.layers.length >= 50) { toast('Слишком много слоёв (максимум 50).', true); return false; }
   const c = document.createElement('canvas').getContext('2d')!;
-  const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece)) % 180 !== 0;
+  const sideways = (z.piece.layout?.rotation ?? defaultRotation(z.piece,!product||isApparel(product))) % 180 !== 0;
   const typography = {...DEFAULT_TYPOGRAPHY};
   const lines = text.split(/\r?\n/);
   const lineCount = 1 + (lines.length - 1) * typography.lineHeight;
@@ -417,7 +431,7 @@ function orderDialog() {
             const id = await ensureSaved();
             const r = await api<{ orderId: number; price: { total: number } | null }>(`/api/projects/${id}/order`, {
               method: 'POST',
-              json: { ...body(), safeMarginMm:safeZoneConfig.safeMarginMm, ...values, comment: comment.value },
+              json: { ...body(), safeMarginMm:currentMargin(), ...values, comment: comment.value },
             });
             dlg.close();
             dlg.remove();
@@ -430,7 +444,7 @@ function orderDialog() {
         },
       },
       h('h2', {}, 'Оставить заявку'),
-      h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт. · ${sizeSummary()}`,
+      h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт.${sizeMode(product!)==='fixed'?'':' · '+sizeSummary()}`,
         priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
           : 'Ориентировочно ' + rub(priceResp.price.total))),
@@ -476,13 +490,30 @@ function quantityTable(p:Product) {
     schedulePrice();
     renderPrice();
   }
+  if (sizeMode(p)==='fixed') {
+    const input=h('input',{type:'number',min:0,max:100000,step:1,inputMode:'numeric',
+      value:state.quantity,'aria-label':'Количество изделий'});
+    input.onfocus=()=>input.select();
+    input.oninput=()=>{
+      const n=Math.min(100000,Math.max(0,Math.floor(Number(input.value)||0)));
+      if (input.value!=='' && Number(input.value)!==n) input.value=String(n);
+      counts[state.size]=n;
+      update();
+    };
+    input.onblur=()=>input.value=String(state.quantity);
+    total.textContent='Итого '+state.quantity.toLocaleString('ru-RU')+' шт.';
+    return section('Параметры заказа',h('div',{class:'qty-table'},h('label',{class:'qty-row'},
+      h('span',{},'Количество, шт.'),input),total));
+  }
+  const dimensions=sizeMode(p)==='dimensions';
+  const sizeTitle=dimensions?'Габариты изделия':'Размерная сетка';
   const buttons=new Map<string,HTMLButtonElement>();
   const base=p.sizes.find(s=>s.name===baseSize(p))!;
   const ref=referenceMeasures(p,base);
   const measures=p.sizes.map(s=>s===base && p.sizes.length>1 ? ref : s);
   const columns=([
     ['widthCm','Ширина'],['lengthCm','Длина'],['sleeveCm','Рукав']
-  ] as const).filter(([key])=>measures.some(s=>s[key]));
+  ] as const).filter(([key])=>(!dimensions || key!=='sleeveCm') && measures.some(s=>s[key])).map(([key,title])=>[key,dimensions&&key==='lengthCm'?'Высота':title] as const);
   function showGrid() {
     let estimated=false;
     const body=p.sizes.map((s,i)=>h('tr',{class:s.name===state.size?'current':''},
@@ -492,13 +523,13 @@ function quantityTable(p:Product) {
         if (approx) estimated=true;
         return h('td',{},value ? (approx?'≈ ':'')+fmt(value) : '—');
       })));
-    const dialog=h('dialog',{class:'size-chart','aria-label':'Размерная сетка'},
-      h('div',{class:'row'},h('h2',{class:'grow'},'Размерная сетка'),
+    const dialog=h('dialog',{class:'size-chart','aria-label':sizeTitle},
+      h('div',{class:'row'},h('h2',{class:'grow'},sizeTitle),
         h('button',{class:'small','aria-label':'Закрыть',onclick:()=>dialog.close()},'✕')),
-      h('p',{class:'muted'},p.name+' · мерки в см'),
+      h('p',{class:'muted'},p.name+(dimensions?' · габариты в см':' · мерки в см')),
       h('table',{},h('thead',{},h('tr',{},h('th',{},'Размер'),...columns.map(([,title])=>h('th',{},title)))),
         h('tbody',{},...body)),
-      estimated && h('p',{class:'small-t muted'},'≈ Приблизительные мерки по лекалам.'));
+      estimated && h('p',{class:'small-t muted'},dimensions?'≈ Приблизительные габариты.':'≈ Приблизительные мерки по лекалам.'));
     dialog.onclose=()=>dialog.remove();
     document.body.append(dialog);
     dialog.showModal();
@@ -537,9 +568,9 @@ function quantityTable(p:Product) {
     return h('div',{class:'qty-row'},button,input);
   });
   total.textContent='Итого '+state.quantity.toLocaleString('ru-RU')+' шт.';
-  table.append(h('div',{class:'qty-row small-t muted'},h('span',{},'Размер'),h('span',{},'Количество, шт.')),...rows,total);
-  const block=section('Параметры заказа',table,h('div',{class:'muted small-t'},'Нажмите на размер для просмотра макета. Габариты принта сохранятся.'));
-  if (columns.length) table.prepend(h('button',{class:'size-link',onclick:showGrid},'Размерная сетка'));
+  table.append(h('div',{class:'qty-row small-t muted'},h('span',{},dimensions?'Габариты':'Размер'),h('span',{},'Количество, шт.')),...rows,total);
+  const block=section('Параметры заказа',table,h('div',{class:'muted small-t'},dimensions?'Нажмите на вариант габаритов для просмотра макета. Размеры принта сохранятся.':'Нажмите на размер для просмотра макета. Габариты принта сохранятся.'));
+  if (columns.length) table.prepend(h('button',{class:'size-link',onclick:showGrid},sizeTitle));
   return block;
 }
 
@@ -601,7 +632,7 @@ function renderSide() {
         h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
-      h('button',{type:'button',class:'small supplier-palette-button',onclick:()=>{
+      productMode(p)!=='volume' && h('button',{type:'button',class:'small supplier-palette-button',onclick:()=>{
         const productId=p.id, optionId=state.optionId;
         openSupplierPalettePicker(productId,optionId,state.supplierColor,source=>{
           if(product?.id!==productId||state.optionId!==optionId)return;
@@ -612,7 +643,7 @@ function renderSide() {
       h('div',{class:'small-t muted supplier-color-name',id:'supplier-color-name',hidden:true}),
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
     quantityTable(products.find(x=>x.id===p.id)!),
-    h('div',{class:'row small-t'},h('span',{class:'muted grow'},'Техника печати'),h('strong',{},state.technique)),
+    h('div',{class:'row small-t'},h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique)),
     h('div', { id: 'price' }),
     offerNote,
     h('div', { class: 'actions', id: 'actions' }),
@@ -628,7 +659,7 @@ function renderSide() {
   renderActions();
 }
 
-function section(title: string, ...children: Array<Node | string>) {
+function section(title: string, ...children: Array<Node | string | null | false>) {
   return h('div', { class: 'sec' }, h('h3', {}, title), ...children);
 }
 
@@ -638,8 +669,9 @@ function layersSection() {
   const colorIn = h('input', { type: 'color', value: isDarkColor(garment) ? '#ffffff' : '#111111', 'aria-label': 'Цвет надписи' });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
   return section('Принты',
+    product && !isApparel(product) ? h('div',{id:'zone-picker'}) : null,
     h('div', { class: 'row' }, h('button', { class: 'grow', onclick: () => file.click() }, '＋ Изображение'), file),
-    h('div', { class: 'muted small-t' }, 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
+    h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Выберите зону нанесения или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
     h('div', { class: 'new-text-print' }, textIn, h('div', { class: 'row' }, colorIn, h('button', { class: 'grow', onclick: () => { if (addText(textIn.value, colorIn.value)) textIn.value=''; } }, 'Добавить'))),
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
 }
@@ -648,7 +680,20 @@ function layerTitle(l: Layer): string {
   return l.type === 'text' ? `«${(l.text ?? '').replace(/\s+/g,' ')}»` : (l.file && labels.get(l.file)) || 'Изображение';
 }
 
+function renderZonePicker() {
+  const box=document.getElementById('zone-picker');
+  if(!box || !product) return;
+  const zones=product.pieces.filter(piece=>piece.printable!==false);
+  box.replaceChildren(h('div',{class:'muted small-t'},'Зона нанесения'),
+    h('div',{style:{display:'flex',flexWrap:'wrap',gap:'4px',marginTop:'4px'},role:'group','aria-label':'Зоны нанесения'},
+      ...zones.map(piece=>h('button',{class:'small chip',type:'button','aria-pressed':String(piece.id===editor.activePieceId),onclick:()=>{
+        editor.setActivePiece(piece.id);
+        editor.select(null);
+      }},piece.name))));
+}
+
 function renderLayers() {
+  renderZonePicker();
   const box = document.getElementById('layers');
   if (!box || !product) return;
   box.replaceChildren();
@@ -829,13 +874,13 @@ function renderProps() {
     h('div', { class: 'grid2' },
       num('w', `Ширина, ${unitLabel()}`, (v) => { if (v < 1) return; l.width = v / k; if (l.type === 'image') l.height = l.width * ratio; apply(); }),
       num('h', `Высота, ${unitLabel()}`, (v) => { if (v < 1) return; l.height = v / k; if (l.type === 'image') l.width = l.height / ratio; apply(); }),
-      num('x', `Центр от края детали, ${unitLabel()}`, (v) => { l.cx = v / k; apply(); }),
-      num('y', `Центр от верха детали, ${unitLabel()}`, (v) => { l.cy = v / k; apply(); })),
+      num('x', `Центр от края ${isApparel(product)?'детали':'зоны'}, ${unitLabel()}`, (v) => { l.cx = v / k; apply(); }),
+      num('y', `Центр от верха ${isApparel(product)?'детали':'зоны'}, ${unitLabel()}`, (v) => { l.cy = v / k; apply(); })),
     h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { l.rotation = v; apply(); })),
     h('div', { id: 'metrics', class: 'metrics', 'aria-live': 'polite' }),
     h('div', { class: 'row' },
-      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; apply(); rememberDesign(); renderPropsValues(); } }, 'По центру детали ↔'),
-      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; l.cy = piece.height / 2; apply(); rememberDesign(); renderPropsValues(); } }, 'В центр детали'))));
+      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; apply(); rememberDesign(); renderPropsValues(); } }, isApparel(product)?'По центру детали ↔':'По центру зоны ↔'),
+      h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; l.cy = piece.height / 2; apply(); rememberDesign(); renderPropsValues(); } }, isApparel(product)?'В центр детали':'В центр зоны'))));
   renderPropsValues();
 }
 
@@ -871,10 +916,10 @@ function pieceInfo(): HTMLElement {
   const k = scale();
   return h('div', { class: 'props' },
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelectEl()),
-    h('b', {}, `Деталь «${piece.name}», размер ${state.size}`),
+    h('b', {}, `${product && !isApparel(product)?'Зона':'Деталь'} «${piece.name}»${product && sizeMode(product)==='fixed'?'':', размер '+state.size}`),
     h('div', { class: 'metrics' },
-      metricRow('Габарит детали', `${fmtU(piece.width * k)} × ${fmtU(piece.height * k)}`),
-      ...(piece.centerlineX === undefined && piece.necklineY === undefined ? [] : [metricRow('Контрольные линии', [piece.necklineY !== undefined ? `горловина на ${fmtU(piece.necklineY * k)} от верха` : '', piece.centerlineX !== undefined ? `центр на ${fmtU(piece.centerlineX * k)} от края` : ''].filter(Boolean).join('; '))])),
+      metricRow(product && !isApparel(product)?'Габарит зоны':'Габарит детали', `${fmtU(piece.width * k)} × ${fmtU(piece.height * k)}`),
+      ...(piece.centerlineX === undefined && (product && !isApparel(product) || piece.necklineY === undefined) ? [] : [metricRow('Контрольные линии', [(product && isApparel(product) && piece.necklineY !== undefined) ? `горловина на ${fmtU(piece.necklineY * k)} от верха` : '', piece.centerlineX !== undefined ? `центр на ${fmtU(piece.centerlineX * k)} от края` : ''].filter(Boolean).join('; '))])),
     h('div', { class: 'muted small-t' }, 'Нажмите на принт, чтобы изменить размер и угол поворота. Перетащите сам принт, чтобы переместить его.'));
 }
 function unitSelectEl() {
@@ -891,18 +936,19 @@ function renderMetrics(l: Layer) {
   if (!piece) return;
   const k = scale();
   const m = printMetrics(piece, l);
+  const generic=!isApparel(product);
   const rows: HTMLElement[] = [metricRow('Размер принта', `${fmtU(l.width * k)} × ${fmtU(l.height * k)}`)];
   if (Math.abs(l.rotation % 90) > 0.01) rows.push(metricRow('Габарит с поворотом', `${fmtU(m.width * k)} × ${fmtU(m.height * k)}`));
-  if (m.neckline) rows.push(metricRow('От линии горловины до верха', `${fmtU(Math.abs(m.neckline.distance) * k)}${m.neckline.distance < -0.05 ? ' (выше линии)' : m.neckline.distance > 0.05 ? ' (ниже линии)' : ' (на линии)'}`));
+  if (!generic && m.neckline) rows.push(metricRow('От линии горловины до верха', `${fmtU(Math.abs(m.neckline.distance) * k)}${m.neckline.distance < -0.05 ? ' (выше линии)' : m.neckline.distance > 0.05 ? ' (ниже линии)' : ' (на линии)'}`));
   if (m.center) {
     rows.push(m.center.straddles
-      ? metricRow('От центра детали', `слева ${fmtU(m.center.toLeft * k)}, справа ${fmtU(m.center.toRight * k)}${Math.abs(m.center.offset) < 0.05 ? ' — по центру' : ''}`)
+      ? metricRow(generic?'От центра зоны':'От центра детали', `слева ${fmtU(m.center.toLeft * k)}, справа ${fmtU(m.center.toRight * k)}${Math.abs(m.center.offset) < 0.05 ? ' — по центру' : ''}`)
       : metricRow('От центра до края принта', `${fmtU(m.center.nearest * k)} (${m.center.side === 'right' ? 'правее' : 'левее'} центра)`));
   }
-  rows.push(metricRow('До краёв детали', `слева ${fmtU(m.gaps.left * k)}, сверху ${fmtU(m.gaps.top * k)}, справа ${fmtU(m.gaps.right * k)}, снизу ${fmtU(m.gaps.bottom * k)}`));
-  if (m.overhang > 0) rows.push(metricRow('Положение', `принт выступает за деталь на ${fmtU(m.overhang * k)}`, 'bad'));
-  else if (m.outsideRatio > 0.05) rows.push(metricRow('Положение', `${Math.round(m.outsideRatio * 100)}% принта вне контура детали`, 'bad'));
-  else rows.push(metricRow('Положение', 'в пределах контура детали', 'good'));
+  rows.push(metricRow(generic?'До краёв зоны':'До краёв детали', `слева ${fmtU(m.gaps.left * k)}, сверху ${fmtU(m.gaps.top * k)}, справа ${fmtU(m.gaps.right * k)}, снизу ${fmtU(m.gaps.bottom * k)}`));
+  if (m.overhang > 0) rows.push(metricRow('Положение', `принт выступает за ${generic?'зону':'деталь'} на ${fmtU(m.overhang * k)}`, 'bad'));
+  else if (m.outsideRatio > 0.05) rows.push(metricRow('Положение', `${Math.round(m.outsideRatio * 100)}% принта вне контура ${generic?'зоны':'детали'}`, 'bad'));
+  else rows.push(metricRow('Положение', generic?'в пределах контура зоны':'в пределах контура детали', 'good'));
   box.replaceChildren(...rows);
 }
 
@@ -912,7 +958,7 @@ function renderPrice() {
   box.replaceChildren();
   const r = priceResp;
   const card = h('div', { class: 'price', 'aria-live': 'polite' });
-  if (!state.quantity) card.append(h('div',{class:'muted'},'Укажите тираж по размерам для расчёта цены.'));
+  if (!state.quantity) card.append(h('div',{class:'muted'},product && sizeMode(product)==='fixed'?'Укажите количество для расчёта цены.':'Укажите тираж по размерам для расчёта цены.'));
   else if (priceError) card.append(h('div', { class: 'err' }, priceError));
   else if (!r) card.append(h('div', { class: 'muted' }, 'Считаем…'));
   else if (r.price) {
@@ -924,7 +970,7 @@ function renderPrice() {
       h('div', { class: 'muted small-t' }, `В среднем ${rub(p.perItem)}/шт. · ${p.qty} шт.`),
       h('table', {class:'breakdown'}, h('tbody',{},
         h('tr',{},h('td',{},'Изделия'),h('td',{},printOnly ? 'по запросу' : rub(p.garmentTotal!))),
-        h('tr',{},h('td',{},'ДТФ-печать'),h('td',{},rub(p.printTotal ?? p.total))),
+        h('tr',{},h('td',{},state.technique),h('td',{},rub(p.printTotal ?? p.total))),
         ...p.lines.flatMap(l=>{
           const dims=fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см';
           // Старые ответы сервера и одиночные нанесения сохраняют прежнюю компактную строку.
@@ -944,10 +990,16 @@ function renderPrice() {
       ...p.notes.map((n) => h('div', { class: 'muted small-t' }, n)),
       h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
-    const unit=product && garmentPrice(product,state,state.quantity);
-    if (unit) card.append(h('strong',{},'Изделия без печати'),h('div',{class:'total'},rub(unit*state.quantity)),
-      h('div',{class:'muted small-t'},rub(unit)+' × '+state.quantity+' шт. · Печать рассчитывается отдельно.'));
-    else card.append(h('div', { class: 'muted' }, 'Цена не рассчитана'));
+    if (product && printPricingMode(product)==='quote' && !r.problems.length) {
+      card.append(h('strong',{},'Стоимость по запросу'),
+        h('div',{class:'muted small-t'},state.technique+' · '+state.quantity+' шт.'),
+        h('div',{class:'muted small-t'},'Отправьте макет, менеджер рассчитает итоговую стоимость.'));
+    } else {
+      const unit=product && garmentPrice(product,state,state.quantity);
+      if (unit) card.append(h('strong',{},'Изделия без печати'),h('div',{class:'total'},rub(unit*state.quantity)),
+        h('div',{class:'muted small-t'},rub(unit)+' × '+state.quantity+' шт. · Печать рассчитывается отдельно.'));
+      else card.append(h('div', { class: 'muted' }, 'Цена не рассчитана'));
+    }
   }
   const msgs = [...(r?.problems ?? []).map((m) => ['err', m]), ...(r?.warnings ?? []).map((m) => ['warn', m])];
   if (msgs.length) card.append(h('div', { class: 'msgs' }, ...msgs.map(([c, m]) => h('div', { class: c }, m))));
@@ -958,7 +1010,8 @@ function renderActions() {
   const box = document.getElementById('actions');
   if (!box) return;
   const approval=product && sewing(product,state).needsApproval;
-  const hasPrints = state.layers.some((l) => l.visible);
+  const hasPrints = state.layers.some((l) => l.visible) &&
+    (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0);
   box.replaceChildren(
     h('button', { class: 'primary', disabled: busy || !hasPrints || !state.quantity, onclick: orderDialog }, approval ? 'Отправить на согласование' : 'Оставить заявку'),
     h('button', { disabled: busy, onclick: () => guard(copyLink) }, 'Скопировать ссылку'),
@@ -990,19 +1043,27 @@ function setProduct(p: Product, s: State) {
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
   if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
-  if (!p.techniques.includes(state.technique)) state.technique = p.techniques[0] ?? '';
-  state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? 0]));
+  state.technique=printTechniqueName(p);
+  state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? (sizeMode(p)==='fixed'?state.quantity:0)]));
   state.quantity=Object.values(state.sizeQuantities).reduce((a,b)=>a+b,0);
   product=sizedProduct(p,state.size);
   edits.length=0;
   cursor=-1;
   rememberDesign();
   editor.setProduct(product);
+  applySafeZoneSettings();
   editor.setMeasurementUnit(displayUnit, unitFactor());
   editor.setGarmentScale(1);
   editor.setColor(state.color);
   editor.setLayers(state.layers);
   preview.setProduct(product);
+  const apparel=isApparel(product);
+  $('face-front').textContent=apparel?'Перед':'Спереди';
+  $('face-back').textContent=apparel?'Спина':'Сзади';
+  $('face-left').hidden=apparel;
+  $('face-right').hidden=apparel;
+  const mobile2d=$('tabs-m').querySelector('button');
+  if(mobile2d) mobile2d.textContent=apparel?'Выкройка':'Зоны';
   preview.setColor(state.color);
   preview.setLayers(state.layers);
   priceResp = null;
@@ -1114,6 +1175,12 @@ async function boot() {
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
   };
   editor.onSelect = () => { renderLayers(); renderProps(); };
+  editor.onPiece = () => { renderZonePicker(); renderProps(); };
+  preview.enableMeshSelection(key=>{
+    if(!product || isApparel(product))return;
+    const binding=product.glbBindings?.find(b=>b.mesh===key && b.role==='print');
+    if(binding?.pieceId){editor.setActivePiece(binding.pieceId);editor.select(null);}
+  });
   window.addEventListener('focus',()=>void refreshTextFontCatalog().then(changed=>{
     if (!changed) return;
     const select=document.querySelector<HTMLSelectElement>('select[data-text-font]');
@@ -1124,6 +1191,9 @@ async function boot() {
   }));
   $('face-front').onclick = () => preview.face('front');
   $('face-back').onclick = () => preview.face('back');
+  $('face-back').after(
+    h('button',{class:'small',type:'button',hidden:true,id:'face-left',onclick:()=>preview.face('left')},'Слева'),
+    h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'));
 
   // переключатель 2D/3D на телефоне
   const tabs = $('tabs-m');
@@ -1143,7 +1213,13 @@ async function boot() {
   pane2d.addEventListener('dragenter', (e) => { e.preventDefault(); depth++; pane2d.classList.add('dragging'); });
   pane2d.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; pane2d.classList.remove('dragging'); } });
   pane2d.addEventListener('dragover', (e) => e.preventDefault());
-  pane2d.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; pane2d.classList.remove('dragging'); const f = e.dataTransfer?.files?.[0]; if (f) addImage(f); });
+  pane2d.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; pane2d.classList.remove('dragging'); const f = e.dataTransfer?.files?.[0]; if (f) {
+    if(product && !isApparel(product)) {
+      const zone=editor.pieceAtScreenPoint(e.clientX,e.clientY);
+      if(zone){editor.setActivePiece(zone);editor.select(null);}
+    }
+    addImage(f);
+  } });
 
   window.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
@@ -1207,11 +1283,10 @@ watchBranding(brand, b => {
   privacyPolicyUrl=parsePrivacyPolicyUrl(b.privacyPolicyUrl) ?? defaultBranding.privacyPolicyUrl;
   document.querySelectorAll<HTMLAnchorElement>('.privacy-note a').forEach(a=>a.href=privacyPolicyUrl);
   const next=normalizePrintSafeZoneSettings(b);
-  const marginChanged=brandingLoaded && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
+  const marginChanged=brandingLoaded && (!product || isApparel(product)) && next.safeMarginMm!==safeZoneConfig.safeMarginMm;
   brandingLoaded=true;
   safeZoneConfig=next;
-  editor?.setSafeZoneSettings(safeZoneConfig);
-  preview?.setSafeMargin(safeZoneConfig.safeMarginMm);
+  applySafeZoneSettings();
   if (marginChanged && product) schedulePrice();
   offerNote.replaceChildren(b.offerUrl
     ? h('a', { href: b.offerUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Публичная оферта')

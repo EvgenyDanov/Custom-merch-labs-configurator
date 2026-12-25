@@ -3,6 +3,8 @@ import { sewingLabel } from '../../shared/productOptions';
 import { DTF_NAME } from '../../shared/dtf';
 import { isSleeve, sleeveAxis } from '../../shared/sizing';
 import { productGrid } from './productGrid';
+import { isApparel, sizeMode } from '../../shared/productMode';
+import { productConfigEditor, productModeLabel } from './productConfigEditor';
 import { dtfEditor } from './dtfEditor';
 import { telegramProfile } from '../../shared/contact';
 import { ApiError, api, download, h, setAdminToken, uuid } from './api';
@@ -130,7 +132,7 @@ function contourSvg(contour: Array<[number, number]>, w: number, h_: number) {
 }
 
 type Attach = (patternId:string, pieceIndexes:number[]) => Promise<void>;
-function patternsView(main: HTMLElement, attach: Attach) {
+function patternsView(main: HTMLElement, attach: Attach, generic=()=>false) {
   const file = h('input', { type: 'file', accept: '.svg,image/svg+xml', 'aria-label': 'Файл лекал SVG' });
   const out = h('div');
   const list = h('div');
@@ -163,20 +165,20 @@ function patternsView(main: HTMLElement, attach: Attach) {
       const apply = h('button', { class: 'small', onclick: () => {
         // Масштаб один на весь чертёж: по введённой ширине или высоте любой детали пересчитываются все.
         const factor = rw.value ? Number(rw.value) / pc.width : rh.value ? Number(rh.value) / pc.height : 0;
-        if (!(factor > 0) || !Number.isFinite(factor)) return toast('Введите реальную ширину или высоту детали в мм.', true);
+        if (!(factor > 0) || !Number.isFinite(factor)) return toast(generic()?'Введите реальную ширину или высоту зоны в мм.':'Введите реальную ширину или высоту детали в мм.', true);
         manual.value = '';
         check(r.mmPerUnit * factor);
       } }, 'Применить');
       return h('tr', {}, h('td', {}, h('b', {}, pc.name)), h('td', {}, `${Math.round(pc.width * 10) / 10} × ${Math.round(pc.height * 10) / 10} мм`), h('td', {}, rw), h('td', {}, rh), h('td', {}, apply));
     });
     return h('div', { class: 'card', style: { background: 'var(--panel-2)' } },
-      h('h2', {}, `Проверьте размеры: деталей ${r.pieces.length}, 1 единица SVG = ${Math.round(r.mmPerUnit * 10000) / 10000} мм`),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Сверьте габариты с реальными. Если они не совпадают, введите настоящую ширину или высоту любой детали (например, перед футболки) и нажмите «Применить»: масштаб пересчитается для всего чертежа. Масштаб единый, пропорции деталей не искажаются.'),
+      h('h2', {}, `Проверьте размеры: ${generic()?'зон':'деталей'} ${r.pieces.length}, 1 единица SVG = ${Math.round(r.mmPerUnit * 10000) / 10000} мм`),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, generic()?'Сверьте размеры областей нанесения. Если они не совпадают, введите ширину или высоту любой зоны и нажмите «Применить». Масштаб единый, пропорции контуров сохраняются.':'Сверьте габариты с реальными. Если они не совпадают, введите настоящую ширину или высоту любой детали (например, перед футболки) и нажмите «Применить»: масштаб пересчитается для всего чертежа. Масштаб единый, пропорции деталей не искажаются.'),
       ...(r.warnings.length ? [h('ul', { class: 'warn small-t', style: { margin: 0 } }, ...r.warnings.map((w) => h('li', {}, w)))] : []),
-      ...((r as PatternFull & { hints?: Array<{ label: string; mmPerUnit: number; biggestMm: number }> }).hints?.length
+      ...(!generic()&&(r as PatternFull & { hints?: Array<{ label: string; mmPerUnit: number; biggestMm: number }> }).hints?.length
         ? [h('div', { class: 'warn small-t' }, 'Размеры деталей выглядят неправдоподобно для одежды. Возможно, чертёж сохранён с другим разрешением или в других единицах: ', ...(r as PatternFull & { hints: Array<{ label: string; mmPerUnit: number; biggestMm: number }> }).hints.map((hnt) => h('button', { class: 'small', style: { marginRight: '6px' }, onclick: () => { manual.value = ''; check(hnt.mmPerUnit); } }, `${hnt.label} (самая большая деталь ≈ ${hnt.biggestMm} мм)`)))]
         : []),
-      r.pieces.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...['Деталь', 'Сейчас', 'Реальная ширина', 'Реальная высота', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...rows))) : null,
+      r.pieces.length ? h('div', { class: 'scroll-x' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ...[generic()?'Зона':'Деталь', 'Сейчас', 'Реальная ширина', 'Реальная высота', ''].map((t) => h('th', {}, t)))), h('tbody', {}, ...rows))) : null,
       h('div', { class: 'row' }, h('span', { class: 'grow' }), h('button', { class: 'primary', disabled: !r.pieces.length, onclick: async () => {
         const f = file.files?.[0];
         if (!f) return;
@@ -185,19 +187,27 @@ function patternsView(main: HTMLElement, attach: Attach) {
         fd.append('mmPerUnit', String(r.mmPerUnit));
         try {
           const p = await api<PatternFull>('/api/admin/patterns', { method: 'POST', body: fd, admin: true });
-          out.replaceChildren(patternCard(p,attach));
+          out.replaceChildren(patternCard(p,attach,generic()));
           file.value = '';
           loadList();
         } catch (e) {
           err.replaceChildren(errorBlock(e));
         }
-      } }, 'Сохранить лекало с этими размерами')),
+      } }, generic()?'Сохранить SVG с этими размерами':'Сохранить лекало с этими размерами')),
       err);
   }
 
-  const upload = h('div', { class: 'card' },
-    h('h2', {}, 'Загрузить лекала (SVG)'),
-    h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Каждая замкнутая фигура верхнего уровня станет деталью. Имя берётся из id или названия слоя («Перед», «Спинка», «Рукав левый»). Сначала файл разбирается без сохранения: вы увидите реальные размеры деталей и сможете их поправить.'),
+  const uploadTitle=h('h2');
+  const uploadHint=h('p',{class:'muted small-t',style:{margin:0}});
+  function refreshLabels(){
+    uploadTitle.textContent=generic()?'Загрузить зоны нанесения (SVG)':'Загрузить лекала (SVG)';
+    uploadHint.textContent=generic()?'Каждая замкнутая фигура верхнего уровня станет зоной нанесения. Имя берётся из id или названия слоя. Укажите правильный масштаб SVG, чтобы получить производственные миллиметры.':'Каждая замкнутая фигура верхнего уровня станет деталью. Имя берётся из id или названия слоя («Перед», «Спинка», «Рукав левый»). Сначала файл разбирается без сохранения: вы увидите реальные размеры деталей и сможете их поправить.';
+    file.setAttribute('aria-label',generic()?'Файл зон нанесения SVG':'Файл лекал SVG');
+    const heading=list.querySelector('h2');
+    if(heading)heading.textContent=generic()?'Загруженные контуры SVG':'Загруженные лекала';
+    out.replaceChildren();
+  }
+  const upload=h('div',{class:'card'},uploadTitle,uploadHint,
     h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: () => check() }, 'Проверить размеры')),
     h('div', { class: 'grid2' }, field('Единицы чертежа в файле', unitPreset), field('или мм в одной единице SVG', manual)),
     out);
@@ -206,17 +216,19 @@ function patternsView(main: HTMLElement, attach: Attach) {
   async function loadList() {
     await guarded(main, async () => {
       const ps = await api<PatternInfo[]>('/api/admin/patterns', { admin: true });
-      list.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Загруженные лекала'), ps.length ? h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Файл'), h('th', {}, 'Деталей'), h('th', {}, 'Загружено'), h('th', {}))), h('tbody', {}, ...ps.map((p) => h('tr', {}, h('td', {}, p.originalName), h('td', {}, String(p.pieceCount)), h('td', {}, fmtDate(p.createdAt)), h('td', {}, h('button', { class: 'small', onclick: async () => { try { out.replaceChildren(patternCard(await api<PatternFull>(`/api/admin/patterns/${p.id}`, { admin: true }),attach)); out.scrollIntoView({ behavior: 'smooth' }); } catch (e) { toast(msg(e), true); } } }, 'Выбрать')))))) : h('div', { class: 'muted' }, 'Пока ничего не загружено.')));
+      list.replaceChildren(h('div', { class: 'card' }, h('h2', {}, generic()?'Загруженные контуры SVG':'Загруженные лекала'), ps.length ? h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', {}, 'Файл'), h('th', {}, 'Деталей'), h('th', {}, 'Загружено'), h('th', {}))), h('tbody', {}, ...ps.map((p) => h('tr', {}, h('td', {}, p.originalName), h('td', {}, String(p.pieceCount)), h('td', {}, fmtDate(p.createdAt)), h('td', {}, h('button', { class: 'small', onclick: async () => { try { out.replaceChildren(patternCard(await api<PatternFull>(`/api/admin/patterns/${p.id}`, { admin: true }),attach,generic())); out.scrollIntoView({ behavior: 'smooth' }); } catch (e) { toast(msg(e), true); } } }, 'Выбрать')))))) : h('div', { class: 'muted' }, 'Пока ничего не загружено.')));
     });
   }
+  refreshLabels();
   loadList();
+  return refreshLabels;
 }
 
-function patternCard(p: PatternFull, attach: Attach) {
+function patternCard(p: PatternFull, attach: Attach, generic=false) {
   const checks: HTMLInputElement[] = [];
   const err = h('div');
   return h('div', { class: 'card', style: { background: 'var(--panel-2)' } },
-    h('h2', {}, `Найдено деталей: ${p.pieces.length}, масштаб ${p.mmPerUnit} мм на единицу`),
+    h('h2', {}, `Найдено ${generic?'зон':'деталей'}: ${p.pieces.length}, масштаб ${p.mmPerUnit} мм на единицу`),
     ...(p.warnings.length ? [h('ul', { class: 'warn small-t', style: { margin: 0 } }, ...p.warnings.map((w) => h('li', {}, w)))] : []),
     h('div', { class: 'pieces-pick' }, ...p.pieces.map((pc, i) => {
       const c = h('input', { type: 'checkbox', checked: true, 'aria-label': pc.name });
@@ -276,7 +288,7 @@ function productsView(main: HTMLElement) {
         if (p.glbUrl) thumbs.observe(thumb);
         return h('div',{class:'row catalog-item','data-id':p.id,style:{padding:'12px 0',borderTop:'1px solid var(--line)',flexWrap:'wrap'}},thumb,
           h('div',{class:'grow',style:{flexBasis:'180px'}},h('h3',{},p.name),
-            h('div',{class:'muted small-t'},[p.kind,p.sizes.map(s=>s.name).join(' · ')].filter(Boolean).join(' / ')),
+            h('div',{class:'muted small-t'},[p.kind,!isApparel(p)?productModeLabel(p):'',sizeMode(p)==='fixed'?'':p.sizes.map(s=>s.name).join(' · ')].filter(Boolean).join(' / ')),
             h('div',{class:p.status==='published'?'ok':'muted'},p.status==='published'?'Опубликовано · v'+p.version+(p.dirty?' · есть правки':''):'Черновик')),
           h('button',{onclick:()=>openProduct(p.id)},'Редактировать'));
       }), !list.length && h('p',{class:'muted'},'Добавьте первое изделие. Лекала и модель можно загрузить позже.')));
@@ -292,10 +304,10 @@ async function openProduct(id: string) {
   });
 }
 
-function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
+function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, initialSelection?: string, initialMode=0) {
   preview?.dispose();
   preview = null;
-  let cur = ed.pieces[0]?.id ?? '';
+  let cur = ed.pieces.find(p=>p.id===initialSelection)?.id ?? ed.pieces[0]?.id ?? '';
   const status = h('div');
   let redraw3d = 0;
   const update3d = () => {
@@ -304,18 +316,25 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   };
 
   const piece = () => ed.pieces.find((p) => p.id === cur)!;
-  const frontOf = () => ed.pieces.find((p) => p.side === 'front') ?? ed.pieces[0];
+  const apparel = () => isApparel(ed);
   const layout = ed.pieces.length ? layoutEditor(ed, selectPiece) : null;
 
-    // --- общие свойства ---
+  // --- общие свойства ---
+  const configuration=productConfigEditor(ed,refreshProductMode);
+  const fabricField=field('Ткань', (() => {
+    const s = h('select', { 'aria-label':'Ткань' }, ...pricing.fabrics.map(f=>h('option',{value:f.name,selected:f.name===ed.fabric},f.name)));
+    s.addEventListener('change',()=>ed.fabric=s.value);
+    return s;
+  })());
+  const description=h('textarea',{value:ed.description??'',rows:3,maxLength:1000,
+    oninput:(e:Event)=>ed.description=(e.target as HTMLTextAreaElement).value});
   const general = h('div', { class: 'card' },
     h('h2', {}, ed.id ? 'Изделие' : 'Новое изделие'),
-    field('Тип изделия',h('input',{type:'text',value:ed.kind ?? '',placeholder:'Например, худи, шоппер или кружка',maxLength:60,oninput:(e:Event)=>ed.kind=(e.target as HTMLInputElement).value})),
-    h('div', { class: 'grid2' }, field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
-      field('Ткань', (() => { const s = h('select', { 'aria-label': 'Ткань' }, ...pricing.fabrics.map((f) => h('option', { value: f.name, selected: f.name === ed.fabric }, f.name))); s.addEventListener('change', () => (ed.fabric = s.value)); return s; })())),
-    field('Описание бланка для ТЗ', h('textarea', { value: ed.description ?? '', rows: 3, maxLength: 1000,
-      placeholder: 'Крой, состав и плотность ткани, обработка горловины, бирки…',
-      oninput: (e: Event) => { ed.description = (e.target as HTMLTextAreaElement).value; } })),
+    field('Категория изделия',h('input',{type:'text',value:ed.kind ?? '',placeholder:'Например, худи, шоппер или кружка',maxLength:60,oninput:(e:Event)=>ed.kind=(e.target as HTMLInputElement).value})),
+    field('Название', textInput(ed.name, (v) => (ed.name = v), 'Название')),
+    configuration.panel,
+    fabricField,
+    field('Описание бланка для ТЗ',description),
     // Загрузка пользовательской 3D-модели
     h('div', { class: 'field' },
       h('span', {}, '3D-модель (GLB)'),
@@ -344,7 +363,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
               if (!ed.pieces.length) return;
               renderPiece();
               preview?.setProduct(ed);
-              await autoMatch(false);
+              if (apparel()) await autoMatch(false);
             } catch (e) {
               status.textContent = 'Ошибка загрузки';
               status.style.color = 'var(--danger)';
@@ -353,14 +372,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
           } }, 'Загрузить GLB');
           return h('div', {}, fileInput, btn, status);
         })()),
-    ),
-    h('h3', {}, 'Техника печати'),
-    h('label',{class:'row'},h('input',{type:'checkbox',checked:ed.techniques.length>0,onchange:(e:Event)=>{
-      ed.techniques=(e.target as HTMLInputElement).checked?[DTF_NAME]:[];
-    }}), DTF_NAME));
+    ));
 
   // --- размеры ---
-  const {sizesBox,ratesBox,validateGrid,refreshGrid} = productGrid(ed);
+  const {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode} = productGrid(ed);
 
   // --- детали ---
   const pieceBox = h('div', { class: 'card' });
@@ -369,6 +384,8 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const fieldsBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } });
 
   const pieceTabs = h('div', {class:'chips'});
+  const pieceTitle=h('h2');
+  const modelHint=h('div',{class:'small-t muted',style:{textAlign:'center'}});
   const caption = h('div',{class:'mesh-caption small-t','aria-live':'polite'});
   const tools = h('div',{class:'nav'});
   const bindBox = h('div',{class:'binding-panel'});
@@ -380,7 +397,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     flash=window.setTimeout(()=>{if(mode===3&&model===preview)model?.highlightMeshes([]);},450);
   });
   const modes = ['Расстановка лекал','Параметры детали','Привязка к 3D','Материал'];
-  let mode = 0;
+  let mode = initialMode;
   let activeMesh: string | null = null;
   let calibration = false;
   const modeButtons = modes.map((name,i)=>h('button',{class:'small',onclick:()=>switchMode(i)},name));
@@ -396,7 +413,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     bindBox.classList.toggle('hidden',i!==2);
     material.panel.classList.toggle('hidden',i!==3);
     pieceTabs.classList.toggle('hidden',i===3);
-    if (i===3) preview?.setColor('#859994');
+    if (i===3 && apparel()) preview?.setColor('#859994');
     else preview?.setColor('#ffffff');
     preview?.setCalibration(i===2 && calibration);
     activeMesh = null;
@@ -438,7 +455,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   function highlightSelection() {
     if (mode===3) {
       preview?.highlightMeshes([]);
-      caption.textContent='Нейтральный цвет для просмотра фактуры. Приблизьте модель колёсиком.';
+      caption.textContent=apparel()?'Нейтральный цвет для просмотра фактуры. Приблизьте модель колёсиком.':'Просмотр исходного материала и фактуры модели.';
       return;
     }
     const meshes = report?.meshes ?? [];
@@ -449,7 +466,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     preview?.highlightMeshes(grid ? [] : visible);
     caption.textContent = !report ? '' : grid ? 'Калибровка · красная полоса сверху детали' :
       visible.length ? 'Подсвечено · '+selected.map(m=>m.name).join(', ') :
-      selected.length ? 'Эта часть модели скрыта' : 'У лекала нет привязки к 3D';
+      selected.length ? 'Эта часть модели скрыта' : apparel()?'У лекала нет привязки к 3D':'У зоны нет привязки к 3D';
     bindBox.querySelectorAll<HTMLElement>('[data-mesh]').forEach(row=>{
       row.classList.toggle('selected',selected.some(m=>m.key===row.dataset.mesh));
     });
@@ -472,12 +489,11 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     highlightSelection();
     if (preview || !layout) return;
     pieceBox.append(
-      h('header',{},h('h2',{},'Детали и 3D'),tools),
+      h('header',{},pieceTitle,tools),
       pieceTabs,
       h('div',{class:'pe'},
         h('div',{class:'piece-work'},layout.panel,view2d,bindBox,material.panel),
-        h('div',{class:'piece-model'},view3d,caption,
-          h('div',{class:'small-t muted',style:{textAlign:'center'}},'Нажмите на модель для выбора детали. Потяните, чтобы повернуть.'))),
+        h('div',{class:'piece-model'},view3d,caption,modelHint)),
       fieldsBox);
     switchMode(mode);
     preview = new Preview3D(view3d);
@@ -500,12 +516,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   }
 
   function renderFields(pc: Piece) {
-    const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', 'Левый рукав'], ['right', 'Правый рукав'], ['other', 'Другое']];
+    const sides: Array<[Piece['side'], string]> = [['front', 'Перед'], ['back', 'Спина'], ['left', apparel()?'Левый рукав':'Левая сторона'], ['right', apparel()?'Правый рукав':'Правая сторона'], ['other', apparel()?'Другое':'Произвольная зона']];
     const side = h('select', { 'aria-label': 'Сторона' }, ...sides.map(([v, n]) => h('option', { value: v, selected: v === pc.side }, n)));
     side.addEventListener('change', () => { pc.side = side.value as Piece['side']; layout?.refresh(); refreshGrid(); renderFields(pc); });
     fieldsBox.replaceChildren(
-      h('div', { class: 'grid2' }, field('Название детали', textInput(pc.name, (v) => { pc.name = v; updateTabs(); layout?.refresh(); refreshGrid(); }, 'Название детали', 80)), field('Сторона', side)),
-      ...(isSleeve(pc) ? [field('Направление длины рукава C на исходной детали',h('select',{
+      h('div', { class:'grid2' }, field(apparel()?'Название детали':'Название зоны', textInput(pc.name,v=>{pc.name=v;updateTabs();layout?.refresh();refreshGrid();},apparel()?'Название детали':'Название зоны',80)),field('Сторона',side)),
+      ...(apparel() && isSleeve(pc) ? [field('Направление длины рукава C на исходной детали',h('select',{
         onchange:(e:Event)=>{
           pc.sleeveAxis=((e.target as HTMLSelectElement).value || undefined) as Piece['sleeveAxis'];
           refreshGrid();
@@ -515,14 +531,14 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
         h('option',{value:'y',selected:pc.sleeveAxis==='y'},'По высоте детали')))] : []),
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: () => duplicate(pc, false) }, '⧉ Дублировать'),
-        h('button', { class: 'small', title: 'Левый рукав → правый: контур и линии отражаются', onclick: () => duplicate(pc, true) }, '⇋ Зеркальная копия'),
-        h('button', { class: 'small danger', disabled: ed.pieces.length <= 1, onclick: () => removePiece(pc) }, '✕ Удалить деталь')),
-      h('h3', {}, 'Реальный размер детали'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Потяните синий квадрат в правом нижнем углу схемы или введите размер: пропорции сохраняются, линии пересчитываются.'),
+        h('button', { class:'small', title:apparel()?'Левый рукав → правый: контур и линии отражаются':'Отразить контур зоны', onclick:()=>duplicate(pc,true)},'⇋ Зеркальная копия'),
+        h('button', {class:'small danger',disabled:apparel() && ed.pieces.length<=1,onclick:()=>removePiece(pc)}, apparel()?'✕ Удалить деталь':'✕ Удалить зону')),
+      h('h3', {}, apparel()?'Реальный размер детали':'Реальный размер области нанесения'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, apparel()?'Потяните синий квадрат в правом нижнем углу схемы или введите размер: пропорции сохраняются, линии пересчитываются.':'Вводите ширину и высоту зоны отдельно, либо потяните угол для пропорционального масштабирования. Изменение размера зоны не изменяет габариты изделия.'),
       h('div', { class: 'grid2' },
-        field('Ширина, мм', commitNum(pc.width, (v) => resizePiece(pc.id, v / pc.width), 'Ширина детали, мм')),
-        field('Высота, мм', commitNum(pc.height, (v) => resizePiece(pc.id, v / pc.height), 'Высота детали, мм'))),
-      h('h3', {}, 'Контрольные линии для размерных отступов'),
+        field('Ширина, мм', commitNum(pc.width,v=>apparel()?resizePiece(pc.id,v/pc.width):resizeZone(pc,v,pc.height), apparel()?'Ширина детали, мм':'Ширина зоны, мм')),
+        field('Высота, мм', commitNum(pc.height,v=>apparel()?resizePiece(pc.id,v/pc.height):resizeZone(pc,pc.width,v), apparel()?'Высота детали, мм':'Высота зоны, мм'))),
+      ...(apparel() ? [h('h3', {}, 'Контрольные линии для размерных отступов'),
       h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Линии центра детали и горловины задаются прямо на схеме: добавьте и перетащите. Центральная линия прилипает к середине детали. От них клиент видит отступы принта.'),
       h('div', { class: 'row' },
         pc.centerlineX === undefined
@@ -530,10 +546,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
           : h('button', { class: 'small', onclick: () => { pc.centerlineX = undefined; drawPieceSchema(pc); renderFields(pc); } }, '✕ Убрать центральную линию'),
         pc.necklineY === undefined
           ? h('button', { class: 'small', onclick: () => { pc.necklineY = Math.round(pc.height * 0.12 * 2) / 2; drawPieceSchema(pc); renderFields(pc); } }, '＋ Линия горловины')
-          : h('button', { class: 'small', onclick: () => { pc.necklineY = undefined; drawPieceSchema(pc); renderFields(pc); } }, '✕ Убрать линию горловины')),
+          : h('button', { class: 'small', onclick: () => { pc.necklineY = undefined; drawPieceSchema(pc); renderFields(pc); } }, '✕ Убрать линию горловины'))] : []),
       h('h3', {}, 'Печать'),
-      h('label', { class: 'row' }, (() => { const c = h('input', { type: 'checkbox', checked: pc.printable !== false, 'aria-label': 'Печать разрешена' }); c.addEventListener('change', () => { pc.printable = c.checked ? undefined : false; update3d(); }); return c; })(), 'На деталь можно ставить принты'),
-      h('p', { class: 'muted small-t', style: { margin: 0 } }, 'Зон печати нет: клиент свободно ставит принт в любое место детали. Отключите печать для кантов и других деталей, которые не печатают.'));
+      h('label', { class: 'row' }, (() => { const c = h('input', { type: 'checkbox', checked: pc.printable !== false, 'aria-label': 'Печать разрешена' }); c.addEventListener('change', () => { pc.printable = c.checked ? undefined : false; update3d(); }); return c; })(), apparel()?'На деталь можно ставить принты':'Печать разрешена в этой зоне'),
+      h('p', { class: 'muted small-t', style: { margin: 0 } }, apparel()?'Зон печати нет: клиент свободно ставит принт в любое место детали. Отключите печать для кантов и других деталей, которые не печатают.':'Границы контура — допустимая область нанесения; дополнительный отступ задан в общих настройках изделия. Габариты изделия настраиваются отдельно.'));
   }
 
   /** Схема детали: зоны, линии центра и горловины двигаются мышью/пальцем, размеры видны стрелками, за угол детали меняется масштаб. */
@@ -591,7 +607,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
     // --- контрольные линии: тянутся мышью, у центра есть прилипание к середине детали ---
     const cap = (txt: string) => { const t = mk('text', { 'font-size': fs }, 'ctl-t'); t.textContent = txt; return t; };
-    if (pc.centerlineX !== undefined) {
+    if (apparel() && pc.centerlineX !== undefined) {
       const line = mk('line', {}, 'ctl'), hit = mk('line', {}, 'hit'), knob = mk('circle', { r: m * 0.02 }, 'knob'), t = cap('');
       const set = () => {
         const x = pc.centerlineX!;
@@ -606,7 +622,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       for (const el of [hit, knob]) drag(el, () => { x0 = pc.centerlineX!; }, (dx) => mv(dx), () => renderFields(pc));
       inner.append(hit, line, knob, t);
     }
-    if (pc.necklineY !== undefined) {
+    if (apparel() && pc.necklineY !== undefined) {
       const line = mk('line', {}, 'ctl'), hit = mk('line', {}, 'hit'), knob = mk('circle', { r: m * 0.02 }, 'knob'), t = cap('');
       const set = () => {
         const y = pc.necklineY!;
@@ -642,6 +658,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   // --- операции над деталями: всё сохраняется на сервере, затем детали обновляются из ответа ---
   function applyServerPieces(p: AdminProduct, select?: string) {
     ed.pieces = p.pieces;
+    ed.glbBindings=p.glbBindings;
     layout?.reset();
     ed.updatedAt = p.updatedAt;
     if (select) { cur = select; activeMesh = null; }
@@ -660,13 +677,22 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     }
   }
   const resizePiece = (id: string, factor: number) => pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${id}/resize`, { method: 'POST', admin: true, json: { factor } }));
+  const resizeZone=(pc:Piece,widthMm:number,heightMm:number)=>{
+    if(widthMm<1||widthMm>3000||heightMm<1||heightMm>3000)return toast('Размеры области нанесения: от 1 до 3000 мм.',true);
+    return pieceOp(()=>api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${pc.id}/resize`,{method:'POST',admin:true,json:{widthMm,heightMm}}));
+  };
   const rescaleAll = (factor: number) => pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/rescale`, { method: 'POST', admin: true, json: { factor } }));
   async function duplicate(pc: Piece, mirror: boolean) {
     const before = new Set(ed.pieces.map((x) => x.id));
     await pieceOp(() => api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${pc.id}/duplicate`, { method: 'POST', admin: true, json: { mirror } }), (p) => p.pieces.find((x) => !before.has(x.id))?.id);
-    if (ed.glbUrl) await autoMatch(true); // копии рукава сразу находят свободный меш модели
+    if (ed.glbUrl && apparel()) await autoMatch(true); // копии рукава сразу находят свободный меш модели
   }
   function removePiece(pc: Piece) {
+    if (!apparel()) {
+      if (!confirm(`Удалить зону «${pc.name}» и её привязки только из черновика?`)) return;
+      void act(async()=>{await save();return api<AdminProduct>(`/api/admin/products/${ed.id}/pieces/${pc.id}`,{method:'DELETE',admin:true});},'Зона удалена из черновика');
+      return;
+    }
     if (ed.pieces.length <= 1) return;
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
     layout?.reset();
@@ -685,6 +711,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   /** Сервер сопоставляет меши модели с деталями по форме развёртки; onlyFree — не трогать уже заданное. */
   async function autoMatch(onlyFree = false) {
+    if (!apparel()) return;
     if (!ed.glbUrl) return toast('Сначала загрузите GLB-модель.', true);
     try {
       const r = await api<{ bindings: NonNullable<Product['glbBindings']>; matches: Array<{ mesh: string; pieceId: string; score: number }>; scale?: { factor: number }; suggestions: Array<{ pieceId: string; name?: string; side?: Piece['side'] }> }>(`/api/admin/products/${ed.id}/automatch`, { method: 'POST', admin: true, json: { glbUrl: ed.glbUrl } });
@@ -740,12 +767,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
       const b = m.binding;
       const chooseMesh = () => focusMesh(m);
       const choices = [
-        ['fabric','Только цвет ткани'],['static','Сохранить материал (фурнитура)'],['hidden','Скрыть (манекен)']
+        ['fabric',apparel()?'Только цвет ткани':'Только цвет изделия'],['static',apparel()?'Сохранить материал (фурнитура)':'Сохранить исходный материал'],['hidden',apparel()?'Скрыть (манекен)':'Скрыть часть модели']
       ] as const;
       const piece = h('select', {'aria-label':'Назначение '+m.name},
-        h('optgroup',{label:'Печать по лекалу'},...ed.pieces.map(p=>
+        h('optgroup',{label:apparel()?'Печать по лекалу':'Печать в зоне'},...ed.pieces.map(p=>
           h('option',{value:'print:'+p.id,selected:b.role==='print' && p.id===b.pieceId},p.name))),
-        h('optgroup',{label:'Без лекала'},...choices.map(([value,name])=>
+        h('optgroup',{label:apparel()?'Без лекала':'Без нанесения'},...choices.map(([value,name])=>
           h('option',{value,selected:b.role===value},name))));
       piece.onchange = () => {
         activeMesh = m.key;
@@ -772,11 +799,11 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     });
     const oneMesh = report?.meshes.length === 1 && ed.pieces.length > 1;
     bindBox.replaceChildren(
-      h('p',{class:'muted small-t'},'Выберите лекало или действие без печати для каждой части модели. Левый и правый рукав определяются со стороны человека в изделии.'),
-      ...(oneMesh ? [h('div', { class: 'warn small-t' }, 'В модели один меш, а деталей выкройки несколько. Экспортируйте из CLO отдельные детали (без объединения в один объект), иначе принт нельзя разложить по деталям.')] : []),
-      ...(report?.missingPieces.length ? [h('div', { class: 'warn small-t' }, `Не привязаны детали: ${report.missingPieces.join(', ')}.`)] : []),
-      h('button', {class:'small',onclick:()=>autoMatch(false)}, 'Автопривязка по форме'),
-      ...(scaleHint ? [h('div', { class: 'warn small-t' }, `Размеры развёрток модели отличаются от лекал в ${Math.round(scaleHint.factor * 1000) / 1000} раза (развёртки CLO в метрах, у всех деталей одинаковое отношение). Скорее всего, при загрузке лекал выбраны не те единицы. `, h('button', { class: 'small', onclick: () => { const f = scaleHint!.factor; scaleHint = null; rescaleAll(f); } }, `Подогнать размеры деталей под модель (×${Math.round(scaleHint.factor * 1000) / 1000})`))] : []),
+      h('p',{class:'muted small-t'},apparel()?'Выберите лекало или действие без печати для каждой части модели. Левый и правый рукав определяются со стороны человека в изделии.':'Назначьте зону нанесения нужной части GLB с корректной UV-развёрткой. Для кружки используйте развёртку поверхности вокруг цилиндра; ручку, дно и внутреннюю часть оставьте без печати. Проверьте ориентацию калибровочной сеткой.'),
+      ...(oneMesh ? [h('div', { class: 'warn small-t' }, apparel()?'В модели один меш, а деталей выкройки несколько. Экспортируйте из CLO отдельные детали (без объединения в один объект), иначе принт нельзя разложить по деталям.':'В модели только один меш, а зон несколько. Подготовьте независимые меши или материалы с отдельной UV-развёрткой для каждой зоны нанесения.')] : []),
+      ...(report?.missingPieces.length ? [h('div', { class: 'warn small-t' }, `${apparel()?'Не привязаны детали':'Не привязаны зоны'}: ${report.missingPieces.join(', ')}.`)] : []),
+      ...(apparel()?[h('button', {class:'small',onclick:()=>autoMatch(false)}, 'Автопривязка по форме')]:[]),
+      ...(apparel() && scaleHint ? [h('div', { class: 'warn small-t' }, `Размеры развёрток модели отличаются от лекал в ${Math.round(scaleHint.factor * 1000) / 1000} раза (развёртки CLO в метрах, у всех деталей одинаковое отношение). Скорее всего, при загрузке лекал выбраны не те единицы. `, h('button', { class: 'small', onclick: () => { const f = scaleHint!.factor; scaleHint = null; rescaleAll(f); } }, `Подогнать размеры деталей под модель (×${Math.round(scaleHint.factor * 1000) / 1000})`))] : []),
       h('div', { class: 'row' }, h('label', { class: 'row' }, calib, 'Калибровочная сетка на 3D'), h('span', { class: 'grow' }), h('label', { class: 'row small-t' }, 'Повернуть модель', rot)),
       rows.length ? h('div',{class:'mesh-list'},...rows) : 'Загрузка модели…');
     highlightSelection();
@@ -785,7 +812,9 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
 
   // --- сохранение и публикация ---
   const payload = () => ({
-    kind: ed.kind, options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
+    kind: ed.kind, productMode:ed.productMode, sizeMode:ed.sizeMode, printPricing:ed.printPricing,
+    printTechnique:ed.printTechnique, printMarginMm:apparel()?undefined:ed.printMarginMm,
+    options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,
@@ -809,9 +838,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
   const save = async (extra:object={}) => {
     if (material.isBusy()) throw new ApiError('Дождитесь загрузки текстуры.');
     if (!ed.name.trim()) throw new ApiError('Введите название изделия.');
+    configuration.validate();
     validateGrid();
     if (!ed.id) {
-      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name}});
+      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name,productMode:ed.productMode,sizeMode:ed.sizeMode,printPricing:ed.printPricing,printTechnique:ed.printTechnique,printMarginMm:apparel()?undefined:ed.printMarginMm}});
       ed.id = blank.id;
     }
     return api<AdminProduct>('/api/admin/products/'+ed.id,{method:'PUT',admin:true,json:{...payload(),...extra}});
@@ -828,22 +858,66 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing) {
     ...(ed.problems.length ? [h('div', { class: 'warn small-t' }, 'Перед публикацией: ' + ed.problems.join(' '))] : []),
     status);
 
-  const picker = h('div');
-  const patterns = h('details',{class:'card',open:!ed.pieces.length},
-    h('summary',{style:{cursor:'pointer'}},ed.pieces.length ? 'Лекала · деталей '+ed.pieces.length+' · Заменить' : 'Лекала базового размера'),picker);
-  patternsView(picker,async (patternId,pieceIndexes)=>{
-    if (!pieceIndexes.length) throw new ApiError('Отметьте хотя бы одну деталь.');
-    if (ed.pieces.length && !confirm('Заменить детали и сбросить их привязки к модели в черновике?')) return;
-    const updated = await save({patternId,pieceIndexes});
+  // Прямоугольная зона сразу задаётся в производственных миллиметрах, не в размерах изделия.
+  const zoneName=h('input',{type:'text',maxLength:80,placeholder:'Например, Лицевая сторона',value:ed.pieces.length?'':'Область нанесения','aria-label':'Название новой зоны'});
+  const zoneWidth=h('input',{type:'number',min:1,max:3000,step:'any',placeholder:'200','aria-label':'Ширина новой зоны, мм'});
+  const zoneHeight=h('input',{type:'number',min:1,max:3000,step:'any',placeholder:'90','aria-label':'Высота новой зоны, мм'});
+  const zoneSide=h('select',{'aria-label':'Сторона новой зоны'},...([['other','Произвольная зона / развёртка'],['front','Перед'],['back','Спина'],['left','Левая сторона'],['right','Правая сторона']] as const).map(([v,n])=>h('option',{value:v},n)));
+  const addZone=h('button',{class:'primary',type:'button',onclick:async()=>{
+    const name=zoneName.value.trim(),width=zoneWidth.valueAsNumber,height=zoneHeight.valueAsNumber;
+    if (!name || !Number.isFinite(width)||!Number.isFinite(height)||width<1||width>3000||height<1||height>3000)
+      return toast('Введите название зоны и реальные ширину и высоту от 1 до 3000 мм.',true);
+    if (ed.pieces.length>=40) return toast('Допустимо не более 40 зон.',true);
+    addZone.disabled=true;
+    try {
+      const before=new Set(ed.pieces.map(p=>p.id));
+      await save();
+      const p=await api<AdminProduct>('/api/admin/products/'+ed.id+'/pieces',{admin:true,method:'POST',json:{name,widthMm:width,heightMm:height,side:zoneSide.value}});
+      const selected=p.pieces.find(pc=>!before.has(pc.id))?.id;
+      productEditor(main,p,pricing,selected,mode);
+      toast('Зона добавлена в черновик');
+    }catch(e){toast(msg(e),true);}
+    finally{addZone.disabled=false;}
+  }},'＋ Добавить прямоугольную зону');
+  const zoneTools=h('div',{class:'card'},h('h2',{},'Добавить зону нанесения'),
+    h('div',{class:'muted small-t'},'Укажите допустимую область печати в реальных миллиметрах. Это не габариты изделия. Для кружки введите ширину и высоту плоской развёртки нанесения.'),
+    h('div',{class:'grid2'},field('Название зоны',zoneName),field('Сторона',zoneSide)),
+    h('div',{class:'grid2'},field('Ширина зоны, мм',zoneWidth),field('Высота зоны, мм',zoneHeight)),
+    h('div',{class:'row'},addZone));
+  const picker=h('div'), patternTitle=h('summary',{style:{cursor:'pointer'}});
+  const patterns=h('details',{class:'card',open:apparel()&&!ed.pieces.length},patternTitle,picker);
+  const refreshPatterns=patternsView(picker,async(patternId,pieceIndexes)=>{
+    if (!pieceIndexes.length) throw new ApiError(apparel()?'Отметьте хотя бы одну деталь.':'Отметьте хотя бы одну область нанесения.');
+    if(ed.pieces.length&&!confirm(apparel()?'Заменить детали и сбросить их привязки к модели в черновике?':'Заменить текущие зоны и сбросить их привязки к модели только в черновике?')) return;
+    const updated=await save({patternId,pieceIndexes});
     productEditor(main,updated,pricing);
-    toast('Лекала добавлены в черновик');
-  });
-  main.replaceChildren(bar, general, patterns, sizesBox, ratesBox);
+    toast(apparel()?'Лекала добавлены в черновик':'Зоны из SVG добавлены в черновик');
+  },()=>!apparel());
+
+  function refreshProductMode(changed=true) {
+    const generic=!apparel();
+    // Габариты изделия и режим расчёта меняются в карточке, данные черновика не публикуются автоматически.
+    if(changed) refreshMode();
+    zoneTools.classList.toggle('hidden',!generic);
+    fabricField.classList.toggle('hidden',generic);
+    description.placeholder=generic?'Материал, объём, габариты, характеристики изделия…':'Крой, состав и плотность ткани, обработка горловины, бирки…';
+    patternTitle.textContent=generic?(ed.pieces.length?'Импорт SVG · зон '+ed.pieces.length+' · Заменить':'Импорт зон нанесения из SVG'):(ed.pieces.length?'Лекала · деталей '+ed.pieces.length+' · Заменить':'Лекала базового размера');
+    if(changed){patterns.open=!generic&&!ed.pieces.length;refreshPatterns();}
+    pieceTitle.textContent=generic?'Зоны нанесения и 3D':'Детали и 3D';
+    modelHint.textContent=generic?'Нажмите на модель для выбора зоны. Потяните, чтобы повернуть.':'Нажмите на модель для выбора детали. Потяните, чтобы повернуть.';
+    modeButtons[0].textContent=generic?'Зоны нанесения':'Расстановка лекал';
+    modeButtons[1].textContent=generic?'Параметры зоны':'Параметры детали';
+    layout?.refresh();
+    material.refreshMode();
+    if(changed&&layout){renderPiece();renderBindings();switchMode(mode);reload3d();}
+  }
+  main.replaceChildren(bar,general,zoneTools,patterns,sizesBox,ratesBox);
+  refreshProductMode(false);
   if (layout) {
     main.append(pieceBox);
     renderPiece();
     renderBindings();
-    if (ed.glbUrl && !ed.glbBindings?.length) void autoMatch();
+    if (ed.glbUrl && apparel() && !ed.glbBindings?.length) void autoMatch();
   }
 }
 
@@ -1094,7 +1168,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean) {
       o.optionLabel && h('div',{class:'small-t'},o.optionLabel),
       o.madeToOrder && h('div',{class:'warn small-t'},sewingLabel(o)+' · '+o.color.toUpperCase()),
       o.supplierColor && h('div',{class:'small-t supplier-color-name'},'Палитра: '+supplierColorLabel(o.supplierColor)+' · '+o.supplierColor.hex.toUpperCase()),
-      h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт. · ${o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size}`)),
+      h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт.${sizeMode(o)==='fixed'?'':' · '+(o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size)}`)),
     h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),

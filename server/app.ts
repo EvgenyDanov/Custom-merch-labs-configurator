@@ -19,7 +19,8 @@ import { garmentViews } from './lib/garmentViews';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { validRow, optionProblem, selectedOption, stockColors, validMinimum } from '../shared/productOptions';
-import { DTF_NAME, forConstructor } from '../shared/dtf';
+import { forConstructor } from '../shared/dtf';
+import { FIXED_SIZE, effectiveSafeMargin, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../shared/productMode';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
 import { parsePatternSvg } from './lib/svgPattern';
@@ -36,7 +37,7 @@ import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './
 import { pageHtml, saveSeo, seoSettings } from './lib/seo';
 import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
-import { contentKey, HEX, nowIso, num, publishProblems, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
+import { contentKey, HEX, nowIso, num, publishProblems, productModeProblem, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
@@ -137,7 +138,8 @@ export function createApp(opts: AppOptions) {
     if (body?.supplierColor!=null && (typeof body.color!=='string' || !HEX.test(body.color))) throw new HttpError(400,'Укажите HEX выбранного цвета поставщика.');
     const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff';
     const supplierColor = supplierPalettes.normalize(body?.supplierColor, product.id, optionId, color.toLowerCase(), existing);
-    const size = product.sizes.find((s) => s.name === body?.size)?.name ?? product.sizes[0]?.name ?? '';
+    const fixed=sizeMode(product)==='fixed';
+    const size = fixed ? FIXED_SIZE : (product.sizes.find((s) => s.name === (body?.size ?? (sizeMode(product)!=='apparel'?existing?.size:undefined)))?.name ?? product.sizes[0]?.name ?? '');
     let quantity = Math.round(num(body?.quantity, 1, 100000, 1));
     let sizeQuantities: Record<string, number> | undefined;
     const counts = body?.sizeQuantities;
@@ -154,7 +156,15 @@ export function createApp(opts: AppOptions) {
       quantity = Object.values(sizeQuantities).reduce((a,b) => a+b, 0);
       if (quantity > 100000) throw new HttpError(400, 'Общий тираж не должен превышать 100 000 шт.');
     }
-    const technique = DTF_NAME;
+    if ((fixed || sizeMode(product)==='dimensions' || !isApparel(product)) && counts===undefined) {
+      // Если клиент передал обычное количество, переводим его в размерный ряд, чтобы
+      // масштаб габаритов и расчёт печати использовали именно выбранную модель.
+      const n=body?.quantity===undefined ? existing?.quantity ?? 1 : body.quantity;
+      if (!Number.isInteger(n) || n<0 || n>100000) throw new HttpError(400,'Количество должно быть целым числом от 0 до 100 000.');
+      quantity=n;
+      sizeQuantities=Object.fromEntries(product.sizes.map(row=>[row.name,row.name===size?quantity:0]));
+    }
+    const technique = printTechniqueName(product);
     const t = nowIso();
     return {
       id: existing?.id ?? uuid(),
@@ -299,7 +309,7 @@ export function createApp(opts: AppOptions) {
 
   // Цена живого проекта использует тот же актуальный безопасный отступ, что и новая заявка.
   const livePrice = (project: Project, product: Product) => calcPrice({
-    project: {...project,safeMarginMm:getBranding(db).safeMarginMm}, product, pricing:db.getPricing()
+    project: {...project,safeMarginMm:effectiveSafeMargin(product,getBranding(db).safeMarginMm)}, product, pricing:db.getPricing()
   });
 
   // Цена по текущему состоянию макета, без сохранения.
@@ -329,8 +339,8 @@ export function createApp(opts: AppOptions) {
   app.get('/api/projects/:id', (req, res) => {
     const project = db.getProject(String(req.params.id));
     if (!project) throw new HttpError(404, 'Проект не найден.');
-    project.technique = DTF_NAME;
     const product = projectProduct(project);
+    project.technique = printTechniqueName(product);
     res.json({ project, product, ...livePrice(project, product) });
   });
 
@@ -338,7 +348,9 @@ export function createApp(opts: AppOptions) {
   function exportOptions(order: Order) {
     const snap = db.getOrderSnapshot(order.id);
     if (!snap) throw new HttpError(404, 'Заявка не найдена.');
-    if (!variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length)) throw new HttpError(422, 'В заявке нет принтов.');
+    const planned=!isApparel(snap.product)||printPricingMode(snap.product)==='quote';
+    if (planned ? !snap.price.dtfGroups?.length : !variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length))
+      throw new HttpError(422, 'В заявке нет принтов.');
     const logo=db.getSetting('pdf-logo');
     const checkedFonts=new Set<TypographyFontId>();
     const registerCustomFont=(id:TypographyFontId)=>{
@@ -387,19 +399,21 @@ export function createApp(opts: AppOptions) {
     }
     const product = projectProduct(cur);
     // Заявка берёт актуальное состояние макета, которое клиент видит на экране.
-    const safeMarginMm = getBranding(db).safeMarginMm;
+    const safeMarginMm = effectiveSafeMargin(product,getBranding(db).safeMarginMm);
     if (req.body?.safeMarginMm !== undefined && req.body.safeMarginMm !== safeMarginMm)
       throw new HttpError(409, 'Настройка безопасной зоны изменилась. Обновите страницу и проверьте макет.');
-    const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: DTF_NAME };
+    const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: printTechniqueName(product) };
     project.safeMarginMm = safeMarginMm;
-    if (!project.quantity) throw new HttpError(400, 'Укажите количество хотя бы для одного размера.');
-    for (const row of variants(product,project)) {
+    if (!project.quantity) throw new HttpError(400, sizeMode(product)==='fixed'?'Укажите количество изделий.':'Укажите количество хотя бы для одного размера.');
+    const sizeLabel=(size:string)=>sizeMode(product)==='fixed'?'':' Размер '+size+'.';
+    if (isApparel(product) && printPricingMode(product)==='dtf') for (const row of variants(product,project)) {
       if (!groupPrints(row.product,row.project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати. Размер '+row.project.size);
     }
     const price = calcPrice({ project, product, pricing: db.getPricing() });
-    if (price.dtfGroups) for (const row of variants(product,project)) {
-      if (!price.dtfGroups.some(group=>group.size===row.project.size))
-        throw new HttpError(422, 'На размере '+row.project.size+' нет видимых принтов в безопасной зоне. Переместите принты внутрь лекала.');
+    if (price.dtfGroups || !isApparel(product) || printPricingMode(product)==='quote') for (const row of variants(product,project)) {
+      if (!price.dtfGroups?.some(group=>group.size===row.project.size))
+        throw new HttpError(422, isApparel(product)?'На размере '+row.project.size+' нет видимых принтов в безопасной зоне. Переместите принты внутрь лекала.':
+          'Нет видимых принтов внутри безопасной зоны нанесения.'+sizeLabel(row.project.size)+' Переместите принты внутрь зоны.');
     }
     project.orderedAt = nowIso();
     db.saveProject(project);
@@ -670,7 +684,7 @@ export function createApp(opts: AppOptions) {
     res.json({src:'data:image/png;base64,'+image.toString('base64')});
   });
 
-  function patternParts(body: any) {
+  function patternParts(body: any, apparel=true) {
     const pattern = db.getPattern(String(body?.patternId ?? ''));
     if (!pattern) throw new HttpError(404, 'Лекало не найдено.');
     const chosen: number[] = Array.isArray(body?.pieceIndexes)
@@ -681,7 +695,9 @@ export function createApp(opts: AppOptions) {
     const sideCounts = new Map<string, number>();
     const pieces: Piece[] = chosen.map((pi) => {
       const src = pattern.pieces[pi];
-      const side = guessSide(src.name);
+      if (!apparel && ![src.width,src.height].every(n=>Number.isFinite(n) && n>=1 && n<=3000))
+        throw new HttpError(400,'Габариты каждой зоны SVG должны быть от 1 до 3000 мм.');
+      const side = apparel ? guessSide(src.name) : 'other';
       const sideIndex = (sideCounts.get(side) ?? 0) + 1;
       sideCounts.set(side, sideIndex);
       return {
@@ -693,14 +709,52 @@ export function createApp(opts: AppOptions) {
         width: src.width,
         height: src.height,
         // Узкие полоски (кант, резинка) по умолчанию без печати; включается в админке.
-        ...(Math.min(src.width, src.height) < 80 ? { printable: false } : {}),
+        ...(apparel && Math.min(src.width, src.height) < 80 ? { printable: false } : {}),
       };
     });
     return {pattern, pieces};
   }
 
+  function applyModeSettings(product:Product,b:any) {
+    const problem=productModeProblem(b);
+    if (problem) throw new HttpError(400,problem);
+    const changed=b.productMode!==undefined && b.productMode!==productMode(product);
+    if (b.productMode!==undefined) product.productMode=b.productMode;
+    if (b.sizeMode!==undefined || changed) product.sizeMode=b.sizeMode;
+    if (b.printPricing!==undefined || changed) product.printPricing=b.printPricing;
+    if (b.printTechnique!==undefined) product.printTechnique=b.printTechnique.trim() || undefined;
+    if (b.printMarginMm!==undefined) product.printMarginMm=b.printMarginMm;
+    return changed;
+  }
+
+  function readProductSizes(product:Product, raw:unknown) {
+    if (Array.isArray(raw)) for (const s of raw) for (const key of measures) {
+      const n=s?.[key];
+      if (n!=null && (!Number.isFinite(n) || n<0.1 || n>1000)) throw new HttpError(400,'Мерки должны быть от 0,1 до 1000 см.');
+    }
+    const sizes=sanitizeSizes(raw);
+    if (!Array.isArray(raw) || sizes.length!==raw.length || (sizeMode(product)==='dimensions' && !sizes.length))
+      throw new HttpError(400,'Проверьте названия и количество размеров.');
+    return sizes;
+  }
+
+  function normalizeProductModes(product:Product, changed=false) {
+    const mode=sizeMode(product);
+    if (mode==='fixed') {
+      product.sizes=[{name:FIXED_SIZE,scale:1}];
+      product.baseSize=FIXED_SIZE;
+    } else if (mode==='dimensions') {
+      for (const row of product.sizes) { delete row.sleeveCm; row.scale=1; }
+      if (!product.baseSize) product.baseSize=product.sizes[0]?.name;
+    }
+    if (!isApparel(product) || changed || product.printPricing!==undefined) product.techniques=[printTechniqueName(product)];
+  }
+
   app.post('/api/admin/products', ...adminGuard, (req, res) => {
-    const {pattern, pieces} = req.body?.blank === true ? {pattern:null, pieces:[]} : patternParts(req.body);
+    const body=req.body ?? {};
+    const problem=productModeProblem(body);
+    if (problem) throw new HttpError(400,problem);
+    const {pattern, pieces} = body.blank === true ? {pattern:null, pieces:[]} : patternParts(body,isApparel(body));
     const pricing = db.getPricing();
     const t = nowIso();
     const product: Product = {
@@ -717,6 +771,18 @@ export function createApp(opts: AppOptions) {
       createdAt: t,
       updatedAt: t,
     };
+    const changed=applyModeSettings(product,body);
+    if (sizeMode(product)==='dimensions') product.sizes=[{name:'Размер 1',scale:1}];
+    if (body.sizes!==undefined && (!isApparel(product)||product.sizeMode!==undefined)) {
+      product.sizes=readProductSizes(product,body.sizes);
+      if (body.baseSize!==undefined) product.baseSize=str(body.baseSize,20);
+    }
+    normalizeProductModes(product,changed);
+    if (product.baseSize && !product.sizes.some(s=>s.name===product.baseSize)) throw new HttpError(400,'Выберите базовый размер.');
+    if (product.baseSize) {
+      const problem=gridProblem(product,product.sizes.find(s=>s.name===product.baseSize)!);
+      if (problem) throw new HttpError(400,problem);
+    }
     db.insertProduct(product);
     res.status(201).json(adminView(product));
   });
@@ -725,6 +791,7 @@ export function createApp(opts: AppOptions) {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const b = req.body ?? {};
+    const changed=applyModeSettings(product,b);
     product.name = str(b.name, 120) || product.name;
     if (b.kind !== undefined) product.kind = str(b.kind, 60);
     if (b.garmentRates !== undefined) {
@@ -757,7 +824,10 @@ export function createApp(opts: AppOptions) {
       if (modelUrl && !/^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(modelUrl)) {
         throw new HttpError(400, 'Некорректный адрес 3D-модели.');
       }
-      if (modelUrl!==product.glbUrl) product.meshTextiles=undefined;
+      if (modelUrl!==product.glbUrl) {
+        product.meshTextiles=undefined;
+        if (!isApparel(product)) product.glbBindings=[];
+      }
       product.glbUrl = modelUrl || undefined;
     }
     if (b.meshTextiles!==undefined) {
@@ -766,22 +836,20 @@ export function createApp(opts: AppOptions) {
     }
     if (b.colors !== undefined) product.colors = sanitizeColors(b.colors);
     if (b.sizes !== undefined) {
-      if (Array.isArray(b.sizes)) for (const s of b.sizes) for (const key of measures) {
-        const n=s?.[key];
-        if (n!=null && (!Number.isFinite(n) || n<0.1 || n>1000)) throw new HttpError(400,'Мерки должны быть от 0,1 до 1000 см.');
-      }
-      product.sizes = sanitizeSizes(b.sizes);
-      if (!Array.isArray(b.sizes) || product.sizes.length!==b.sizes.length) throw new HttpError(400,'Проверьте названия и количество размеров.');
+      product.sizes=readProductSizes(product,b.sizes);
+      if (sizeMode(product)==='dimensions' && b.baseSize===undefined && !product.sizes.some(row=>row.name===product.baseSize))
+        product.baseSize=product.sizes[0]?.name;
     }
     if (b.techniques !== undefined) product.techniques = sanitizeNames(b.techniques);
     if (b.baseSize !== undefined) product.baseSize = str(b.baseSize, 20);
+    normalizeProductModes(product,changed);
     if (product.baseSize || b.baseSize !== undefined) {
       if (!product.sizes.some(s=>s.name===product.baseSize)) throw new HttpError(400,'Выберите базовый размер.');
       for (const s of product.sizes) s.scale=1;
     }
     const replacing = b.patternId && (b.patternId !== product.patternId || Array.isArray(b.pieceIndexes));
     if (replacing) {
-      const {pattern, pieces} = patternParts(b);
+      const {pattern, pieces} = patternParts(b,isApparel(product));
       product.patternId = pattern.id;
       product.pieces = pieces;
       product.glbBindings = [];
@@ -805,11 +873,12 @@ export function createApp(opts: AppOptions) {
           width: cur.width,
           height: cur.height,
           ...(raw.printable === false ? { printable: false } : {}),
-          centerlineX: raw.centerlineX === null || raw.centerlineX === undefined ? undefined : num(raw.centerlineX, 0, cur.width, cur.width / 2),
-          necklineY: raw.necklineY === null || raw.necklineY === undefined ? undefined : num(raw.necklineY, 0, cur.height, 0),
+          centerlineX: !isApparel(product) && raw.centerlineX===undefined ? cur.centerlineX : raw.centerlineX === null || raw.centerlineX === undefined ? undefined : num(raw.centerlineX, 0, cur.width, cur.width / 2),
+          necklineY: !isApparel(product) && raw.necklineY===undefined ? cur.necklineY : raw.necklineY === null || raw.necklineY === undefined ? undefined : num(raw.necklineY, 0, cur.height, 0),
         });
       }
-      if (!next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
+      if (isApparel(product) && !next.length) throw new HttpError(400, 'У изделия должна остаться хотя бы одна деталь.');
+      if (!isApparel(product) && next.length!==product.pieces.length) throw new HttpError(409,'Список зон изменился. Обновите карточку изделия или воспользуйтесь удалением зоны.');
       product.pieces = next;
     }
     if (product.baseSize) {
@@ -829,6 +898,7 @@ export function createApp(opts: AppOptions) {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     // Модель могла быть только что загружена и ещё не сохранена в изделии.
+    if (!isApparel(product)) throw new HttpError(409,'Для универсальных изделий настройте UV-привязку зон к мешам вручную.');
     const url = typeof req.body?.glbUrl === 'string' && /^\/uploads\/[a-f0-9-]{36}\.glb$/i.test(req.body.glbUrl) ? req.body.glbUrl : product.glbUrl;
     if (!url) throw new HttpError(400, 'Сначала загрузите GLB-модель.');
     const file = path.join(db.uploadsDir, path.basename(url));
@@ -848,6 +918,7 @@ export function createApp(opts: AppOptions) {
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
     const f = Number(req.body?.factor);
     if (!(f >= 0.02 && f <= 50)) throw new HttpError(400, 'Коэффициент масштаба должен быть от 0,02 до 50.');
+    if (!isApparel(product) && product.pieces.some(p=>![p.width*f,p.height*f].every(n=>n>=1 && n<=3000))) throw new HttpError(400,'После изменения габариты каждой зоны должны быть от 1 до 3000 мм.');
     product.pieces = product.pieces.map((p) => ({
       ...scalePiece(p, f),
       layout: p.layout && { ...p.layout, x: p.layout.x * f, y: p.layout.y * f },
@@ -858,13 +929,60 @@ export function createApp(opts: AppOptions) {
   });
 
   /** Масштаб одной детали (поправить реальный размер, например рукава). */
+  app.post('/api/admin/products/:id/pieces', ...adminGuard, (req,res)=>{
+    const product=db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404,'Изделие не найдено.');
+    if (isApparel(product)) throw new HttpError(400,'Прямоугольные зоны создаются только для универсальных изделий.');
+    if (product.pieces.length>=40) throw new HttpError(409,'Слишком много зон нанесения.');
+    const b=req.body ?? {};
+    const name=typeof b.name==='string'?b.name.trim():'';
+    if (!name || name.length>80 || /[\x00-\x1f\x7f]/.test(name)) throw new HttpError(400,'Укажите название зоны (до 80 символов).');
+    const width=b.widthMm,height=b.heightMm;
+    if (![width,height].every(n=>typeof n==='number' && Number.isFinite(n) && n>=1 && n<=3000))
+      throw new HttpError(400,'Ширина и высота зоны должны быть от 1 до 3000 мм.');
+    const side=b.side===undefined?'other':b.side;
+    if (!['front','back','left','right','other'].includes(side)) throw new HttpError(400,'Проверьте сторону зоны.');
+    const id=uuid();
+    const piece:Piece={id,name,side,glbKey:'zone-'+id,contour:[[0,0],[width,0],[width,height],[0,height]],width,height};
+    product.pieces.push(piece);
+    product.updatedAt=nowIso();
+    db.saveProduct(product);
+    res.status(201).json(adminView(product));
+  });
+
+  app.delete('/api/admin/products/:id/pieces/:pid', ...adminGuard, (req,res)=>{
+    const product=db.getProduct(String(req.params.id));
+    if (!product) throw new HttpError(404,'Изделие не найдено.');
+    if (isApparel(product)) throw new HttpError(400,'Этот способ удаления доступен только для универсальных изделий.');
+    const pid=String(req.params.pid);
+    if (!product.pieces.some(piece=>piece.id===pid)) throw new HttpError(404,'Зона не найдена.');
+    product.pieces=product.pieces.filter(piece=>piece.id!==pid);
+    if (product.glbBindings) product.glbBindings=product.glbBindings.filter(binding=>binding.pieceId!==pid);
+    product.updatedAt=nowIso();
+    db.saveProduct(product);
+    res.json(adminView(product));
+  });
+
   app.post('/api/admin/products/:id/pieces/:pid/resize', ...adminGuard, (req, res) => {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
-    const f = Number(req.body?.factor);
-    if (!(f >= 0.02 && f <= 50)) throw new HttpError(400, 'Коэффициент масштаба должен быть от 0,02 до 50.');
-    if (!product.pieces.some((p) => p.id === req.params.pid)) throw new HttpError(404, 'Деталь не найдена.');
-    product.pieces = product.pieces.map((p) => (p.id === req.params.pid ? scalePiece(p, f) : p));
+    const piece=product.pieces.find(p=>p.id===req.params.pid);
+    if (!piece) throw new HttpError(404, 'Деталь не найдена.');
+    const body=req.body ?? {};
+    if (body.widthMm!==undefined || body.heightMm!==undefined) {
+      if (isApparel(product)) throw new HttpError(400,'Независимые габариты доступны только для зон универсальных изделий.');
+      const width=body.widthMm,height=body.heightMm;
+      if (![width,height].every(n=>typeof n==='number' && Number.isFinite(n) && n>=1 && n<=3000))
+        throw new HttpError(400,'Ширина и высота зоны должны быть от 1 до 3000 мм.');
+      const x=width/piece.width,y=height/piece.height;
+      product.pieces=product.pieces.map(p=>p.id!==piece.id?p:{...p,width,height,contour:p.contour.map(([u,v])=>[u*x,v*y]),
+        centerlineX:p.centerlineX===undefined?undefined:p.centerlineX*x,necklineY:p.necklineY===undefined?undefined:p.necklineY*y});
+    } else {
+      const f=Number(body.factor);
+      if (!(f>=0.02 && f<=50)) throw new HttpError(400,'Коэффициент масштаба должен быть от 0,02 до 50.');
+      if (!isApparel(product) && ![piece.width*f,piece.height*f].every(n=>n>=1 && n<=3000)) throw new HttpError(400,'После изменения габариты зоны должны быть от 1 до 3000 мм.');
+      product.pieces=product.pieces.map(p=>p.id===piece.id?scalePiece(p,f):p);
+    }
     product.updatedAt = nowIso();
     db.saveProduct(product);
     res.json(adminView(product));
@@ -886,7 +1004,7 @@ export function createApp(opts: AppOptions) {
   app.post('/api/admin/products/:id/publish', ...adminGuard, (req, res) => {
     const product = db.getProduct(String(req.params.id));
     if (!product) throw new HttpError(404, 'Изделие не найдено.');
-    const problems = publishProblems(product, db.getPricing());
+    const problems = publishProblems(product, db.getPricing(),true);
     if (product.glbUrl) {
       const file = path.basename(product.glbUrl);
       problems.push(...validateProductGlb(path.join(db.uploadsDir, file), product));

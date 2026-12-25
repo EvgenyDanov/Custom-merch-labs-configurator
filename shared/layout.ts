@@ -11,16 +11,17 @@ export function box(piece: Piece, rotation: Placement['rotation']) {
   };
 }
 
-export function defaultRotation(p: Piece): Placement['rotation'] {
+export function defaultRotation(p: Piece, apparel=true): Placement['rotation'] {
+  if(!apparel)return 0;
   const narrow = p.height > p.width * 1.5;
   return narrow && (p.side === 'left' || p.side === 'right' || /рукав|sleeve|ворот|кант|neck/i.test(p.name)) ? 90 : 0;
 }
 
 /** Общая для админки, конструктора и ТЗ. Порядок деталей в товаре не меняется. */
-export function arrange(pieces: Piece[]) {
+export function arrange(pieces: Piece[],apparel=true) {
   const items = pieces.map(piece => {
     const saved = piece.layout;
-    const rotation = saved?.rotation ?? defaultRotation(piece);
+    const rotation = saved?.rotation ?? defaultRotation(piece,apparel);
     return { piece, x: saved?.x ?? 0, y: saved?.y ?? 0, rotation, ...box(piece, rotation) };
   });
   const saved = items.filter(t => t.piece.layout);
@@ -30,13 +31,14 @@ export function arrange(pieces: Piece[]) {
   let y = saved.length ? Math.max(...saved.map(t => t.y + t.h)) + gap : 0;
   const center = saved.length ? (Math.min(...saved.map(t => t.x)) + Math.max(...saved.map(t => t.x + t.w))) / 2 : 0;
   // Узкие планки сверху, затем рукава, перед и спинка рядом в нижнем ряду.
-  const rank = (t: typeof items[number]) => t.w > 4 * t.h ? 0 :
+  const rank = (t: typeof items[number]) => !apparel?1:t.w > 4 * t.h ? 0 :
     t.piece.side === 'front' || t.piece.side === 'back' ? 2 : 1;
   const order = { right: 0, left: 1, front: 0, back: 1, other: 2 };
   const columns = Math.max(2, Math.ceil(Math.sqrt(rest.length * 0.75)));
   const cell = Math.max(0, ...rest.map(t => t.w)) + max * 0.09;
   for (const group of [0, 1, 2]) {
-    const list = rest.filter(t => rank(t) === group).sort((a,b) => order[a.piece.side] - order[b.piece.side]);
+    const list = rest.filter(t => rank(t) === group);
+    if(apparel)list.sort((a,b) => order[a.piece.side] - order[b.piece.side]);
     for (let i = 0; i < list.length; i += columns) {
       const row = list.slice(i, i + columns);
       row.forEach((t, j) => {

@@ -1,4 +1,5 @@
 import type { Product } from '../../shared/types';
+import { isApparel } from '../../shared/productMode';
 import { textiles, textileName, type Textile } from '../../shared/textile';
 import type {MeshInfo} from './preview3d';
 import { api,h } from './api';
@@ -23,7 +24,7 @@ export function textileEditor(product:Product,refresh:()=>void,indicate:(key:str
   function select(mesh:string) {
     if(busy)return;
     if(mesh&&!meshes.some(m=>m.key===mesh)){
-      message.textContent='Для этой детали нет развёртки или сохранён оригинальный материал.';
+      message.textContent=isApparel(product)?'Для этой детали нет развёртки или сохранён оригинальный материал.':'Для этой части модели нет развёртки или сохранён оригинальный материал GLB.';
       return;
     }
     key=mesh;
@@ -82,9 +83,9 @@ export function textileEditor(product:Product,refresh:()=>void,indicate:(key:str
     };
     panel.replaceChildren(h('h3',{},'Фактура поверхности'),
       h('label',{class:'f'},h('span',{},'Материал для'),target),
-      h('div',{class:'muted small-t'},key?'Выберите другую ткань или верните общий материал.':'Общий материал не меняет отдельные настройки деталей. Нажмите на нужную часть модели или выберите её в списке.'),
+      h('div',{class:'muted small-t'},isApparel(product)?(key?'Выберите другую ткань или верните общий материал.':'Общий материал не меняет отдельные настройки деталей. Нажмите на нужную часть модели или выберите её в списке.'):(key?'Выберите дополнительную фактуру для этой части либо сохраните исходный вид.':'Для кружек, бутылок и других предметов используйте исходный материал GLB. Для шопера и других текстильных изделий можно добавить фактуру.')),
       h('div',{class:'chips'},key?h('button',{class:'chip',disabled:busy,'aria-pressed':String(inherited),onclick:()=>assign(undefined)},'Как у изделия'):null,
-        button('Исходный вид'),...Object.entries(textiles).filter(([id])=>id!=='custom').map(([id,name])=>button(name,id as Textile['kind'])),
+        button(isApparel(product)?'Исходный вид':'Исходный вид GLB'),...Object.entries(textiles).filter(([id])=>id!=='custom').map(([id,name])=>button(name,id as Textile['kind'])),
         custom?button('Своя текстура','custom'):null),
       ...(t?[slider('size','Размер повтора',' см',5,80),slider('strength','Выраженность',' %',0,100)]:[]),
       t?.kind==='custom'?h('div',{class:'row'},h('img',{src:custom,width:56,height:56,alt:'Своя текстура'}),
@@ -100,7 +101,7 @@ export function textileEditor(product:Product,refresh:()=>void,indicate:(key:str
       h('div',{class:'muted small-t'},'Материал меняет только 3D-превью. Сохраните черновик или опубликуйте правки.'));
   }
   render();
-  return {panel,isBusy:()=>busy,select,setMeshes(list:MeshInfo[]){
+  return {panel,isBusy:()=>busy,select,refreshMode:render,setMeshes(list:MeshInfo[]){
     meshes=list.filter(m=>m.hasUv&&['print','fabric'].includes(m.binding.role));
     if(!meshes.some(m=>m.key===key)) key='';
     render();

@@ -1,4 +1,5 @@
 import type { Product } from './types';
+import { printTechniqueName } from './productMode';
 
 export const DTF_NAME = 'ДТФ-печать';
 
@@ -55,5 +56,5 @@ export function dtfFormat(widthMm: number, heightMm: number) {
 
 /** У опубликованных ранее изделий сохраняем исходный набор техник для админки. */
 export function forConstructor(product: Product): Product {
-  return { ...product, techniques: [DTF_NAME] };
+  return { ...product, techniques: [printTechniqueName(product)] };
 }

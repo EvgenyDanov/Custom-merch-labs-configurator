@@ -11,6 +11,7 @@ import { ViewIndicator } from './viewIndicator';
 import { isPrintPlaced } from '../../shared/prints';
 import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
+import { isApparel, productMode } from '../../shared/productMode';
 
 interface PrintZone {
   key: string;
@@ -49,6 +50,7 @@ export interface ModelReport {
   missingPieces: string[];
 }
 
+type SurfaceStyle=Pick<THREE.MeshPhysicalMaterial,'roughness'|'metalness'|'specularIntensity'|'sheen'|'sheenColor'|'sheenRoughness'|'side'|'clearcoat'|'clearcoatRoughness'>;
 const MAX_TEX = 1536;
 const TARGET_SIZE = 70;
 
@@ -72,6 +74,7 @@ export class Preview3D {
   private product: Product | null = null;
   private errorEl: HTMLDivElement;
   private fabricMats: THREE.MeshPhysicalMaterial[] = [];
+  private genericSurfaces=new Map<string,{mat:THREE.MeshPhysicalMaterial;original:SurfaceStyle;cloth:boolean}>();
   private readonly originalMaterials = new Map<THREE.Mesh, THREE.Mesh['material']>();
   private highlight?: THREE.MeshStandardMaterial;
   private loadVersion = 0;
@@ -261,10 +264,11 @@ export class Preview3D {
           }
         }
         const hasUv = seen.size > 0 && maxU - minU > 1e-9 && maxV - minV > 1e-9;
-        const binding = resolveBinding(product.glbBindings, key, unit.name, matName, product.pieces, taken);
+        const binding = isApparel(product) ? resolveBinding(product.glbBindings, key, unit.name, matName, product.pieces, taken) :
+          (product.glbBindings?.find(b=>b.mesh===key) ?? {mesh:key,role:'static'} as GlbBinding);
         const info: MeshInfo = { key, name: unit.name, materialName: matName, hasUv, uvW: hasUv ? maxU - minU : 0, uvH: hasUv ? maxV - minV : 0, triangles, binding, thumb: hasUv ? uvThumb(unit.meshes, { minU, maxU, minV, maxV }) : '' };
         const piece = binding.role === 'print' ? product.pieces.find((p) => p.id === binding.pieceId) : undefined;
-        if (piece && hasUv) {
+        if (isApparel(product) && piece && hasUv) {
           const mism = aspectMismatch(info.uvW, info.uvH, piece, binding.rotate);
           if (mism > 0.08) info.warning = `Пропорции развёртки отличаются от выкройки «${piece.name}» на ${Math.round(mism * 100)}%. Возможно, нужен поворот на 90° или привязана не та деталь.`;
         }
@@ -280,7 +284,7 @@ export class Preview3D {
       this.garmentModel = model;
       this.updateTextile();
       this.group.add(model);
-      this.bindingsKey = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0]);
+      this.bindingsKey = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
       if (missingPieces.length) {
         this.errorEl.textContent = `К деталям не привязаны меши модели: ${missingPieces.join(', ')}.`;
         this.errorEl.hidden = false;
@@ -340,19 +344,30 @@ export class Preview3D {
     const first = meshes[0];
     const old = Array.isArray(first.material) ? first.material[0] : first.material;
     const oldStd = old as THREE.MeshStandardMaterial;
-    const common = {
-      // Матовый хлопок: слабое отражение и лёгкий ворс на скользящих углах.
-      roughness: 0.98,
-      metalness: 0,
-      specularIntensity: 0.14,
-      sheen: 0.025,
-      sheenColor: this.sheenFor(this.color),
-      sheenRoughness: 1,
-      side: THREE.DoubleSide,
+    const generic=!!this.product&&!isApparel(this.product);
+    const cloth=!generic || !!forMesh(this.product!,key);
+    // Сохраняем исходные параметры glTF, чтобы отключение текстуры в админке
+    // мгновенно возвращало характер керамики/пластика и не требовало загрузки модели.
+    const oldPhysical=old as THREE.MeshPhysicalMaterial;
+    const original:SurfaceStyle={
+      roughness:oldStd?.roughness ?? 0.5,
+      metalness:oldStd?.metalness ?? 0,
+      specularIntensity:oldPhysical?.specularIntensity ?? 1,
+      sheen:oldPhysical?.sheen ?? 0,
+      sheenColor:oldPhysical?.sheenColor?.clone() ?? new THREE.Color(0),
+      sheenRoughness:oldPhysical?.sheenRoughness ?? 1,
+      side:old?.side ?? THREE.DoubleSide,
+      clearcoat:oldPhysical?.clearcoat ?? 0,
+      clearcoatRoughness:oldPhysical?.clearcoatRoughness ?? 0,
+    };
+    const common = cloth ? this.clothStyle() : original;
+    const remember=(mat:THREE.MeshPhysicalMaterial)=>{
+      if(generic) this.genericSurfaces.set(key,{mat,original,cloth});
     };
     if (role === 'fabric') {
       // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.
       const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, color: new THREE.Color(this.color), normalMap: oldStd?.normalMap ?? null });
+      remember(mat);
       this.fabricMats.push(mat);
       if (info.hasUv) this.textileMaps.set(key,new TextileMap(mat));
       this.garmentMats.push(mat);
@@ -401,6 +416,7 @@ export class Preview3D {
     const full = make(1.5, true);
     const low = make(0.5, false);
     const mat = new THREE.MeshPhysicalMaterial({ ...common, name: old?.name, map: full.tex });
+    remember(mat);
     this.textileMaps.set(key,new TextileMap(mat,piece!.id));
     this.garmentMats.push(mat);
     for (const m of meshes) m.material = mat;
@@ -409,6 +425,12 @@ export class Preview3D {
   }
 
   /** Цвет блеска ткани: тёмная ткань не должна «седеть» от белого глянца. */
+  private clothStyle():SurfaceStyle {
+    return {roughness:0.98,metalness:0,specularIntensity:.14,sheen:.025,
+      sheenColor:this.sheenFor(this.color),sheenRoughness:1,side:THREE.DoubleSide,
+      clearcoat:0,clearcoatRoughness:0};
+  }
+
   private sheenFor(hex: string): THREE.Color {
     return new THREE.Color(hex).lerp(new THREE.Color(0xffffff), 0.06);
   }
@@ -448,13 +470,15 @@ export class Preview3D {
     this.printZones = [];
     this.fabricMats = [];
     this.garmentMats = [];
+    this.genericSurfaces.clear();
 
     this.unitMeshes.clear();
     this.glbUrl = null;
   }
 
   setProduct(product: Product, keepCamera = false) {
-    const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0]);
+    const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
+    this.viewIndicator?.setGeneric(!isApparel(product));
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
     if (this.garmentModel && product.glbUrl && this.glbUrl === product.glbUrl && this.bindingsKey === key) {
       this.product = product;
@@ -476,7 +500,16 @@ export class Preview3D {
   }
 
   updateTextile() {
-    if (this.product && this.garmentModel) for(const [key,map] of this.textileMaps)
+    if (!this.product || !this.garmentModel) return;
+    for(const [key,surface] of this.genericSurfaces) {
+      const cloth=!!forMesh(this.product,key);
+      if(cloth===surface.cloth) continue;
+      surface.cloth=cloth;
+      Object.assign(surface.mat,cloth?this.clothStyle():{...surface.original,sheenColor:surface.original.sheenColor.clone()});
+      surface.mat.needsUpdate=true;
+      this.dirty=true;
+    }
+    for(const [key,map] of this.textileMaps)
       map.update(forMesh(this.product,key),this.product.pieces,()=>this.redrawTextures(),()=>{
         this.imageEpoch++;
         this.updateTextile();
@@ -486,7 +519,11 @@ export class Preview3D {
   setColor(hex: string) {
     this.color = hex;
     for (const m of this.fabricMats) m.color = new THREE.Color(hex);
-    for (const m of this.garmentMats) m.sheenColor = this.sheenFor(hex);
+    if(!this.product || isApparel(this.product)) {
+      for (const m of this.garmentMats) m.sheenColor = this.sheenFor(hex);
+    } else for(const s of this.genericSurfaces.values()) {
+      if(s.cloth) s.mat.sheenColor = this.sheenFor(hex);
+    }
     this.redrawTextures();
     this.dirty = true;
   }
@@ -534,7 +571,7 @@ export class Preview3D {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const layers = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible);
     const ls = layers.map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography]);
-    const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm) : undefined;
+    const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product)) : undefined;
     return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
@@ -579,10 +616,10 @@ export class Preview3D {
     else {
       const layers=this.layers.filter(l=>l.pieceId===zone.pieceId && l.visible);
       if (layers.length) {
-        const mask=getSafePreview(piece,this.safeMarginMm);
+        const mask=getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product));
         ctx.save();
         if (mask) ctx.clip(mask.inner,'evenodd');
-        for (const l of layers) if (!mask || isPrintPlaced(piece,l)) drawLayerMm(ctx,l);
+        for (const l of layers) if (!mask || (this.product&&!isApparel(this.product)) || isPrintPlaced(piece,l)) drawLayerMm(ctx,l);
         ctx.restore();
       }
     }
@@ -633,11 +670,12 @@ export class Preview3D {
     this.dirty = true;
   }
 
-  face(side: 'front' | 'back') {
+  face(side: 'front' | 'back' | 'left' | 'right') {
     this.viewIndicator?.pulse();
     const t = this.controls.target;
     const d = this.camera.position.distanceTo(t);
-    this.camera.position.set(t.x, t.y, t.z + (side === 'front' ? d : -d));
+    if(side==='left' || side==='right') this.camera.position.set(t.x+(side==='right'?d:-d),t.y,t.z);
+    else this.camera.position.set(t.x, t.y, t.z + (side === 'front' ? d : -d));
     this.controls.update();
     this.dirty = true;
   }

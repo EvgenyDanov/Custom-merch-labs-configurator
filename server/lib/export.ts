@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isSleeve, variants } from '../../shared/sizing';
+import { isApparel, printPricingMode } from '../../shared/productMode';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { createTechCard } from './techCard';
@@ -127,6 +128,8 @@ export interface PrintFile {
   planned?: boolean;
   memberCount?: number;
   format?: string;
+  /** Only supplied if a very large non-apparel layout is rasterized below 300 dpi. */
+  rasterDpi?: number;
 }
 
 export interface ExportResult {
@@ -137,9 +140,13 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}, plan?:DtfGroupPlan): Promise<PrintFile> {
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}, plan?:DtfGroupPlan, boundedRaster=false): Promise<PrintFile> {
   const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
-  const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : PX_PER_MM;
+  // Для крупной нефутболочной развёртки не превышаем лимит памяти. DPI записывается
+  // фактический, масштаб в мм и исходники слоёв сохранены; обычные файлы - 300 dpi.
+  const rasterDpi=boundedRaster ? Math.min(DPI,Math.max(1,Math.floor(25.4*Math.min(
+    (MAX_SIDE_PX-1)/Math.max(w,h),Math.sqrt((MAX_ORIGINAL_PIXELS-100000)/(w*h)))))) : DPI;
+  const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : rasterDpi/25.4;
   const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
   if (wPx > MAX_SIDE_PX || hPx > MAX_SIDE_PX) {
     throw new Error(`Принт на детали «${g.piece.name}» слишком большой для экспорта (${Math.round(w)}×${Math.round(h)} мм).`);
@@ -242,13 +249,14 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   const thumb = createCanvas(Math.max(1,Math.round(wPx*ratio)),Math.max(1,Math.round(hPx*ratio)));
   thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
   const thumbnail = thumb.toBuffer('image/png');
-  const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), DPI);
+  const png = pdfOnly ? Buffer.alloc(0) : withDpi(canvas.toBuffer('image/png'), rasterDpi);
   const name = `${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
   if (originalPng?.equals(png)) originalPng=undefined; // нет видимой разницы — не дублируем файл
   const originalFiles=crop ? [...new Set(g.layers.flatMap(l=>l.type==='image' && l.file && uploadPath(uploadsDir,l.file) ? [l.file] : []))] : undefined;
   return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail,
     ...(crop ? {safeCropMm:crop.marginMm,emptyAfterCrop,originalPng,originalFiles,...(originalPng && originalSize?{originalSize}:{})} : {}),
-    ...(plan ? {planned:true,memberCount:g.layers.length,format:plan.format} : {}) };
+    ...(plan ? {planned:true,memberCount:g.layers.length,format:plan.format} : {}),
+    ...(rasterDpi<DPI ? {rasterDpi} : {}) };
 }
 
 function layerBounds(layers:Layer[]) {
@@ -278,7 +286,7 @@ function plannedGroups(product:Product,project:Project,plans:DtfGroupPlan[]) {
     const layers=plan.layerIndices.map((i,j)=>{
       const l=project.layers[i];
       if (!Number.isInteger(i) || used.has(i) || !l || !l.visible || l.id!==plan.layerIds[j] ||
-          l.pieceId!==piece.id || !isPrintPlaced(piece,l) || (j && i<=plan.layerIndices[j-1]))
+          l.pieceId!==piece.id || (isApparel(product) && !isPrintPlaced(piece,l)) || (j && i<=plan.layerIndices[j-1]))
         throw new Error('В снимке заявки повреждён состав нанесения.');
       used.add(i);
       return l;
@@ -356,17 +364,18 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     : plannedGroups(product,project,priceResp.dtfGroups);
   const groups=entries.map(e=>e.group);
   // У старых снимков нет safeMarginMm: экспорт и архив остаются прежними.
-  const margin=project.safeMarginMm;
+  const forceClip=!isApparel(product);
+  const margin=project.safeMarginMm ?? (forceClip?product.printMarginMm:0);
   const marginMm=typeof margin==='number' && Number.isFinite(margin) && margin>0 ? margin : 0;
   const zones=new Map<string,PrintSafeZone>();
   function cropFor(g:PrintGroup) {
-    if (!marginMm) return undefined;
+    if (!forceClip && !marginMm) return undefined;
     let zone=zones.get(g.piece.id);
     if(!zone) { zone=printSafeZone(g.piece.contour,marginMm/scale); zones.set(g.piece.id,zone); }
     // Если каждый повёрнутый прямоугольник целиком внутри зоны, исходный файл
     // не меняется. Проверка центра важна в том числе для полностью выпавших слоёв.
     const outside=g.layers.some(l=>printTouchesMargin(zone!,l) || !zone!.inner.reduce((inside,ring)=>inside!==pointInPolygon(l.cx,l.cy,ring),false));
-    return outside ? {marginMm,inner:zone.inner} : undefined;
+    return forceClip || outside ? {marginMm,inner:zone.inner} : undefined;
   }
   const resolution = Math.min(1400, Math.floor(4000 / Math.sqrt(new Set(groups.map(g => g.piece.id)).size)));
   for (const {group:g,plan} of entries) {
@@ -390,11 +399,17 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
       if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
-    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan);
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan,forceClip||printPricingMode(product)==='quote');
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
     if (!shared) files.set(key,pf);
     prints.push(pf);
-    if (pf.safeCropMm && !shared) warnings.push(plan
+    if (pf.rasterDpi && !shared) warnings.push(`Нанесение «${pf.name}»: большая зона; PNG сохранён в физическом размере при ${pf.rasterDpi} dpi. Для производства проверьте качество по исходникам в originals.`);
+    if (pf.safeCropMm!==undefined && !shared && forceClip &&
+        (pf.originalPng || g.layers.some(l=>layerExtent(l).x0<0 || layerExtent(l).y0<0 ||
+          layerExtent(l).x1>g.piece.width || layerExtent(l).y1>g.piece.height))) {
+      warnings.push(`Нанесение «${pf.name}» ограничено границей зоны печати${marginMm?' с отступом '+marginMm+' мм':''}. Исходники слоёв - originals.`);
+    }
+    if (pf.safeCropMm && !shared && !forceClip) warnings.push(plan
       ? `Нанесение «${pf.name}»: принт ограничен безопасным отступом ${pf.safeCropMm} мм. Габариты и положение соответствуют производственному файлу в prints; исходники — originals.`
       : `Нанесение «${pf.name}»: за безопасным отступом ${pf.safeCropMm} мм принт скрыт. Габариты и положение относятся к исходному файлу. В папке prints — производственная версия; оригинал, если он отличается, — originals/prints.`);
     if (pf.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${pf.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
@@ -409,7 +424,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
       const file = path.join(uploadsDir, path.basename(product.glbUrl));
       const glb=await fs.promises.readFile(file);
       views = garmentViews(glb, product, project.color, textures);
-      if (groups.some(g=>isSleeve(g.piece))) {
+      if (isApparel(product) && groups.some(g=>isSleeve(g.piece))) {
         sideViews=garmentSideViews(glb,product,project.color,textures);
       }
     } catch (e) {
@@ -447,7 +462,7 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
     for (const [i,l] of project.layers.entries()) {
       if (!l.visible) continue;
       const piece=product.pieces.find(p=>p.id===l.pieceId);
-      if (!piece || !isPrintable(piece) || !isPrintPlaced(piece,l)) continue;
+      if (!piece || !isPrintable(piece) || (isApparel(product) && !isPrintPlaced(piece,l))) continue;
       const key=i+'|'+scale;
       if (seen.has(key)) continue;
       seen.add(key);

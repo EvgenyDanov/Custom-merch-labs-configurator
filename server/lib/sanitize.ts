@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, Product, SizeOption } from '../../shared/types';
-import { gridProblem } from '../../shared/sizing';
+import { gridProblem, sizedProduct } from '../../shared/sizing';
+import { printSafeZone } from '../../shared/printSafeZone';
 import { isDarkColor } from '../../shared/colors';
+import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
 export const num = (v: unknown, min: number, max: number, def: number): number => {
@@ -45,33 +47,61 @@ export function sanitizeNames(raw: unknown, max = 30): string[] {
   return [...new Set(raw.map((s) => str(s, 60)).filter(Boolean))].slice(0, max);
 }
 
+/** Проверяем только переданные настройки: отсутствие полей совместимо со старыми клиентами и снимками. */
+export function productModeProblem(raw: Record<string, unknown>): string | undefined {
+  if (raw.productMode !== undefined && !['apparel','flat','volume'].includes(raw.productMode as string)) return 'Проверьте тип изделия.';
+  if (raw.sizeMode !== undefined && !['apparel','dimensions','fixed'].includes(raw.sizeMode as string)) return 'Проверьте режим размеров.';
+  if (raw.printPricing !== undefined && !['dtf','quote'].includes(raw.printPricing as string)) return 'Проверьте режим расчёта нанесения.';
+  if (raw.printTechnique !== undefined && (typeof raw.printTechnique !== 'string' || raw.printTechnique.trim().length > 60 || /[\x00-\x1f\x7f]/.test(raw.printTechnique))) return 'Название технологии должно содержать не более 60 символов без управляющих символов.';
+  if (raw.printMarginMm !== undefined && (typeof raw.printMarginMm !== 'number' || !Number.isInteger(raw.printMarginMm) || raw.printMarginMm < 0 || raw.printMarginMm > 50)) return 'Безопасный отступ должен быть целым числом от 0 до 50 мм.';
+}
+
 /** Что мешает опубликовать изделие. Пустой список — можно. */
-export function publishProblems(p: Product, pricing: Pricing): string[] {
+export function publishProblems(p: Product, pricing: Pricing, publishing=false): string[] {
   const out: string[] = [];
   if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
   else if (!p.pieces.some((x) => x.printable !== false)) out.push('Нет деталей, на которые можно печатать.');
   for (const piece of p.pieces) {
-    if (piece.side === 'front' || piece.side === 'back') {
+    if (!isApparel(p) && ![piece.width,piece.height].every(n=>Number.isFinite(n) && n>=1 && n<=3000)) out.push(`Проверьте габариты зоны «${piece.name}»: от 1 до 3000 мм.`);
+    if (isApparel(p) && (piece.side === 'front' || piece.side === 'back')) {
       if (piece.centerlineX === undefined) out.push(`Для детали «${piece.name}» не задана центральная линия.`);
       if (piece.necklineY === undefined) out.push(`Для детали «${piece.name}» не задана контрольная линия горловины.`);
     }
   }
   if (!p.colors.length && !p.options?.length) out.push('Не задано ни одного цвета.');
   if (!p.sizes.length) out.push('Не задано ни одного размера.');
-  if (p.baseSize) {
+  if (sizeMode(p)==='fixed') {
+    if (p.sizes.length!==1 || p.sizes[0]?.name!==FIXED_SIZE || p.sizes[0]?.scale!==1) out.push('Для изделия без размерной сетки необходим один внутренний размер.');
+  } else if (p.baseSize || sizeMode(p)==='dimensions') {
     const base=p.sizes.find(s=>s.name===p.baseSize);
     const problem=base ? gridProblem(p,base,true) : 'Выберите базовый размер.';
     if (problem) out.push(problem);
   }
-  if (!p.techniques.length) out.push('Не выбрано ни одной техники печати.');
-  for (const t of p.techniques) if (!pricing.techniques.some((x) => x.name === t)) out.push(`Техники «${t}» нет в прайсе.`);
-  if (!pricing.fabrics.some((f) => f.name === p.fabric)) out.push(`Ткани «${p.fabric}» нет в прайсе.`);
+  if (isApparel(p) && printPricingMode(p)==='dtf') {
+    if (!p.techniques.length) out.push('Не выбрано ни одной техники печати.');
+    for (const t of p.techniques) if (!pricing.techniques.some((x) => x.name === t)) out.push(`Техники «${t}» нет в прайсе.`);
+  }
+  if (isApparel(p) && !pricing.fabrics.some((f) => f.name === p.fabric)) out.push(`Ткани «${p.fabric}» нет в прайсе.`);
+  // Вычисляем реальные отступы только перед публикацией/импортом опубликованного снимка,
+  // не повторяем Clipper для каждого загружаемого списка черновиков.
+  if(publishing && !out.length && !isApparel(p)) {
+    const margin=effectiveSafeMargin(p,0);
+    if(margin>0) outer: for(const size of p.sizes) {
+      for(const zone of sizedProduct(p,size.name).pieces) if(zone.printable!==false) {
+        if(zone.width<=margin*2 || zone.height<=margin*2 || !printSafeZone(zone.contour,margin).inner.length) {
+          const label=sizeMode(p)==='fixed'?'':` для габарита «${size.name}»`;
+          out.push(`Безопасный отступ полностью перекрывает зону «${zone.name}»${label}. Уменьшите отступ или увеличьте зону.`);
+          break outer;
+        }
+      }
+    }
+  }
   return out;
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[]]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

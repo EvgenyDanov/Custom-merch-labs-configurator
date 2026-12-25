@@ -1,5 +1,6 @@
 import type { Placement, Product } from '../../shared/types';
 import { arrange, box } from '../../shared/layout';
+import { isApparel } from '../../shared/productMode';
 import { h } from './api';
 
 export function layoutEditor(product: Product, onSelect: (id: string) => void) {
@@ -8,6 +9,7 @@ export function layoutEditor(product: Product, onSelect: (id: string) => void) {
   canvas.setAttribute('class', 'layout-board');
   const toolbar = h('div', { class: 'row layout-tools' });
   const status = h('div', { class: 'small-t muted', 'aria-live': 'polite' });
+  const hint=h('p',{class:'muted small-t'});
   let selected = product.pieces[0].id;
   let previous: Map<string, Placement | undefined> | undefined;
   let drag: { id: number; x: number; y: number; origin: Placement; node: SVGGElement } | undefined;
@@ -16,7 +18,7 @@ export function layoutEditor(product: Product, onSelect: (id: string) => void) {
   }
   function commit(value: Placement) {
     remember();
-    for (const { piece, x, y, rotation } of arrange(product.pieces).items) {
+    for (const { piece, x, y, rotation } of arrange(product.pieces,isApparel(product)).items) {
       piece.layout = piece.id === selected ? value : { x, y, rotation };
     }
     refresh();
@@ -46,7 +48,7 @@ export function layoutEditor(product: Product, onSelect: (id: string) => void) {
   canvas.onpointercancel = () => { drag = undefined; refresh(); };
 
   function refresh() {
-    const { items, left, top, width, height } = arrange(product.pieces);
+    const { items, left, top, width, height } = arrange(product.pieces,isApparel(product));
     const active = items.find(t => t.piece.id === selected) ?? items[0];
     selected = active.piece.id;
     const pad = Math.max(width, height) * 0.1;
@@ -102,12 +104,11 @@ export function layoutEditor(product: Product, onSelect: (id: string) => void) {
     const overlap = items.some((a,i) => items.slice(i+1).some(b =>
       a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
     status.classList.toggle('warn', overlap);
-    status.textContent = overlap ? 'Габариты деталей пересекаются. Проверьте раскладку перед публикацией.' :
+    hint.textContent=isApparel(product)?'Перетаскивайте детали с шагом 5 мм. Поворот меняет только вид раскладки в конструкторе и ТЗ. Размеры и привязка к 3D сохраняются.':'Перетаскивайте зоны с шагом 5 мм. Поворот меняет только расположение на плоском холсте и в ТЗ. Размеры и привязка к 3D сохраняются.';
+    status.textContent = overlap ? (isApparel(product)?'Габариты деталей пересекаются. Проверьте раскладку перед публикацией.':'Габариты зон пересекаются. Разместите их отдельно перед публикацией.') :
       (items.some(t => t.piece.layout) ? 'Ручная расстановка' : 'Автоматическая расстановка') + ' · Для обновления конструктора опубликуйте правки.';
   }
-  panel.append(h('p', { class: 'muted small-t' },
-    'Перетаскивайте детали с шагом 5 мм. Поворот меняет только вид раскладки в конструкторе и ТЗ. Размеры и привязка к 3D сохраняются.'),
-    toolbar, canvas, status);
+  panel.append(hint, toolbar, canvas, status);
   refresh();
   return { panel, refresh, select(id: string) { if (selected !== id) { selected = id; refresh(); } }, reset() { previous = undefined; refresh(); } };
 }
