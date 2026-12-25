@@ -11,7 +11,10 @@ export const formats = [
   { key:'A3', name:'A3', w:300, h:420 },
   { key:'max', name:'Макс.', w:380, h:480 },
 ] as const;
-export const qtySteps = [1, 10, 27, 51, 101, 301, 501];
+export const qtySteps = [1, 10, 26, 51, 101, 301, 501];
+// Старый семиколоночный прайс заготовок относится к прежним интервалам,
+// его сохранённые ставки не переопределяем при изменении границы ДТФ.
+const legacyGarmentQtySteps = [1, 10, 27, 51, 101, 301, 501];
 export const maxQty = 1000;
 export type DtfRates = Record<typeof formats[number]['key'], number[]>;
 export type GarmentRates = Record<string, (number | null)[]>;
@@ -45,6 +48,11 @@ export function validGarments(raw: unknown): raw is GarmentRates {
 export function tier(value: number) {
   if (!Number.isInteger(value) || value > maxQty) return -1;
   return qtySteps.filter(from => value >= from).length - 1;
+}
+
+export function legacyGarmentTier(value: number) {
+  if (!Number.isInteger(value) || value > maxQty) return -1;
+  return legacyGarmentQtySteps.filter(from => value >= from).length - 1;
 }
 
 export function dtfFormat(widthMm: number, heightMm: number) {

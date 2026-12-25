@@ -451,7 +451,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   let preview: Buffer | undefined;
   if (opts.includePreview && opts.order) {
     try {
-      preview = await orderPreview(opts.order.id, product, project.color, textures, views);
+      preview = await orderPreview(opts.order.id, product, project.color, textures, views,opts.pdfLogo);
     } catch {
       console.warn('Не удалось собрать фото заявки №', opts.order.id);
     }

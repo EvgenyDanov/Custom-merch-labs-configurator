@@ -111,10 +111,23 @@ test('Смешанный заказ: отдельные папки по пози
   assert.equal(snapshot.totals.total,null);
   assert.equal(snapshot.totals.knownTotal,snapshot.items[0].price.price!.total+snapshot.items[1].price.price!.total);
   assert.equal(snapshot.items[2].price.price,null);
-  const result=await buildMultiOrderExport({...opts,includePreview:true});
+  const logo=createCanvas(400,100),logoCtx=logo.getContext('2d');
+  logoCtx.fillStyle='#ff00ff';logoCtx.fillRect(0,0,400,100);
+  const result=await buildMultiOrderExport({...opts,includePreview:true,pdfLogo:logo.toBuffer('image/png')});
   assert.ok(result.preview);
   const preview=await loadImage(result.preview!);
   assert.ok(preview.width<=1440&&preview.height<=1600);
+  const previewCtx=createCanvas(preview.width,preview.height).getContext('2d');previewCtx.drawImage(preview,0,0);
+  const logoArea=previewCtx.getImageData(1000,18,440,72).data;
+  let left=440,right=-1,top=72,bottom=-1;
+  for(let y=0;y<72;y++)for(let x=0;x<440;x++){
+    const i=(y*440+x)*4;
+    if(logoArea[i]>220&&logoArea[i+1]<40&&logoArea[i+2]>220){
+      left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+    }
+  }
+  assert.ok(right>left&&bottom>top,'Общая карточка Telegram содержит логотип ТЗ');
+  assert.ok(Math.abs((right-left+1)/(bottom-top+1)-4)<.15,'Пропорции логотипа не искажены');
   const zip=await JSZip.loadAsync(result.zip);
   const manifest=JSON.parse(await zip.file('manifest.json')!.async('string'));
   assert.deepEqual(manifest.totals,snapshot.totals);

@@ -16,6 +16,7 @@ import { isApparel, printPricingMode } from '../../shared/productMode';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
 import { pointInPolygon } from '../../shared/geometry';
 import { buildExport, buildPdf, uploadPath } from './export';
+import { drawPreviewBrand } from './orderPreview';
 import { HttpError } from './guards';
 
 interface MultiOrderExportOptions {
@@ -154,7 +155,7 @@ async function createCover(opts:MultiOrderExportOptions) {
   return {document,addLine,stamp};
 }
 
-function createPreview(opts:MultiOrderExportOptions) {
+async function createPreview(opts:MultiOrderExportOptions) {
   if(!opts.includePreview)return undefined;
   GlobalFonts.registerFromPath(FONT,'DejaVu Sans');
   const cols=opts.snapshot.items.length>4?3:2, rows=Math.ceil(opts.snapshot.items.length/cols);
@@ -165,6 +166,7 @@ function createPreview(opts:MultiOrderExportOptions) {
   ctx.fillStyle='#ff781e';ctx.fillRect(32,26,6,56);
   ctx.fillStyle='#19212e';ctx.font='bold 33px "DejaVu Sans"';ctx.fillText('Заявка №'+opts.order.id,52,54);
   ctx.font='23px "DejaVu Sans"';ctx.fillText(opts.snapshot.items.length+' поз. · '+opts.snapshot.totals.quantity+' шт.',52,83);
+  await drawPreviewBrand(ctx,width-32,54,65,opts.pdfLogo);
   let available=0;
   async function add(index:number,line:MultiOrderLine,preview?:Buffer) {
     const x=32+(index%cols)*(tileW+16),y=100+Math.floor(index/cols)*(tileH+16);
@@ -271,8 +273,8 @@ function checkSnapshot(opts:MultiOrderExportOptions,archive:boolean) {
 async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
   checkSnapshot(opts,!!archive);
   const {document,addLine,stamp}=await createCover(opts);
-  let preview:ReturnType<typeof createPreview>;
-  try {preview=createPreview(opts);} catch { /* Превью не критично для документов. */ }
+  let preview:Awaited<ReturnType<typeof createPreview>>;
+  try {preview=await createPreview(opts);} catch { /* Превью не критично для документов. */ }
   const warnings:string[]=[];
   const manifestItems:unknown[]=[];
   let pdfBytes=0, archiveBytes=0, archiveCompressedBytes=0;

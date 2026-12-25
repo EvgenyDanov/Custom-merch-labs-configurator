@@ -7,7 +7,10 @@ import { garmentViews } from './garmentViews';
 
 const maxFile=50*1024*1024;
 const maxCoordinates=8_000_000;
-const maxTriangles=350_000;
+// Dense real garment GLBs can contain 460k+ triangles while still being
+// lightweight enough to rasterize at 180px. Keep the independent decoded
+// coordinate, file, raster and worker-time caps; only relax this early test.
+const maxTriangles=1_000_000;
 const bytesByComponent:Record<number,number>={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
 
 /** Проверка до любых декодирований accessor и до CPU-растеризации. Для публичной

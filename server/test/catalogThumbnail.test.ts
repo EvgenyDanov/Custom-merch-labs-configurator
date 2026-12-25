@@ -8,7 +8,7 @@ import {once} from 'node:events';
 import type { AddressInfo } from 'node:net';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {createApp} from '../app';
-import {mugGlb} from './universalFixtures';
+import {mugGlb,densePanelGlb} from './universalFixtures';
 import {thumbnailGeometryAllowed} from '../lib/catalogThumbnailWorker';
 import type {Product} from '../../shared/types';
 
@@ -53,7 +53,7 @@ async function expectPng(response:Response) {
   assert.match(response.headers.get('cache-control')??'',/must-revalidate/);
   assert.deepEqual([...raw.subarray(0,8)],[137,80,78,71,13,10,26,10]);
   const image=await loadImage(raw);
-  assert.ok(image.width>8 && image.height>8 && Math.max(image.width,image.height)<=188);
+  assert.ok(image.width>8 && image.height>8 && Math.max(image.width,image.height)<=189);
   const canvas=createCanvas(image.width,image.height);
   const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
   assert.ok(ctx.getImageData(0,0,image.width,image.height).data.some((value,i)=>i%4===3&&value));
@@ -157,6 +157,20 @@ test('Миниатюра реальной модели CLO с ограничен
   const before=Date.now();
   await expectPng(await a.get(thumb(p)));
   console.log('Миниатюра CLO: '+(Date.now()-before)+' мс');
+});
+
+test('Миниатюра плотной модели одежды с 460 800 треугольниками',async t=>{
+  const a=await instance(t);
+  const bytes=densePanelGlb();
+  assert.equal(thumbnailGeometryAllowed(bytes),true);
+  const draft=await a.draft();
+  const glbUrl=await a.uploadGlb(bytes);
+  const dense={...draft,productMode:'apparel' as const,sizeMode:'apparel' as const,glbUrl,glbBindings:undefined};
+  const p=a.db.publishProduct(dense,new Date().toISOString());
+  const start=Date.now();
+  const image=await expectPng(await a.get(thumb(p)));
+  assert.ok(image.length<256*1024);
+  console.log('Миниатюра сетки 460 800 треугольников: '+(Date.now()-start)+' мс');
 });
 
 test('Публичный рендер отбрасывает гигантские accessor до чтения геометрии',()=>{

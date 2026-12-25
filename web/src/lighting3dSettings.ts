@@ -11,8 +11,9 @@ export async function renderLighting3DSettings(panel:HTMLElement,onSaved:(settin
   const saved=normalizeLighting3D((await api<Branding>('/api/branding',{cache:'no-store'})).lighting3d);
   if(!panel.isConnected)return;
   const mode=h('select',{'aria-label':'Режим освещения'},
-    h('option',{value:'dynamic'},'Динамический — следует за ракурсом'),
-    h('option',{value:'static'},'Статический — как раньше'));
+    h('option',{value:'off'},'Отключено'),
+    h('option',{value:'static'},'Статический — относительно зрителя'),
+    h('option',{value:'dynamic'},'Динамический — относительно изделия'));
   const save=h('button',{class:'primary',type:'submit'},'Сохранить освещение');
   const reset=h('button',{type:'button',class:'ghost'},'Восстановить стандартные');
   const status=h('div',{role:'status',class:'small-t'});
@@ -39,13 +40,14 @@ export async function renderLighting3DSettings(panel:HTMLElement,onSaved:(settin
   let preview:Preview3D|null=null;
   let products:Product[]=[];
   let saving=false;
-  const read=()=>parseLighting3D({mode:mode.value,...Object.fromEntries(controls.map(c=>[c.key,c.input.valueAsNumber]))});
+  const read=()=>parseLighting3D({schemaVersion:2,mode:mode.value,...Object.fromEntries(controls.map(c=>[c.key,c.input.valueAsNumber]))});
   function renderControls() {
-    const staticMode=mode.value==='static';
-    fields.disabled=saving||staticMode;
+    const offMode=mode.value==='off';
+    fields.disabled=saving||offMode;
     mode.disabled=reset.disabled=save.disabled=saving;
-    notice.textContent=staticMode?'Используется прежняя фиксированная схема. Настройки динамического света сохраняются, но не применяются.':
-      'Свет и студийные отражения плавно следуют за ракурсом. Значения можно менять и проверять в окне предпросмотра.';
+    notice.textContent=offMode?'Используется исходная фиксированная схема 3D. Сохранённые параметры света не применяются.':
+      mode.value==='static'?'Свет расположен относительно зрителя. При повороте видимые стороны получают мягкое освещение; поворот и наклон задаются относительно камеры.':
+      'Свет расположен относительно изделия и не следует за камерой. При вращении модели меняются освещённые участки. Настройте направления источников и яркость.';
     for(const {input,output,key} of controls) {
       const {min,max}=lighting3DLimits[key];
       output.textContent=input.valueAsNumber.toLocaleString('ru-RU',{maximumFractionDigits:2})+(key==='angle'||key==='elevation'?'°':'');

@@ -35,12 +35,28 @@
   display:flex;align-items:center;min-width:0;padding:0 11px;gap:8px;flex:none;
 }
 .catalog-search-bar>svg{width:19px;height:19px;flex:none;color:var(--muted)}
-.catalog-search-bar:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
-.catalog-search{flex:1;min-width:0;max-width:100%;height:42px;padding:4px 0;border:0;background:transparent;outline:0;box-shadow:none;color:var(--text)}
-.catalog-search:focus-visible{outline:0;box-shadow:none}
+.catalog-search-bar:focus-within{border-color:var(--light-focus,var(--accent));box-shadow:0 0 0 1px var(--light-focus,var(--accent))}
+/* The wrapper is the only control surface. Its child input must override
+   theme-wide input backgrounds/radius and native search-field appearance. */
+:root .catalog-dialog .catalog-search-bar>input.catalog-search {
+  flex:1;min-width:0;max-width:100%;height:42px;min-height:0;
+  padding:4px 0;margin:0;border:none;border-radius:0;background:transparent;
+  -webkit-appearance:none;appearance:none;outline:none;
+  box-shadow:none;color:var(--text);
+}
+:root .catalog-dialog .catalog-search-bar>input.catalog-search:focus,
+:root .catalog-dialog .catalog-search-bar>input.catalog-search:focus-visible{
+  border:none;outline:none;box-shadow:none;background:transparent;
+}
 .catalog-search::placeholder{color:var(--muted)}
 .catalog-search::-webkit-search-cancel-button{-webkit-appearance:none}
-.catalog-search-clear {width:27px;height:27px;border:0;box-shadow:none;margin-right:-5px;color:var(--muted)}
+:root .catalog-dialog .catalog-search-bar>button.catalog-search-clear {
+  width:27px;height:27px;min-height:0;padding:0;border:0;border-radius:7px;
+  background:transparent;box-shadow:none;margin-right:-5px;color:var(--muted);
+}
+:root .catalog-dialog .catalog-search-bar>button.catalog-search-clear:hover{
+  transform:none;background:var(--accent-soft);color:var(--text);
+}
 .catalog-dialog [hidden]{display:none!important}
 .catalog-filters {display:flex;align-items:center;gap:7px;overflow-x:auto;padding:2px 2px 5px;flex:none;min-width:0;scrollbar-width:thin}
 .catalog-filters button {flex:none;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}

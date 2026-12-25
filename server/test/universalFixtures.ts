@@ -56,6 +56,11 @@ function glb(parts:Array<{name:string;geometry:BufferGeometry;color?:number[];ro
   return Buffer.concat([header,chunk(paddedJson.length,0x4e4f534a),paddedJson,chunk(bin.length,0x004e4942),bin]);
 }
 
+/** CLO-like dense printable mesh: 460,800 real triangles, not repeated references. */
+export function densePanelGlb():Buffer {
+  return glb([{name:'dense_panel',geometry:new PlaneGeometry(.60,.70,480,480)}]);
+}
+
 /** A 38×42 cm tote, 30×36 cm separate front/back print surfaces, handles not printable. */
 export function toteGlb():Buffer {
   return glb([

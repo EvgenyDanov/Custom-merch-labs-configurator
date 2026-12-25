@@ -1,5 +1,5 @@
 import type { Product, ProductOption, Pricing, Project } from './types';
-import { tier, validRub } from './dtf';
+import { legacyGarmentTier, validRub } from './dtf';
 import { isApparel } from './productMode';
 
 export const garmentRanges = ['1–25','26–100','101–300','301+'];
@@ -50,7 +50,7 @@ export function garmentPrice(p:Product,project:Pick<Project,'optionId'>,qty:numb
   const row=p.options?.length ? selectedOption(p,project.optionId)?.rates : p.garmentRates ?? pricing?.garments?.[p.id];
   if (!row || qty<1) return null;
   // Не переносим прежние семь ставок в несовпадающие интервалы новых карточек.
-  if (row.length===7) return row[tier(qty)] ?? null;
+  if (row.length===7) return row[legacyGarmentTier(qty)] ?? null;
   return row[qty<=25 ? 0 : qty<=100 ? 1 : qty<=300 ? 2 : 3] ?? null;
 }
 

@@ -1,10 +1,35 @@
-import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage, type Canvas, type SKRSContext2D } from '@napi-rs/canvas';
 import { arrange, box } from '../../shared/layout';
 import type { Product } from '../../shared/types';
 import { isApparel } from '../../shared/productMode';
 
+/** Логотип ТЗ в шапке фото: исходный PNG из настройки PDF, без искажения пропорций.
+ * Если логотип не задан (или не декодируется), остаётся привычный текстовый знак.
+ */
+export async function drawPreviewBrand(ctx:SKRSContext2D,right:number,centerY:number,fallbackBaseline:number,pdfLogo?:Buffer) {
+  ctx.save();
+  try {
+    if(pdfLogo?.length) {
+      try {
+        const logo=await loadImage(pdfLogo);
+        if(logo.width>0&&logo.height>0) {
+          const scale=Math.min(340/logo.width,64/logo.height);
+          const w=logo.width*scale,h=logo.height*scale;
+          ctx.imageSmoothingQuality='high';
+          ctx.drawImage(logo,right-w,centerY-h/2,w,h);
+          return;
+        }
+      } catch { /* Не отменяем фото заявки из-за необязательного логотипа. */ }
+    }
+    ctx.textAlign='right';
+    ctx.fillStyle='#19212e';
+    ctx.font='bold 26px "DejaVu Sans"';
+    ctx.fillText('CUSTOM MERCH',right,fallbackBaseline);
+  } finally {ctx.restore();}
+}
+
 /** Собираем одну фотографию из тех же ракурсов и текстур, которые попали в ТЗ. */
-export async function orderPreview(id: number, product: Product, color: string, textures: Map<string, Canvas>, views: Buffer[]) {
+export async function orderPreview(id: number, product: Product, color: string, textures: Map<string, Canvas>, views: Buffer[], pdfLogo?:Buffer) {
   const width = 1440, height = 880;
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -18,9 +43,7 @@ export async function orderPreview(id: number, product: Product, color: string, 
   ctx.fillStyle = '#19212e';
   ctx.font = 'bold 36px "DejaVu Sans"';
   ctx.fillText('Заявка №' + id, 72, 68);
-  ctx.textAlign = 'right';
-  ctx.font = 'bold 26px "DejaVu Sans"';
-  ctx.fillText('CUSTOM MERCH', width - 46, 65);
+  await drawPreviewBrand(ctx,width-46,54,65,pdfLogo);
   ctx.textAlign = 'center';
   ctx.imageSmoothingQuality = 'high';
   ctx.font = '28px "DejaVu Sans"';

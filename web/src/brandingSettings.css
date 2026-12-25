@@ -1,0 +1,104 @@
+/* Only the appearance settings panel: keep the rest of the admin and all themes unchanged. */
+.branding-settings .branding-group {
+  min-width:0;
+  display:grid;
+  gap:14px;
+  padding-top:18px;
+  border-top:1px solid var(--line);
+}
+.branding-settings .branding-theme {
+  padding-top:0;
+  border-top:none;
+}
+.branding-settings .branding-group-title {margin:0;font-size:15px}
+.branding-settings .branding-editor-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,286px),1fr));
+  align-items:start;
+  gap:16px;
+  min-width:0;
+}
+.branding-settings .branding-controls,.branding-settings .branding-logo-control {
+  display:grid;
+  gap:12px;
+  min-width:0;
+}
+.branding-settings .branding-controls h4,.branding-settings .branding-preview-item h4 {
+  margin:0;
+  font-size:13px;
+  font-weight:600;
+}
+.branding-settings .logo-editor {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  gap:12px;
+  align-items:center;
+}
+.branding-settings .logo-editor > div {min-width:0}
+.branding-settings .logo-editor .row,.branding-settings .branding-upload-actions {gap:6px;flex-wrap:wrap}
+.branding-settings .logo-editor .row {margin-bottom:6px}
+.branding-settings .brand-preview,.branding-settings .branding-pdf-preview {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-content:start;
+  gap:12px;
+  padding:14px;
+  min-width:0;
+  border-radius:var(--r);
+  border:1px solid var(--line);
+  background:var(--canvas-bg);
+}
+.branding-settings .branding-preview-caption {
+  font-size:12px;
+  font-weight:600;
+  color:var(--muted);
+}
+.branding-settings .branding-preview-item {display:grid;gap:8px;min-width:0}
+.branding-settings .brand-sample {width:100%;max-width:none;min-width:0}
+.branding-settings .brand-sample .brand {min-width:0}
+.branding-settings .tab-sample {
+  justify-self:start;
+  min-width:0;
+  max-width:100%;
+  overflow-wrap:anywhere;
+}
+.branding-settings .tab-sample img {flex:none}
+.branding-settings .branding-pdf-sheet {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-width:0;
+  padding:12px;
+  border:1px solid #dfe3e9;
+  border-radius:8px;
+  background:#fff;
+  color:#18212b;
+}
+.branding-settings .branding-pdf-heading {
+  display:grid;
+  gap:4px;
+  min-width:0;
+  font-size:12px;
+  overflow-wrap:anywhere;
+}
+.branding-settings .branding-pdf-heading span {font-size:10px;color:#647183}
+.branding-settings .branding-pdf-sheet .logo-box {
+  flex:0 0 min(42%,112px);
+  width:min(42%,112px);
+  height:44px;
+  padding:2px;
+  border:none;
+  border-radius:0;
+  background:#fff;
+  color:#18212b;
+}
+.branding-settings .branding-pdf-sheet .logo-box img {width:100%;height:100%;object-fit:contain}
+.branding-settings .brand-actions-wrap {display:grid;gap:8px;min-width:0}
+@media (max-width:620px) {
+  .branding-settings .branding-group {padding-top:14px}
+  .branding-settings .branding-theme {padding-top:0}
+  .branding-settings .branding-editor-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .branding-settings .logo-editor {align-items:start}
+  .branding-settings .brand-preview,.branding-settings .branding-pdf-preview {padding:12px}
+}

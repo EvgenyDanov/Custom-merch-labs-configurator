@@ -225,13 +225,35 @@ test('ДТФ: все 35 ставок калькулятора, обе грани
     [300,420,[540,350,300,300,275,265,230]],
     [380,480,[650,520,500,475,440,420,385]],
   ] as const) {
-    for (const [i,quantity] of [1,9,10,26,27,50,51,100,101,300,301,500,501,1000].entries()) {
+    for (const [i,quantity] of [1,9,10,25,26,50,51,100,101,300,301,500,501,1000].entries()) {
       const project = mkProject([imgLayer({width,height,cy:250,rotation:i%2*90})],{quantity,technique:DTF_NAME});
       const {price} = calcPrice({product,project,pricing:DEFAULT_PRICING});
       assert.equal(price?.total,expected[Math.floor(i/2)]*quantity);
       assert.equal(price?.garmentTotal,null);
     }
   }
+});
+
+test('ДТФ: 25 шт. — второй тариф, 26 и 27 шт. — третий; прежний прайс изделий не меняется', () => {
+  const product=mkProduct();
+  const pricing={...DEFAULT_PRICING,
+    dtf:{...initialRates,A4:[431,251,221,201,199,176,174]},
+    garments:{prod:[800,700,600,500,400,300,200]}};
+  for (const [quantity,dtf,garment] of [[25,251,700],[26,221,700],[27,221,600]]) {
+    const project=mkProject([imgLayer({width:200,height:300,cy:250})],{quantity,technique:DTF_NAME});
+    const {price}=calcPrice({product,project,pricing});
+    assert.equal(price?.lines[0].perItemRub,dtf);
+    assert.equal(price?.printTotal,dtf*quantity);
+    assert.equal(price?.garmentTotal,garment*quantity);
+    assert.equal(price?.total,(dtf+garment)*quantity);
+  }
+  // Новый тариф применяется также к общему тиражу смешанного заказа.
+  const mixed=mkProject([imgLayer({width:200,height:300,cy:250})],
+    {quantity:26,sizeQuantities:{M:25,L:1},technique:DTF_NAME});
+  const result=calcPrice({product,project:mixed,pricing});
+  assert.equal(result.price?.qty,26);
+  assert.deepEqual(result.price?.lines.map(l=>l.perItemRub),[221,221]);
+  assert.equal(result.price?.printTotal,26*221);
 });
 
 test('ДТФ: формат по двум сторонам, масштаб изделия и нестандартный заказ', () => {
@@ -1089,6 +1111,14 @@ test('Telegram: превью, контакты, PDF и ZIP, повтор без 
   assert.equal((await j(await testBot())).body.connected,true);
   assert.equal((await j(await put({...prefs,token:''}))).body.connected,true);
   assert.ok(!(await (await fetch(settings,{headers:admin})).text()).includes(token));
+  // Настраиваем логотип ТЗ через настоящий admin API. Telegram ниже подменён локальным stub.
+  const logo=createCanvas(400,100),logoCtx=logo.getContext('2d');
+  logoCtx.fillStyle='#ff00ff';logoCtx.fillRect(0,0,400,100);
+  const brandForm=new FormData();
+  brandForm.set('title','Тест');brandForm.set('subtitle','Тестовая настройка');
+  brandForm.set('pdfLogo',new Blob([new Uint8Array(logo.toBuffer('image/png'))],{type:'image/png'}),'preview-logo.png');
+  assert.equal((await fetch(base+'/api/admin/branding',{method:'PUT',headers:admin,body:brandForm})).status,200);
+  assert.ok(db.getSetting('pdf-logo'));
   const {product:draft} = await makePublished(base);
   const product = (await j(await fetch(`${base}/api/admin/products/${draft.id}/publish`,{method:'POST',headers:admin}))).body;
   const layers = [{type:'text',text:'TEST',pieceId:product.pieces.find((p:any)=>p.side==='front').id,
@@ -1135,6 +1165,9 @@ test('Telegram: превью, контакты, PDF и ZIP, повтор без 
   const preview = await loadImage(Buffer.from(await jpeg.arrayBuffer()));
   assert.equal(preview.width,1440);
   assert.equal(preview.height,880);
+  const previewCtx=createCanvas(1440,880).getContext('2d');previewCtx.drawImage(preview,0,0);
+  const logoPixel=previewCtx.getImageData(1300,54,1,1).data;
+  assert.ok(logoPixel[0]>220&&logoPixel[1]<40&&logoPixel[2]>220,'Фото Telegram содержит логотип ТЗ');
   const files = sent[1];
   assert.equal(files.get('chat_id'),'123456');
   assert.equal(JSON.parse(String(files.get('reply_parameters'))).message_id,99);
@@ -1146,12 +1179,21 @@ test('Telegram: превью, контакты, PDF и ZIP, повтор без 
   const zip = await JSZip.loadAsync(await (files.get('zip') as Blob).arrayBuffer());
   assert.deepEqual(pdf,await zip.file('techcard.pdf')!.async('nodebuffer'));
   assert.ok(Object.keys(zip.files).some(key=>key.endsWith('.png')));
+  // Сброс логотипа применяется к следующему фото, не затрагивая доставленные заявки.
+  assert.equal((await fetch(base+'/api/admin/branding',{method:'PUT',headers:{...admin,...JSON_H},
+    body:JSON.stringify({title:'Тест',subtitle:'Тестовая настройка',resetPdfLogo:true})})).status,200);
+  assert.equal(db.getSetting('pdf-logo'),'');
   const next = await j(await submit({...contacts,telegram:undefined,email:'test@example.com'}));
   assert.equal(next.status,201);
   for (let i=0; i<150 && db.getOrder(next.body.orderId)?.telegram !== 'sent'; i++) await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(db.getOrder(next.body.orderId)?.telegram,'sent');
   assert.equal(photos.length,2);
   assert.equal(sent.length,3);
+  const fallbackPhoto=await loadImage(Buffer.from(await (photos[1].get('photo') as File).arrayBuffer()));
+  const fallbackCtx=createCanvas(1440,880).getContext('2d');fallbackCtx.drawImage(fallbackPhoto,0,0);
+  const fallbackHeader=fallbackCtx.getImageData(1000,18,400,70).data;
+  assert.ok(!fallbackHeader.some((r,i)=>i%4===0&&r>220&&fallbackHeader[i+1]<40&&fallbackHeader[i+2]>220));
+  assert.ok(fallbackHeader.some((r,i)=>i%4===0&&r<80&&fallbackHeader[i+1]<80&&fallbackHeader[i+2]<100),'Резервная текстовая подпись есть');
   const fallback = JSON.parse(String(sent[2].get('media')))[0];
   assert.ok(fallback.caption.includes('Почта · <code>test@example.com</code>'));
   assert.equal(fallback.caption,photos[1].get('caption'));
