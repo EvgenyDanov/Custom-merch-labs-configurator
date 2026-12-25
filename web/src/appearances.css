@@ -18,10 +18,10 @@
 .look-demo i { border-radius:7px; box-shadow:4px 4px 7px #bfc6d7,-4px -4px 7px white; }
 .look-demo i:first-child { grid-row:span 2; }
 .look-demo i:last-child { background:linear-gradient(120deg,#ffac58,#ff7818); }
-[data-look=light] .look-demo { background:white; border:1px solid #ddd; border-radius:4px; }
-[data-look=light] i { border-radius:2px; background:#eee; box-shadow:none; }
-[data-look=light] i:first-child { background:#191919; }
-[data-look=light] i:last-child { background:#f3cf5d; }
+[data-look=light] .look-demo { background:#eae7e0; border:1px solid #d3cec2; border-radius:9px; }
+[data-look=light] i { border-radius:5px; background:#f2efe9; box-shadow:0 1px 3px #43382812; }
+[data-look=light] i:first-child { background:#514b40; }
+[data-look=light] i:last-child { background:linear-gradient(135deg,#eed9a0,#e3c272); }
 [data-look=bento] .look-demo { background:linear-gradient(145deg,#c7dcff,#f0efff); gap:5px; }
 [data-look=bento] i { background:#ffffffdc; border-radius:11px; box-shadow:0 2px 6px #34478612; }
 [data-look=bento] i:last-child { background:#0866d6; }
@@ -45,31 +45,106 @@
   outline:2px solid var(--blue); outline-offset:2px;
 }
 
-/* легкий */
+/* Лёгкий: тёплая матовая бумага, мягкое янтарное выделение и стекло только
+   на плавающих инструментах (не на всей рабочей области 2D/3D). */
 :root[data-appearance=light] {
-  --bg:#f4f4f3; --surface:#fff; --panel:#fff; --panel-2:#f8f8f7;
-  --text:#161616; --muted:#595959; --line:#dededb; --glass-border:#dededb;
-  --accent:#f3cf5d; --accent-ink:#111; --accent-soft:#fff1ba;
-  --blur:none; --glass-shadow:none; --r:5px; --r-lg:6px;
-  --canvas-bg:#fafaf9; --canvas-dot:#dededb;
-  --stage-3d:linear-gradient(150deg,#fff,#eaeae8);
+  --bg:#eae7e0; --surface:#f6f3ec; --panel:#f2efe9; --panel-2:#ebe8e0;
+  --bg-blob-1:rgba(222,198,134,.13); --bg-blob-2:rgba(177,170,155,.10);
+  --text:#2e2b25; --muted:#625e55; --line:#d3cec2; --glass-border:#ddd7cb;
+  --accent:#e3c272; --accent-2:#eed9a0; --accent-ink:#2e281b; --accent-soft:#efe3bf;
+  --light-accent-fg:#76561c; --light-focus:#886825; --light-control-border:#b5ad9e;
+  --light-float:rgba(242,239,233,.94); --light-frost:blur(12px) saturate(1.05);
+  --blur:none; --glass-shadow:0 5px 18px rgba(67,56,40,.065),0 1px 3px rgba(67,56,40,.035);
+  --r:12px; --r-lg:17px;
+  --canvas-bg:#efede8; --canvas-dot:#d4d0c6;
+  --stage-3d:radial-gradient(ellipse at 50% 35%,#f3f1ec 0%,#ebe8e1 60%,#dfdcd4 100%);
+  --ruler-line:#a49d90;
+  --ease:cubic-bezier(.2,.72,.24,1);
 }
-:root[data-appearance=light] body { font-family:Arial,sans-serif; }
-:root[data-appearance=light] :is(button:not(.sw),input,select,textarea,.layer,.editor-tools,.view-tools,.nav,.brand-mark,dialog) {
-  border-radius:5px;
+:root[data-appearance=light] body {
+  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-optical-sizing:auto;
 }
-:root[data-appearance=light] :is(input,textarea,select) { border-color:#cececb; accent-color:#171717; }
-:root[data-appearance=light] :is(a,.size-link,.mesh-caption,.settings-nav button[aria-current=true]:enabled) { color:var(--text); }
-:root[data-appearance=light] :is(a,.size-link) { text-decoration:underline; text-decoration-color:#c49c18; text-underline-offset:3px; }
-:root[data-appearance=light] .size-chart tr.current { color:#161616; background:#fff1ba; }
-:root[data-appearance=light] h3 { font-weight:800; letter-spacing:.035em; font-size:13px; color:#161616; }
+:root[data-appearance=light] h3 {
+  font-weight:680; letter-spacing:.045em; font-size:12px; color:var(--text);
+}
 :root[data-appearance=light] .sec h3 { display:flex; align-items:center; gap:7px; }
-:root[data-appearance=light] .sec h3::before { content:''; width:4px; height:14px; background:var(--accent); }
-:root[data-appearance=light] .nav { background:#171717; }
-:root[data-appearance=light] .nav button:not([aria-current=true]) { color:#fff; }
-:root[data-appearance=light] button.primary { font-weight:700; }
-:root[data-appearance=light] button:hover:enabled { transform:none; border-color:#222; }
+:root[data-appearance=light] .sec h3::before {
+  content:''; flex:none; width:4px; height:13px; border-radius:4px; background:var(--accent);
+}
+:root[data-appearance=light] :is(button:not(.sw),input,select,textarea,.layer,.brand-mark) { border-radius:10px; }
+:root[data-appearance=light] .chip { border-radius:999px; }
+:root[data-appearance=light] :is(.editor-tools,.view-tools,.nav) { border-radius:13px; }
+:root[data-appearance=light] dialog { border-radius:18px; }
+:root[data-appearance=light] :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,select) {
+  border-color:var(--light-control-border);
+  background-color:var(--surface);
+}
+:root[data-appearance=light] input[type=url] { width:100%; min-width:0; min-height:36px; border:1px solid var(--light-control-border); padding:7px 12px; transition:border-color .16s; }
+:root[data-appearance=light] :is(input,textarea,select) { accent-color:var(--light-focus); }
+:root[data-appearance=light] :is(input,textarea,select):focus { border-color:var(--light-focus); }
+:root[data-appearance=light] :focus-visible { outline-color:var(--light-focus); }
+:root[data-appearance=light] :is(a,.size-link,.mesh-caption,.settings-nav button[aria-current=true]:enabled) { color:var(--text); }
+:root[data-appearance=light] :is(a,.size-link) {
+  text-decoration:underline; text-decoration-color:#b59146; text-underline-offset:3px;
+}
+:root[data-appearance=light] :is(.dtf-result strong,.seo-preview strong,.feedback-link:hover,.panel-rail button:first-child,.panel-icon:hover:not(:disabled),.catalog-item .order-grip:hover,.catalog-item .order-grip:focus-visible) {
+  color:var(--light-accent-fg);
+}
+:root[data-appearance=light] .size-chart tr.current { color:var(--text); background:var(--accent-soft); }
+:root[data-appearance=light] :is(.props,.price) {
+  border-color:var(--line); box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
+}
+:root[data-appearance=light] .layer { background:var(--panel-2); }
+:root[data-appearance=light] :is(.layer[aria-selected=true],.text-style-button[aria-pressed=true],.supplier-color[aria-pressed=true],.supplier-palette-mode button[aria-pressed=true]) {
+  border-color:#a98a44; background:var(--accent-soft);
+}
+:root[data-appearance=light] .sw[aria-pressed=true] {
+  border-color:#a98a44; box-shadow:0 0 0 3px var(--accent-soft);
+}
+/* Сохраняем графитовую навигацию и золотой выбор лёгкой темы, но без чёрного. */
+:root[data-appearance=light] .nav { background:#514b40; box-shadow:inset 0 1px 2px rgba(36,30,20,.14); }
+:root[data-appearance=light] .nav button:not([aria-current=true]) { color:#f7f2e7; }
+:root[data-appearance=light] .nav button:focus-visible { outline-color:#eed9a0; }
+:root[data-appearance=light] :is(.brand-mark,button.primary,.chip[aria-pressed=true],.chip[aria-selected=true],.nav button[aria-current=true]) {
+  box-shadow:0 1px 3px rgba(105,78,27,.12),inset 0 1px 0 rgba(255,255,255,.36);
+}
+:root[data-appearance=light] button.primary { font-weight:680; }
 :root[data-appearance=light] .actions button { min-height:42px; }
+:root[data-appearance=light] button { transition:transform .19s var(--ease),background-color .16s,border-color .16s,color .16s,box-shadow .16s; }
+:root[data-appearance=light] button:hover:not(:disabled) { transform:none; }
+@media(hover:hover) {
+  :root[data-appearance=light] button:not(.sw,.primary,.ghost,.size-link,.order-grip,.panel-icon):hover:not(:disabled) { border-color:var(--light-control-border); }
+  :root[data-appearance=light] button:not(.sw,.primary,.size-link,.order-grip):hover:not(:disabled) { background-color:var(--accent-soft); }
+  :root[data-appearance=light] .nav button:not([aria-current=true]):hover:not(:disabled) { background-color:#645d50; border-color:transparent; }
+  :root[data-appearance=light] button.primary:hover:not(:disabled) { filter:brightness(1.025); }
+}
+:root[data-appearance=light] button:not(.sw,.order-grip,.size-link):active:not(:disabled) {
+  transform:scale(.978); transition-duration:80ms; box-shadow:none;
+}
+/* Непрозрачный fallback остаётся читаемым без поддержки backdrop-filter.
+   Размытие ограничено маленькими неподвижными UI-поверхностями, не canvas. */
+:root[data-appearance=light] :is(.editor-tools,.view-tools,.toast,.safe-zone-notice) { background:var(--panel); }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  :root[data-appearance=light] :is(.editor-tools,.view-tools,.toast,.safe-zone-notice) {
+    background:var(--light-float); -webkit-backdrop-filter:var(--light-frost); backdrop-filter:var(--light-frost);
+  }
+}
+:root[data-appearance=light] dialog::backdrop {
+  background:rgba(55,49,39,.27); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+}
+@media(prefers-reduced-motion:reduce) {
+  :root[data-appearance=light] button:active:not(:disabled) { transform:none; }
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  :root[data-appearance=light] { --light-float:var(--panel); --light-frost:none; }
+  :root[data-appearance=light] dialog::backdrop { -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
+@media(prefers-contrast:more) {
+  :root[data-appearance=light] {
+    --line:#a59e90; --glass-border:#b0a89a; --light-control-border:#928977; --muted:#514d45;
+  }
+}
 
 /* Бенто */
 :root[data-appearance=bento] {
