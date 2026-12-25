@@ -1,0 +1,32 @@
+.lighting3d-settings { min-width:0; }
+.lighting3d-settings p { margin:0; line-height:1.55; }
+.lighting3d-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.05fr); gap:18px; align-items:start; }
+.lighting3d-controls,.lighting3d-preview { display:grid; gap:12px; min-width:0; }
+.lighting3d-controls select,.lighting3d-preview select { width:100%; min-width:0; }
+.lighting3d-fields { display:grid; gap:12px; padding:0; margin:0; min-width:0; border:0; }
+.lighting3d-fields:disabled { opacity:.5; }
+.lighting3d-field { gap:3px; }
+.lighting3d-field > .lighting3d-label { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text); font-weight:550; }
+.lighting3d-value { color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lighting3d-field input[type=range] {
+  width:100%; min-width:0; cursor:pointer; padding:0; margin:4px 0; height:18px;
+  appearance:none; border:0; border-radius:999px; background:transparent; box-shadow:none;
+}
+.lighting3d-field input[type=range]::-webkit-slider-runnable-track {
+  height:5px;border-radius:999px;background:linear-gradient(to right,var(--accent) var(--range-progress,0%),var(--line) var(--range-progress,0%));
+}
+.lighting3d-field input[type=range]::-webkit-slider-thumb {
+  appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;
+  background:var(--accent);border:1px solid var(--glass-border);
+}
+.lighting3d-field input[type=range]::-moz-range-track {height:5px;border-radius:999px;background:var(--line);}
+.lighting3d-field input[type=range]::-moz-range-progress {height:5px;border-radius:999px;background:var(--accent);}
+.lighting3d-field input[type=range]::-moz-range-thumb {width:15px;height:15px;border-radius:50%;background:var(--accent);border:1px solid var(--glass-border);}
+.lighting3d-preview { position:sticky; top:12px; padding:12px; border:1px solid var(--line); background:var(--canvas-bg); border-radius:var(--r-lg); }
+.lighting3d-preview h3 { margin:0; }
+.lighting3d-viewport { position:relative; height:340px; min-width:0; overflow:hidden; background:var(--panel-2); border-radius:var(--r); }
+.lighting3d-views { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; }
+.lighting3d-views[hidden],.lighting3d-viewport[hidden] { display:none; }
+.lighting3d-preview-color input { flex:none; width:45px; }
+@media(max-width:1100px) and (min-width:901px) { .lighting3d-grid {grid-template-columns: minmax(0,1fr);} .lighting3d-preview {position:static;order:-1;} }
+@media(max-width:650px) { .lighting3d-grid {grid-template-columns:minmax(0,1fr);} .lighting3d-preview {position:static;order:-1;} .lighting3d-viewport {height:280px;} }

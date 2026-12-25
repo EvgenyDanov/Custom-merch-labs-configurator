@@ -1,4 +1,5 @@
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, type PrintSafeZoneSettings } from './printSafeZoneSettings';
+import { DEFAULT_LIGHTING_3D, type Lighting3DSettings } from './lighting3d';
 
 export const appearances = {
   neo:'Неоморфизм',
@@ -21,6 +22,7 @@ export function parsePrivacyPolicyUrl(raw:unknown):string|null {
 }
 
 export interface Branding extends PrintSafeZoneSettings {
+  lighting3d: Lighting3DSettings;
   feedbackUrl: string;
   offerUrl: string;
   privacyPolicyUrl: string;
@@ -35,6 +37,7 @@ export const defaultBranding: Branding = {
   offerUrl: '',
   privacyPolicyUrl: defaultPrivacyPolicyUrl,
   ...DEFAULT_PRINT_SAFE_ZONE_SETTINGS,
+  lighting3d:{...DEFAULT_LIGHTING_3D},
   appearance: 'neo',
   title: 'Конструктор',
   subtitle: 'макет на выкройке, принты в реальном размере',

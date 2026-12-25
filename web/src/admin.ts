@@ -16,6 +16,8 @@ import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { renderBrandingSettings } from './brandingSettings';
 import { renderPrintSafeZoneSettings } from './printSafeZoneSettings';
+import { renderLighting3DSettings } from './lighting3dSettings';
+import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
 import { renderMetrikaSettings } from './metrikaSettings';
 import { transferView } from './transfer';
 import { seoView } from './seo';
@@ -36,6 +38,7 @@ const root = document.getElementById('root')!;
 const TOKEN_KEY = 'labs-admin-token';
 let tab: 'products' | 'pricing' | 'orders' | 'settings' = 'products';
 let preview: Preview3D | null = null;
+let lightingConfig={...DEFAULT_LIGHTING_3D};
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-то пошло не так.');
 const fmtDate = (s: string) => new Date(s).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -498,6 +501,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
       fieldsBox);
     switchMode(mode);
     preview = new Preview3D(view3d);
+    preview.setLighting(lightingConfig);
     preview.enableMeshSelection(key=>{
       if (mode===3) {material.select(key);return;}
       const mesh=report?.meshes.find(m=>m.key===key);
@@ -969,6 +973,7 @@ function pricingView(main:HTMLElement) {
 const settingsSections = [
   { title:'Оформление', render:(panel: HTMLElement) => guarded(panel, () => renderBrandingSettings(panel)) },
   { title:'Безопасная зона', render:(panel:HTMLElement)=>guarded(panel,()=>renderPrintSafeZoneSettings(panel)) },
+  { title:'Освещение 3D', render:(panel:HTMLElement)=>guarded(panel,()=>renderLighting3DSettings(panel,s=>{lightingConfig=s;})) },
   { title:'Шрифты', render:(panel:HTMLElement)=>guarded(panel,()=>fontSettingsView(panel)) },
   { title:'Палитры тканей', render:(panel:HTMLElement)=>guarded(panel,()=>supplierPaletteSettingsView(panel)) },
   { title:'Telegram', render:telegramView },
@@ -1284,7 +1289,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
 }
 
 // ================= запуск =================
-watchBranding();
+watchBranding(undefined,b=>{lightingConfig=normalizeLighting3D(b.lighting3d);preview?.setLighting(lightingConfig);});
 (async () => {
   let t = '';
   try { t = sessionStorage.getItem(TOKEN_KEY) ?? ''; } catch { /* нет хранилища */ }

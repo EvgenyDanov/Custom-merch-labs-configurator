@@ -192,6 +192,7 @@ export async function importCatalog(db:Db, data:Buffer, options:Record<string,st
     feedbackUrl:c.branding.feedbackUrl ?? '',
     offerUrl:c.branding.offerUrl ?? '',
     ...(Object.hasOwn(c.branding,'privacyPolicyUrl')?{privacyPolicyUrl:c.branding.privacyPolicyUrl}:{}),
+    ...(Object.hasOwn(c.branding,'lighting3d')?{lighting3d:c.branding.lighting3d}:{}),
     safeMarginMm:c.branding.safeMarginMm ?? defaultBranding.safeMarginMm,
     safeZoneColor:c.branding.safeZoneColor ?? defaultBranding.safeZoneColor,
     safeZoneMessage:c.branding.safeZoneMessage ?? defaultBranding.safeZoneMessage,

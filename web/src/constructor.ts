@@ -24,6 +24,7 @@ import { MultiOrderSession, lineFromResponse, lineProblem, type LocalOrderLine }
 import { orderPanel, linePriceText, multiTotalsText } from './multiOrder';
 import { MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
+import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
@@ -61,6 +62,7 @@ let busy = false;
 const labels = new Map<string, string>(); // подписи слоёв-изображений: имя файла, как загрузил клиент
 
 let safeZoneConfig={...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
+let lightingConfig={...DEFAULT_LIGHTING_3D};
 const currentMargin=()=>product ? effectiveSafeMargin(product,safeZoneConfig.safeMarginMm) : safeZoneConfig.safeMarginMm;
 function applySafeZoneSettings() {
   const margin=currentMargin();
@@ -1433,6 +1435,7 @@ async function boot() {
   }
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'), true);
+  preview.setLighting(lightingConfig);
   editor.setSafeZoneSettings(safeZoneConfig);
   preview.setSafeMargin(safeZoneConfig.safeMarginMm);
   // Инструменты масштаба располагаются поверх рабочей области, не перекрывая лекала.
@@ -1641,6 +1644,8 @@ void api<Notice | null>('/api/notice', { cache:'no-store' }).then(notice => {
 // Первичный расчёт уже использует текущие настройки сервера. Повторный нужен лишь при смене отступа.
 let brandingLoaded=false;
 watchBranding(brand, b => {
+  lightingConfig=normalizeLighting3D(b.lighting3d);
+  preview?.setLighting(lightingConfig);
   feedbackLink(b.feedbackUrl);
   privacyPolicyUrl=parsePrivacyPolicyUrl(b.privacyPolicyUrl) ?? defaultBranding.privacyPolicyUrl;
   document.querySelectorAll<HTMLAnchorElement>('.privacy-note a').forEach(a=>a.href=privacyPolicyUrl);

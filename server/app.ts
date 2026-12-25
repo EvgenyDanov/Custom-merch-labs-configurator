@@ -14,7 +14,7 @@ import { SupplierPalettes, PALETTE_FILE_LIMIT } from './lib/supplierPalettes';
 import type { TypographyFontId } from '../shared/textTypography';
 import { parseNotice } from '../shared/notice';
 import { iconPath, logoMaxBytes } from '../shared/branding';
-import { defaultIcon, getBranding, saveBranding, savePrintSafeZone } from './lib/branding';
+import { defaultIcon, getBranding, saveBranding, savePrintSafeZone, saveLighting3D } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { garmentViews } from './lib/garmentViews';
 import { CatalogThumbnails } from './lib/catalogThumbnails';
@@ -612,6 +612,9 @@ export function createApp(opts: AppOptions) {
     res.json(await saveBranding(db, req.body ?? {}, files?.logo?.[0]?.buffer, files?.pdfLogo?.[0]?.buffer));
   });
 
+  app.put('/api/admin/lighting-3d', ...adminGuard, (req,res)=>{
+    res.set('Cache-Control','no-store').json(saveLighting3D(db,req.body));
+  });
   app.put('/api/admin/print-safe-zone', ...adminGuard, (req,res)=>{
     res.set('Cache-Control','no-store').json(savePrintSafeZone(db,req.body));
   });

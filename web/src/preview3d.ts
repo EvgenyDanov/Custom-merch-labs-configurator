@@ -12,6 +12,7 @@ import { isPrintPlaced } from '../../shared/prints';
 import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
+import { StudioLighting } from './studioLighting';
 
 interface PrintZone {
   key: string;
@@ -59,6 +60,8 @@ export class Preview3D {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(35, 1, 1, 2000);
   private controls: OrbitControls;
+  private lighting:StudioLighting;
+  private environmentTarget:THREE.WebGLRenderTarget;
   private viewIndicator?: ViewIndicator;
   private group = new THREE.Group();
   private printZones: PrintZone[] = [];
@@ -107,21 +110,17 @@ export class Preview3D {
 
     // Окружение «студия» строится в браузере: без загрузки HDR из сети, работает офлайн.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room=new RoomEnvironment();
+    try {
+      this.environmentTarget=pmrem.fromScene(room,0.04);
+      this.scene.environment=this.environmentTarget.texture;
+    }finally {
+      room.dispose();
+      pmrem.dispose();
+    }
     this.scene.environmentIntensity = 0.25;
-    pmrem.dispose();
 
-    // Мягкая студийная схема: ключевой свет спереди сверху, слабый заполняющий слева, контровой сзади.
-    const key = new THREE.DirectionalLight(0xfff4ea, 1.35);
-    key.position.set(60, 90, 120);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0xe8f0ff, 0.45);
-    fill.position.set(-80, 20, 70);
-    this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.8);
-    rim.position.set(-40, 60, -100);
-    this.scene.add(rim);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xbfc2ca, 0.75));
+    this.lighting=new StudioLighting(this.scene);
 
     this.scene.add(this.group);
 
@@ -153,10 +152,21 @@ export class Preview3D {
       this.controls.update();
       if (this.dirty) {
         this.dirty = false;
-        this.renderer.render(this.scene, this.camera);
+        this.renderFrame();
       }
     };
     loop();
+  }
+
+  /** Settings are visual only: neither textures nor model geometry are regenerated. */
+  setLighting(raw:unknown) {
+    this.renderer.toneMappingExposure=this.lighting.configure(raw);
+    this.dirty=true;
+  }
+
+  private renderFrame() {
+    this.lighting.syncCamera(this.camera);
+    this.renderer.render(this.scene,this.camera);
   }
 
   // Метод resize теперь явно определён
@@ -704,7 +714,7 @@ export class Preview3D {
       this.renderer.setSize(resolution, resolution, false);
       this.camera.aspect = 1;
       this.camera.updateProjectionMatrix();
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return this.renderer.domElement.toDataURL('image/png', 1.0);
     } finally {
       this.renderer.setPixelRatio(oldPixelRatio);
@@ -717,7 +727,7 @@ export class Preview3D {
 
   snapshot(): string {
     return this.withBackdrop(() => {
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return this.renderer.domElement.toDataURL('image/png');
     });
   }
@@ -729,6 +739,8 @@ export class Preview3D {
     this.controls.dispose();
     this.viewIndicator?.dispose();
     this.clearGarmentModel();
+    this.scene.environment=null;
+    this.environmentTarget.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.errorEl.remove();
