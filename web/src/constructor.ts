@@ -976,7 +976,6 @@ function renderSide() {
 
   side.append(
     h('header',{},brand),
-    h('div',{id:'multi-order-host',class:'ym-hide-content'}),
     section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
     section('Цвет изделия',
@@ -996,6 +995,7 @@ function renderSide() {
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
     quantityTable(originalProduct(p)),
     h('div',{class:'row small-t'},h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique)),
+    h('div',{id:'multi-order-host',class:'ym-hide-content'}),
     h('div', { id: 'price' }),
     offerNote,
     h('div', { class: 'actions', id: 'actions' }),
