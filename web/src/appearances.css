@@ -110,6 +110,7 @@
   box-shadow:0 1px 3px rgba(119,87,20,.13),inset 0 1px 0 rgba(255,255,255,.36);
 }
 :root[data-appearance=light] button.primary { font-weight:680; }
+:root[data-appearance=light] #design .print-text-add:enabled { color:var(--light-accent-fg); border-color:#b38a2c; }
 :root[data-appearance=light] .actions button { min-height:42px; }
 :root[data-appearance=light] button { transition:transform .19s var(--ease),background-color .16s,border-color .16s,color .16s,box-shadow .16s; }
 :root[data-appearance=light] button:hover:not(:disabled) { transform:none; }
