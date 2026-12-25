@@ -312,6 +312,7 @@ async function ensureSaved(): Promise<string> {
   }
   const r = await api<{ project: { id: string } } & PriceResponse>('/api/projects', { method: 'POST', json: body() });
   projectId = r.project.id;
+  window.dispatchEvent(new Event('cml-before-project-link'));
   history.replaceState(null, '', `#p=${projectId}`);
   clearDraft();
   priceResp = r;
@@ -345,7 +346,7 @@ async function copyLink() {
 }
 
 function phoneField() {
-  const phone = h('input', { type: 'tel', name: 'phone', required: true, autocomplete: 'tel', inputMode: 'tel', placeholder: '+7 (900) 123-45-67' });
+  const phone = h('input', { type: 'tel', name: 'phone', class:'ym-disable-keys', required: true, autocomplete: 'tel', inputMode: 'tel', placeholder: '+7 (900) 123-45-67' });
   // При удалении рядом с разделителем захватываем цифру, иначе маска вернёт разделитель на место.
   phone.onbeforeinput = e => {
     const pos = phone.selectionStart;
@@ -372,11 +373,11 @@ function phoneField() {
 
 function orderDialog() {
   const err = h('div', { class: 'err small-t', role: 'alert' });
-  const name = h('input', { type: 'text', name: 'name', required: true, autocomplete: 'name', maxLength: 100, placeholder: 'Как к вам обращаться' });
+  const name = h('input', { type: 'text', name: 'name', class:'ym-disable-keys', required: true, autocomplete: 'name', maxLength: 100, placeholder: 'Как к вам обращаться' });
   const phone = phoneField();
   let selected: Channel = 'telegram';
   const drafts = new Map<Channel, string>();
-  const contact = h('input', { spellcheck: false, autocapitalize: 'none' });
+  const contact = h('input', { class:'ym-disable-keys', spellcheck: false, autocapitalize: 'none' });
   contact.onchange = () => {
     if (selected !== 'telegram') return;
     const profile = telegramProfile(contact.value, 'customer');
@@ -400,7 +401,7 @@ function orderDialog() {
     h('input', { type: 'radio', name: 'channel', value: key, checked: key === selected, onchange: () => selectChannel(key) }),
     channels[key].label,
   ));
-  const comment = h('textarea', { name: 'comment', maxLength: 2000, placeholder: 'Сроки, пожелания, вопросы' });
+  const comment = h('textarea', { name: 'comment', class:'ym-disable-keys', maxLength: 2000, placeholder: 'Сроки, пожелания, вопросы' });
   const send = h('button', { type: 'submit', class: 'primary' }, 'Отправить заявку');
   const dlg = h(
     'dialog',
@@ -408,7 +409,7 @@ function orderDialog() {
     h(
       'form',
       {
-        method: 'dialog', noValidate: true,
+        method: 'dialog', class:'ym-disable-submit ym-hide-content', noValidate: true,
         oninput: () => { err.textContent = ''; },
         onsubmit: async (e: Event) => {
           e.preventDefault();
@@ -664,10 +665,10 @@ function section(title: string, ...children: Array<Node | string | null | false>
 }
 
 function layersSection() {
-  const textIn = h('textarea', { class: 'new-print-text', rows: 2, placeholder: 'Надпись', maxLength: 100, 'aria-label': 'Текст надписи' });
+  const textIn = h('textarea', { class: 'new-print-text ym-hide-content ym-disable-keys', rows: 2, placeholder: 'Надпись', maxLength: 100, 'aria-label': 'Текст надписи' });
   const garment = state.color;
   const colorIn = h('input', { type: 'color', value: isDarkColor(garment) ? '#ffffff' : '#111111', 'aria-label': 'Цвет надписи' });
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden ym-disable-keys ym-hide-content', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
   return section('Принты',
     product && !isApparel(product) ? h('div',{id:'zone-picker'}) : null,
     h('div', { class: 'row' }, h('button', { class: 'grow', onclick: () => file.click() }, '＋ Изображение'), file),
@@ -702,7 +703,7 @@ function renderLayers() {
   for (const l of [...state.layers].reverse()) {
     const piece = product.pieces.find((p) => p.id === l.pieceId);
     box.append(h('div', { class: 'layer', role: 'option', tabIndex: 0, 'aria-selected': String(editor.selectedId === l.id), onclick: () => { editor.setActivePiece(l.pieceId); editor.select(l.id); }, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') editor.select(l.id); } },
-      h('div', { class: 'name' }, layerTitle(l), h('div', { class: 'piece' }, piece?.name ?? '')),
+      h('div', { class: 'name ym-hide-content' }, layerTitle(l), h('div', { class: 'piece' }, piece?.name ?? '')),
       h('button', { title: l.visible ? 'Скрыть' : 'Показать', 'aria-label': 'Показать или скрыть', onclick: (e: Event) => { e.stopPropagation(); l.visible = !l.visible; editor.setLayers(state.layers); sync(); } }, l.visible ? '👁' : '🚫'),
       h('button', { title: 'Выше', 'aria-label': 'Выше', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, 1); } }, '↑'),
       h('button', { title: 'Ниже', 'aria-label': 'Ниже', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, -1); } }, '↓'),
@@ -811,7 +812,7 @@ function textControls(l: Layer, apply: () => void, title:HTMLElement) {
     }});
     return h('label',{class:'f'},h('span',{},label),input);
   };
-  const text = h('textarea',{rows:3,maxLength:100,value:l.text??'','aria-label':'Текст',oninput:(e:Event)=>{
+  const text = h('textarea',{class:'ym-disable-keys ym-hide-content',rows:3,maxLength:100,value:l.text??'','aria-label':'Текст',oninput:(e:Event)=>{
     l.text=(e.target as HTMLTextAreaElement).value;
     if (/\n/.test(l.text) && !normalizeTypography(l.typography)) {
       l.typography={...t};
@@ -863,7 +864,7 @@ function renderProps() {
   const apply = () => { editor.refresh(); sync(false); };
   const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
-  const title = h('b',{class:'grow layer-title'},layerTitle(l));
+  const title = h('b',{class:'grow layer-title ym-hide-content'},layerTitle(l));
   box.append(h('div', { class: 'props', onchange: rememberDesign },
     h('div', { class: 'row' }, title, dpiBadge = h('span', { class: 'badge' })),
     l.file?.endsWith('.png') ? h('button',{class:'small',type:'button',

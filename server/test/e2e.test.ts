@@ -56,6 +56,8 @@ test('Перенос каталога защищён, сохраняет мес�
   dst.db.setSetting('telegram','local-secret');
   src.db.setSetting('metrika-counter-id','12345678');
   dst.db.setSetting('metrika-counter-id','87654321');
+  src.db.setSetting('metrika-webvisor','1');
+  dst.db.setSetting('metrika-webvisor','0');
   const rates=src.db.getPricing();
   rates.dtf!.A6[0]=333;
   src.db.setPricing(rates);
@@ -104,6 +106,7 @@ test('Перенос каталога защищён, сохраняет мес�
   assert.equal(dst.db.getPricing().dtf!.A6[0],333);
   assert.equal(dst.db.getSetting('telegram'),'local-secret');
   assert.equal(dst.db.getSetting('metrika-counter-id'),'87654321');
+  assert.equal(dst.db.getSetting('metrika-webvisor'),'0');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).appearance,'bento');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).offerUrl,'https://example.org/offer');
   assert.equal(JSON.parse(dst.db.getSetting('branding')!).privacyPolicyUrl,'https://example.org/privacy');
@@ -179,7 +182,7 @@ function testPng(w: number, h: number): Buffer {
 }
 
 test('parser: масштаб, имена, пропуск меток и вспомогательных элементов', () => {
-  const svg = fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg'), 'utf8');
+  const svg = fs.readFileSync(path.join(ROOT, 'examples', 'test-tshirt-synthetic.svg'), 'utf8');
   const r = parsePatternSvg(svg);
   assert.equal(r.mmPerUnit, 1);
   const names = r.pieces.map((p) => p.name).sort();
@@ -552,7 +555,7 @@ test('Стартовое изделие сохраняется при добав
 
 async function makePublished(base: string) {
   const fd = new FormData();
-  fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'fixtures', 'tshirt-pattern.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
+  fd.append('file', new Blob([new Uint8Array(fs.readFileSync(path.join(ROOT, 'examples', 'test-tshirt-synthetic.svg')))], { type: 'image/svg+xml' }), 'tee.svg');
   const pat = await j(await fetch(`${base}/api/admin/patterns`, { method: 'POST', headers: admin, body: fd }));
   assert.equal(pat.status, 201);
   assert.equal(pat.body.pieces.length, 4);

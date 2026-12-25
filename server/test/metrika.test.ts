@@ -18,15 +18,23 @@ test('Метрика: валидация номера, безопасный URL 
   for(const raw of [null,undefined,1234,'0','001','1e8','-1','1.2','123abc','9007199254740992','123"><script>','1 2'])
     assert.equal(parseMetrikaCounterId(raw),null);
   const template='<html><head><title>demo</title></head><body></body></html>';
-  assert.equal(metrikaPage(template,{counterId:''}),template);
-  assert.equal(metrikaPage(template,{counterId:'"><script>'}),template);
-  assert.match(metrikaPage(template,{counterId:'12345678'}),/<meta name="cml-metrika-counter" content="12345678">/);
+  assert.equal(metrikaPage(template,{counterId:'',webvisor:false}),template);
+  assert.equal(metrikaPage(template,{counterId:'"><script>',webvisor:false}),template);
+  assert.match(metrikaPage(template,{counterId:'12345678',webvisor:false}),/<meta name="cml-metrika-counter" content="12345678">/);
   assert.equal(metrikaPageUrl('https://labs.example.org/?utm_source=ads&secret=private&yclid=123#p=secret-id'),
     'https://labs.example.org/?utm_source=ads&yclid=123');
   assert.match(webCsp(true),/script-src 'self' https:\/\/mc\.yandex\.ru/);
   assert.match(webCsp(true),/frame-ancestors 'none'/);
   assert.doesNotMatch(webCsp(true),/unsafe-eval|webvisor|frame-ancestors [^;]*yandex/);
   assert.doesNotMatch(webCsp(),/yandex/);
+  const csp=webCsp(true,true);
+  assert.match(csp,/frame-ancestors https:\/\/metrika\.yandex\.ru/);
+  assert.match(csp,/frame-src 'self' blob: https:\/\/mc\.yandex\.ru/);
+  assert.match(csp,/connect-src [^;]*wss:\/\/mc\.webvisor\.com/);
+  assert.doesNotMatch(csp,/unsafe-eval|frame-ancestors \*\s/);
+  assert.equal(webCsp(false,true),webCsp());
+  assert.match(metrikaPage(template,{counterId:'12345678',webvisor:true}),/<meta name="cml-metrika-webvisor" content="1">/);
+  assert.doesNotMatch(metrikaPage(template,{counterId:'12345678',webvisor:false}),/cml-metrika-webvisor/);
 });
 
 test('Метрика: авторизация, сохранение, отключение и изоляция от админки',async t=>{
@@ -41,10 +49,10 @@ test('Метрика: авторизация, сохранение, отключ
   const get=()=>fetch(endpoint,{headers});
   const put=(value:unknown,h:Record<string,string>=headers)=>fetch(endpoint,{method:'PUT',headers:h,body:JSON.stringify(value)});
   assert.equal((await fetch(endpoint)).status,401);
-  assert.equal((await put({counterId:'12345678'},{'content-type':'application/json'})).status,401);
+  assert.equal((await put({counterId:'12345678',webvisor:false},{'content-type':'application/json'})).status,401);
   const initial=await get();
   assert.match(initial.headers.get('cache-control')!,/no-store/);
-  assert.deepEqual(await initial.json(),{counterId:''});
+  assert.deepEqual(await initial.json(),{counterId:'',webvisor:false});
   const home=await fetch(base+'/');
   const built=home.ok;
   if(built) {
@@ -53,13 +61,13 @@ test('Метрика: авторизация, сохранение, отключ
     assert.doesNotMatch(html,/cml-metrika-counter|\/assets\/metrika-/);
   }
   assert.equal((await put({counterId:' 12345678 '})).status,200);
-  assert.deepEqual(await (await get()).json(),{counterId:'12345678'});
+  assert.deepEqual(await (await get()).json(),{counterId:'12345678',webvisor:false});
   for(const value of [{},{counterId:12345678},{counterId:'javascript:alert(1)'},{counterId:'0'},{counterId:null}]) {
     assert.equal((await put(value)).status,400);
-    assert.deepEqual(await (await get()).json(),{counterId:'12345678'});
+    assert.deepEqual(await (await get()).json(),{counterId:'12345678',webvisor:false});
   }
   const restart=createApp({dataDir,adminToken:token});
-  try {assert.deepEqual(metrikaSettings(restart.db),{counterId:'12345678'});} finally {restart.close();}
+  try {assert.deepEqual(metrikaSettings(restart.db),{counterId:'12345678',webvisor:false});} finally {restart.close();}
   if(built) {
     const next=await fetch(base+'/');
     assert.equal(next.headers.get('content-security-policy'),webCsp(true));
@@ -69,14 +77,36 @@ test('Метрика: авторизация, сохранение, отключ
     assert.equal(admin.headers.get('content-security-policy'),webCsp());
     assert.doesNotMatch(await admin.text(),/cml-metrika-counter/);
   }
-  assert.equal((await fetch(base+'/api/branding')).headers.get('content-security-policy'),webCsp());
-  assert.equal((await put({counterId:''})).status,200);
-  assert.deepEqual(await (await get()).json(),{counterId:''});
+  // Вебвизор только после явного включения; старый клиент не меняет флаг того же счётчика.
+  assert.equal((await put({counterId:'12345678',webvisor:true})).status,200);
+  assert.deepEqual(await (await get()).json(),{counterId:'12345678',webvisor:true});
+  assert.equal((await put({counterId:'12345678',webvisor:'true'})).status,400);
+  assert.equal((await put({counterId:'12345678'})).status,200);
+  assert.deepEqual(await (await get()).json(),{counterId:'12345678',webvisor:true});
+  const replayRestart=createApp({dataDir,adminToken:token});
+  try {assert.deepEqual(metrikaSettings(replayRestart.db),{counterId:'12345678',webvisor:true});} finally {replayRestart.close();}
+  if(built){
+    const replay=await fetch(base+'/');
+    assert.equal(replay.headers.get('content-security-policy'),webCsp(true,true));
+    assert.equal(replay.headers.get('x-frame-options'),null);
+    assert.match(await replay.text(),/<meta name="cml-metrika-webvisor" content="1">/);
+    const admin=await fetch(base+'/admin.html');
+    assert.equal(admin.headers.get('x-frame-options'),'DENY');
+    assert.equal(admin.headers.get('content-security-policy'),webCsp());
+  }
+  const branding=await fetch(base+'/api/branding');
+  assert.equal(branding.headers.get('content-security-policy'),webCsp());
+  assert.equal(branding.headers.get('x-frame-options'),'DENY');
+  assert.equal((await put({counterId:'87654321'})).status,200);
+  assert.deepEqual(await (await get()).json(),{counterId:'87654321',webvisor:false});
+  assert.equal((await put({counterId:'87654321',webvisor:true})).status,200);
+  assert.equal((await put({counterId:'',webvisor:false})).status,200);
+  assert.deepEqual(await (await get()).json(),{counterId:'',webvisor:false});
   if(built) {
     const disabled=await fetch(base+'/');
     assert.equal(disabled.headers.get('content-security-policy'),webCsp());
     assert.doesNotMatch(await disabled.text(),/cml-metrika-counter/);
   }
   instance.db.setSetting('metrika-counter-id','"><script>alert(1)</script>');
-  assert.deepEqual(await (await get()).json(),{counterId:''});
+  assert.deepEqual(await (await get()).json(),{counterId:'',webvisor:false});
 });

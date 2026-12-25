@@ -2,18 +2,27 @@ import type { NextFunction, Request, Response } from 'express';
 import { isIPv4 } from 'node:net';
 
 // Разрешения Метрики применяются только к HTML конструктора с настроенным счётчиком.
-// Без Webvisor и без ослабления frame-ancestors, inline-script или административной CSP.
+// Вебвизор расширяет политику только публичной страницы и только после явного включения.
 const metrikaHosts=['ru','az','by','co.il','com','com.am','com.ge','com.tr','ee','fr','kg','kz','lt','lv','md','tj','tm','uz'];
 const metrikaOrigins=metrikaHosts.map(tld=>'https://mc.yandex.'+tld).join(' ');
 const metrikaSockets=metrikaHosts.map(tld=>'wss://mc.yandex.'+tld).join(' ');
-export function webCsp(metrika=false) {
-  return "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'"+
-    (metrika?' '+metrikaOrigins+' https://yastatic.net':'')+
-    "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"+
-    (metrika?' '+metrikaOrigins+' https://yastatic.net':'')+
-    "; font-src 'self'; connect-src 'self' blob: data:"+
-    (metrika?' '+metrikaOrigins+' '+metrikaSockets+' https://yastatic.net':'')+
-    "; worker-src 'self' blob:";
+// https://yandex.ru/support/metrica/ru/code/install-counter-csp
+const replayOrigins='https://mc.webvisor.com https://mc.webvisor.org';
+const replaySockets='wss://mc.webvisor.com wss://mc.webvisor.org';
+const replayAncestors=['metrika.yandex.ru','analytics.yandex.by','analytics.yandex.com','analytics.yandex.com.tr',
+  'analytics.yandex.kz','analytics.yandex.ru','metr.yandex.by','metr.yandex.com','metr.yandex.com.tr','metr.yandex.kz','metr.yandex.ru',
+  'metrica.ya.ru','metrica.yandex','metrica.yandex.by','metrica.yandex.com','metrica.yandex.com.tr','metrica.yandex.kz','metrica.yandex.ru',
+  'metrika.ya.ru','metrika.yandex','metrika.yandex.by','metrika.yandex.com','metrika.yandex.com.tr','metrika.yandex.kz','metrika.yandex.uz',
+  'webvisor.com','*.webvisor.com'].map(host=>'https://'+host).join(' ');
+export function webCsp(metrika=false,webvisor=false) {
+  const replay=metrika&&webvisor;
+  const origins=metrika?' '+metrikaOrigins+' https://yastatic.net'+(replay?' '+replayOrigins:''):'';
+  return "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors "+(replay?replayAncestors:"'none'")+
+    "; form-action 'self'; script-src 'self'"+origins+
+    "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"+origins+
+    "; font-src 'self'; connect-src 'self' blob: data:"+origins+(metrika?' '+metrikaSockets:'')+
+    (replay?' '+replaySockets:'')+"; worker-src 'self' blob:"+
+    (replay?"; child-src 'self' blob: "+metrikaOrigins+' '+replayOrigins+"; frame-src 'self' blob: "+metrikaOrigins+' '+replayOrigins:'');
 }
 
 export function webGuard(proxyIp?:string, publicUrl?:string) {

@@ -6,4 +6,4 @@ export function parseMetrikaCounterId(raw:unknown):string|null {
   return /^[1-9][0-9]{0,15}$/.test(id) && Number.isSafeInteger(Number(id)) ? id : null;
 }
 
-export interface MetrikaSettings { counterId:string }
+export interface MetrikaSettings { counterId:string; webvisor:boolean }
