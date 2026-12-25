@@ -16,9 +16,10 @@ import { iconPath, logoMaxBytes } from '../shared/branding';
 import { defaultIcon, getBranding, saveBranding, savePrintSafeZone } from './lib/branding';
 import { Telegram } from './lib/telegram';
 import { garmentViews } from './lib/garmentViews';
+import { CatalogThumbnails } from './lib/catalogThumbnails';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { validRow, optionProblem, selectedOption, stockColors, validMinimum } from '../shared/productOptions';
+import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
 import { forConstructor } from '../shared/dtf';
 import { FIXED_SIZE, effectiveSafeMargin, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../shared/productMode';
 import { groupPrints } from '../shared/prints';
@@ -74,6 +75,7 @@ export function createApp(opts: AppOptions) {
   const fonts = new FontCatalog(db);
   const supplierPalettes = new SupplierPalettes(db);
   const app = express();
+  const thumbnails=new CatalogThumbnails(db.uploadsDir,(id,version)=>db.getPublished(id)?.version===version);
   const exportSlot = limiter(2);
   const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
   const deliverySlot = limiter(1);
@@ -230,13 +232,38 @@ export function createApp(opts: AppOptions) {
     res.set('Cache-Control', 'no-store').json(notice?.enabled ? notice : null);
   });
 
+  /** Только стоимость изделия без нанесения при 1 штуке; исторические глобальные
+   * ставки остаются на сервере, DTO не изменяет сохраняемые снимки. */
+  function catalogProduct(product:Product,pricing=db.getPricing()) {
+    const rates=product.options?.length
+      ? product.options.map(option=>garmentPrice(product,{optionId:option.id},1,pricing))
+      : [garmentPrice(product,{},1,pricing)];
+    const known=rates.filter((rate):rate is number=>rate!==null);
+    return {...forConstructor(product),catalogPriceRub:known.length?Math.min(...known):null};
+  }
+
   app.get('/api/products', (_req, res) => {
-    const selected=db.getSetting('default-product');
-    res.json(db.listPublished().map(p=>({...forConstructor(p),isDefault:p.id===selected})));
+    const selected=db.getSetting('default-product'),pricing=db.getPricing();
+    res.json(db.listPublished().map(p=>({...catalogProduct(p,pricing),isDefault:p.id===selected})));
   });
 
   app.get('/api/products/:id', (req, res) => {
-    res.json(latestProduct(String(req.params.id)));
+    res.json(catalogProduct(latestProduct(String(req.params.id))));
+  });
+
+  // Генерируется только открытая версия изделия, запрошенная карточкой каталога.
+  // Старый URL не выдаёт новую модель и не раскрывает черновики/старые снимки.
+  app.get('/api/products/:id/thumbnail', rateLimit({ windowMs:60_000,max:240,message:'Слишком много запросов миниатюр.' }), async (req,res)=>{
+    const id=String(req.params.id),v=req.query.v;
+    if(!/^[a-f0-9-]{36}$/i.test(id)||typeof v!=='string'||!/^([1-9][0-9]{0,14})$/.test(v))
+      throw new HttpError(404,'Миниатюра не найдена.');
+    const product=db.getPublished(id);
+    if(!product || String(product.version)!==v)throw new HttpError(404,'Миниатюра не найдена.');
+    const png=await thumbnails.get(product);
+    if(!png || db.getPublished(id)?.version!==product.version)throw new HttpError(404,'Миниатюра недоступна.');
+    // ETag экономит передачу при повторном открытии; обязательная ревалидация
+    // не позволяет HTTP-кэшу выдавать устаревшие или снятые с публикации превью.
+    res.set('Cache-Control','public, max-age=0, must-revalidate').type('image/png').send(png);
   });
 
   app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), uploadSlots(3), upload.single('file'), async (req, res) => {
@@ -323,7 +350,7 @@ export function createApp(opts: AppOptions) {
     const product = latestProduct(req.body?.productId);
     const project = buildProject(req.body, product);
     db.insertProject(project);
-    res.status(201).json({ project, product, ...livePrice(project, product) });
+    res.status(201).json({ project, product:catalogProduct(product), ...livePrice(project, product) });
   });
 
   // Обновление проекта по его исходной версии изделия. Нельзя перескакивать на новую опубликованную версию.
@@ -333,7 +360,7 @@ export function createApp(opts: AppOptions) {
     const product = projectProduct(current);
     const project = buildProject(req.body, product, current);
     db.saveProject(project);
-    res.json({ project, product, ...livePrice(project, product) });
+    res.json({ project, product:catalogProduct(product), ...livePrice(project, product) });
   });
 
   app.get('/api/projects/:id', (req, res) => {
@@ -341,7 +368,7 @@ export function createApp(opts: AppOptions) {
     if (!project) throw new HttpError(404, 'Проект не найден.');
     const product = projectProduct(project);
     project.technique = printTechniqueName(product);
-    res.json({ project, product, ...livePrice(project, product) });
+    res.json({ project, product:catalogProduct(product), ...livePrice(project, product) });
   });
 
   // Производственные файлы строятся только по неизменяемому снимку заявки.
@@ -1010,7 +1037,9 @@ export function createApp(opts: AppOptions) {
       problems.push(...validateProductGlb(path.join(db.uploadsDir, file), product));
     }
     if (problems.length) throw new HttpError(422, 'Изделие нельзя опубликовать.', problems);
-    res.json(adminView(db.publishProduct(product, nowIso())));
+    const published=db.publishProduct(product, nowIso());
+    thumbnails.invalidate(product.id);
+    res.json(adminView(published));
   });
 
   app.post('/api/admin/products/:id/unpublish', ...adminGuard, (req, res) => {
@@ -1020,6 +1049,7 @@ export function createApp(opts: AppOptions) {
     product.updatedAt = nowIso();
     if (db.getSetting('default-product')===product.id) db.setSetting('default-product','');
     db.saveProduct(product);
+    thumbnails.invalidate(product.id);
     res.json(adminView(product));
   });
 
@@ -1029,6 +1059,7 @@ export function createApp(opts: AppOptions) {
     if (product.status === 'published') throw new HttpError(409, 'Сначала снимите изделие с публикации.');
     const result=db.deleteProduct(product.id, req.query.includeProjects==='true');
     if (result.error) throw new HttpError(409,result.error);
+    thumbnails.invalidate(product.id);
     res.json({ ok: true });
   });
 
@@ -1180,6 +1211,7 @@ export function createApp(opts: AppOptions) {
     close() {
       closed = true;
       clearInterval(timer);
+      thumbnails.close();
       db.close();
     },
   };

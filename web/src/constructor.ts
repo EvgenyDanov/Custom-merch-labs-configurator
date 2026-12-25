@@ -19,6 +19,7 @@ import { croppedPlacement } from '../../shared/printBounds';
 import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
 import { openSupplierPalettePicker } from './supplierPalettePicker';
+import { catalogTrigger, openProductCatalog, openVariantCatalog } from './productCatalog';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
 
@@ -45,6 +46,9 @@ const offerNote = h('div', { class: 'offer-note muted small-t' }, 'Сайт не
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let products: Product[] = [];
+// Сохранённый макет продолжает использовать свою опубликованную версию.
+// Актуальный каталог для него загружается только при открытии выбора.
+let publishedCatalog: Product[]|null=null;
 let product: Product | null = null;
 let state: State = { color: '', size: '', technique: '', quantity: 0, layers: [] };
 let projectId: string | null = null;
@@ -584,19 +588,51 @@ function showPanel(panel:string) {
 function optionSection(p:Product) {
   if (!p.options?.length) return document.createDocumentFragment();
   const selected=selectedOption(p,state.optionId);
-  const select=h('select',{'aria-label':'Вариант изделия'},...p.options.map(o=>
-    h('option',{value:o.id,selected:selected?.id===o.id},o.name)));
-  select.onchange=()=>{
-    if (state.optionId===select.value) return;
-    state.optionId=select.value;
-    state.supplierColor=undefined;
-    rememberDesign();
-    // Оттенок остаётся частью макета. Склад и условия пересчитываем по новому варианту.
-    renderSide();
-    schedulePrice();
-  };
-  return section('Вариант изделия',select,...(selected?.properties ?? []).map(a=>
+  const trigger=catalogTrigger('variant',selected?.name??'Выбрать вариант',()=>{
+    openVariantCatalog(p,state.optionId,state.quantity,id=>{
+      if(!product || product.id!==p.id || product.version!==p.version || !selectedOption(product,id))return false;
+      if(state.optionId===id)return;
+      if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
+      state.optionId=id;
+      state.supplierColor=undefined;
+      rememberDesign();
+      // Оттенок остаётся частью макета. Склад и условия пересчитываем по новому варианту.
+      renderSide();
+      schedulePrice();
+    });
+  });
+  return section('Вариант изделия',trigger,...(selected?.properties ?? []).map(a=>
     h('div',{class:'small-t option-info'},h('span',{class:'muted'},a.name),h('strong',{},a.value))));
+}
+
+function productCatalogTrigger(p:Product) {
+  const trigger=catalogTrigger('product',p.name,()=>void chooseProduct(),p.kind||undefined);
+  async function chooseProduct() {
+    if(trigger.disabled)return;
+    const original=products.find(x=>x.id===p.id)??p;
+    if(!publishedCatalog) {
+      trigger.disabled=true;trigger.setAttribute('aria-busy','true');
+      try{publishedCatalog=await api<Product[]>('/api/products');}
+      catch(e){toast('Не удалось загрузить каталог. Доступно текущее изделие.',true);}
+      finally{trigger.disabled=false;trigger.removeAttribute('aria-busy');}
+    }
+    if(!trigger.isConnected||product?.id!==p.id||product.version!==p.version)return;
+    const available=publishedCatalog??products;
+    // В диалоге текущий сохранённый макет остаётся на своей версии, даже если
+    // товар был обновлён или снят с публикации после создания ссылки.
+    const catalog=projectId?[original,...available.filter(x=>x.id!==original.id)]:available;
+    openProductCatalog(catalog,p.id,id=>{
+      if(id===p.id)return;
+      if(!product || product.id!==p.id || product.version!==p.version || !available.some(x=>x.id===id))return false;
+      if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
+      if((state.layers.length>0 || state.quantity>0) && !confirm(projectId
+        ?'Перейти к другому изделию? Текущий сохранённый макет останется доступен по своей ссылке.'
+        :'Перейти к другому изделию? Текущий несохранённый макет и тираж будут заменены.'))return false;
+      products=available;
+      void switchProduct(id);
+    });
+  }
+  return trigger;
 }
 
 function updateColorInfo() {
@@ -626,7 +662,7 @@ function renderSide() {
 
   side.append(
     h('header',{},brand),
-    section('Изделие', h('select', { 'aria-label': 'Изделие', onchange: (e: Event) => switchProduct((e.target as HTMLSelectElement).value) }, ...products.map((x) => h('option', { value: x.id, selected: x.id === p.id }, x.name)))),
+    section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
@@ -1250,6 +1286,7 @@ async function boot() {
     }
     const catalog=await api<(Product & {isDefault:boolean})[]>('/api/products');
     products = catalog;
+    publishedCatalog=catalog;
     if (!products.length) {
       side.replaceChildren(brand, h('p', {}, 'Пока нет доступных изделий. Загляните позже.'));
       return;
