@@ -600,7 +600,12 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 
 /* Текстовый принт: локальные правила, не затрагивающие редактор изображений и админку. */
 .new-text-print,.text-controls { display:grid; gap:8px; min-width:0; }
+#design .print-image-upload { width:100%; min-height:44px; white-space:normal; }
+.new-text-print { border-top:1px solid var(--line); padding-top:12px; }
+.new-text-print-field > span { color:var(--text); font-weight:600; }
 .new-text-print .new-print-text { min-height:52px; }
+.new-text-print .row > input[type=color] { flex:none; }
+.new-text-print .row > .print-text-add { flex:1 1 0; min-width:0; padding-inline:8px; }
 .text-controls textarea { min-height:70px; }
 .text-controls .f { min-width:0; }
 .text-controls .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }

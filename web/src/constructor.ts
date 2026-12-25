@@ -1017,15 +1017,19 @@ function section(title: string, ...children: Array<Node | string | null | false>
 }
 
 function layersSection() {
-  const textIn = h('textarea', { class: 'new-print-text ym-hide-content ym-disable-keys', rows: 2, placeholder: 'Надпись', maxLength: 100, 'aria-label': 'Текст надписи' });
+  const textIn = h('textarea', { class: 'new-print-text ym-hide-content ym-disable-keys', rows: 2, placeholder: 'Введите текст', maxLength: 100, 'aria-label': 'Текст надписи' });
   const garment = state.color;
   const colorIn = h('input', { type: 'color', value: isDarkColor(garment) ? '#ffffff' : '#111111', 'aria-label': 'Цвет надписи' });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden ym-disable-keys ym-hide-content', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
+  const addTextButton=h('button',{type:'button',class:'print-text-add',disabled:true,onclick:()=>{
+    if(addText(textIn.value,colorIn.value)){textIn.value='';addTextButton.disabled=true;}
+  }},'Добавить надпись');
+  textIn.addEventListener('input',()=>{addTextButton.disabled=!textIn.value.trim();});
   return section('Принты',
     product && !isApparel(product) ? h('div',{id:'zone-picker'}) : null,
-    h('div', { class: 'row' }, h('button', { class: 'grow', onclick: () => file.click() }, '＋ Изображение'), file),
+    h('button', { type:'button', class: 'primary print-image-upload', onclick: () => file.click() }, '＋ Загрузить изображение'), file,
     h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Выберите зону нанесения или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
-    h('div', { class: 'new-text-print' }, textIn, h('div', { class: 'row' }, colorIn, h('button', { class: 'grow', onclick: () => { if (addText(textIn.value, colorIn.value)) textIn.value=''; } }, 'Добавить'))),
+    h('div', { class: 'new-text-print' }, h('label',{class:'f new-text-print-field'},h('span',{},'Надпись'),textIn), h('div', { class: 'row' }, colorIn, addTextButton)),
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
 }
 
