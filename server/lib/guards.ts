@@ -14,6 +14,9 @@ const replayAncestors=['metrika.yandex.ru','analytics.yandex.by','analytics.yand
   'metrica.ya.ru','metrica.yandex','metrica.yandex.by','metrica.yandex.com','metrica.yandex.com.tr','metrica.yandex.kz','metrica.yandex.ru',
   'metrika.ya.ru','metrika.yandex','metrika.yandex.by','metrika.yandex.com','metrika.yandex.com.tr','metrika.yandex.kz','metrika.yandex.uz',
   'webvisor.com','*.webvisor.com'].map(host=>'https://'+host).join(' ');
+// frame-src and worker-src explicitly define their respective policies.
+// A duplicate child-src list provides no additional permission in modern browsers
+// and pushed the complete upstream response beyond Nginx's default 4 KiB buffer.
 export function webCsp(metrika=false,webvisor=false) {
   const replay=metrika&&webvisor;
   const origins=metrika?' '+metrikaOrigins+' https://yastatic.net'+(replay?' '+replayOrigins:''):'';
@@ -22,7 +25,7 @@ export function webCsp(metrika=false,webvisor=false) {
     "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"+origins+
     "; font-src 'self'; connect-src 'self' blob: data:"+origins+(metrika?' '+metrikaSockets:'')+
     (replay?' '+replaySockets:'')+"; worker-src 'self' blob:"+
-    (replay?"; child-src 'self' blob: "+metrikaOrigins+' '+replayOrigins+"; frame-src 'self' blob: "+metrikaOrigins+' '+replayOrigins:'');
+    (replay?"; frame-src 'self' blob: "+metrikaOrigins+' '+replayOrigins:'');
 }
 
 export function webGuard(proxyIp?:string, publicUrl?:string) {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import type {AddressInfo} from 'node:net';
+import {createConnection, type AddressInfo} from 'node:net';
 import {createApp} from '../app';
 import {parseMetrikaCounterId} from '../../shared/counterSettings';
 import {metrikaPageUrl} from '../../web/src/metrika';
@@ -12,6 +12,23 @@ import {metrikaPage, metrikaSettings} from '../lib/metrika';
 import {webCsp} from '../lib/guards';
 
 const token='only-test-metrika-token';
+
+// Include status line, every HTTP header, CRLFs and the terminating blank line;
+// proxy_buffer_size applies to the whole upstream header, not just CSP.
+async function rawResponseHeader(port:number,method:'GET'|'HEAD',extra=''):Promise<Buffer>{
+  const socket=createConnection({host:'127.0.0.1',port});
+  const chunks:Buffer[]=[];
+  socket.setTimeout(5000,()=>socket.destroy(new Error('HTTP header timeout')));
+  socket.on('data',chunk=>chunks.push(Buffer.from(chunk)));
+  socket.write(method+' / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n'+extra+'\r\n');
+  try {
+    await once(socket,'end');
+    const data=Buffer.concat(chunks);
+    const end=data.indexOf('\r\n\r\n');
+    assert.ok(end>=0,'complete HTTP response header');
+    return data.subarray(0,end+4);
+  } finally {socket.destroy();}
+}
 test('Метрика: валидация номера, безопасный URL и оформление CSP',()=>{
   assert.equal(parseMetrikaCounterId(' 12345678 '),'12345678');
   assert.equal(parseMetrikaCounterId(''),'');
@@ -30,6 +47,8 @@ test('Метрика: валидация номера, безопасный URL 
   const csp=webCsp(true,true);
   assert.match(csp,/frame-ancestors https:\/\/metrika\.yandex\.ru/);
   assert.match(csp,/frame-src 'self' blob: https:\/\/mc\.yandex\.ru/);
+  assert.match(csp,/worker-src 'self' blob:/);
+  assert.doesNotMatch(csp,/(?:^|; )child-src /);
   assert.match(csp,/connect-src [^;]*wss:\/\/mc\.webvisor\.com/);
   assert.doesNotMatch(csp,/unsafe-eval|frame-ancestors \*\s/);
   assert.equal(webCsp(false,true),webCsp());
@@ -89,6 +108,15 @@ test('Метрика: авторизация, сохранение, отключ
     const replay=await fetch(base+'/');
     assert.equal(replay.headers.get('content-security-policy'),webCsp(true,true));
     assert.equal(replay.headers.get('x-frame-options'),null);
+    const port=(server.address() as AddressInfo).port;
+    for(const method of ['GET','HEAD'] as const){
+      const raw=await rawResponseHeader(port,method);
+      assert.match(raw.toString(),/^HTTP\/1\.1 200 /);
+      assert.ok(raw.length<=3800,'Webvisor upstream headers must fit a 4 KiB Nginx buffer with room to spare: '+raw.length);
+    }
+    const cached=await rawResponseHeader(port,'GET','If-None-Match: '+replay.headers.get('etag')+'\r\n');
+    assert.match(cached.toString(),/^HTTP\/1\.1 304 /);
+    assert.ok(cached.length<=3800,'conditional response header: '+cached.length);
     assert.match(await replay.text(),/<meta name="cml-metrika-webvisor" content="1">/);
     const admin=await fetch(base+'/admin.html');
     assert.equal(admin.headers.get('x-frame-options'),'DENY');
