@@ -373,7 +373,6 @@ export class Preview3D {
     const common = cloth ? this.clothStyle() : original;
     const remember=(mat:THREE.MeshPhysicalMaterial)=>{
       if(generic) this.genericSurfaces.set(key,{mat,original,cloth});
-      else this.lighting.orientApparelMaterial(mat);
     };
     if (role === 'fabric') {
       // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.

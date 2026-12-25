@@ -75,26 +75,38 @@ test('3D dynamic light stays fixed to the world; off restores the exact historic
   assert.equal(lights.rim.color.getHex(),0xffffff);
 });
 
-test('CLO static-only normal correction uses live uniform without recompiling or replacing material',()=>{
-  const rig=new StudioLighting(new THREE.Scene());
-  const cloth=new THREE.MeshPhysicalMaterial({color:0xabcdef,roughness:.98});
-  const map=new THREE.Texture();cloth.map=map;
-  rig.orientApparelMaterial(cloth);
-  const shader={uniforms:{},fragmentShader:'#include <normal_fragment_maps>'} as unknown as Parameters<typeof cloth.onBeforeCompile>[0];
-  cloth.onBeforeCompile(shader,{} as THREE.WebGLRenderer);
-  assert.match(shader.fragmentShader,/cmlOrientClothNormals > 0.5/);
-  assert.match(shader.fragmentShader,/dot\(nonPerturbedNormal, toViewer\) < 0.0/);
-  assert.match(shader.fragmentShader,/normal = -normal/);
-  assert.ok(shader.fragmentShader.includes('#include <normal_fragment_maps>'),'textile detail retained');
-  const uniform=shader.uniforms.cmlOrientClothNormals;
-  const version=cloth.version,key=cloth.customProgramCacheKey();
-  assert.equal(uniform.value,1);
-  rig.configure(OFF_LIGHTING_3D);assert.equal(uniform.value,0);
-  rig.configure({...DEFAULT_LIGHTING_3D,mode:'dynamic'});assert.equal(uniform.value,0);
-  rig.configure(DEFAULT_LIGHTING_3D);assert.equal(uniform.value,1);
-  assert.equal(cloth.version,version);assert.equal(cloth.customProgramCacheKey(),key);
-  assert.equal(cloth.map,map);assert.equal(cloth.color.getHex(),0xabcdef);
-  cloth.dispose();map.dispose();
+test('Static two-sided studio illuminates both normal orientations continuously without modifying a material',()=>{
+  const scene=new THREE.Scene(),rig=new StudioLighting(scene);
+  const camera=new THREE.PerspectiveCamera();camera.position.set(0,0,100);camera.lookAt(0,0,0);rig.syncCamera(camera);scene.updateMatrixWorld(true);
+  const lamps=[rig.key,rig.fill,rig.rim,rig.oppositeKey,rig.oppositeFill,rig.oppositeRim];
+  const pairs=[[rig.key,rig.oppositeKey],[rig.fill,rig.oppositeFill],[rig.rim,rig.oppositeRim]];
+  for(const [a,b] of pairs){
+    assert.equal(b.visible,true);assert.equal(a.intensity,b.intensity);
+    assert.ok(a.getWorldPosition(new THREE.Vector3()).add(b.getWorldPosition(new THREE.Vector3())).length()<1e-8);
+  }
+  function irradiance(n:THREE.Vector3){return lamps.filter(l=>l.visible).reduce((sum,lamp)=>sum+lamp.intensity*Math.max(0,lamp.getWorldPosition(new THREE.Vector3()).normalize().dot(n)),0);}
+  let previous:number|undefined;
+  for(let i=0;i<=720;i++){
+    const angle=i*Math.PI/360,n=new THREE.Vector3(Math.sin(angle),0,Math.cos(angle));
+    const value=irradiance(n);
+    assert.ok(Math.abs(value-irradiance(n.clone().negate()))<1e-8,'inward/outward normal has equal diffuse light');
+    if(previous!==undefined)assert.ok(Math.abs(value-previous)<.03,'no light jump when passing a grazing angle');
+    previous=value;
+  }
+  assert.equal(rig.hemisphere.groundColor.getHex(),0xffffff);
+  // Configuration never rewrites model geometry or material shaders, and disabling
+  // the new lamps restores exactly the previous light set and hemisphere.
+  const geometry=new THREE.SphereGeometry(1,16,8),material=new THREE.MeshPhysicalMaterial({color:0xabcdef,roughness:.98});
+  const mesh=new THREE.Mesh(geometry,material);scene.add(mesh);
+  const normals=geometry.getAttribute('normal').array.slice(),materialVersion=material.version,onCompile=material.onBeforeCompile;
+  for(const mode of ['off','dynamic','static'] as const){
+    rig.configure({...DEFAULT_LIGHTING_3D,mode});
+    assert.deepEqual(geometry.getAttribute('normal').array,normals);
+    assert.equal(material.version,materialVersion);assert.equal(material.onBeforeCompile,onCompile);
+    for(const [,opposite] of pairs)assert.equal(opposite.visible,mode==='static');
+    assert.equal(rig.hemisphere.groundColor.getHex(),mode==='static'?0xffffff:0xbfc2ca);
+  }
+  mesh.geometry.dispose();material.dispose();
 });
 
 test('3D lighting v1 names migrate by behavior and retain all saved values',()=>{

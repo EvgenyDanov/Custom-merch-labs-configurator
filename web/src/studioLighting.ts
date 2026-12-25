@@ -11,43 +11,22 @@ export class StudioLighting {
   readonly rim=new THREE.DirectionalLight(0xffffff,0.8);
   readonly hemisphere=new THREE.HemisphereLight(0xffffff,0xbfc2ca,0.75);
   private settings={...DEFAULT_LIGHTING_3D};
-  private readonly orientClothNormals={value:1};
-  /** CLO can export cloth shells whose vertex normals disagree with triangle
-   * winding. In static studio mode only, orient the shading normal to the
-   * visible hemisphere: even a tangential CLO fold must not face away from
-   * the camera-relative lamps. Preserve smoothing, maps, material and geometry;
-   * legacy/off and directional dynamic modes retain original shading. */
-  orientApparelMaterial(material:THREE.MeshPhysicalMaterial) {
-    material.onBeforeCompile=shader=>{
-      shader.uniforms.cmlOrientClothNormals=this.orientClothNormals;
-      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-        if (cmlOrientClothNormals > 0.5) {
-          vec3 visibleFaceNormal=normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-          if (dot(nonPerturbedNormal, visibleFaceNormal) < 0.0) {
-            normal = -normal;
-            nonPerturbedNormal = -nonPerturbedNormal;
-          }
-          vec3 toViewer=normalize(vViewPosition);
-          if (dot(nonPerturbedNormal, toViewer) < 0.0) {
-            normal = -normal;
-            nonPerturbedNormal = -nonPerturbedNormal;
-          }
-        }`);
-      shader.fragmentShader='uniform float cmlOrientClothNormals;\n'+shader.fragmentShader;
-    };
-    material.customProgramCacheKey=()=> 'cml-orient-apparel-normal-v1';
-  }
+  // Opposite lamps form a soft, two-sided studio in static mode. They are
+  // not in the live light set in off/dynamic modes. No material shader or
+  // geometry normal is changed, including models with correct normals.
+  readonly oppositeKey=new THREE.DirectionalLight(0xfff4ea,0);
+  readonly oppositeFill=new THREE.DirectionalLight(0xe8f0ff,0);
+  readonly oppositeRim=new THREE.DirectionalLight(0xffffff,0);
   private cameraRotation=new THREE.Quaternion();
   private offset=new THREE.Quaternion();
   private angles=new THREE.Euler(0,0,0,'YXZ');
   constructor(private scene:THREE.Scene) {
-    this.rig.add(this.key,this.fill,this.rim);
+    this.rig.add(this.key,this.fill,this.rim,this.oppositeKey,this.oppositeFill,this.oppositeRim);
     this.scene.add(this.rig,this.hemisphere);
     this.configure(this.settings);
   }
   configure(raw:unknown) {
     this.settings=normalizeLighting3D(raw);
-    this.orientClothNormals.value=this.settings.mode==='static'?1:0;
     const s=this.settings.mode==='off'?OFF_LIGHTING_3D:this.settings;
     if(s.mode==='static'){
       // A centered key faces the visible surface, with two balanced angled edge lamps
@@ -64,6 +43,15 @@ export class StudioLighting {
     this.key.intensity=s.keyIntensity;
     this.fill.intensity=s.fillIntensity;
     this.rim.intensity=s.rimIntensity;
+    // Opposite directions make diffuse illumination continuous for both
+    // orientations of a surface normal: max(N·L,0)+max(-N·L,0)=|N·L|.
+    // The usual lamps still provide the user-controlled fold relief.
+    for(const [lamp,opposite] of [[this.key,this.oppositeKey],[this.fill,this.oppositeFill],[this.rim,this.oppositeRim]]) {
+      opposite.position.copy(lamp.position).negate();
+      opposite.visible=s.mode==='static';
+      opposite.intensity=opposite.visible?lamp.intensity:0;
+    }
+    this.hemisphere.groundColor.setHex(s.mode==='static'?0xffffff:0xbfc2ca);
     this.hemisphere.intensity=s.ambientIntensity;
     this.scene.environmentIntensity=s.environmentIntensity;
     this.angles.set(THREE.MathUtils.degToRad(-s.elevation),THREE.MathUtils.degToRad(s.angle),0,'YXZ');
