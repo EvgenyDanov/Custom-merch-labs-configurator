@@ -1,4 +1,4 @@
-import type { Layer, PriceResponse, Product, MultiOrderDraftResponse, MultiOrderTotals } from '../../shared/types';
+import type { Layer, PriceResponse, Product, Project, MultiOrderDraftResponse, MultiOrderTotals } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
@@ -25,7 +25,10 @@ import { orderPanel, linePriceText, multiTotalsText } from './multiOrder';
 import { MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
-import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
+import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
+import { DTF_NAME } from '../../shared/dtf';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenInitialFit, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import './screenPrintingClient.css';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
 // блокировщик может не пропустить как библиотеку Метрики, так и её загрузчик.
@@ -42,6 +45,7 @@ interface State {
   quantity: number;
   sizeQuantities?: Record<string,number>;
   layers: Layer[];
+  screenPrinting?: Project['screenPrinting'];
 }
 
 const DRAFT_KEY = 'labs-draft-sizes';
@@ -168,7 +172,7 @@ function activateOrderLine(id:string,capture=true) {
   if(line.selectedId&&state.layers.some(l=>l.id===line.selectedId))editor.select(line.selectedId);
   showPanel(line.panel??'order');
   priceResp=line.price;priceError='';
-  renderPrice();renderActions();renderMultiPanel();
+  renderPrice();renderActions();renderMultiPanel();updateRecommendation();
 }
 function multiUpdated() {
   const session=multi;
@@ -184,7 +188,7 @@ function multiUpdated() {
   if(line&&state!==line.state){activateOrderLine(line.id,false);return;}
   priceResp=line?.price??null;
   priceError='';
-  renderPrice();renderActions();renderMultiPanel();
+  renderPrice();renderActions();renderMultiPanel();updateRecommendation();
 }
 function installMulti(response:MultiOrderDraftResponse) {
   clearTimeout(priceTimer);priceSeq++;projectId=null;
@@ -223,6 +227,7 @@ async function refreshMulti(requireSave=false):Promise<MultiOrderDraftResponse|u
 }
 function markMultiChanged(line?:LocalOrderLine,delay=350) {
   if(!multi)return;
+  clearRecommendation();
   multi.touch(line);
   if(line?.id===multi.activeId){priceResp=null;priceError='';}
   renderPrice();renderActions();renderMultiPanel();queueMultiSave(delay);
@@ -372,7 +377,9 @@ function renderMultiPanel() {
   }
 }
 function multiCheckoutDisabled() {
-  return !multi||multi.dirty||!!multi.saving||!!multi.error||multi.items.some(line=>!!lineProblem(line));
+  return !multi||multi.dirty||!!multi.saving||!!multi.error||multi.items.some(line=>!!lineProblem(line)||
+    (line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)&&
+     (!screenConfig?.enabled||line.state.layers.some(l=>l.visible&&line.product.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment())))));
 }
 function multiCheckoutSummary() {
   const session=multi!;
@@ -385,12 +392,197 @@ function multiCheckoutSummary() {
     session.totals?h('strong',{},multiTotalsText(session.totals)):null);
 }
 
+// ---------- шелкография: настройки загружаются только для доступных изделий ----------
+let screenConfig:ScreenPublicSettings|null=null;
+let screenSettingsRequest:Promise<void>|null=null;
+let lastScreenLimitNotice=0;
+let recommendationSeq=0;
+let recommendationTimer=0;
+let recommendationAbort:AbortController|null=null;
+let recommendationKey='';
+let recommendationResult:ScreenRecommendation|null=null;
+const declinedRecommendations=new Map<string,string>();
+const isScreen=()=>state.technique===SCREEN_TECHNIQUE&&!!product&&(supportsScreenPrinting(product)||!!state.screenPrinting);
+const equipment=():ScreenEquipment=>screenConfig?.equipment??DEFAULT_SCREEN_EQUIPMENT;
+function reportScreenLimit(){
+  const now=Date.now();if(now-lastScreenLimitNotice<2200)return;
+  lastScreenLimitNotice=now;toast(screenLimitText(equipment()),true);
+}
+function updateEditorScreenLimit(){editor?.setPrintSizeLimit(isScreen()?equipment():null);}
+function loadScreenConfig(force=false){
+  if(!(product&&supportsScreenPrinting(product))&&!isScreen()&&!multi?.items.some(line=>line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)))return;
+  if(screenSettingsRequest||(!force&&screenConfig))return;
+  screenSettingsRequest=api<ScreenPublicSettings>('/api/screen-printing',{cache:'no-store'}).then(config=>{
+    const changed=!!screenConfig&&JSON.stringify(screenConfig)!==JSON.stringify(config);
+    screenConfig=config;
+    if(changed)clearRecommendation();
+    updateEditorScreenLimit();renderTechnique();renderActions();
+    if(changed&&isScreen())schedulePrice();else updateRecommendation();
+  }).catch(()=>{/* Optional feature: do not prevent DTF use if its settings are unavailable. */})
+    .finally(()=>{screenSettingsRequest=null;});
+}
+function screenLayoutFits(){return !product||!state.layers.some(l=>l.visible&&product!.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment()));}
+function screenAvailable(){return !!product&&supportsScreenPrinting(product)&&!!screenConfig?.enabled&&screenConfig.technologies.some(t=>t.enabled);}
+function currentScreenReady(){
+  const sizes=Object.entries(state.sizeQuantities??{[state.size]:state.quantity}).filter(([,n])=>n>0).map(([name])=>name);
+  return !!screenConfig?.enabled&&!!product&&supportsScreenPrinting(product)&&screenLayoutFits()&&screenGroupsReady(priceResp?.screenGroups,sizes);
+}
+function chooseTechnique(technique:string,recommended=false){
+  if(!product||busy||interacting||technique===state.technique)return;
+  if(technique===SCREEN_TECHNIQUE){
+    if(!screenAvailable())return;
+    if(!screenLayoutFits()){
+      reportScreenLimit();renderTechnique();return;
+    }
+  }else if(technique!==printTechniqueName(product))return;
+  if(technique===SCREEN_TECHNIQUE){
+    const techs=screenConfig!.technologies.filter(t=>t.enabled);
+    const fallback=techs.find(t=>t.id==='plastisol')?.id??techs[0].id;
+    const prior=state.screenPrinting?.pieces??{};
+    const invalid=Object.entries(prior).some(([id,choice])=>!product!.pieces.some(p=>p.id===id)||!techs.some(t=>t.id===choice.technology)||
+      (choice.effects??[]).some(effect=>screenEffectProblem(screenConfig?.effects??[],effect,choice.technology,choice.effects??[])));
+    if(invalid&&!recommended&&!confirm('Некоторые ранее выбранные краски или спецэффекты теперь недоступны. Сбросить только настройки нанесения?')){renderTechnique();return;}
+    // Recommendation is evaluated using default plastisol, not old effect choices.
+    // An ordinary manual toggle retains previously selected compatible choices.
+    const reset=recommended||invalid;
+    state.screenPrinting={pieces:Object.fromEntries(product.pieces.filter(p=>p.printable!==false).map(p=>[p.id,
+      !reset&&prior[p.id]?prior[p.id]:{technology:fallback}]))};
+  }
+  state.technique=technique;
+  // Keep the original layers, quantity and fabric.
+  updateEditorScreenLimit();rememberDesign();renderTechnique();sync();
+}
+function techniqueBlock():HTMLElement {
+  const p=product!;
+  // The disabled default renders precisely the original compact technique row.
+  if(!screenAvailable()&&!isScreen())return h('div',{id:'screen-technique',class:'row small-t'},
+    h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique));
+  const defaultTechnique=printTechniqueName(p);
+  const select=h('select',{'aria-label':'Техника печати','data-print-technique':'1',onchange:(e:Event)=>{
+    chooseTechnique((e.target as HTMLSelectElement).value);(e.target as HTMLSelectElement).value=state.technique;
+  }}, h('option',{value:defaultTechnique,selected:!isScreen()},defaultTechnique),
+    h('option',{value:SCREEN_TECHNIQUE,selected:isScreen(),disabled:!screenAvailable()&&!isScreen()},SCREEN_TECHNIQUE));
+  const block=h('div',{id:'screen-technique',class:'screen-technique sec'},h('label',{class:'f'},h('span',{},'Техника печати'),select));
+  if(!isScreen())return block;
+  block.append(h('div',{class:'muted small-t'},screenLimitText(equipment())));
+  if(!screenAvailable())block.append(h('div',{class:'warn small-t'},'Шелкография сейчас недоступна. Можно сохранить ссылку на макет, обратиться к менеджеру или вернуться к ДТФ.'));
+  const available=screenConfig?.technologies.filter(t=>t.enabled)??[];
+  if(!available.length)return block;
+  const pieces=p.pieces.filter(piece=>piece.printable!==false&&state.layers.some(l=>l.pieceId===piece.id&&l.visible));
+  if(!pieces.length)return block;
+  const rows=h('div',{class:'screen-piece-inks'},h('div',{class:'muted small-t'},'Краски по деталям. Для одной детали выбирается одна технология.'));
+  for(const piece of pieces){
+    const selected=state.screenPrinting?.pieces?.[piece.id]?.technology??'plastisol';
+    const technology=h('select',{'aria-label':'Краски: '+piece.name,'data-screen-piece':piece.id,onchange:()=>{
+      const next=technology.value as ScreenTechnologyId;
+      if(!available.some(t=>t.id===next))return;
+      const chosen=state.screenPrinting?.pieces?.[piece.id]?.effects??[];
+      if(chosen.some(id=>screenEffectProblem(screenConfig?.effects??[],id,next,chosen))){
+        technology.value=state.screenPrinting?.pieces?.[piece.id]?.technology??selected;
+        toast('Снимите несовместимые спецэффекты перед сменой типа красок.',true);return;
+      }
+      state.screenPrinting={...state.screenPrinting,pieces:{...state.screenPrinting?.pieces,[piece.id]:{technology:next,effects:state.screenPrinting?.pieces?.[piece.id]?.effects??[]}}};
+      rememberDesign();renderTechnique();schedulePrice();renderActions();
+    }},...available.map(t=>h('option',{value:t.id,selected:selected===t.id},t.label??SCREEN_TECHNOLOGY_LABELS[t.id])));
+    if(!available.some(t=>t.id===selected))technology.prepend(h('option',{value:selected,selected:true,disabled:true},(SCREEN_TECHNOLOGY_LABELS[selected]??selected)+' (недоступно)'));
+    const pieceBox=h('div',{class:'screen-piece-option'},h('label',{class:'small-t'},h('span',{},piece.name),technology));
+    const selectedEffects=state.screenPrinting?.pieces?.[piece.id]?.effects??[];
+    const effects=(screenConfig?.effects??[]).filter(effect=>effect.enabled||selectedEffects.includes(effect.id));
+    for(const id of selectedEffects)if(!effects.some(e=>e.id===id))effects.push({id,label:id,enabled:false});
+    if(effects.length){
+      const details=h('details',{class:'screen-effects','data-screen-effects':piece.id,open:!!selectedEffects.length},h('summary',{},'Спецэффекты'+(selectedEffects.length?' · '+selectedEffects.length:'')),
+        h('div',{class:'muted small-t'},'В предварительном просмотре спецэффекты пока не отображаются.'));
+      for(const effect of effects){
+        const reason=screenEffectProblem(effects,effect.id,selected,selectedEffects);
+        const check=h('input',{type:'checkbox',checked:selectedEffects.includes(effect.id),disabled:!!reason&&!selectedEffects.includes(effect.id),'aria-label':`${piece.name}: ${effect.label}`});
+        check.onchange=()=>{
+          const prior=state.screenPrinting?.pieces?.[piece.id];
+          const ids=new Set(prior?.effects??[]);
+          if(check.checked){const problem=screenEffectProblem(effects,effect.id,prior?.technology??selected,[...ids]);if(problem||ids.size>=16){check.checked=false;toast(problem??'Можно выбрать не более 16 доступных спецэффектов.',true);return;}ids.add(effect.id);}
+          else ids.delete(effect.id);
+          state.screenPrinting={...state.screenPrinting,pieces:{...state.screenPrinting?.pieces,[piece.id]:{technology:prior?.technology??selected,effects:[...ids].sort()}}};
+          rememberDesign();renderTechnique();renderActions();schedulePrice();
+        };
+        details.append(h('label',{class:'screen-effect-choice'},check,h('span',{},effect.label+(!effect.enabled?' (недоступно)':''),effect.description?h('span',{class:'muted small-t'},effect.description):null,reason?h('span',{class:'warn small-t'},reason):null)));
+      }
+      pieceBox.append(details);
+    }
+    rows.append(pieceBox);
+  }
+  block.append(rows);return block;
+}
+function renderTechnique(){
+  const old=document.getElementById('screen-technique');if(!old||!product)return;
+  const open=new Set([...old.querySelectorAll<HTMLDetailsElement>('details[data-screen-effects][open]')].map(e=>e.dataset.screenEffects));
+  const next=techniqueBlock();
+  for(const detail of next.querySelectorAll<HTMLDetailsElement>('details[data-screen-effects]'))if(open.has(detail.dataset.screenEffects))detail.open=true;
+  old.replaceWith(next);
+}
+function clearRecommendation(){
+  if(!recommendationKey&&!recommendationAbort&&!recommendationTimer&&!recommendationResult)return;
+  recommendationSeq++;clearTimeout(recommendationTimer);recommendationTimer=0;recommendationAbort?.abort();recommendationAbort=null;
+  recommendationKey='';recommendationResult=null;document.getElementById('screen-recommendation')?.remove();
+}
+function currentRecommendationKey(){
+  if(!product||!screenAvailable()||state.technique!==DTF_NAME||state.quantity<=(screenConfig?.recommendAboveQty??50)||
+    !priceResp?.price||!state.layers.some(l=>l.visible)||!screenLayoutFits()||
+    (multi&&(multi.dirty||multi.saving)))return '';
+  return JSON.stringify([activeLineId(),product.id,product.version,currentMargin(),state]);
+}
+function paintRecommendation(){
+  const existing=document.getElementById('screen-recommendation');
+  if(existing)existing.remove();
+  const r=recommendationResult, key=currentRecommendationKey();
+  if(!key||key!==recommendationKey||declinedRecommendations.get(activeLineId())===key||!r?.eligible||!r.price?.price||
+    r.savingsRub==null||r.savingsRub<=0)return;
+  const pos=activeLineId();
+  const decline=()=>{
+    if(currentRecommendationKey()!==key)return;
+    if(declinedRecommendations.size>=32)declinedRecommendations.clear();
+    declinedRecommendations.set(pos,key);document.getElementById('screen-recommendation')?.remove();
+  };
+  const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation ym-hide-content',role:'region','aria-label':'Предложение шелкографии'},
+    h('strong',{},'Можно сэкономить на печати'),
+    h('div',{class:'screen-savings'},'Шелкография: −'+rub(r.savingsRub)),
+    h('span',{},'Печать за тираж · ДТФ: '+rub(priceResp!.price!.printTotal??priceResp!.price!.total)+' · Шелкография: '+rub(r.price.price.printTotal??r.price.price.total)),
+    h('span',{},'Пластизоль подходит для тиражных нанесений смесевыми красками.'),
+    h('span',{class:'muted small-t'},'Предварительный расчёт. Итог подтвердит менеджер.'),
+    h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button',onclick:()=>{
+      if(currentRecommendationKey()!==key)return;
+      chooseTechnique(SCREEN_TECHNIQUE,true);
+    }},'Перейти на шелкографию'),h('button',{type:'button',onclick:decline},'Оставить ДТФ')));
+  $('pane2d').append(offer);
+}
+function updateRecommendation(){
+  const key=currentRecommendationKey();
+  if(!key||interacting){if(recommendationKey)clearRecommendation();return;}
+  if(declinedRecommendations.get(activeLineId())===key)return;
+  if(key===recommendationKey)return;
+  clearRecommendation();recommendationKey=key;
+  const seq=recommendationSeq;
+  // Heavy colour analysis is not on the pointer-move/price request path. Only run
+  // after a valid DTF quote has settled, and never show stale async results.
+  recommendationTimer=window.setTimeout(async()=>{
+    recommendationTimer=0;
+    if(seq!==recommendationSeq||currentRecommendationKey()!==key)return;
+    const controller=new AbortController();recommendationAbort=controller;
+    try{
+      const r=await api<ScreenRecommendation>('/api/screen-printing/recommendation',{method:'POST',signal:controller.signal,
+        json:{...body(),productVersion:product!.version,...(projectId?{projectId}:{}),...(multi?.id?{orderDraftId:multi.id,orderLineId:multi.activeId}:{})}});
+      if(seq!==recommendationSeq||currentRecommendationKey()!==key||interacting)return;
+      recommendationResult=r;paintRecommendation();
+    }catch{/* Recommendation is optional; current DTF price stays intact. */}
+    finally{if(recommendationAbort===controller)recommendationAbort=null;}
+  },500);
+}
+
 // ---------- цена и автосохранение ----------
 function body() {
   return { productId: product!.id, ...state };
 }
 
 function schedulePrice() {
+  clearRecommendation();
   if(multi) {
     // The active state object belongs only to its own line. No single-project save here.
     const line=multi.active;
@@ -409,6 +601,7 @@ function schedulePrice() {
     priceResp = null;
     priceError = '';
     renderPrice();
+    if(isScreen())renderActions();
   }
   priceTimer = window.setTimeout(refreshPrice, 350);
   if(orderPanelExpanded)renderMultiPanel();
@@ -433,19 +626,20 @@ async function refreshPrice(requireSave = false) {
     priceError = e instanceof ApiError ? e.message : 'Не удалось посчитать цену.';
   }
   renderPrice();
-  if(product && !isApparel(product)) renderActions();
+  if(product && (!isApparel(product)||isScreen())) renderActions();
   if(orderPanelExpanded)renderMultiPanel();
+  updateRecommendation();
 }
 
 // ---------- действия ----------
 // Одна запись на завершённый жест или редактирование поля. Тираж и просмотр вне истории.
-type Design = Pick<State,'layers'|'color'|'optionId'|'supplierColor'>;
+type Design = Pick<State,'layers'|'color'|'optionId'|'supplierColor'|'screenPrinting'> & Partial<Pick<State,'technique'>>;
 const edits: Design[] = [];
 let cursor = -1;
 let interacting = false;
 function rememberDesign() {
-  const {layers,color,optionId,supplierColor} = state;
-  const design = {layers,color,optionId,supplierColor};
+  const {layers,color,optionId,supplierColor,technique,screenPrinting} = state;
+  const design = {layers,color,optionId,supplierColor,technique,screenPrinting};
   if (JSON.stringify(edits[cursor]) === JSON.stringify(design)) return;
   edits.splice(cursor+1);
   edits.push(structuredClone(design));
@@ -459,6 +653,8 @@ function stepDesign(direction: -1|1) {
   cursor+=direction;
   const changed=next.layers.find(l=>JSON.stringify(l)!==JSON.stringify(state.layers.find(old=>old.id===l.id)));
   Object.assign(state,structuredClone(next));
+  if(!next.screenPrinting)state.screenPrinting=undefined;
+  updateEditorScreenLimit();
   editor.setColor(state.color);
   editor.setLayers(state.layers);
   if (changed?.visible) {
@@ -478,6 +674,7 @@ function sync(final = true) {
     renderLayers();
     renderProps();
     renderActions();
+    if(isScreen())renderTechnique();
   } else if (!propsRaf) {
     // при перетаскивании панель обновляется не чаще одного раза за кадр
     propsRaf = requestAnimationFrame(() => {
@@ -495,6 +692,11 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
   const piece = product?.pieces.find(p => p.id === l.pieceId);
   const angle = piece ? piece.layout?.rotation ?? defaultRotation(piece,!product||isApparel(product)) : 0;
   const layer: Layer = { id: uuid(), visible: true, rotation: angle === 270 ? 90 : -angle, ...l } as Layer;
+  if(isScreen()){
+    const fit=screenInitialFit(layer,equipment());
+    if(fit===null){toast('Пропорции принта не помещаются на станке. Уменьшите длинную сторону исходника.',true);return;}
+    if(fit!==1){layer.width*=fit;layer.height*=fit;reportScreenLimit();}
+  }
   state.layers.push(layer);
   editor.setLayers(state.layers);
   editor.select(layer.id);
@@ -994,7 +1196,7 @@ function renderSide() {
       h('div',{class:'small-t muted supplier-color-name',id:'supplier-color-name',hidden:true}),
       h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'})),
     quantityTable(originalProduct(p)),
-    h('div',{class:'row small-t'},h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique)),
+    techniqueBlock(),
     h('div',{id:'multi-order-host',class:'ym-hide-content'}),
     h('div', { id: 'price' }),
     offerNote,
@@ -1060,7 +1262,7 @@ function renderLayers() {
     const piece = product.pieces.find((p) => p.id === l.pieceId);
     box.append(h('div', { class: 'layer', role: 'option', tabIndex: 0, 'aria-selected': String(editor.selectedId === l.id), onclick: () => { editor.setActivePiece(l.pieceId); editor.select(l.id); }, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') editor.select(l.id); } },
       h('div', { class: 'name ym-hide-content' }, layerTitle(l), h('div', { class: 'piece' }, piece?.name ?? '')),
-      h('button', { title: l.visible ? 'Скрыть' : 'Показать', 'aria-label': 'Показать или скрыть', onclick: (e: Event) => { e.stopPropagation(); l.visible = !l.visible; editor.setLayers(state.layers); sync(); } }, l.visible ? '👁' : '🚫'),
+      h('button', { title: l.visible ? 'Скрыть' : 'Показать', 'aria-label': 'Показать или скрыть', onclick: (e: Event) => { e.stopPropagation(); if(!l.visible&&isScreen()&&!screenFits(l,equipment())){reportScreenLimit();return;} l.visible = !l.visible; editor.setLayers(state.layers); sync(); } }, l.visible ? '👁' : '🚫'),
       h('button', { title: 'Выше', 'aria-label': 'Выше', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, 1); } }, '↑'),
       h('button', { title: 'Ниже', 'aria-label': 'Ниже', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, -1); } }, '↓'),
       h('button', { title: 'Удалить', 'aria-label': 'Удалить слой', class: 'danger', onclick: (e: Event) => { e.stopPropagation(); removeLayer(l.id); } }, '✕')));
@@ -1214,10 +1416,16 @@ function renderProps() {
   const ratio = l.height / l.width;
   const num = (key: 'w' | 'h' | 'rot' | 'x' | 'y', label: string, on: (v: number) => void) => {
     const input = h('input', { type: 'number', step: key === 'rot' ? 1 : displayUnit === 'mm' ? 0.5 : 0.05, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(key === 'rot' ? v : v * unitFactor()); } });
+    if(isScreen()&&(key==='w'||key==='h'||key==='rot'))input.onblur=()=>input.value=String(Number((key==='rot'?l.rotation:(key==='w'?l.width:l.height)*k/unitFactor()).toFixed(unitDigits())));
     propInputs[key] = input;
     return h('label', { class: 'f' }, h('span', {}, label), input);
   };
   const apply = () => { editor.refresh(); sync(false); };
+  const applyDimensions=(patch:Partial<Pick<Layer,'width'|'height'|'rotation'>>)=>{
+    const next={...l,...patch};
+    if(isScreen()&&!screenResizeAllowed(l,next,equipment())){reportScreenLimit();return;}
+    Object.assign(l,patch);apply();
+  };
   const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
     ...([['mm', 'мм'], ['cm', 'см'], ['in', 'дюймы']] as const).map(([v, label]) => h('option', { value: v, selected: v === displayUnit }, label)));
   const title = h('b',{class:'grow layer-title ym-hide-content'},layerTitle(l));
@@ -1229,11 +1437,11 @@ function renderProps() {
     h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт. Alt отключает привязку к центру. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.'),
     l.type === 'text' ? textControls(l,apply,title) : null,
     h('div', { class: 'grid2' },
-      num('w', `Ширина, ${unitLabel()}`, (v) => { if (v < 1) return; l.width = v / k; if (l.type === 'image') l.height = l.width * ratio; apply(); }),
-      num('h', `Высота, ${unitLabel()}`, (v) => { if (v < 1) return; l.height = v / k; if (l.type === 'image') l.width = l.height / ratio; apply(); }),
+      num('w', `Ширина, ${unitLabel()}`, (v) => { if(v<1)return;applyDimensions({width:v/k,...(l.type==='image'?{height:v/k*ratio}:{})}); }),
+      num('h', `Высота, ${unitLabel()}`, (v) => { if(v<1)return;applyDimensions({height:v/k,...(l.type==='image'?{width:v/k/ratio}:{})}); }),
       num('x', `Центр от края ${isApparel(product)?'детали':'зоны'}, ${unitLabel()}`, (v) => { l.cx = v / k; apply(); }),
       num('y', `Центр от верха ${isApparel(product)?'детали':'зоны'}, ${unitLabel()}`, (v) => { l.cy = v / k; apply(); })),
-    h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { l.rotation = v; apply(); })),
+    h('div', { class: 'grid2' }, num('rot', 'Поворот, °', (v) => { applyDimensions({rotation:v}); })),
     h('div', { id: 'metrics', class: 'metrics', 'aria-live': 'polite' }),
     h('div', { class: 'row' },
       h('button', { class: 'small grow', onclick: () => { l.cx = piece.centerlineX ?? piece.width / 2; apply(); rememberDesign(); renderPropsValues(); } }, isApparel(product)?'По центру детали ↔':'По центру зоны ↔'),
@@ -1330,6 +1538,19 @@ function renderPrice() {
         h('tr',{},h('td',{},state.technique),h('td',{},rub(p.printTotal ?? p.total))),
         ...p.lines.flatMap(l=>{
           const dims=fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см';
+          if(l.screenGroup){
+            const group=r.screenGroups?.[l.screenGroup.groupIndex];
+            const count=l.count??p.qty;
+            return [h('tr',{class:'price-print-group'},h('td',{},h('b',{},l.label+(l.format?' · '+l.format:'')),
+              h('div',{class:'muted price-group-dims'},dims+' · '+count+' шт.'),
+              h('div',{class:'muted'},`${l.screenGroup.forms} форм · тариф по тиражу ${l.screenGroup.runQty} шт.`)),
+              h('td',{},rub(l.perItemRub)+'/шт.',h('div',{class:'muted small-t'},'Подготовка '+rub(l.setupRub)))),
+              h('tr',{},h('td',{colSpan:2,class:'price-members-cell'},
+                l.members?.length?h('ul',{class:'price-members','aria-label':'Принты в одном нанесении'},
+                  ...l.members.map(m=>h('li',{},h('span',{class:'price-member-label'},m.label),h('span',{class:'price-member-dims'},fmt(m.widthMm/10)+' × '+fmt(m.heightMm/10)+' см')))):null,
+                group?.minimumAdjustmentRub?h('div',{class:'muted small-t'},'Минимальный тираж: доплата '+rub(group.minimumAdjustmentRub)):null,
+                group?screenInkDetails(group):null))];
+          }
           // Старые ответы сервера и одиночные нанесения сохраняют прежнюю компактную строку.
           if (!l.members || l.members.length < 2) return [
             h('tr',{class:'muted'},h('td',{},l.label+' · '+l.format,h('div',{},dims)),h('td',{},rub(l.perItemRub)+'/шт.'))
@@ -1347,7 +1568,14 @@ function renderPrice() {
       ...p.notes.map((n) => h('div', { class: 'muted small-t' }, n)),
       h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
-    if (product && printPricingMode(product)==='quote' && !r.problems.length) {
+    if(isScreen()){
+      card.append(h('strong',{},'Стоимость шелкографии по запросу'),h('div',{class:'muted small-t'},currentScreenReady()?
+        'Отправьте макет для проверки технологом.':'Проверьте габариты и положение принтов. Если расчёт недоступен, сохраните ссылку на макет и обратитесь к менеджеру.'));
+      const unit=product&&garmentPrice(product,state,state.quantity);
+      if(unit!=null)card.append(h('div',{class:'muted small-t'},'Изделия без печати: '+rub(unit*state.quantity)));
+      for(const group of r.screenGroups??[])card.append(h('div',{class:'screen-quote-group'},h('b',{},group.label),
+        h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),screenInkDetails(group)));
+    } else if (product && printPricingMode(product)==='quote' && !r.problems.length) {
       card.append(h('strong',{},'Стоимость по запросу'),
         h('div',{class:'muted small-t'},state.technique+' · '+state.quantity+' шт.'),
         h('div',{class:'muted small-t'},'Отправьте макет, менеджер рассчитает итоговую стоимость.'));
@@ -1366,9 +1594,10 @@ function renderPrice() {
 function renderActions() {
   const box = document.getElementById('actions');
   if (!box) return;
-  const approval=multi?multi.items.some(line=>sewing(line.product,line.state).needsApproval):product && sewing(product,state).needsApproval;
+  const approval=multi?multi.items.some(line=>sewing(line.product,line.state).needsApproval||line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)&&!line.price?.price):product && (sewing(product,state).needsApproval||isScreen()&&!priceResp?.price);
   const hasPrints = state.layers.some((l) => l.visible) &&
-    (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0);
+    (!isScreen() ? (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0) :
+      currentScreenReady());
   box.replaceChildren(
     h('button', { class: 'primary', disabled: busy || (multi?multiCheckoutDisabled():!hasPrints || !state.quantity), onclick: orderDialog }, approval ? 'Отправить на согласование' : multi?'Оставить заявку на весь заказ':'Оставить заявку'),
     h('button', { disabled: busy, onclick: () => guard(copyLink) }, multi?'Скопировать ссылку на заказ':'Скопировать ссылку'),
@@ -1383,10 +1612,11 @@ async function switchProduct(id: string) {
     projectId = null;
     history.replaceState(null, '', location.pathname);
   }
-  setProduct(p, { color: '', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 0, layers: [] });
+  setProduct(p, { color: '', size: baseSize(p), technique: printTechniqueName(p), quantity: 0, layers: [] });
 }
 
 function setProduct(p: Product, s: State, save=true) {
+  clearRecommendation();
   product = p;
   state = s;
   if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
@@ -1400,7 +1630,8 @@ function setProduct(p: Product, s: State, save=true) {
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
   if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
-  state.technique=printTechniqueName(p);
+  if(!isScreen())state.technique=printTechniqueName(p);
+  updateEditorScreenLimit();
   state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? (sizeMode(p)==='fixed'?state.quantity:0)]));
   state.quantity=Object.values(state.sizeQuantities).reduce((a,b)=>a+b,0);
   product=sizedProduct(p,state.size);
@@ -1426,6 +1657,7 @@ function setProduct(p: Product, s: State, save=true) {
   priceResp = null;
   priceError = '';
   renderAll();
+  loadScreenConfig();
   if(save)schedulePrice();
 }
 
@@ -1520,6 +1752,7 @@ async function boot() {
   editor.setInsets(RULER_LEFT, RULER_TOP + 44); // ниже панели инструментов
   if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__cm', { get: () => ({ editor, preview, state, multi }) });
   editor.onChange = (final) => sync(final);
+  editor.onPrintSizeLimit=reportScreenLimit;
   let textFontRefreshPending = false;
   onTextFontLoaded(ok => {
     if (!ok) { toast('Не удалось загрузить шрифт. Проверьте соединение и обновите страницу.',true); return; }
@@ -1530,6 +1763,7 @@ async function boot() {
   });
   editor.onInteract = (active) => {
     interacting=active; preview.setInteracting(active);
+    if(active)clearRecommendation();else updateRecommendation();
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
     if(!active&&multi)renderMultiPanel();
   };
@@ -1540,6 +1774,7 @@ async function boot() {
     const binding=product.glbBindings?.find(b=>b.mesh===key && b.role==='print');
     if(binding?.pieceId){editor.setActivePiece(binding.pieceId);editor.select(null);}
   });
+  window.addEventListener('focus',()=>loadScreenConfig(true));
   window.addEventListener('focus',()=>void refreshTextFontCatalog().then(changed=>{
     if (!changed) return;
     const select=document.querySelector<HTMLSelectElement>('select[data-text-font]');
@@ -1609,10 +1844,10 @@ async function boot() {
       projectId = r.project.id;
       products = [r.product];
       const pr = r.project;
-      setProduct(r.product, { color: pr.color, supplierColor:pr.supplierColor, optionId:pr.optionId, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers });
+      setProduct(r.product, { color: pr.color, supplierColor:pr.supplierColor, optionId:pr.optionId, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers,screenPrinting:pr.screenPrinting });
       for (const l of pr.layers as Layer[]) if (l.file) labels.set(l.file, 'Изображение');
       priceResp = r;
-      renderPrice();
+      renderPrice();updateRecommendation();
       return;
     }
     const catalog=await api<(Product & {isDefault:boolean})[]>('/api/products');
@@ -1634,7 +1869,7 @@ async function boot() {
       for (const [f, n] of draft.labels ?? []) labels.set(f, n);
       setProduct(p, draft.state);
     } else {
-      setProduct(p, { color: '', size: baseSize(p), technique: p.techniques[0] ?? '', quantity: 0, layers: [] });
+      setProduct(p, { color: '', size: baseSize(p), technique: printTechniqueName(p), quantity: 0, layers: [] });
     }
   } catch (e) {
     side.replaceChildren(brand, h('p', { class: 'err' }, e instanceof ApiError ? e.message : 'Не удалось загрузить конструктор.'), h('p', {}, h('a', { href: location.pathname }, 'Начать заново')));

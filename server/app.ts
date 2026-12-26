@@ -21,7 +21,9 @@ import { CatalogThumbnails } from './lib/catalogThumbnails';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
-import { forConstructor } from '../shared/dtf';
+import { DTF_NAME, forConstructor } from '../shared/dtf';
+import { SCREEN_NAME } from '../shared/screenSettings';
+import { getScreenSettings, saveScreenSettings, screenEnabledFor, ScreenQuoteEngine, screenProjectTechnique, normalizeScreenProject, screenPrintsPresent, isScreenProject, screenWorkBudget, verifyScreenSources } from './lib/screenQuote';
 import { FIXED_SIZE, effectiveSafeMargin, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../shared/productMode';
 import { groupPrints } from '../shared/prints';
 import { guessSide } from '../shared/geometry';
@@ -77,6 +79,7 @@ export function createApp(opts: AppOptions) {
   const db = new Db(opts.dataDir);
   const fonts = new FontCatalog(db);
   const supplierPalettes = new SupplierPalettes(db);
+  const screenQuotes = new ScreenQuoteEngine(db);
   const app = express();
   const thumbnails=new CatalogThumbnails(db.uploadsDir,(id,version)=>db.getPublished(id)?.version===version);
   const exportSlot = limiter(2);
@@ -169,7 +172,9 @@ export function createApp(opts: AppOptions) {
       quantity=n;
       sizeQuantities=Object.fromEntries(product.sizes.map(row=>[row.name,row.name===size?quantity:0]));
     }
-    const technique = printTechniqueName(product);
+    const technique=screenProjectTechnique(body,product,existing,db);
+    const screenPrinting=technique===SCREEN_NAME&&printPricingMode(product)==='dtf'?normalizeScreenProject(body,product,existing,getScreenSettings(db)):undefined;
+    if(screenPrinting)screenWorkBudget({layers,quantity,sizeQuantities});
     const t = nowIso();
     return {
       id: existing?.id ?? uuid(),
@@ -179,6 +184,7 @@ export function createApp(opts: AppOptions) {
       ...(supplierColor ? { supplierColor } : {}),
       size,
       technique,
+      ...(screenPrinting?{screenPrinting}:{}),
       quantity, sizeQuantities, optionId,
       layers,
       createdAt: existing?.createdAt ?? t,
@@ -197,7 +203,7 @@ export function createApp(opts: AppOptions) {
     return forConstructor(p);
   };
 
-  const orderDrafts=new OrderDrafts(db,buildProject,latestProduct,projectProduct);
+  const orderDrafts=new OrderDrafts(db,buildProject,latestProduct,projectProduct,screenQuotes,id=>fonts.ensureRegistered(id));
 
   // ================= публичный API =================
   app.get('/api/health', (_req, res) => {
@@ -340,47 +346,99 @@ export function createApp(opts: AppOptions) {
   );
 
   // Цена живого проекта использует тот же актуальный безопасный отступ, что и новая заявка.
-  const livePrice = (project: Project, product: Product) => calcPrice({
-    project: {...project,safeMarginMm:effectiveSafeMargin(product,getBranding(db).safeMarginMm)}, product, pricing:db.getPricing()
+  const livePrice = async (project: Project, product: Product) => {
+    const safeMarginMm=effectiveSafeMargin(product,getBranding(db).safeMarginMm);
+    const pricing=db.getPricing(),screen=isScreenProject(product,project);
+    if(!screen)return calcPrice({project:{...project,safeMarginMm},product,pricing});
+    const settings=getScreenSettings(db);
+    const result=await screenQuotes.price(product,{...project,safeMarginMm},pricing,settings);
+    if(settings!==getScreenSettings(db)||JSON.stringify(pricing)!==JSON.stringify(db.getPricing())||
+       safeMarginMm!==effectiveSafeMargin(product,getBranding(db).safeMarginMm))
+      throw new HttpError(409,'Настройки расчёта изменились. Повторите расчёт.');
+    return result;
+  };
+
+  app.get('/api/screen-printing',(_req,res)=>{
+    const s=getScreenSettings(db);
+    res.json({enabled:s.enabled,equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,
+      technologies:s.technologies.map(({id,name,enabled})=>({id,label:name,name,enabled})),
+      effects:s.effects.map(({id,name,description,enabled,technologies,incompatibleWith})=>({id,label:name,name,description,enabled,technologies,incompatibleWith}))});
+  });
+  // Recommendation is a separate, bounded request. Ordinary DTF price polling
+  // never invokes the color engine. Resolve pinned saved versions when provided.
+  app.post('/api/screen-printing/recommendation',rateLimit({windowMs:60_000,max:30,message:'Слишком частые запросы рекомендации.'}),async(req,res)=>{
+    const body=req.body??{},settings=getScreenSettings(db);
+    const none={eligible:false,price:null,savingsRub:null};
+    if(!settings.enabled||!settings.book.length) return res.json(none);
+    let source:Project|undefined;
+    if(body.orderDraftId!==undefined||body.orderLineId!==undefined) {
+      if(typeof body.orderDraftId!=='string'||typeof body.orderLineId!=='string')throw new HttpError(400,'Проверьте позицию набора.');
+      source=db.getOrderDraft(body.orderDraftId)?.items.find(item=>item.id===body.orderLineId)?.project;
+      if(!source)throw new HttpError(404,'Позиция набора не найдена.');
+    }else if(body.projectId!==undefined){
+      if(typeof body.projectId!=='string')throw new HttpError(400,'Проверьте ссылку на макет.');
+      source=db.getProject(body.projectId)??undefined;
+      if(!source)throw new HttpError(404,'Макет не найден.');
+    }
+    const product=source?projectProduct(source):latestProduct(body.productId);
+    if(body.productId!==product.id||(body.productVersion!==undefined&&body.productVersion!==product.version))
+      throw new HttpError(409,'Изделие изменилось. Обновите макет.');
+    if(!screenEnabledFor(product,settings)||!settings.technologies.some(t=>t.id==='plastisol'&&t.enabled&&t.autoQuote))return res.json(none);
+    const project={...buildProject(body,product,source),safeMarginMm:effectiveSafeMargin(product,getBranding(db).safeMarginMm)};
+    if(project.technique!==DTF_NAME||project.quantity<=settings.recommendAboveQty||!project.layers.some(l=>l.visible))return res.json(none);
+    const pricing=db.getPricing(),dtf=calcPrice({project,product,pricing});
+    if(!dtf.price||dtf.price.printTotal===undefined)return res.json(none);
+    const suggested={...project,technique:SCREEN_NAME,screenPrinting:{}};
+    const screen=await screenQuotes.price(product,suggested,pricing,settings);
+    if(!screen.price||screen.problems.length||screen.price.printTotal===undefined)return res.json(none);
+    const savingsRub=Math.round((dtf.price.printTotal-screen.price.printTotal)*100)/100;
+    // Re-evaluate the current settings before offering a stale recommendation.
+    if(savingsRub<=0||savingsRub<settings.recommendMinSavingsRub||settings!==getScreenSettings(db)||
+       JSON.stringify(pricing)!==JSON.stringify(db.getPricing())||(!source&&db.getPublished(product.id)?.version!==product.version)||project.safeMarginMm!==effectiveSafeMargin(product,getBranding(db).safeMarginMm))return res.json(none);
+    return res.json({eligible:true,price:screen,savingsRub});
   });
 
   // Цена по текущему состоянию макета, без сохранения.
-  app.post('/api/price', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые запросы цены.' }), (req, res) => {
+  app.post('/api/price', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые запросы цены.' }), async (req, res) => {
     const product = latestProduct(req.body?.productId);
     const project = buildProject(req.body, product);
-    res.json(livePrice(project, product));
+    const price=await livePrice(project, product);
+    if(isScreenProject(product,project)&&db.getPublished(product.id)?.version!==product.version)throw new HttpError(409,'Изделие изменилось. Обновите макет.');
+    res.json(price);
   });
 
-  app.post('/api/projects', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много проектов. Попробуйте позже.' }), (req, res) => {
+  app.post('/api/projects', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много проектов. Попробуйте позже.' }), async (req, res) => {
     const product = latestProduct(req.body?.productId);
     const project = buildProject(req.body, product);
     db.insertProject(project);
-    res.status(201).json({ project, product:catalogProduct(product), ...livePrice(project, product) });
+    res.status(201).json({ project, product:catalogProduct(product), ...await livePrice(project, product) });
   });
 
   // Обновление проекта по его исходной версии изделия. Нельзя перескакивать на новую опубликованную версию.
-  app.put('/api/projects/:id', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые изменения проекта.' }), (req, res) => {
+  app.put('/api/projects/:id', rateLimit({ windowMs: 60_000, max: 240, message: 'Слишком частые изменения проекта.' }), async (req, res) => {
     const current = db.getProject(String(req.params.id));
     if (!current) throw new HttpError(404, 'Проект не найден.');
     const product = projectProduct(current);
     const project = buildProject(req.body, product, current);
     db.saveProject(project);
-    res.json({ project, product:catalogProduct(product), ...livePrice(project, product) });
+    res.json({ project, product:catalogProduct(product), ...await livePrice(project, product) });
   });
 
-  app.get('/api/projects/:id', (req, res) => {
+  const screenReadLimit=rateLimit({windowMs:60_000,max:60,message:'Слишком частые запросы макета шелкографии.'});
+  app.get('/api/projects/:id', async (req, res) => {
     const project = db.getProject(String(req.params.id));
     if (!project) throw new HttpError(404, 'Проект не найден.');
     const product = projectProduct(project);
-    project.technique = printTechniqueName(product);
-    res.json({ project, product:catalogProduct(product), ...livePrice(project, product) });
+    if(isScreenProject(product,project))await new Promise<void>((resolve,reject)=>screenReadLimit(req,res,e=>e?reject(e):resolve()));
+    else project.technique=printTechniqueName(product);
+    res.json({ project, product:catalogProduct(product), ...await livePrice(project, product) });
   });
 
   // Набор хранится отдельно от одиночных проектов. Каждая строка имеет
   // независимый макет, исходную версию изделия и собственный расчёт.
-  app.post('/api/order-drafts',rateLimit({windowMs:3600_000,max:120,message:'Слишком много новых наборов.'}),(req,res)=>{
+  app.post('/api/order-drafts',rateLimit({windowMs:3600_000,max:120,message:'Слишком много новых наборов.'}),async(req,res)=>{
     const draft=orderDrafts.prepare(req.body);
-    const response=orderDrafts.response(draft);
+    const response=await orderDrafts.response(draft);
     db.insertOrderDraft(draft);
     res.status(201).json(response);
   });
@@ -389,14 +447,14 @@ export function createApp(opts: AppOptions) {
     if(!draft)throw new HttpError(404,'Набор изделий не найден.');
     return draft;
   }
-  app.get('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые запросы набора.'}),(req,res)=>{
-    res.json(orderDrafts.response(readDraft(String(req.params.id))));
+  app.get('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые запросы набора.'}),async(req,res)=>{
+    res.json(await orderDrafts.response(readDraft(String(req.params.id))));
   });
-  app.put('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые изменения набора.'}),(req,res)=>{
+  app.put('/api/order-drafts/:id',rateLimit({windowMs:60_000,max:120,message:'Слишком частые изменения набора.'}),async(req,res)=>{
     const current=readDraft(String(req.params.id)),revision=draftRevision(req.body?.revision);
     if(current.revision!==revision)throw new HttpError(409,'Набор уже изменился. Обновите страницу, чтобы не потерять изменения.');
     const draft=orderDrafts.prepare(req.body,current);
-    const response=orderDrafts.response(draft);
+    const response=await orderDrafts.response(draft);
     if(!db.updateOrderDraft(draft,revision))throw new HttpError(409,'Набор уже изменился. Обновите страницу, чтобы не потерять изменения.');
     res.json(response);
   });
@@ -464,15 +522,24 @@ export function createApp(opts: AppOptions) {
     const safeMarginMm = effectiveSafeMargin(product,getBranding(db).safeMarginMm);
     if (req.body?.safeMarginMm !== undefined && req.body.safeMarginMm !== safeMarginMm)
       throw new HttpError(409, 'Настройка безопасной зоны изменилась. Обновите страницу и проверьте макет.');
-    const project = req.body?.layers ? buildProject(req.body, product, cur) : { ...cur, technique: printTechniqueName(product) };
+    const project = req.body?.layers ? buildProject(req.body, product, cur) : isScreenProject(product,cur)?buildProject(cur,product,cur): { ...cur, technique: isScreenProject(product,cur)?SCREEN_NAME:printTechniqueName(product) };
     project.safeMarginMm = safeMarginMm;
     if (!project.quantity) throw new HttpError(400, sizeMode(product)==='fixed'?'Укажите количество изделий.':'Укажите количество хотя бы для одного размера.');
     const sizeLabel=(size:string)=>sizeMode(product)==='fixed'?'':' Размер '+size+'.';
-    if (isApparel(product) && printPricingMode(product)==='dtf') for (const row of variants(product,project)) {
+    if (!isScreenProject(product,project) && isApparel(product) && printPricingMode(product)==='dtf') for (const row of variants(product,project)) {
       if (!groupPrints(row.product,row.project).prints.length) throw new HttpError(422, 'В макете нет принтов внутри зон печати. Размер '+row.project.size);
     }
-    const price = calcPrice({ project, product, pricing: db.getPricing() });
-    if (price.dtfGroups || !isApparel(product) || printPricingMode(product)==='quote') for (const row of variants(product,project)) {
+    const pricing = db.getPricing();
+    const screenSettings=isScreenProject(product,project)?getScreenSettings(db):undefined;
+    const price=await screenQuotes.price(product,project,pricing,screenSettings);
+    if(isScreenProject(product,project)) {
+      screenPrintsPresent(product,project,price,screenSettings!);
+      verifyScreenSources(db,project,id=>fonts.ensureRegistered(id));
+      if(screenSettings!==getScreenSettings(db)||JSON.stringify(pricing)!==JSON.stringify(db.getPricing())||
+         safeMarginMm!==effectiveSafeMargin(product,getBranding(db).safeMarginMm)||JSON.stringify(cur)!==JSON.stringify(db.getProject(cur.id)))
+        throw new HttpError(409,'Макет или настройки расчёта изменились. Обновите страницу.');
+    }
+    if (!isScreenProject(product,project) && (price.dtfGroups || !isApparel(product) || printPricingMode(product)==='quote')) for (const row of variants(product,project)) {
       if (!price.dtfGroups?.some(group=>group.size===row.project.size))
         throw new HttpError(422, isApparel(product)?'На размере '+row.project.size+' нет видимых принтов в безопасной зоне. Переместите принты внутрь лекала.':
           'Нет видимых принтов внутри безопасной зоны нанесения.'+sizeLabel(row.project.size)+' Переместите принты внутрь зоны.');
@@ -506,7 +573,7 @@ export function createApp(opts: AppOptions) {
     const previous=db.getDraftSubmission(draft.id,revision);
     if(previous!==null)return res.json(submittedDraftResponse(previous,customer));
     if(draft.revision!==revision)throw new HttpError(409,'Набор изменился. Обновите страницу и проверьте позиции перед отправкой.');
-    const snapshot=orderDrafts.snapshot(draft,req.body?.safeMargins);
+    const snapshot=await orderDrafts.snapshot(draft,req.body?.safeMargins);
     const notify=telegram.settings().connected;
     const saved=db.insertMultiOrder(draft.id,revision,customer,snapshot,nowIso(),notify);
     if(!saved)throw new HttpError(409,'Набор изменился. Обновите страницу и проверьте позиции перед отправкой.');
@@ -659,6 +726,9 @@ export function createApp(opts: AppOptions) {
     await deliverTelegram(order.id);
     res.json(db.getOrder(order.id));
   });
+
+  app.get('/api/admin/screen-printing', ...adminGuard, (_req,res)=>res.json({settings:getScreenSettings(db)}));
+  app.put('/api/admin/screen-printing', ...adminGuard, (req,res)=>res.json({settings:saveScreenSettings(db,req.body?.settings)}));
 
   app.get('/api/admin/pricing', ...adminGuard, (_req, res) => {
     res.json(db.getPricing());
@@ -820,6 +890,11 @@ export function createApp(opts: AppOptions) {
     if (b.printPricing!==undefined || changed) product.printPricing=b.printPricing;
     if (b.printTechnique!==undefined) product.printTechnique=b.printTechnique.trim() || undefined;
     if (b.printMarginMm!==undefined) product.printMarginMm=b.printMarginMm;
+    if(b.screenPrinting!==undefined)product.screenPrinting={...b.screenPrinting};
+    if(product.screenPrinting?.enabled===true&&(productMode(product)==='volume'||printPricingMode(product)!=='dtf')) {
+      if(b.screenPrinting?.enabled===true)throw new HttpError(400,'Шелкография доступна только для изделий с плоскими зонами и ДТФ-прайсом.');
+      product.screenPrinting={...product.screenPrinting,enabled:false};
+    }
     return changed;
   }
 
@@ -1285,6 +1360,7 @@ export function createApp(opts: AppOptions) {
       closed = true;
       clearInterval(timer);
       thumbnails.close();
+      screenQuotes.close();
       db.close();
     },
   };

@@ -818,7 +818,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
   // --- сохранение и публикация ---
   const payload = () => ({
     kind: ed.kind, productMode:ed.productMode, sizeMode:ed.sizeMode, printPricing:ed.printPricing,
-    printTechnique:ed.printTechnique, printMarginMm:apparel()?undefined:ed.printMarginMm,
+    printTechnique:ed.printTechnique, printMarginMm:apparel()?undefined:ed.printMarginMm, screenPrinting:ed.screenPrinting,
     options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
@@ -846,7 +846,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     configuration.validate();
     validateGrid();
     if (!ed.id) {
-      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name,productMode:ed.productMode,sizeMode:ed.sizeMode,printPricing:ed.printPricing,printTechnique:ed.printTechnique,printMarginMm:apparel()?undefined:ed.printMarginMm}});
+      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name,productMode:ed.productMode,sizeMode:ed.sizeMode,printPricing:ed.printPricing,printTechnique:ed.printTechnique,printMarginMm:apparel()?undefined:ed.printMarginMm,screenPrinting:ed.screenPrinting}});
       ed.id = blank.id;
     }
     return api<AdminProduct>('/api/admin/products/'+ed.id,{method:'PUT',admin:true,json:{...payload(),...extra}});
@@ -932,7 +932,10 @@ const applicationSections = [
     const pricing=await api<Pricing>('/api/admin/pricing',{admin:true});
     panel.replaceChildren(dtfEditor(pricing,errorBlock,toast));
   }) },
-  { id:'screen', title:'Шелкография' },
+  { id:'screen', title:'Шелкография', render:(panel:HTMLElement)=>guarded(panel,async()=>{
+    const {renderScreenPrintingSettings}=await import('./screenPrintingSettings');
+    await renderScreenPrintingSettings(panel);
+  }) },
   { id:'embroidery', title:'Вышивка' },
   { id:'sublimation', title:'Сублимация' },
 ];

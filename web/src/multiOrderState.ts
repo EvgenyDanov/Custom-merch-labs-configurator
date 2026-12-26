@@ -1,7 +1,9 @@
+import { supportsScreenPrinting } from '../../shared/productMode';
+import { screenGroupsReady } from './screenPrintingClient';
 import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderTotals, PriceResponse, Product, Project } from '../../shared/types';
 
-export type ConfigState=Pick<Project,'optionId'|'color'|'supplierColor'|'size'|'technique'|'quantity'|'sizeQuantities'|'layers'>;
-export type DesignSnapshot=Pick<ConfigState,'layers'|'color'|'optionId'|'supplierColor'>;
+export type ConfigState=Pick<Project,'optionId'|'color'|'supplierColor'|'size'|'technique'|'quantity'|'sizeQuantities'|'layers'|'screenPrinting'>;
+export type DesignSnapshot=Pick<ConfigState,'layers'|'color'|'optionId'|'supplierColor'|'screenPrinting'> & Partial<Pick<ConfigState,'technique'>>;
 
 export interface LocalOrderLine {
   id:string;
@@ -26,12 +28,13 @@ export interface DraftLineRequest {
   sourceProjectId?:string;
   sourceLineId?:string;
 }
+const screenLine=(line:LocalOrderLine)=>line.state.technique==='Шелкография'&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting);
 export interface DraftRequest { items:DraftLineRequest[]; revision?:number }
 export type DraftTransport=(id:string|undefined,request:DraftRequest)=>Promise<MultiOrderDraftResponse>;
 
 export function stateFromProject(project:Project):ConfigState {
-  const {color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers}=project;
-  return structuredClone({color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers});
+  const {color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers,screenPrinting}=project;
+  return structuredClone({color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers,...(screenPrinting?{screenPrinting}:{})});
 }
 export function lineFromResponse(line:MultiOrderLine):LocalOrderLine {
   return {id:line.id,product:line.product,state:stateFromProject(line.project),price:line.price,stamp:0,savedProject:line.project,
@@ -40,10 +43,15 @@ export function lineFromResponse(line:MultiOrderLine):LocalOrderLine {
 export function lineProblem(line:LocalOrderLine):string|undefined {
   if(line.state.quantity<=0)return 'Укажите количество изделий.';
   if(!line.state.layers.some(layer=>layer.visible))return 'Добавьте видимый принт.';
-  if(line.price?.dtfGroups) {
+  if(screenLine(line)){
     const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
-    if(!line.price.dtfGroups.length)return 'Нет принта, попадающего в область нанесения.';
-    const missing=sizes.find(size=>!line.price!.dtfGroups!.some(group=>group.size===size));
+    if(!screenGroupsReady(line.price?.screenGroups,sizes))return 'Дождитесь проверки видимых нанесений для шелкографии или скорректируйте макет.';
+  }
+  if(line.price?.screenGroups || line.price?.dtfGroups) {
+    const groups=line.price.screenGroups??line.price.dtfGroups!;
+    const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
+    if(!groups.length)return 'Нет принта, попадающего в область нанесения.';
+    const missing=sizes.find(size=>!groups.some(group=>group.size===size));
     if(missing)return 'Проверьте нанесение для размера «'+missing+'».';
   }
 }
@@ -74,6 +82,9 @@ export class MultiOrderSession {
   touch(line?:LocalOrderLine) {
     this.generation++;
     if(line){line.stamp++;line.price=null;}
+    // Shared screen form runs may change rates/setup for other positions as
+    // well. Never display their old numbers while a new combined quote is pending.
+    for(const other of this.items)if(screenLine(other))other.price=null;
     this.totals=null;
     if(!this.conflict&&!this.staleSelection)this.error='';
   }
@@ -119,7 +130,7 @@ export class MultiOrderSession {
           if(line.product.version!==saved.product.version)throw Object.assign(new Error('Изделие изменилось в каталоге во время сохранения. Загрузите сохранённую версию.'),{status:409});
           continue;
         }
-        line.price=saved.price;
+        line.price=this.generation!==generation&&screenLine(line)?null:saved.price;
         // A newly added card may have been republished after the catalog opened. If there
         // were no concurrent local edits, safely adopt the actual published version.
         if(saved.product.version!==line.product.version) {

@@ -30,6 +30,7 @@ export function productConfigEditor(p:Product, changed:()=>void) {
       p.productMode=next;
       p.sizeMode=nextSize;
       p.printPricing=printPricingMode({productMode:next});
+      if(next==='volume' && p.screenPrinting) p.screenPrinting={enabled:false,hoodie:false};
       p.techniques=[printTechniqueName(p)];
       render();
       changed();
@@ -47,6 +48,7 @@ export function productConfigEditor(p:Product, changed:()=>void) {
     const price=h('select',{'aria-label':'Расчёт нанесения'},h('option',{value:'dtf',selected:pricing==='dtf'},'По формату ДТФ'),h('option',{value:'quote',selected:pricing==='quote'},'Стоимость по запросу'));
     price.onchange=()=>{
       p.printPricing=price.value as PrintPricingMode;
+      if(p.printPricing==='quote' && p.screenPrinting) p.screenPrinting={enabled:false,hoodie:false};
       p.techniques=[printTechniqueName(p)];
       render();
       changed();
@@ -61,6 +63,16 @@ export function productConfigEditor(p:Product, changed:()=>void) {
       extra.append(h('label',{class:'row'},checkbox,DTF_NAME));
     } else {
       extra.append(h('div',{class:'muted small-t'},'Нанесения рассчитываются по действующему прайсу ДТФ. Выбирайте эту опцию только для подходящих технологий.'));
+    }
+    if(pricing==='dtf' && current!=='volume') {
+      const screen=h('input',{type:'checkbox',checked:p.screenPrinting?.enabled===true});
+      const hoodie=h('input',{type:'checkbox',checked:p.screenPrinting?.hoodie===true,disabled:!screen.checked});
+      screen.onchange=()=>{p.screenPrinting={enabled:screen.checked,hoodie:screen.checked&&hoodie.checked};hoodie.disabled=!screen.checked;if(!screen.checked)hoodie.checked=false;};
+      hoodie.onchange=()=>{p.screenPrinting={enabled:screen.checked,hoodie:hoodie.checked};};
+      extra.append(h('div',{class:'product-screen-options',style:{display:'grid',gap:'8px',borderTop:'1px solid var(--line)',paddingTop:'10px'}},
+        h('label',{class:'row'},screen,'Разрешить шелкографию для этого изделия'),
+        h('label',{class:'row'},hoodie,'Тариф толстовок (худи, свитшоты, изделия из футера)'),
+        h('div',{class:'muted small-t'},'Доступность и стоимость зависят от общих настроек раздела «Нанесения → Шелкография». Правки появятся после публикации изделия.')));
     }
     const margin=h('input',{type:'number',min:0,max:50,step:1,value:p.printMarginMm??0,'aria-label':'Дополнительный отступ печати, мм'});
     margin.oninput=()=>p.printMarginMm=margin.valueAsNumber;

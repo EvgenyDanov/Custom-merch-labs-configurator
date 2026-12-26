@@ -53,6 +53,11 @@ export function productModeProblem(raw: Record<string, unknown>): string | undef
   if (raw.sizeMode !== undefined && !['apparel','dimensions','fixed'].includes(raw.sizeMode as string)) return 'Проверьте режим размеров.';
   if (raw.printPricing !== undefined && !['dtf','quote'].includes(raw.printPricing as string)) return 'Проверьте режим расчёта нанесения.';
   if (raw.printTechnique !== undefined && (typeof raw.printTechnique !== 'string' || raw.printTechnique.trim().length > 60 || /[\x00-\x1f\x7f]/.test(raw.printTechnique))) return 'Название технологии должно содержать не более 60 символов без управляющих символов.';
+  if (raw.screenPrinting !== undefined) {
+    const screen=raw.screenPrinting;
+    if (!screen || typeof screen!=='object' || Array.isArray(screen) || Object.keys(screen).some(k=>!['enabled','hoodie'].includes(k)) ||
+       Object.values(screen).some(v=>typeof v!=='boolean')) return 'Проверьте настройки шелкографии изделия.';
+  }
   if (raw.printMarginMm !== undefined && (typeof raw.printMarginMm !== 'number' || !Number.isInteger(raw.printMarginMm) || raw.printMarginMm < 0 || raw.printMarginMm > 50)) return 'Безопасный отступ должен быть целым числом от 0 до 50 мм.';
 }
 
@@ -101,7 +106,7 @@ export function publishProblems(p: Product, pricing: Pricing, publishing=false):
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0,p.screenPrinting??undefined]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

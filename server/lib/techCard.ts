@@ -519,6 +519,91 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       }
     }
 
+    // Краски и формы шелкографии берём исключительно из снимка заявки.
+    // Отдельные листы не вытесняют разметку и размеры нанесений. Старые ТЗ,
+    // в которых этого плана нет, остаются в прежнем виде.
+    if(priceResp.screenGroups!==undefined) {
+      const byDesign=new Map<string,Array<{file:PrintFile;group:NonNullable<PrintFile['screen']>}>>();
+      for(const size of sizes) for(const file of size.prints) if(file.screen) {
+        const g=file.screen;
+        // Один и тот же файл может печататься на нескольких размерах. Объединяем
+        // отображение только когда и фактические краски, и технологии совпадают.
+        const key=JSON.stringify([file.name,g.format,g.technology,g.technologyName,g.effects,g.effectNames,g.analysis,g.designKey,g.sharedRunQty,g.forms]);
+        const list=byDesign.get(key)??[];
+        list.push({file,group:g});
+        byDesign.set(key,list);
+      }
+      const technologies:Record<string,string>={plastisol:'Пластизоль',water:'Водные краски',discharge:'Вытравка'};
+      let pg=sheet('Шелкография · Краски и формы');
+      let top=111;
+      const note=() => {
+        text(pg,'Приблизительное совпадение цвета по экранным образцам, не гарантия оттенка оттиска.',M,83,10,muted);
+        text(pg,'В папке prints — цветной макет; маски форм не сформированы. Согласуйте с дизайнером.',M,97,10,muted);
+      };
+      note();
+      const nextPage=()=>{pg=sheet('Шелкография · Краски и формы');top=111;note();};
+      const hexColor=(hex:string)=>/^#[0-9a-f]{6}$/i.test(hex)?colorOf(hex):pale;
+      for(const groupRows of byDesign.values()) {
+        const {file,group:g}=groupRows[0];
+        const rows=g.analysis?.inks??[];
+        const qty=groupRows.reduce((n,r)=>n+r.group.quantity,0);
+        const sizesText=groupRows.map(r=>fixed?'':r.group.size+' · '+r.group.quantity+' шт.').filter(Boolean).join(', ');
+        const status=g.analysis?.status==='ok'?'Предварительный подбор':g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
+        const formCount=g.forms??(g.analysis?.status==='ok'?rows.length:undefined);
+        const rub=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' руб.';
+        const money=[g.setupRub!==undefined?'Формы (доля): '+rub(groupRows.reduce((n,r)=>n+(r.group.setupRub??0),0)): '',
+          g.printRub!==undefined?'Итого печать с формами: '+rub(groupRows.reduce((n,r)=>n+(r.group.printRub??0),0)): ''].filter(Boolean).join(' · ');
+        const info=[g.technologyName??technologies[g.technology]??g.technology,
+          g.effectNames?.length?'Эффекты: '+g.effectNames.join(', '):'',
+          g.format??g.formatId,dimensions(file.w,file.h), 'На позицию: '+qty+' шт.',
+          g.sharedRunQty!==undefined?'Общий тираж форм: '+g.sharedRunQty+' шт.':'',
+          formCount!==undefined?'Форм: '+formCount:'Формы: уточнить',
+          g.designKey?'Комплект: '+g.designKey.slice(0,12):''].filter(Boolean).join(' · ');
+        const message=[status,g.analysis?.reason,money].filter(Boolean).join(' · ');
+        const details=wrap(sizesText||'Без размерного ряда',W-2*M-16,9);
+        const lines=wrap(info,W-2*M-16,10);
+        const statusLines=wrap(message,W-2*M-16,10);
+        const rowHeight=23;
+        const headerHeight=25+12*details.length+13*lines.length+13*statusLines.length;
+        const header=(continued=false)=>{
+          rect(pg,M,top,W-2*M,23,ink);
+          text(pg,file.label+' · prints/'+file.name+(continued?' · продолжение':''),M+8,top+15,10,rgb(1,1,1),W-2*M-16);
+          top+=25;
+          for(const row of details){text(pg,row,M+8,top+10,9,muted);top+=12;}
+          for(const row of lines){text(pg,row,M+8,top+11,10,ink);top+=13;}
+          for(const row of statusLines){text(pg,row,M+8,top+11,10,g.analysis?.status==='ok'?muted:gapColor);top+=13;}
+          rect(pg,M,top,W-2*M,20,pale);
+          text(pg,'Исходный оттенок',M+10,top+14,9,muted);
+          text(pg,'Приблизительная краска / Pantone',M+194,top+14,9,muted);
+          text(pg,'Совпадение',M+570,top+14,9,muted);
+          text(pg,'ΔE',M+700,top+14,9,muted);
+          top+=20;
+        };
+        // Не создаём пустую страницу для группы, если её первая строка ещё
+        // помещается; длинные таблицы продолжаем на следующем листе.
+        if(top+headerHeight+20+rowHeight>540 && top>111)nextPage();
+        header();
+        if(!rows.length) {
+          text(pg,'Подбор красок не выполнен. Требуется ручное согласование.',M+10,top+15,10,muted);
+          top+=28;
+        }
+        for(const [i,paint] of rows.entries()) {
+          if(top+rowHeight>540){nextPage();header(true);}
+          if(i%2===0)rect(pg,M,top,W-2*M,rowHeight,pale);
+          const base=paint.role==='underbase';
+          if(!base)pg.drawRectangle({x:M+10,y:H-top-18,width:13,height:13,color:hexColor(paint.sourceHex),borderColor:line,borderWidth:.5});
+          text(pg,base?'—':paint.sourceHex,M+30,top+15,10,ink,146);
+          pg.drawRectangle({x:M+194,y:H-top-18,width:13,height:13,color:hexColor(paint.hex),borderColor:line,borderWidth:.5});
+          text(pg,base?'Белая подложка · '+paint.hex:(paint.name?paint.name+' · ':'Краска не подобрана · ')+paint.hex,M+214,top+15,10,ink,350);
+          text(pg,base||paint.matchPercent===null?'—':mm(paint.matchPercent)+' %',M+570,top+15,10,ink,112);
+          text(pg,base||paint.deltaE===null?'—':mm(paint.deltaE),M+700,top+15,10,muted,70);
+          top+=rowHeight;
+        }
+        top+=10;
+      }
+      if(!byDesign.size)text(pg,'Нет подтверждённых нанесений для подбора красок.',M,top+15,11,muted);
+    }
+
     // Краткий расчёт помещается рядом с раскладкой. Длинные примечания переносим целиком.
     const price = priceResp.price;
     function paragraph(value: string, heading = false, color = ink) {

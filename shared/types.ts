@@ -71,6 +71,8 @@ export interface Product {
   sizeMode?: SizeMode;
   printPricing?: PrintPricingMode;
   printTechnique?: string;
+  /** Opt-in per published product; legacy products retain DTF only. */
+  screenPrinting?: { enabled?: boolean; hoodie?: boolean };
   /** Extra inward print margin on non-apparel zones; zero means boundary only. */
   printMarginMm?: number;
   options?: ProductOption[];
@@ -149,6 +151,8 @@ export interface Project {
   supplierColor?: SupplierColorSelection;
   size: string;
   technique: string;
+  /** Ink type/effects are chosen for the whole physical detail, not per layer. */
+  screenPrinting?: { pieces?: Record<string, { technology: import('./screenSettings').ScreenTechnology; effects?: string[] }> };
   quantity: number;
   sizeQuantities?: Record<string, number>;
   layers: Layer[];
@@ -237,6 +241,8 @@ export interface PriceLine {
   perItemRub: number;
   /** Разовые затраты на формы, руб. */
   setupRub: number;
+  /** New screen-printing order: shared preparation and combined run quantity. */
+  screenGroup?: { groupIndex: number; runQty: number; forms: number; setupRub: number };
 }
 
 export interface PriceResult {
@@ -253,6 +259,8 @@ export interface PriceResult {
 export interface PriceResponse {
   /** План новых заявок; отсутствие поля отличает прежний неизменяемый снимок. */
   dtfGroups?: DtfGroupPlan[];
+  /** Immutable plan of a new screen-printing quote/order (not the legacy area price). */
+  screenGroups?: import('./screenPricing').ScreenGroupPlan[];
   /** null — прайс не настроен или посчитать нельзя; причины в problems. */
   price: PriceResult | null;
   problems: string[];

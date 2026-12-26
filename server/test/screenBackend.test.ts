@@ -1,0 +1,221 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import type {AddressInfo} from 'node:net';
+import {createCanvas} from '@napi-rs/canvas';
+import {createApp} from '../app';
+import {defaultScreenSettings, SCREEN_NAME} from '../../shared/screenSettings';
+import {DTF_NAME} from '../../shared/dtf';
+import {FIXED_SIZE} from '../../shared/productMode';
+import type {MultiOrderDraftResponse, PriceResponse, Product, Project} from '../../shared/types';
+
+const adminToken='screen-test-admin-token';
+const settingsPath='/api/admin/screen-printing';
+const customer={name:'Тест',phone:'+7 900 123-45-67'};
+async function instance(t:import('node:test').TestContext) {
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-test-screen-'));
+  const ctx=createApp({dataDir,adminToken});
+  const server=ctx.app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.close();ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  const req=(url:string,options:RequestInit={})=>fetch(base+url,options);
+  const send=(url:string,body:unknown,method='POST',admin=false)=>req(url,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});
+  async function json<T=any>(r:Response,status=200):Promise<T>{const value=await r.json();assert.equal(r.status,status,JSON.stringify(value));return value;}
+  const setting=(patch:Partial<ReturnType<typeof defaultScreenSettings>>={})=>({ ...defaultScreenSettings(),enabled:true,
+    book:[{name:'TEST Red',hex:'#ff0000'},{name:'TEST Green',hex:'#00ff00'},{name:'TEST White',hex:'#ffffff'}],...patch});
+  function product(opts:{width?:number,hoodie?:boolean,enabled?:boolean,quote?:boolean}={}) {
+    const width=opts.width??200,piece=randomUUID(),t=new Date().toISOString();
+    const p:Product={id:randomUUID(),name:'Тестовое изделие',status:'draft',version:0,patternId:'',createdAt:t,updatedAt:t,
+      productMode:'flat',sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:opts.quote?'quote':'dtf',printTechnique:opts.quote?SCREEN_NAME:undefined,
+      printMarginMm:5,screenPrinting:opts.enabled===false?undefined:{enabled:true,hoodie:opts.hoodie??false},
+      pieces:[{id:piece,name:'Печать',side:'front',glbKey:'front',width,height:300,contour:[[0,0],[width,0],[width,300],[0,300]]}],
+      sizes:[{name:FIXED_SIZE,scale:1}],colors:[{name:'Белый',hex:'#ffffff',dark:false}],fabric:ctx.db.getPricing().fabrics[0].name,
+      techniques:[DTF_NAME],garmentRates:[100,90,80,70]};
+    ctx.db.insertProduct(p);return ctx.db.publishProduct(p,t);
+  }
+  async function upload(color:string) {
+    const canvas=createCanvas(32,32),c=canvas.getContext('2d');c.fillStyle=color;c.fillRect(0,0,32,32);
+    const form=new FormData();form.set('file',new Blob([new Uint8Array(canvas.toBuffer('image/png'))],{type:'image/png'}),'fixture.png');
+    return (await json<{file:string}>(await req('/api/uploads',{method:'POST',body:form}))).file;
+  }
+  const design=(p:Product,file:string,q=51,technique=SCREEN_NAME)=>({productId:p.id,productVersion:p.version,size:FIXED_SIZE,quantity:q,
+    color:'#ffffff',technique,layers:[{id:randomUUID(),type:'image',file,pieceId:p.pieces[0].id,cx:70,cy:100,width:50,height:50,rotation:0,visible:true,
+      palette:['#00ff00'],srcWidthPx:99999,srcHeightPx:99999}]});
+  return {...ctx,req,send,json,setting,product,upload,design,save:async(patch:Partial<ReturnType<typeof defaultScreenSettings>>={})=>
+    json(await send(settingsPath,{settings:setting(patch)},'PUT',true))};
+}
+
+test('Шелкография: настройки защищены, ДТФ не изменён, анализ источника и исторический выбор',async t=>{
+  const a=await instance(t),p=a.product(),file=await a.upload('#ff0000');
+  assert.equal((await a.req(settingsPath)).status,401);
+  const disabled=await a.json(await a.req('/api/screen-printing'));
+  assert.equal(disabled.enabled,false);assert.equal('book' in disabled,false);
+  const dtfDesign=a.design(p,file,51,DTF_NAME);
+  const old=await a.json<PriceResponse>(await a.send('/api/price',dtfDesign));
+  assert.ok(old.price?.printTotal);assert.equal(old.screenGroups,undefined);
+  assert.equal((await a.send('/api/price',a.design(p,file))).status,400);
+  await a.save();
+  const pub=await a.json(await a.req('/api/screen-printing'));
+  assert.equal(pub.enabled,true);assert.equal(pub.maxForms,6);assert.equal('book' in pub,false);
+  const invalid=a.setting({maxForms:0});
+  assert.equal((await a.send(settingsPath,{settings:invalid},'PUT',true)).status,422);
+  const restoredSettings=await a.json(await a.req(settingsPath,{headers:{'x-admin-token':adminToken}}));
+  assert.equal(restoredSettings.settings.maxForms,6);
+  assert.equal((await a.send('/api/price',a.design(a.product({enabled:false}),file))).status,400);
+  const screen=await a.json<PriceResponse>(await a.send('/api/price',a.design(p,file)));
+  assert.equal(screen.price?.printTotal,4677,JSON.stringify(screen));
+  assert.equal(screen.screenGroups?.[0].analysis?.inks[0].name,'TEST Red');
+  assert.equal(screen.screenGroups?.[0].analysis?.inks[0].sourceHex,'#ff0000');
+  assert.equal(screen.screenGroups?.[0].hasVisibleArtwork,true);
+  const dark=await a.json<PriceResponse>(await a.send('/api/price',{...a.design(p,file),color:'#000000'}));
+  assert.equal(dark.price?.printTotal,7467,JSON.stringify(dark));
+  assert.equal(dark.screenGroups?.[0].analysis?.inks.some(i=>i.role==='underbase'),true);
+  const recommend=await a.json(await a.send('/api/screen-printing/recommendation',a.design(p,file,51,DTF_NAME)));
+  assert.equal(recommend.eligible,true);assert.equal(recommend.savingsRub,old.price!.printTotal!-4677);
+  const below=await a.json(await a.send('/api/screen-printing/recommendation',a.design(p,file,50,DTF_NAME)));
+  assert.equal(below.eligible,false);
+  const created=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',a.design(p,file)),201);
+  assert.equal(created.project.technique,SCREEN_NAME);assert.ok(created.project.screenPrinting);
+  const submitted=await a.json(await a.send(`/api/projects/${created.project.id}/order`,{...customer,safeMarginMm:5}),201);
+  const frozen=a.db.getStoredOrderSnapshot(submitted.orderId);
+  assert.ok(frozen&&'project' in frozen&&frozen.price.screenGroups?.[0].analysis?.inks[0].name==='TEST Red');
+  // Reusing the same source, geometry and garment must not preserve old ink names
+  // after the actual administrator changes the referenced Pantone book.
+  const renamed=a.setting().book.map(ink=>ink.hex==='#ff0000'?{...ink,name:'TEST Red Revised'}:ink);
+  await a.save({book:renamed});
+  const refreshed=await a.json<PriceResponse>(await a.req(`/api/projects/${created.project.id}`));
+  assert.equal(refreshed.price?.printTotal,4677);
+  assert.equal(refreshed.screenGroups?.[0].analysis?.inks[0].name,'TEST Red Revised');
+  assert.deepEqual(a.db.getStoredOrderSnapshot(submitted.orderId),frozen);
+  await a.save({enabled:false});
+  const stored=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${created.project.id}`));
+  assert.equal(stored.project.technique,SCREEN_NAME);assert.equal(stored.price,null);assert.equal(stored.screenGroups?.[0].designKey,undefined);
+  assert.deepEqual(a.db.getStoredOrderSnapshot(submitted.orderId),frozen);
+  const back=await a.json<PriceResponse>(await a.send('/api/price',dtfDesign));
+  assert.deepEqual(back,old);
+});
+
+test('Шелкография: одинаковая форма между изделиями и независимый расчёт ДТФ; раздельные источники с теми же байтами',async t=>{
+  const a=await instance(t);await a.save();
+  const p1=a.product({width:200}),p2=a.product({width:260}),file1=await a.upload('#ff0000'),file2=await a.upload('#ff0000');
+  const first=randomUUID(),second=randomUUID(),dtf=randomUUID();
+  const state2=a.design(p2,file2,25);state2.layers[0].cx=105;
+  const d=await a.json<MultiOrderDraftResponse>(await a.send('/api/order-drafts',{items:[
+    {id:first,project:a.design(p1,file1,30)},{id:second,project:state2},{id:dtf,project:a.design(p1,file1,2,DTF_NAME)},
+  ]}),201);
+  const [one,two,three]=d.items;
+  assert.equal(one.price.screenGroups?.[0].sharedRunQty,55,JSON.stringify(one.price));
+  assert.equal(two.price.screenGroups?.[0].sharedRunQty,55,JSON.stringify(two.price));
+  assert.equal(one.price.screenGroups?.[0].designKey,two.price.screenGroups?.[0].designKey);
+  assert.equal(one.price.price!.printTotal!+two.price.price!.printTotal!,4985);
+  assert.equal(one.price.screenGroups![0].setupRub!+two.price.screenGroups![0].setupRub!,750);
+  assert.equal(three.price.screenGroups,undefined);assert.ok(three.price.dtfGroups?.length);
+  const order=await a.json(await a.send(`/api/order-drafts/${d.id}/order`,{...customer,revision:d.revision,safeMargins:{[first]:5,[second]:5,[dtf]:5}}),201);
+  const snap=a.db.getStoredOrderSnapshot(order.orderId);
+  assert.ok(snap&&'kind' in snap&&snap.items[0].price.screenGroups?.[0].sharedRunQty===55);
+});
+
+test('Шелкография: неподходящие раздельные краски не объединяются, пустой оттиск не принимается',async t=>{
+  const a=await instance(t);await a.save({maxForms:1});
+  const p=a.product(),red=await a.upload('#ff0000'),green=await a.upload('#00ff00');
+  const art=a.design(p,red);
+  art.layers.push({...art.layers[0],file:green,id:randomUUID(),cx:135});
+  const separate=await a.json<PriceResponse>(await a.send('/api/price',art));
+  assert.equal(separate.screenGroups?.length,2,JSON.stringify(separate));assert.ok(separate.price,JSON.stringify(separate));
+  assert.ok(separate.screenGroups?.every(g=>g.analysis?.inks.length===1));
+  const blank={...art,layers:[{...art.layers[0],type:'text',file:undefined,text:'',color:'#ff0000'}]};
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',blank),201);
+  assert.equal(saved.price,null);assert.equal(saved.screenGroups?.[0].hasVisibleArtwork,false,JSON.stringify(saved));
+  assert.equal((await a.send(`/api/projects/${saved.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
+  // Manual quote without a real Pantone book still has verified artwork.
+  await a.save({book:[]});
+  const manual=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',a.design(p,red)),201);
+  assert.equal(manual.price,null);assert.equal(manual.screenGroups?.[0].hasVisibleArtwork,true);
+  assert.equal((await a.send(`/api/projects/${manual.project.id}/order`,{...customer,safeMarginMm:5})).status,201);
+  // A legacy arbitrary quotation label must not activate the new engine.
+  const quote=a.product({quote:true,enabled:false});
+  const old=await a.json<PriceResponse>(await a.send('/api/price',a.design(quote,red)));
+  assert.equal(old.screenGroups,undefined);assert.ok(old.dtfGroups?.length);
+});
+
+test('Шелкография: настройки изделия, несовместимые эффекты, контроль полного габарита перед заявкой',async t=>{
+  const a=await instance(t);await a.save();
+  const created=await a.json<Product>(await a.send('/api/admin/products',{name:'Шопер',blank:true,productMode:'flat',sizeMode:'fixed',screenPrinting:{enabled:true,hoodie:false}},'POST',true),201);
+  assert.deepEqual(created.screenPrinting,{enabled:true,hoodie:false});
+  const modified=await a.json<Product>(await a.send(`/api/admin/products/${created.id}`,{screenPrinting:{enabled:true,hoodie:true}},'PUT',true));
+  assert.equal(modified.screenPrinting?.hoodie,true);
+  assert.equal((await a.send('/api/admin/products',{name:'Кружка',blank:true,productMode:'volume',sizeMode:'fixed',screenPrinting:{enabled:true}},'POST',true)).status,400);
+  const p=a.product(),file=await a.upload('#ff0000');
+  const body=a.design(p,file);
+  body.layers[0].width=390; // Clipping hides the oversized part, but the equipment limit is still fixed.
+  const oversized=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',body),201);
+  assert.equal(oversized.price,null);assert.ok(oversized.problems.some(s=>s.includes('оборудования')));
+  assert.equal((await a.send(`/api/projects/${oversized.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
+  const selected={...a.design(p,file),screenPrinting:{pieces:{[p.pieces[0].id]:{technology:'plastisol',effects:['foil','puff']}}}};
+  const valid=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',selected),201);
+  assert.equal(valid.price,null); // effects need manager confirmation by default
+  const effects=a.setting().effects.map(e=>e.id==='foil'?{...e,technologies:['plastisol' as const],incompatibleWith:['puff']}:e);
+  await a.save({effects});
+  const pub=await a.json(await a.req('/api/screen-printing'));
+  assert.deepEqual(pub.effects.find((e:any)=>e.id==='foil').incompatibleWith,['puff']);
+  assert.equal((await a.send('/api/price',selected)).status,422);
+  const historic=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${valid.project.id}`));
+  assert.equal(historic.project.technique,SCREEN_NAME);assert.equal(historic.price,null);
+  assert.deepEqual(historic.project.screenPrinting?.pieces?.[p.pieces[0].id]?.effects,['foil','puff']);
+  const old=await a.json(await a.send(`/api/projects/${valid.project.id}`,selected,'PUT'));
+  assert.equal(old.price,null); // unchanged historical conflict can be corrected explicitly
+  const resolved={...selected,screenPrinting:{pieces:{[p.pieces[0].id]:{technology:'plastisol',effects:[]}}}};
+  const resolvedPrice=await a.json<PriceResponse>(await a.send(`/api/projects/${valid.project.id}`,resolved,'PUT'));
+  assert.equal(resolvedPrice.price?.printTotal,4677);
+});
+
+test('Шелкография: worker использует настоящий пользовательский шрифт и не принимает пропавший исходник',async t=>{
+  const a=await instance(t);await a.save();
+  const data=fs.readFileSync(new URL('../../fixtures/Lobster-Regular.otf',import.meta.url));
+  const form=new FormData();form.set('name','TEST Font');form.set('regular',new Blob([new Uint8Array(data)],{type:'font/otf'}),'font.otf');
+  const font=await a.json(await a.req('/api/admin/fonts',{method:'POST',headers:{'x-admin-token':adminToken},body:form}),201);
+  const p=a.product(),file=await a.upload('#ff0000');
+  const image=a.design(p,file);
+  const text={...image,layers:[{...image.layers[0],file:undefined,type:'text',text:'Merch',color:'#ff0000',width:100,height:40,
+    typography:{font:font.id,weight:'normal',italic:false,align:'center',lineHeight:1.2,letterSpacing:0}}]};
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',text),201);
+  assert.equal(saved.screenGroups?.[0].hasVisibleArtwork,true,JSON.stringify(saved));
+  assert.equal(saved.screenGroups?.[0].analysis?.inks[0].sourceHex,'#ff0000');
+  const repeated=await a.json<PriceResponse>(await a.req(`/api/projects/${saved.project.id}`));
+  assert.equal(repeated.price?.printTotal,saved.price?.printTotal);
+  fs.unlinkSync(path.join(a.db.dataDir,'fonts',font.id.slice(7),'regular.otf'));
+  assert.equal((await a.send(`/api/projects/${saved.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
+  const stored=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',image),201);
+  fs.unlinkSync(path.join(a.db.uploadsDir,file));
+  const missing=await a.send(`/api/projects/${stored.project.id}/order`,{...customer,safeMarginMm:5});
+  assert.ok([400,422].includes(missing.status));
+});
+
+
+test('Шелкография: чрезмерный размерный ряд отклоняется до сохранения проекта',async t=>{
+  const a=await instance(t);await a.save();
+  const fixture=a.product(),file=await a.upload('#ff0000');
+  const sizes=Array.from({length:10},(_,i)=>({name:'S'+i,scale:1,widthCm:20,lengthCm:30}));
+  const draft:Product={...fixture,id:randomUUID(),status:'draft',version:0,productMode:'apparel',sizeMode:'apparel',baseSize:sizes[0].name,sizes};
+  a.db.insertProduct(draft);
+  const p=a.db.publishProduct(draft,new Date().toISOString());
+  const body=a.design(p,file,10);
+  const valid={...body,size:sizes[0].name,sizeQuantities:Object.fromEntries(sizes.map(({name})=>[name,1]))};
+  const overloaded={...valid,layers:Array.from({length:50},()=>({...body.layers[0],id:randomUUID()}))};
+  const count=()=>Number((a.db.db.prepare('SELECT COUNT(*) AS n FROM projects').get() as {n:number}).n);
+  assert.equal(count(),0);
+  assert.equal((await a.send('/api/projects',overloaded)).status,422);
+  assert.equal(count(),0,'отклонённый новый проект не создал запись');
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',valid),201);
+  assert.equal(count(),1);
+  const before=a.db.getProject(saved.project.id);
+  assert.equal((await a.send(`/api/projects/${saved.project.id}`,overloaded,'PUT')).status,422);
+  assert.deepEqual(a.db.getProject(saved.project.id),before,'недопустимый расчёт не изменил сохранённый проект');
+  const restored=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${saved.project.id}`));
+  assert.equal(restored.project.layers.length,1);
+});

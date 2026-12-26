@@ -10,6 +10,7 @@ import { printTouchesMargin } from '../../shared/printSafeZone';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { getSafePreview, type SafePreview } from './printSafeZonePreview';
 import { SafeZonePulse } from './safeZonePulse';
+import { screenResizeAllowed, type ScreenEquipment } from './screenPrintingClient';
 
 interface View {
   piece: Piece;
@@ -77,6 +78,9 @@ export class Editor2D {
   private k = 1;
   private zoom = 1;
   private garmentScale = 1;
+  private printSizeLimit:ScreenEquipment|null=null;
+  onPrintSizeLimit:()=>void=()=>{};
+  setPrintSizeLimit(limit:ScreenEquipment|null){this.printSizeLimit=limit;}
   private safeSettings = {...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
   private seamPulses = new Map<string,SafeZonePulse>();
   private seamNotice: HTMLDivElement;
@@ -527,12 +531,16 @@ export class Editor2D {
       this.onInteract(false);
     });
     const readTransform = () => {
-      // Konva меняет масштаб узла. В проекте храним размеры в мм в координатах детали.
-      l.width = Math.max(1, node.width() * Math.abs(node.scaleX()));
-      l.height = Math.max(1, node.height() * Math.abs(node.scaleY()));
-      l.rotation = node.rotation();
-      l.cx = node.x();
-      l.cy = node.y();
+      // Konva меняет масштаб узла. Проверяем реальные оси станка в координатах
+      // детали (не угол раскладки лекал на холсте), прежде чем менять проект.
+      const next={width:Math.max(1,node.width()*Math.abs(node.scaleX())),
+        height:Math.max(1,node.height()*Math.abs(node.scaleY())),rotation:node.rotation()};
+      if(this.printSizeLimit&&!screenResizeAllowed(l,next,this.printSizeLimit)) {
+        node.setAttrs({scaleX:l.width/node.width(),scaleY:l.height/node.height(),rotation:l.rotation,x:l.cx,y:l.cy});
+        this.tr.forceUpdate();this.controls.batchDraw();this.layer.batchDraw();
+        this.onPrintSizeLimit();return;
+      }
+      Object.assign(l,next,{cx:node.x(),cy:node.y()});
     };
     node.on('transform', () => {
       readTransform();

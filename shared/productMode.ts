@@ -6,6 +6,9 @@ export const isApparel=(p:Pick<Product,'productMode'>)=>productMode(p)==='appare
 export const sizeMode=(p:Pick<Product,'productMode'|'sizeMode'>):SizeMode=>p.sizeMode==='apparel'||p.sizeMode==='dimensions'||p.sizeMode==='fixed'?p.sizeMode:productMode(p)==='flat'?'dimensions':productMode(p)==='volume'?'fixed':'apparel';
 export const printPricingMode=(p:Pick<Product,'productMode'|'printPricing'>):PrintPricingMode=>p.printPricing==='dtf'||p.printPricing==='quote'?p.printPricing:productMode(p)==='volume'?'quote':'dtf';
 export const printTechniqueName=(p:Pick<Product,'productMode'|'printPricing'|'printTechnique'>)=>printPricingMode(p)==='dtf'?DTF_NAME:(p.printTechnique?.trim()||'Нанесение по запросу');
+/** Screen printing is opt-in and limited to products with flat, printable details. */
+export const supportsScreenPrinting=(p:Pick<Product,'productMode'|'printPricing'|'screenPrinting'>):boolean=>
+  p.screenPrinting?.enabled===true && productMode(p)!=='volume' && printPricingMode(p)==='dtf';
 export const FIXED_SIZE='Единый';
 export function effectiveSafeMargin(p:Pick<Product,'productMode'|'printMarginMm'>, garmentMargin:number):number {
   if(isApparel(p))return garmentMargin;

@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultScreenSettings, effectCompatibility, parseScreenSettings, SCREEN_NAME } from '../../shared/screenSettings';
+import { calcScreenOrder, planScreenGroups, screenFormat, screenFitsEquipment, screenTariff, nearestScreenTier, type ScreenOrderInput, type ScreenGroupPlanning } from '../../shared/screenPricing';
+import type { Layer, Piece, Product, Project } from '../../shared/types';
+import type { ScreenAnalysis, ScreenInk } from '../../shared/screenAnalysis';
+import { DEFAULT_PRICING } from '../lib/defaultPricing';
+
+const piece=(id='front',name='Перед',over:Partial<Piece>={}):Piece=>({id,name,side:'front',glbKey:id,contour:[[0,0],[1000,0],[1000,900],[0,900]],width:1000,height:900,...over});
+const product=(over:Partial<Product>={}):Product=>({id:'product',name:'Футболка',status:'published',version:1,patternId:'pattern',pieces:[piece()],colors:[{name:'Белый',hex:'#ffffff',dark:false}],sizes:[{name:'M',scale:1}],techniques:[SCREEN_NAME],fabric:'Футболка, хлопок',createdAt:'',updatedAt:'',screenPrinting:{enabled:true,hoodie:false},...over});
+const layer=(id='a',cx=150,cy=250,width=200,height=300,over:Partial<Layer>={}):Layer=>({id,pieceId:'front',type:'text',text:'Test',color:'#000000',cx,cy,width,height,rotation:0,visible:true,...over});
+const project=(layers:Layer[]=[layer()],over:Partial<Project>={}):Project=>({id:'project',productId:'product',productVersion:1,color:'#ffffff',size:'M',technique:SCREEN_NAME,quantity:50,layers,createdAt:'',updatedAt:'',...over});
+const ink=(over:Partial<ScreenInk>={}):ScreenInk=>({role:'ink',sourceHex:'#000000',hex:'#000000',name:'Test black',deltaE:0,matchPercent:100,coverage:100,...over});
+const base=ink({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',name:'Белая подложка',deltaE:null,matchPercent:null});
+const analysis=(...inks:ScreenInk[]):ScreenAnalysis=>({status:'ok',inks});
+const settings=()=>({...defaultScreenSettings(),enabled:true,book:[{name:'Test black',hex:'#000000'},{name:'Test white',hex:'#ffffff'}]});
+function input(id:string,qty:number,key:string|undefined,prod=product(),pr=project([layer()],{quantity:qty}),colors=analysis(ink())):ScreenOrderInput {
+  const planning=planScreenGroups(prod,pr,settings());
+  planning.groups.forEach(g=>{g.analysis=colors;g.designKey=key;});
+  return {id,product:prod,project:pr,planning};
+}
+const quote=(...items:ScreenOrderInput[])=>calcScreenOrder(items,DEFAULT_PRICING,settings());
+
+test('Шелкография: строгие независимые настройки, все 126 ставок Tilda, без книги по умолчанию',()=>{
+  const cfg=defaultScreenSettings();
+  assert.equal(cfg.enabled,false);assert.equal(cfg.book.length,0);assert.equal(cfg.maxForms,6);
+  assert.equal(cfg.formats.reduce((n,f)=>n+f.rates.flat().length,0),126);
+  assert.deepEqual(cfg.formats[1].rates[3],[185,146,108,99,89,77,67]);
+  assert.deepEqual(parseScreenSettings(cfg),{ok:true,settings:cfg});
+  const bad=[{...cfg,quantityTiers:[50,50]},{...cfg,maxForms:7},{...cfg,book:[{name:'Test',hex:'bogus'}]},{...cfg,book:[{name:'Test',hex:'#000000'},{name:'test',hex:'#ffffff'}]},{...cfg,equipment:{widthMm:-1,heightMm:480}},{...cfg,form:undefined,formats:[{...cfg.formats[0],rates:[[NaN]]},...cfg.formats.slice(1)]}];
+  for(const item of bad)assert.equal(parseScreenSettings(item).ok,false);
+});
+test('Шелкография: контрольные расчёты и границы ближайшего тарифа, как в Tilda',()=>{
+  const cfg=settings();
+  const checks:[[number,number,number],...Array<[number,number,number]>]=[[49,1,11550],[50,1,4600],[51,1,4677],[75,1,6525],[76,1,4626],[100,2,8700],[100,3,13050]];
+  for(const [quantity,forms,total] of checks){
+    const r=screenTariff(cfg,{widthMm:210,heightMm:300,quantity,forms,technology:'plastisol'});
+    assert.ok(r.ok);assert.equal(r.total,total);
+  }
+  assert.deepEqual([1,75,76,150,151,250,251,400,401,750,751,2000,2001].map(q=>nearestScreenTier(q,cfg.quantityTiers)),[0,0,1,1,2,2,3,3,4,4,5,5,6]);
+});
+test('Шелкография: тарифицируем А4 в обеих ориентациях, оси максимума не переставляем',()=>{
+  const cfg=settings();
+  assert.equal(screenFormat(cfg,210,300)?.id,'a4');assert.equal(screenFormat(cfg,300,210)?.id,'a4');
+  assert.equal(screenFormat(cfg,280,410)?.id,'a3');assert.equal(screenFormat(cfg,280,415)?.id,'max');
+  assert.equal(screenFitsEquipment(cfg,380,480),true);assert.equal(screenFitsEquipment(cfg,480,380),false);
+  assert.equal(screenFormat(cfg,480,380),undefined);
+  const same=planScreenGroups(product(),project([layer('turned',250,350,480,380,{rotation:90})]),cfg);
+  assert.deepEqual(same.problems,[]);assert.equal(same.groups[0].formatId,'max');
+  const bad=planScreenGroups(product(),project([layer('turned',250,350,380,480,{rotation:90})]),cfg);
+  assert.ok(bad.problems.length);assert.equal(bad.groups[0].formatId,undefined);
+  // Обрезка зоной не позволяет обойти ограничение размеров необрезанного слоя.
+  const clipped=planScreenGroups(product({pieces:[piece('front','Перед',{width:400,height:500,contour:[[0,0],[400,0],[400,500],[0,500]]})]}),project([layer('clip',180,250,400,400)],{safeMarginMm:20}),cfg);
+  assert.ok(clipped.groups[0].widthMm<=380);assert.match(clipped.problems.join(),/габариты оборудования/);
+});
+test('Шелкография: общая композиция только на одной детали и без перемещения принтов',()=>{
+  const cfg=settings(),p=product({pieces:[piece(),piece('back','Спинка'),piece('off','Кант',{printable:false})]});
+  const res=planScreenGroups(p,project([
+    layer('a',150,150,200,140),layer('b',150,300,200,140),layer('far',700,700,150,150),layer('back',150,200,50,50,{pieceId:'back'}),
+    layer('hidden',150,150,80,80,{visible:false}),layer('disabled',150,150,100,100,{pieceId:'off'}),
+  ]),cfg);
+  assert.deepEqual(res.problems,[]);assert.deepEqual(res.groups.map(g=>g.layerIndices),[[0,1],[2],[3]]);
+  assert.equal(res.groups[0].widthMm,200);assert.equal(res.groups[0].heightMm,290);assert.equal(res.groups[0].formatId,'a4');
+  assert.equal(res.warnings.length,1);
+  const overlap=planScreenGroups(p,project([layer('same',250,300,200,300),layer('same',280,350,200,200),layer('same',250,350,30,30)]),cfg);
+  assert.deepEqual(overlap.groups[0].layerIndices,[0,1,2]);assert.equal(overlap.groups[0].formatId,'a3');
+});
+test('Шелкография: обрезка соответствует плану и полностью скрытые слои не входят',()=>{
+  const cfg=settings(),p=product({pieces:[piece('front','Перед',{width:500,height:500,contour:[[0,0],[500,0],[500,500],[0,500]]})]});
+  const res=planScreenGroups(p,project([layer('clip',100,200,210,300),layer('hidden',2,380,4,50)],{safeMarginMm:10}),cfg);
+  assert.deepEqual(res.groups[0].layerIndices,[0]);assert.equal(res.groups[0].widthMm,195);assert.match(res.warnings.join(),/полностью скрыт/);
+});
+test('Шелкография: совпавшие точные формы на размерах делят подготовку один раз',()=>{
+  const p=product({pieces:[piece('front','Перед',{width:400,height:600,contour:[[0,0],[400,0],[400,600],[0,600]]})],sizes:[{name:'M',scale:1,widthCm:40,lengthCm:60},{name:'L',scale:1,widthCm:50,lengthCm:65}]});
+  const line=input('one',55,'same',p,project([layer('art',200,300,200,300)],{quantity:55,sizeQuantities:{M:30,L:25}}));
+  assert.deepEqual(line.planning.groups.map(g=>[g.size,g.quantity,g.widthMm,g.heightMm]),[['M',30,200,300],['L',25,200,300]]);
+  const result=quote(line).get('one')!;
+  assert.equal(result.price?.printTotal,77*55+750);assert.equal(result.price?.lines.length,2);
+  assert.equal(result.price?.lines.reduce((n,l)=>n+l.setupRub,0),750);
+  assert.ok(result.screenGroups?.every(g=>g.sharedRunQty===55));
+});
+test('Шелкография: 30+25 идентичных, наценка свитшота только на его долю; разные формы не суммируются',()=>{
+  const tee=input('tee',30,'same',product({garmentRates:[500,450,400,350]}));
+  const hoodie=input('hoodie',25,'same',product({name:'Свитшот',screenPrinting:{enabled:true,hoodie:true},garmentRates:[1000,950,900,850]}));
+  const result=quote(tee,hoodie),a=result.get('tee')!,b=result.get('hoodie')!;
+  const expected=Math.round((77*(30+25*1.5)+750*(30+25*1.5)/55)*100)/100;
+  assert.equal(Math.round((a.price!.printTotal!+b.price!.printTotal!)*100)/100,expected);
+  assert.equal(a.price?.garmentTotal,30*450);assert.equal(b.price?.garmentTotal,25*1000);
+  assert.equal(a.screenGroups?.[0].sharedRunQty,55);assert.equal(b.screenGroups?.[0].sharedRunQty,55);
+  const independent=quote(tee,input('hoodie',25,'different',hoodie.product));
+  assert.equal(independent.get('tee')?.price?.printTotal,11550);
+  assert.equal(independent.get('hoodie')?.price?.printTotal,11550);
+  const keyless=quote(input('a',30,undefined),input('b',25,undefined));
+  assert.equal(keyless.get('a')?.screenGroups?.[0].sharedRunQty,30);
+  assert.equal(keyless.get('b')?.screenGroups?.[0].sharedRunQty,25);
+});
+test('Шелкография: доплата за минимальный заказ учитывается ровно один раз на общий комплект',()=>{
+  const a=input('a',20,'same'),b=input('b',20,'same');
+  const result=quote(a,b),g=[result.get('a')!,result.get('b')!];
+  assert.equal(g.reduce((n,r)=>n+r.price!.printTotal!,0),11550);
+  assert.equal(g.reduce((n,r)=>n+r.screenGroups![0].setupRub!,0),750);
+  assert.equal(g.reduce((n,r)=>n+r.screenGroups![0].minimumAdjustmentRub!,0),11550-(77*40+750));
+});
+test('Шелкография: подложка — физическая форма, условный тарифный цвет не обязан быть формой',()=>{
+  const cfg=settings();
+  const c=analysis(...Array.from({length:6},(_,i)=>ink({name:'Ink '+i})),base);
+  const line=input('colored',100,'same',product(),project([layer()],{color:'#0000ff',quantity:100}),c);
+  assert.equal(quote(line).get('colored')?.price,null);
+  const five=analysis(...Array.from({length:5},(_,i)=>ink({name:'Ink '+i})),base);
+  const accepted=quote(input('colored',100,'same',product(),project([layer()],{color:'#0000ff',quantity:100}),five)).get('colored')!;
+  assert.equal(accepted.screenGroups?.[0].forms,6);assert.equal(accepted.price?.printTotal,183*100+750*6);
+  const noBase=quote(input('colored',100,'same',product(),project([layer()],{color:'#0000ff',quantity:100}),analysis(ink()))).get('colored')!;
+  assert.equal(noBase.price,null);assert.match(noBase.problems.join(),/подложки/);
+  cfg.technologies[1].autoQuote=true;
+  cfg.effects[0].autoQuote=true;cfg.effects[1].autoQuote=true;
+  const effect=screenTariff(cfg,{widthMm:210,heightMm:300,quantity:100,forms:4,technology:'water',effects:['puff','glitter']});
+  assert.ok(effect.ok);assert.equal(effect.physicalForms,4);assert.equal(effect.tariffColors,6);assert.equal(effect.setupRub,3000);
+});
+test('Шелкография: отсутствующая книга, неизвестный эффект, неопределённые цвета — без ложной цены',()=>{
+  const item=input('a',50,'same'),cfg=settings();cfg.book=[];
+  assert.equal(calcScreenOrder([item],DEFAULT_PRICING,cfg).get('a')?.price,null);
+  const manual=input('manual',25,'same',product(),project([layer()],{quantity:25}),{status:'manual',inks:[],reason:'Нужна проверка макета'});
+  const result=quote(input('a',30,'same'),manual);
+  assert.equal(result.get('manual')?.price,null);assert.equal(result.get('a')?.screenGroups?.[0].sharedRunQty,30);
+  const effect=input('e',50,'same');effect.planning.groups[0].effects=['puff'];
+  assert.equal(quote(effect).get('e')?.price,null);
+  const water=input('w',50,'same');water.planning.groups[0].technology='water';
+  assert.equal(quote(water).get('w')?.price,null);
+});
+
+test('Шелкография: альтернативный план разделяет только неперекрывающиеся композиции',()=>{
+  const pr=project([layer('first',150,150,180,120),layer('overlap',170,170,80,40),layer('separate',150,300,180,120)]);
+  assert.deepEqual(planScreenGroups(product(),pr,settings()).groups.map(g=>g.layerIndices),[[0,1,2]]);
+  assert.deepEqual(planScreenGroups(product(),pr,settings(),{mergeNearby:false}).groups.map(g=>g.layerIndices),[[0,1],[2]]);
+});
+
+
+test('Шелкография: совместимость эффектов с краской и друг с другом, старые настройки нормализуются',()=>{
+  const cfg=settings();
+  cfg.effects[0].autoQuote=true;cfg.effects[1].autoQuote=true;
+  cfg.effects[0].technologies=['plastisol'];cfg.effects[0].incompatibleWith=['glitter'];
+  cfg.technologies[1].autoQuote=true;
+  assert.match(effectCompatibility(cfg,'water',['puff'])??'',/несовместим/);
+  assert.match(effectCompatibility(cfg,'plastisol',['glitter','puff'])??'',/несовместим/);
+  assert.match(effectCompatibility(cfg,'plastisol',['puff','glitter'])??'',/несовместим/);
+  assert.equal(effectCompatibility(cfg,'plastisol',['puff']),undefined);
+  const q=(technology:'plastisol'|'water',effects:string[])=>screenTariff(cfg,{widthMm:210,heightMm:300,quantity:50,forms:2,technology,effects});
+  assert.equal(q('plastisol',['puff']).ok,true);
+  assert.equal(q('plastisol',['puff','glitter']).ok,false);
+  assert.equal(q('water',['puff']).ok,false);
+  assert.equal(effectCompatibility(cfg,'plastisol',['not-found'])?.includes('недоступен'),true);
+  cfg.effects[1].enabled=false;
+  assert.equal(parseScreenSettings(cfg).ok,true); // conflict stays while temporarily disabled
+  assert.equal(effectCompatibility(cfg,'plastisol',['glitter'])?.includes('недоступен'),true);
+  for(const fields of [{technologies:[]},{technologies:['plastisol','plastisol']},{technologies:['unknown']},{incompatibleWith:['puff']},{incompatibleWith:['ghost']},{incompatibleWith:['glitter','glitter']}]){
+    const broken={...cfg,effects:[{...cfg.effects[0],...fields},...cfg.effects.slice(1)]};
+    assert.equal(parseScreenSettings(broken).ok,false);
+  }
+  const legacy={...cfg,effects:cfg.effects.map(({technologies:_,incompatibleWith:__,...e})=>e)};
+  const parsed=parseScreenSettings(legacy);assert.ok(parsed.ok);
+  assert.deepEqual(parsed.settings.effects[0].technologies,['plastisol','water','discharge']);
+  assert.deepEqual(parsed.settings.effects[0].incompatibleWith,[]);
+});

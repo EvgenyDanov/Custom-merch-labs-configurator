@@ -1,0 +1,331 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Worker } from 'node:worker_threads';
+import ClipperLib from 'clipper-lib';
+import type { Db } from './db';
+import type { PriceResponse, Pricing, Product, Project } from '../../shared/types';
+import { calcPrice } from '../../shared/pricing';
+import { supportsScreenPrinting, printPricingMode, printTechniqueName, sizeMode } from '../../shared/productMode';
+import { variants } from '../../shared/sizing';
+import { sizeScale, layerExtent, isPrintable } from '../../shared/prints';
+import { screenGroupCrop } from './export';
+import { CUSTOM_FONT_ID } from '../../shared/textTypography';
+import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat } from '../../shared/screenPricing';
+import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
+import { HttpError } from './guards';
+
+const settingKey='screen-printing-v1';
+export const screenEnabledFor=(product:Product,settings:ScreenPrintingSettings)=>
+  settings.enabled===true && supportsScreenPrinting(product);
+const settingsCache=new WeakMap<Db,{raw:string|null;settings:ScreenPrintingSettings}>();
+export function getScreenSettings(db:Db):ScreenPrintingSettings {
+  const raw=db.getSetting(settingKey),cached=settingsCache.get(db);
+  if(cached?.raw===raw)return cached.settings;
+  let settings=defaultScreenSettings();
+  if(raw)try {
+    const parsed=parseScreenSettings(JSON.parse(raw));
+    if(parsed.ok)settings=parsed.settings;
+  }catch{/* malformed data cannot activate automatic printing */}
+  settingsCache.set(db,{raw,settings});return settings;
+}
+export function saveScreenSettings(db:Db,raw:unknown):ScreenPrintingSettings {
+  const parsed=parseScreenSettings(raw);
+  if(!parsed.ok)throw new HttpError(422,'Проверьте настройки шелкографии.',parsed.errors);
+  db.setSetting(settingKey,JSON.stringify(parsed.settings));
+  return parsed.settings;
+}
+
+const record=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&!Array.isArray(o);
+/** Legacy products can have an arbitrary label "Шелкография" in quote mode.
+ * Only a canonical project carrying the new screenPrinting marker uses this engine. */
+export const isScreenProject=(product:Product,project:Project)=>
+  project.technique===SCREEN_NAME && project.screenPrinting!==undefined && printPricingMode(product)==='dtf';
+
+export function screenProjectTechnique(body:any,product:Product,existing:Project|undefined,db:Db) {
+  const historical=existing!==undefined&&isScreenProject(product,existing);
+  const requested=body?.technique===SCREEN_NAME||(body?.technique===undefined&&historical);
+  if(!requested||printPricingMode(product)!=='dtf')return printTechniqueName(product);
+  if(!historical&&!screenEnabledFor(product,getScreenSettings(db)))throw new HttpError(400,'Шелкография недоступна для этого изделия.');
+  return SCREEN_NAME;
+}
+
+export function normalizeScreenProject(body:any,product:Product,existing:Project|undefined,settings:ScreenPrintingSettings):NonNullable<Project['screenPrinting']> {
+  const historical=existing!==undefined&&isScreenProject(product,existing);
+  const old=historical?existing.screenPrinting?.pieces:undefined;
+  const raw=body?.screenPrinting===undefined?(historical?existing.screenPrinting:undefined):body.screenPrinting;
+  if(raw==null)return {};
+  if(!record(raw)||Object.keys(raw).some(k=>k!=='pieces')||(raw.pieces!==undefined&&!record(raw.pieces)))throw new HttpError(400,'Проверьте параметры шелкографии.');
+  const pieces:NonNullable<NonNullable<Project['screenPrinting']>['pieces']>=Object.create(null);
+  for(const [id,value] of Object.entries(raw.pieces??{})) {
+    if(!product.pieces.some(p=>p.id===id)||!record(value)||Object.keys(value).some(k=>!['technology','effects'].includes(k)))throw new HttpError(400,'Проверьте технику детали.');
+    const technology=value.technology as ScreenTechnology;
+    if(!['plastisol','water','discharge'].includes(technology)||(!settings.technologies.some(t=>t.id===technology&&t.enabled)&&old?.[id]?.technology!==technology))
+      throw new HttpError(400,'Краска для этой детали недоступна.');
+    const effects=value.effects??[];
+    if(!Array.isArray(effects)||effects.length>16||new Set(effects).size!==effects.length||effects.some(e=>typeof e!=='string'||e.length>64||(!settings.effects.some(x=>x.id===e&&x.enabled)&&!old?.[id]?.effects?.includes(e))))
+      throw new HttpError(400,'Проверьте выбранные спецэффекты.');
+    const sorted=[...effects].sort();
+    const incompatibility=effectCompatibility(settings,technology,sorted);
+    const unchanged=old?.[id]?.technology===technology&&JSON.stringify([...(old[id]?.effects??[])].sort())===JSON.stringify(sorted);
+    if(incompatibility&&!unchanged)throw new HttpError(422,incompatibility);
+    pieces[id]={technology,...(sorted.length?{effects:sorted}:{} )};
+  }
+  return Object.keys(pieces).length?{pieces}:{};
+}
+
+export function screenWorkBudget(project:Pick<Project,'layers'|'quantity'|'sizeQuantities'>) {
+  const active=project.sizeQuantities?Object.values(project.sizeQuantities).filter(n=>n>0).length:project.quantity>0?1:0;
+  if(active*project.layers.length>maxWork)throw new HttpError(422,'Слишком много размеров и нанесений для шелкографии. Разделите заказ.');
+}
+
+export function screenPrintsPresent(product:Product,project:Project,price:PriceResponse,settings:ScreenPrintingSettings) {
+  if(!screenEnabledFor(product,settings))throw new HttpError(422,'Шелкография временно отключена. Выберите ДТФ или обратитесь к менеджеру.');
+  for(const row of variants(product,project).filter(r=>r.count>0)) {
+    const groups=price.screenGroups?.filter(g=>g.size===row.project.size)??[];
+    if(!groups.some(g=>g.hasVisibleArtwork===true&&g.analysis?.status!=='empty'))
+      throw new HttpError(422,'Не удалось подтвердить видимый принт для шелкографии. Переместите принт внутрь зоны или выберите ДТФ.'+(sizeMode(product)==='fixed'?'':' Размер '+row.project.size+'.'));
+    if(groups.some(g=>g.hasVisibleArtwork===undefined))
+      throw new HttpError(422,'Не удалось проверить все нанесения. Упростите макет или повторите расчёт.');
+    const scale=sizeScale(row.product,row.project.size);
+    // Raw rotated layer bounds must fit the fixed axes, even if clipping could
+    // otherwise hide oversized artwork. The production group must fit a tariff.
+    if(row.project.layers.some(l=>l.visible&&row.product.pieces.some(p=>p.id===l.pieceId&&isPrintable(p))&&(()=>{
+      const b=layerExtent(l);return !screenFitsEquipment(settings,(b.x1-b.x0)*scale,(b.y1-b.y0)*scale);
+    })())||groups.some(g=>!screenFormat(settings,g.widthMm,g.heightMm)))
+      throw new HttpError(422,`Принт превышает доступный формат шелкографии ${settings.equipment.widthMm/10} × ${settings.equipment.heightMm/10} см. Уменьшите принт или выберите ДТФ.`);
+  }
+}
+
+export function verifyScreenSources(db:Db,project:Project,ensureFont:(id:import('../../shared/textTypography').TypographyFontId)=>void) {
+  const fonts=new Set<import('../../shared/textTypography').TypographyFontId>();
+  for(const layer of project.layers){
+    if(layer.type==='image'&&(!layer.file||!db.getUpload(layer.file)||!fs.existsSync(path.join(db.uploadsDir,layer.file))))
+      throw new HttpError(422,'Файл слоя не найден: загрузите изображение заново.');
+    if(layer.typography&&CUSTOM_FONT_ID.test(layer.typography.font))fonts.add(layer.typography.font);
+  }
+  for(const id of fonts)ensureFont(id);
+}
+
+interface QuoteItem {id:string; product:Product;project:Project}
+export interface ScreenJob {
+  dataDir:string;uploadsDir:string;fontManifest:string|null;
+  product:Product;project:Project;plan:ScreenGroupPlan;
+  geometryKey:string;
+  options:{fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge'};
+}
+export interface ScreenJobResult {analysis:ScreenAnalysis;designKey:string;visible:boolean}
+interface Queued {key:string;input:ScreenJob;cache:boolean;expiresAt:number;resolve:(result:ScreenJobResult|null)=>void}
+const maxCache=256,maxPending=8,maxGroups=32,maxWork=400,maxSourcePixels=80_000_000;
+const manual=(reason:string):ScreenAnalysis=>({status:'manual',inks:[],reason});
+const checksum=(raw:string)=>crypto.createHash('sha256').update(raw).digest('hex');
+// Та же геометрическая точность, что у лекал и Clipper (1 мкм).
+const mm=(v:number)=>Math.round(v*1e3)/1e3;
+
+/** Production identity of relative geometry; excludes label, piece ID, size name,
+ * and order position. Different clipping contours cannot accidentally share forms. */
+function groupGeometry(product:Product,project:Project,g:ScreenGroupPlan,layers:Project['layers']) {
+  const scale=sizeScale(product,project.size);
+  const zone=screenGroupCrop(product,project,g);
+  let crop:unknown;
+  if(zone) {
+    // Only the intersection with the rendered group can affect physical artwork.
+    // A generic print zone's outer contour must not prevent identical uncut art
+    // from sharing forms across different sized zones or positions.
+    const int=(x:number,y:number)=>({X:Math.round(x*1000),Y:Math.round(y*1000)});
+    const rect=[int(g.x0,g.y0),int(g.x1,g.y0),int(g.x1,g.y1),int(g.x0,g.y1)];
+    const clip=new ClipperLib.Clipper();
+    clip.AddPaths(zone.inner.map(r=>r.map(([x,y])=>int(x,y))),ClipperLib.PolyType.ptSubject,true);
+    clip.AddPath(rect,ClipperLib.PolyType.ptClip,true);
+    const paths:ClipperLib.Paths=[];
+    clip.Execute(ClipperLib.ClipType.ctIntersection,paths,ClipperLib.PolyFillType.pftEvenOdd,ClipperLib.PolyFillType.pftEvenOdd);
+    const area=Math.abs(paths.reduce((sum,r)=>sum+ClipperLib.Clipper.Area(r),0)),full=Math.abs(ClipperLib.Clipper.Area(rect));
+    if(!full||area!==full) {
+      // Canonical starting vertex and direction under even-odd fill.
+      crop=paths.map(ring=>{
+        const points=ring.map(({X,Y})=>[mm((X/1000-g.x0)*scale),mm((Y/1000-g.y0)*scale)]);
+        const normalize=(p:number[][])=>{
+          let start=0;
+          for(let i=1;i<p.length;i++)if(p[i][0]<p[start][0]||(p[i][0]===p[start][0]&&p[i][1]<p[start][1]))start=i;
+          return JSON.stringify([...p.slice(start),...p.slice(0,start)]);
+        };
+        return [normalize(points),normalize(points.slice().reverse())].sort()[0];
+      }).sort();
+    }
+  }
+  return JSON.stringify({width:mm(g.widthMm),height:mm(g.heightMm),fabric:project.color.toLowerCase(),technology:g.technology,
+    effects:[...g.effects].sort(),crop,layers:layers.map(l=>({type:l.type,
+      text:l.type==='text'?l.text:undefined,color:l.type==='text'?l.color:undefined,typography:l.typography,
+      x:mm((l.cx-g.x0)*scale),y:mm((l.cy-g.y0)*scale),width:mm(l.width*scale),height:mm(l.height*scale),rotation:l.rotation}))});
+}
+
+/** One worker and bounded LRU. A miss cannot block the HTTP event loop while
+ * rasterizing/analysing colors. Promise coalescing serves repeated price polls. */
+export class ScreenQuoteEngine {
+  private cache=new Map<string,ScreenJobResult>();
+  private pending=new Map<string,Promise<ScreenJobResult|null>>();
+  private queue:Queued[]=[];
+  private worker?:Worker;
+  private jobs=0;private running=false;private closed=false;
+  constructor(private db:Db){}
+
+  close() {
+    this.closed=true;
+    if(this.worker)void this.worker.terminate().catch(()=>{});
+    for(const job of this.queue){this.pending.delete(job.key);job.resolve(null);}
+    this.queue=[];this.cache.clear();
+  }
+  private async drain() {
+    if(this.running||this.closed)return;
+    this.running=true;
+    try {
+      while(this.queue.length&&!this.closed) {
+        const job=this.queue.shift()!;
+        let result:ScreenJobResult|null=null;
+        try {
+          if(Date.now()<job.expiresAt)result=await this.render(job.input);
+          if(result&&job.cache&&!this.closed) {
+            this.cache.set(job.key,result);
+            while(this.cache.size>maxCache)this.cache.delete(this.cache.keys().next().value!);
+          }
+        }catch{/* automatic calculation is unavailable */}
+        finally {this.pending.delete(job.key);job.resolve(result);}
+      }
+    }finally{this.running=false;}
+  }
+  private async render(input:ScreenJob):Promise<ScreenJobResult|null> {
+    if(!this.worker) {
+      const worker=new Worker(new URL('./screenWorker.ts',import.meta.url),{
+        execArgv:['--import','tsx'],resourceLimits:{maxOldGenerationSizeMb:180,stackSizeMb:4}
+      });
+      worker.on('error',()=>{});
+      worker.on('exit',()=>{if(this.worker===worker)this.worker=undefined;});
+      this.worker=worker;this.jobs=0;
+    }
+    const worker=this.worker;worker.ref();
+    let timer:ReturnType<typeof setTimeout>|undefined,broken=false;
+    let finish!:(result:ScreenJobResult|null)=>void;
+    const failed=()=>{broken=true;finish(null);};
+    const message=(v:unknown)=>{
+      const result=v as ScreenJobResult|null;
+      finish(result&&typeof result.designKey==='string'&&/^[a-f0-9]{64}$/.test(result.designKey)&&typeof result.visible==='boolean'&&result.analysis&&Array.isArray(result.analysis.inks)?result:null);
+    };
+    try {
+      return await new Promise<ScreenJobResult|null>(resolve=>{
+        finish=resolve;worker.once('message',message);worker.once('error',failed);worker.once('exit',failed);
+        timer=setTimeout(failed,6_000);
+        try{worker.postMessage(input);}catch{failed();}
+      });
+    }finally{
+      if(timer)clearTimeout(timer);
+      worker.off('message',message);worker.off('error',failed);worker.off('exit',failed);
+      if(broken||this.closed||++this.jobs>=16) {
+        await worker.terminate().catch(()=>{});if(this.worker===worker)this.worker=undefined;
+      }else worker.unref();
+    }
+  }
+  private enqueue(key:string,input:ScreenJob,cache:boolean) {
+    if(this.closed)return Promise.resolve(null);
+    if(cache&&this.cache.has(key)) {
+      const result=this.cache.get(key)!;this.cache.delete(key);this.cache.set(key,result);
+      return Promise.resolve(result);
+    }
+    if(this.pending.has(key))return this.pending.get(key)!;
+    if(this.pending.size>=maxPending)return Promise.resolve(null);
+    let resolve!:(result:ScreenJobResult|null)=>void;
+    const promise=new Promise<ScreenJobResult|null>(r=>{resolve=r;});
+    this.pending.set(key,promise);this.queue.push({key,input,cache,expiresAt:Date.now()+6000,resolve});void this.drain();
+    return promise;
+  }
+  private async group(item:QuoteItem,group:ScreenGroupPlan,row:ReturnType<typeof variants>[number],settings:ScreenPrintingSettings,bookKey:string) {
+    const layers=group.layerIndices.map(i=>row.project.layers[i]);
+    if(layers.some(l=>!l))return manual('Не удалось проверить состав макета.');
+    // Limit native decoder allocations independently of the 512px proxy.
+    let totalPx=0;const statKeys:unknown[]=[];
+    for(const l of layers)if(l.type==='image') {
+      if(!l.file||!l.srcWidthPx||!l.srcHeightPx)return manual('Не удалось проверить исходное изображение.');
+      try {
+        const full=path.join(this.db.uploadsDir,l.file);
+        const stat=fs.lstatSync(full);
+        if(!stat.isFile()||stat.size>20*1024*1024)return manual('Исходное изображение недоступно для анализа.');
+        // Strict proxy keeps only a bounded decoded image cache. Count repeat
+        // decodes conservatively even when the file is referenced by many layers.
+        totalPx+=l.srcWidthPx*l.srcHeightPx;
+        statKeys.push([l.file,stat.size,stat.mtimeMs,stat.ctimeMs]);
+      }catch{return manual('Исходное изображение не найдено.');}
+    }
+    if(totalPx>maxSourcePixels)return manual('Большой макет требует проверки технологом.');
+    let geometryKey:string;try{geometryKey=groupGeometry(row.product,row.project,group,layers);}catch{return manual('Не удалось проверить точную обрезку макета.');}
+    const customFonts=layers.some(l=>l.typography&&CUSTOM_FONT_ID.test(l.typography.font));
+    const fontManifest=customFonts?this.db.getSetting('custom-typography-fonts-v1'):null;
+    const key=checksum(JSON.stringify([bookKey,geometryKey,statKeys,fontManifest]));
+    const input:ScreenJob={dataDir:this.db.dataDir,uploadsDir:this.db.uploadsDir,fontManifest,
+      product:{...row.product,pieces:row.product.pieces.filter(p=>p.id===group.pieceId)},project:{...row.project,layers},
+      plan:{...group,layerIndices:layers.map((_,i)=>i),layerIds:layers.map(l=>l.id)},geometryKey,
+      options:{fabricHex:item.project.color,maxForms:settings.maxForms,book:settings.book,technology:group.technology}};
+    const result=await this.enqueue(key,input,!customFonts);
+    if(!result)return manual('Не удалось автоматически проанализировать макет. Проверит технолог.');
+    group.designKey=result.designKey;group.hasVisibleArtwork=result.visible;
+    return result.analysis;
+  }
+
+  async prices(items:QuoteItem[],pricing:Pricing,settings?:ScreenPrintingSettings):Promise<Map<string,PriceResponse>> {
+    const output=new Map<string,PriceResponse>();
+    const screen=items.filter(item=>isScreenProject(item.product,item.project));
+    for(const item of items)if(!isScreenProject(item.product,item.project))output.set(item.id,calcPrice({...item,pricing}));
+    if(!screen.length)return output;
+    settings??=getScreenSettings(this.db);
+    const prepared:{id:string;product:Product;project:Project;planning:ScreenGroupPlanning;rows:ReturnType<typeof variants>}[]=[];
+    let groupCount=0;
+    for(const item of screen) {
+      const rows=variants(item.product,item.project).filter(r=>r.count>0);
+      screenWorkBudget(item.project);
+      const planning=planScreenGroups(item.product,item.project,settings);
+      groupCount+=planning.groups.length;
+      prepared.push({...item,planning,rows});
+    }
+    const bookKey=checksum(JSON.stringify([settings.book,settings.maxForms]));
+    const deadline=Date.now()+10_000;
+    const analyse=async(item:typeof prepared[number],group:ScreenGroupPlan)=>{
+      const row=item.rows.find(r=>r.project.size===group.size);
+      if(!screenEnabledFor(item.product,settings!))group.analysis=manual('Шелкография для этого изделия пока недоступна.');
+      else if(!row||groupCount>maxGroups||Date.now()>deadline)group.analysis=manual('Сложный заказ требует проверки технологом.');
+      else group.analysis=await this.group(item,group,row,settings!,bookKey);
+    };
+    for(const item of prepared)for(const group of item.planning.groups)await analyse(item,group);
+    let chosen=prepared.slice();
+    let result=calcScreenOrder(chosen,pricing,settings);
+    // Nearby but disjoint artwork may need fewer forms when printed separately.
+    // For ordinary small layouts compare the independent overlap atoms against
+    // merged groups; never split a true overlap or exceed the analysis budget.
+    let alternativeBudget=6;
+    for(let i=0;i<prepared.length&&Date.now()<deadline&&alternativeBudget>0;i++) {
+      const item=chosen[i];
+      if(!screenEnabledFor(item.product,settings)||!settings.book.length||groupCount>maxGroups||!item.planning.groups.some(g=>g.layerIndices.length>1))continue;
+      const planning=planScreenGroups(item.product,item.project,settings,{mergeNearby:false});
+      if(planning.groups.length<=item.planning.groups.length||planning.groups.length>alternativeBudget)continue;
+      const candidate={...item,planning};
+      for(const group of planning.groups) {
+        const old=item.planning.groups.find(g=>g.size===group.size&&g.pieceId===group.pieceId&&
+          g.layerIndices.length===group.layerIndices.length&&g.layerIndices.every((id,k)=>id===group.layerIndices[k]));
+        if(old){group.analysis=old.analysis;group.designKey=old.designKey;group.hasVisibleArtwork=old.hasVisibleArtwork;}
+        else {alternativeBudget--;await analyse(candidate,group);}
+      }
+      const alternatives=chosen.slice();alternatives[i]=candidate;
+      const compared=calcScreenOrder(alternatives,pricing,settings);
+      const before=[...result].filter(([,p])=>p.price),after=[...compared].filter(([,p])=>p.price);
+      const preserve=before.every(([id])=>!!compared.get(id)?.price);
+      const total=(rows:typeof before)=>rows.reduce((sum,[,p])=>sum+Math.round((p.price?.printTotal??0)*100),0);
+      if(preserve&&(after.length>before.length||(after.length===before.length&&total(after)<total(before)))) {
+        chosen=alternatives;result=compared;
+      }
+    }
+    for(const [id,price] of result)output.set(id,price);
+    return output;
+  }
+  async price(product:Product,project:Project,pricing:Pricing,settings?:ScreenPrintingSettings) {
+    if(!isScreenProject(product,project))return calcPrice({product,project,pricing});
+    return (await this.prices([{id:project.id,product,project}],pricing,settings)).get(project.id)!;
+  }
+}

@@ -1,6 +1,6 @@
-import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderSnapshot, PriceResponse, Product, Project } from '../../shared/types';
+import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderSnapshot, Product, Project } from '../../shared/types';
 import { aggregateMultiOrder, MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
-import { calcPrice } from '../../shared/pricing';
+import { ScreenQuoteEngine, getScreenSettings, isScreenProject, screenPrintsPresent, verifyScreenSources } from './screenQuote';
 import { effectiveSafeMargin, isApparel, printPricingMode, printTechniqueName, sizeMode } from '../../shared/productMode';
 import { variants } from '../../shared/sizing';
 import { groupPrints } from '../../shared/prints';
@@ -75,7 +75,7 @@ function positionError(index:number,e:unknown):never {
 
 export class OrderDrafts {
   constructor(private db:Db,private buildProject:(body:any,product:Product,existing?:Project)=>Project,
-    private latestProduct:(id:unknown)=>Product,private projectProduct:(project:Project)=>Product) {}
+    private latestProduct:(id:unknown)=>Product,private projectProduct:(project:Project)=>Product,private screenQuotes:ScreenQuoteEngine,private ensureFont:(id:import('../../shared/textTypography').TypographyFontId)=>void) {}
 
   prepare(raw:unknown,existing?:OrderDraftRecord):OrderDraftRecord {
     if(!object(raw))throw new HttpError(400,'Проверьте состав набора.');
@@ -151,26 +151,33 @@ export class OrderDrafts {
     return {id:existing?.id??uuid(),revision:existing?existing.revision+(same?0:1):1,items,createdAt:existing?.createdAt??t,updatedAt:t};
   }
 
-  response(draft:OrderDraftRecord):MultiOrderDraftResponse {
+  async response(draft:OrderDraftRecord):Promise<MultiOrderDraftResponse> {
     const pricing=this.db.getPricing(),globalMargin=getBranding(this.db).safeMarginMm;
-    const items:MultiOrderLine[]=draft.items.map(({id,project:stored},i)=>{
+    const prepared=draft.items.map(({id,project:stored},i)=>{
       try {
         const product=this.projectProduct(stored);
-        const project={...stored,technique:printTechniqueName(product),safeMarginMm:effectiveSafeMargin(product,globalMargin)};
-        return {id,project,product,price:calcPrice({project,product,pricing})};
+        const project={...stored,technique:isScreenProject(product,stored)?stored.technique:printTechniqueName(product),safeMarginMm:effectiveSafeMargin(product,globalMargin)};
+        return {id,project,product};
       }catch(e){positionError(i,e);}
     });
+    const hasScreen=prepared.some(({project,product})=>isScreenProject(product,project));
+    const settings=hasScreen?getScreenSettings(this.db):undefined;
+    const prices=await this.screenQuotes.prices(prepared,pricing,settings);
+    if(hasScreen&&(settings!==getScreenSettings(this.db)||JSON.stringify(pricing)!==JSON.stringify(this.db.getPricing())||
+       prepared.some(({product,project})=>project.safeMarginMm!==effectiveSafeMargin(product,getBranding(this.db).safeMarginMm))))
+      throw new HttpError(409,'Настройки расчёта изменились. Обновите набор и проверьте цену.');
+    const items:MultiOrderLine[]=prepared.map(item=>({...item,price:prices.get(item.id)!}));
     return {id:draft.id,revision:draft.revision,items,totals:aggregateMultiOrder(items)};
   }
 
-  snapshot(draft:OrderDraftRecord,safeMargins:unknown):MultiOrderSnapshot {
+  async snapshot(draft:OrderDraftRecord,safeMargins:unknown):Promise<MultiOrderSnapshot> {
     checkBudget(draft.items);
     if(!object(safeMargins)||Object.keys(safeMargins).length!==draft.items.length||
       !draft.items.every(item=>Object.hasOwn(safeMargins,item.id)&&typeof safeMargins[item.id]==='number'&&
         Number.isInteger(safeMargins[item.id])&&Number(safeMargins[item.id])>=0&&Number(safeMargins[item.id])<=50))
       throw new HttpError(400,'Проверьте безопасные зоны всех позиций набора.');
     const pricing=this.db.getPricing(),globalMargin=getBranding(this.db).safeMarginMm,orderedAt=nowIso();
-    const items:MultiOrderLine[]=draft.items.map(({id,project:stored},i)=>{
+    const prepared=draft.items.map(({id,project:stored},i)=>{
       try {
         const product=this.projectProduct(stored);
         const safeMarginMm=effectiveSafeMargin(product,globalMargin);
@@ -182,17 +189,31 @@ export class OrderDrafts {
         if(!project.quantity)throw new HttpError(400,'Укажите количество изделий.');
         const rows=variants(product,project);
         if(!rows.length)throw new HttpError(400,'Укажите количество изделий.');
-        if(isApparel(product)&&printPricingMode(product)==='dtf')for(const row of rows)
+        if(!isScreenProject(product,project)&&isApparel(product)&&printPricingMode(product)==='dtf')for(const row of rows)
           if(!groupPrints(row.product,row.project).prints.length)
             throw new HttpError(422,'В макете нет принтов внутри зон печати. Размер '+row.project.size);
-        const price:PriceResponse=calcPrice({project,product,pricing});
-        if(price.dtfGroups||!isApparel(product)||printPricingMode(product)==='quote')for(const row of rows)
+        return {id,project,product,rows};
+      }catch(e){positionError(i,e);}
+    });
+    const hasScreen=prepared.some(({project,product})=>isScreenProject(product,project));
+    const screenSettings=hasScreen?getScreenSettings(this.db):undefined;
+    // Identical physical screen-form runs can span different sizes and positions.
+    // DTF is deliberately still priced independently for each order item.
+    const prices=await this.screenQuotes.prices(prepared,pricing,screenSettings);
+    const items:MultiOrderLine[]=prepared.map(({id,project,product,rows},i)=>{
+      try {
+        const price=prices.get(id)!;
+        if(isScreenProject(product,project)){screenPrintsPresent(product,project,price,screenSettings!);verifyScreenSources(this.db,project,this.ensureFont);}
+        else if(price.dtfGroups||!isApparel(product)||printPricingMode(product)==='quote')for(const row of rows)
           if(!price.dtfGroups?.some(group=>group.size===row.project.size))
             throw new HttpError(422,'Нет видимых принтов внутри безопасной зоны нанесения.'+
               (sizeMode(product)==='fixed'?'':' Размер '+row.project.size+'.')+' Переместите принты внутрь зоны.');
         return {id,project,product,price};
       }catch(e){positionError(i,e);}
     });
+    if(hasScreen&&(screenSettings!==getScreenSettings(this.db)||JSON.stringify(pricing)!==JSON.stringify(this.db.getPricing())||
+       prepared.some(({product,project})=>project.safeMarginMm!==effectiveSafeMargin(product,getBranding(this.db).safeMarginMm))))
+      throw new HttpError(409,'Настройки расчёта изменились. Обновите набор и проверьте цену.');
     return {kind:'multi',draftId:draft.id,items,totals:aggregateMultiOrder(items)};
   }
 }

@@ -1,0 +1,203 @@
+import type { ScreenInkSample } from './screenAnalysis';
+
+export const SCREEN_NAME = 'Шелкография';
+export type ScreenTechnology = 'plastisol' | 'water' | 'discharge';
+export type ScreenFormatId = 'a4' | 'a3' | 'max';
+export interface ScreenFormat {
+  id: ScreenFormatId;
+  name: string;
+  widthMm: number;
+  heightMm: number;
+  /** Подготовка одной физической формы, руб. */
+  setupRub: number;
+  /** Строки: условные тарифные цвета (начиная с одного); столбцы: тиражи. */
+  rates: number[][];
+}
+export interface ScreenTechnologySetting {
+  id: ScreenTechnology;
+  name: string;
+  enabled: boolean;
+  /** Без испытаний ткани водные/вытравные краски не получают автоматическую цену. */
+  autoQuote: boolean;
+  tariffExtraColors: number;
+}
+export interface ScreenEffectSetting {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  autoQuote: boolean;
+  /** Максимальная условная надбавка одного из эффектов, не сумма. */
+  tariffExtraColors: number;
+  /** Дополнительные физические формы, если подтверждены производством. */
+  extraForms: number;
+  /** Доплата за одно фактическое нанесение на изделие. */
+  perPrintRub: number;
+  /** Доплата в процентах к переменной цене. */
+  percent: number;
+  /** Разрешённые типы красок. В прежних настройках отсутствие = все три. */
+  technologies?: ScreenTechnology[];
+  /** Конфликтующие эффекты: запрет симметричен, независимо от стороны записи. */
+  incompatibleWith?: string[];
+}
+export interface ScreenPrintingSettings {
+  enabled: boolean;
+  /** Книга реальных образцов красок поставляется администратором. */
+  book: ScreenInkSample[];
+  maxForms: number;
+  equipment: {widthMm:number; heightMm:number};
+  formats: ScreenFormat[];
+  quantityTiers: number[];
+  hoodieMultiplier: number;
+  minQty: number;
+  minOrderRub: number;
+  minRateMultiplier: number;
+  recommendAboveQty: number;
+  recommendMinSavingsRub: number;
+  technologies: ScreenTechnologySetting[];
+  effects: ScreenEffectSetting[];
+}
+
+/** Совместимость с проверенным действующим калькулятором Custom Merch. */
+export function defaultScreenSettings(): ScreenPrintingSettings {
+  return {
+    enabled:false, book:[], maxForms:6, equipment:{widthMm:380,heightMm:480},
+    quantityTiers:[50,100,200,300,500,1000,3000], hoodieMultiplier:1.5,
+    minQty:50,minOrderRub:4000,minRateMultiplier:150,recommendAboveQty:50,recommendMinSavingsRub:0,
+    formats:[
+      {id:'a4',name:'А4',widthMm:210,heightMm:300,setupRub:750,rates:[
+        [77,51,44,34,33,28,28],[117,72,62,52,50,42,39],[138,108,80,68,64,53,47],
+        [161,133,95,84,78,66,57],[183,157,114,100,94,77,67],[204,183,132,116,108,89,77]]},
+      {id:'a3',name:'А3',widthMm:280,heightMm:410,setupRub:750,rates:[
+        [95,64,53,48,43,39,35],[143,99,74,67,59,52,47],[163,123,90,83,75,62,57],
+        [185,146,108,99,89,77,67],[206,172,125,114,103,87,77],[229,196,142,130,118,100,87]]},
+      {id:'max',name:'Макс.',widthMm:380,heightMm:480,setupRub:2750,rates:[
+        [125,77,68,61,57,53,48],[167,112,91,79,77,68,59],[193,136,110,96,91,79,70],
+        [217,162,127,111,109,91,83],[248,186,146,124,113,103,94],[270,213,165,140,139,116,105]]},
+    ],
+    technologies:[
+      {id:'plastisol',name:'Пластизоль',enabled:true,autoQuote:true,tariffExtraColors:0},
+      {id:'water',name:'Водные краски',enabled:true,autoQuote:false,tariffExtraColors:1},
+      {id:'discharge',name:'Вытравка',enabled:true,autoQuote:false,tariffExtraColors:1},
+    ],
+    // Не обещаем автоматическую цену до настройки и подтверждения администратором.
+    effects:[
+      ['puff','Пафф','Вспененный объёмный принт'], ['glitter','Глиттер','Мерцающие частицы'],
+      ['glow','Люминофор','Свечение в темноте'], ['foil','Фольга','Металлическая отражающая поверхность'],
+      ['fluorescent','Флуоресцентные краски','Яркие неоновые оттенки'], ['metallic','Металлик','Металлический блеск'],
+      ['high-density','Объёмная печать','Выраженный рельеф'], ['gel','Гель','Глянцевая поверхность'],
+      ['reflective','Светоотражение','Отражение направленного света'],
+    ].map(([id,name,description])=>({id,name,description,enabled:true,autoQuote:false,tariffExtraColors:1,extraForms:0,perPrintRub:0,percent:0,technologies:['plastisol','water','discharge'],incompatibleWith:[]})),
+  };
+}
+
+const object=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&!Array.isArray(o);
+const HEX=/^#[0-9a-f]{6}$/i;
+const idPattern=/^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** Строгий разбор: не принимаем частичные прайсы, NaN, неизвестные формы и молчаливые подстановки. */
+export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrintingSettings}|{ok:false;errors:string[]} {
+  const errors:string[]=[];
+  const fail=(message:string)=>{if(errors.length<50)errors.push(message);};
+  const o=object(raw)?raw:{};
+  const number=(v:unknown,label:string,min:number,max:number,integer=false):number=>{
+    if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max||(integer&&!Number.isInteger(v))) {fail(`${label}: число от ${min} до ${max}${integer?', целое':''}.`);return min;}
+    return v;
+  };
+  const rub=(v:unknown,label:string,min=0)=>{
+    const n=number(v,label,min,1_000_000);
+    if(Math.abs(Math.round(n*100)-n*100)>1e-6)fail(`${label}: не более двух знаков после запятой.`);
+    return Math.round(n*100)/100;
+  };
+  const label=(v:unknown,field:string,max:number,allowEmpty=false):string=>{
+    if(typeof v!=='string'||(!allowEmpty&&!v.trim())||v.length>max||/[\u0000-\u001f\u007f]/.test(v)) {fail(`${field}: ${allowEmpty?'не более':'от 1 до'} ${max} символов.`);return '';}
+    return v.trim();
+  };
+  const flag=(v:unknown,field:string):boolean=>{if(typeof v!=='boolean')fail(`${field}: укажите да или нет.`);return v===true;};
+  const enabled=flag(o.enabled,'Включение шелкографии');
+  const maxForms=number(o.maxForms,'Максимум форм',1,12,true);
+  const eq=object(o.equipment)?o.equipment:{};
+  const equipment={widthMm:number(eq.widthMm,'Ширина оборудования, мм',1,3000),heightMm:number(eq.heightMm,'Высота оборудования, мм',1,3000)};
+  const quantityTiers=Array.isArray(o.quantityTiers)&&o.quantityTiers.length>=1&&o.quantityTiers.length<=12
+    ? o.quantityTiers.map((q,i)=>number(q,`Тираж ${i+1}`,1,100000,true)) : (fail('Нужно от 1 до 12 ступеней тиража.'), []);
+  if(quantityTiers.some((q,i)=>i>0&&q<=quantityTiers[i-1]))fail('Ступени тиража должны строго возрастать.');
+  const formatIds:ScreenFormatId[]=['a4','a3','max'];
+  const formatList=Array.isArray(o.formats)&&o.formats.length===3?o.formats:(fail('Нужны три формата: А4, А3, максимальный.'),[]);
+  const formats:ScreenFormat[]=formatIds.flatMap(id=>{
+    const matching=formatList.filter(v=>object(v)&&v.id===id);
+    if(matching.length!==1){fail(`Формат ${id} должен быть указан один раз.`);return [];}
+    const f=matching[0] as Record<string,unknown>;
+    const name=label(f.name,`Название формата ${id}`,40);
+    const widthMm=number(f.widthMm,`${name} ширина, мм`,1,3000),heightMm=number(f.heightMm,`${name} высота, мм`,1,3000);
+    if(!((widthMm<=equipment.widthMm&&heightMm<=equipment.heightMm)||(heightMm<=equipment.widthMm&&widthMm<=equipment.heightMm)))fail(`Формат ${name} не помещается на оборудовании.`);
+    const rates=Array.isArray(f.rates)&&f.rates.length>=maxForms&&f.rates.length<=12
+      ? f.rates.map((row,i)=>Array.isArray(row)&&row.length===quantityTiers.length
+        ? row.map((v,j)=>rub(v,`${name}, ${i+1} цв., тираж ${quantityTiers[j]}`,0.01))
+        : (fail(`${name}: заполните все ставки для ${i+1} цветов.`),[]))
+      : (fail(`${name}: укажите не менее ${maxForms} строк тарифных цветов (максимум 12).`),[]);
+    return [{id,name,widthMm,heightMm,setupRub:rub(f.setupRub,`Подготовка ${name}`),rates}];
+  });
+  for(let i=1;i<formats.length;i++){
+    const a=formats[i-1],b=formats[i];
+    if(Math.min(a.widthMm,a.heightMm)>Math.min(b.widthMm,b.heightMm)||Math.max(a.widthMm,a.heightMm)>Math.max(b.widthMm,b.heightMm)||a.widthMm*a.heightMm>=b.widthMm*b.heightMm)fail('Форматы должны строго возрастать и вмещать предыдущие форматы.');
+    if(a.rates.length!==b.rates.length)fail('У всех форматов должно быть одинаковое число строк тарифа.');
+  }
+  const bookList=Array.isArray(o.book)&&o.book.length<=5000?o.book:(fail('Допускается до 5000 образцов красок.'),[]);
+  const names=new Set<string>();
+  const book:ScreenInkSample[]=bookList.map((raw,i)=>{
+    const v=object(raw)?raw:{};
+    const name=label(v.name,`Название краски ${i+1}`,100);
+    if(names.has(name.toLocaleLowerCase('ru')))fail(`Название краски повторяется: ${name}.`);
+    names.add(name.toLocaleLowerCase('ru'));
+    const hex=typeof v.hex==='string'&&HEX.test(v.hex)?v.hex.toLowerCase():(fail(`Краска ${i+1}: нужен HEX #RRGGBB.`),'#000000');
+    return {name,hex};
+  });
+  const techIds:ScreenTechnology[]=['plastisol','water','discharge'];
+  const techList=Array.isArray(o.technologies)&&o.technologies.length===3?o.technologies:(fail('Нужно указать все три типа красок.'),[]);
+  const technologies:ScreenTechnologySetting[]=techIds.flatMap(id=>{
+    const matches=techList.filter(v=>object(v)&&v.id===id);
+    if(matches.length!==1){fail(`Тип краски ${id} должен быть указан один раз.`);return [];}
+    const v=matches[0] as Record<string,unknown>;
+    const name=label(v.name,`Название ${id}`,80);
+    return [{id,name,enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true)}];
+  });
+  if(enabled&&!technologies.some(t=>t.enabled))fail('Для включения шелкографии активируйте хотя бы один тип краски.');
+  const effectList=Array.isArray(o.effects)&&o.effects.length<=40?o.effects:(fail('Допускается до 40 эффектов.'),[]);
+  const effectIds=new Set<string>();
+  const effects:ScreenEffectSetting[]=effectList.map((raw,i)=>{
+    const v=object(raw)?raw:{};
+    const id=typeof v.id==='string'&&idPattern.test(v.id)?v.id:(fail(`Эффект ${i+1}: неверный идентификатор.`),'');
+    if(effectIds.has(id))fail(`Идентификатор эффекта повторяется: ${id}.`);
+    effectIds.add(id);
+    const name=label(v.name,`Эффект ${i+1}`,80);
+    const techRaw=v.technologies===undefined?techIds:v.technologies;
+    const allowedTech=Array.isArray(techRaw)&&techRaw.length>0&&techRaw.length<=techIds.length&&
+      techRaw.every(t=>techIds.includes(t as ScreenTechnology))&&new Set(techRaw).size===techRaw.length
+      ? techIds.filter(t=>techRaw.includes(t)) : (fail(`${name}: выберите хотя бы один допустимый тип краски без повторов.`),[]);
+    const conflictsRaw=v.incompatibleWith===undefined?[]:v.incompatibleWith;
+    const conflicts=Array.isArray(conflictsRaw)&&conflictsRaw.length<40&&conflictsRaw.every(t=>typeof t==='string'&&idPattern.test(t)&&t!==id)&&new Set(conflictsRaw).size===conflictsRaw.length
+      ? [...conflictsRaw].sort() as string[] : (fail(`${name}: укажите уникальные идентификаторы несовместимых эффектов, исключая сам эффект.`),[]);
+    return {id,name,technologies:allowedTech,incompatibleWith:conflicts,description:label(v.description,`${name}: описание`,300,true),enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),
+      tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true),extraForms:number(v.extraForms,`${name}: дополнительные формы`,0,12,true),perPrintRub:rub(v.perPrintRub,`${name}: доплата`),percent:number(v.percent,`${name}: процент`,0,1000)};
+  });
+  for(const effect of effects)if(effect.incompatibleWith?.some(id=>!effectIds.has(id)))fail(`${effect.name}: указан неизвестный несовместимый эффект.`);
+  const settings:ScreenPrintingSettings={enabled,book,maxForms,equipment,formats,quantityTiers,
+    hoodieMultiplier:number(o.hoodieMultiplier,'Коэффициент толстовок',1,10),minQty:number(o.minQty,'Порог минимального тиража',1,100000,true),
+    minOrderRub:rub(o.minOrderRub,'Минимальная стоимость'),minRateMultiplier:number(o.minRateMultiplier,'Коэффициент минимального тарифа',0,100000),
+    recommendAboveQty:number(o.recommendAboveQty,'Рекомендовать при тираже более',0,100000,true),recommendMinSavingsRub:rub(o.recommendMinSavingsRub,'Минимальная выгода'),technologies,effects};
+  return errors.length?{ok:false,errors}:{ok:true,settings};
+}
+
+/** Проверка активного сочетания: запрет пары действует в обоих направлениях.
+ * Отключённые эффекты не могут попасть в новые расчёты; сохранённые правила
+ * конфликтов остаются в каталоге, чтобы корректно восстановить эффект позже.
+ */
+export function effectCompatibility(settings:Pick<ScreenPrintingSettings,'effects'>,technology:ScreenTechnology,effectIds:readonly string[]):string|undefined {
+  const selected:ScreenEffectSetting[]=[];
+  for(const id of new Set(effectIds)){
+    const effect=settings.effects.find(e=>e.id===id);
+    if(!effect||!effect.enabled)return `Эффект «${effect?.name??id}» недоступен.`;
+    if(effect.technologies&&!effect.technologies.includes(technology))return `Эффект «${effect.name}» несовместим с выбранным типом краски.`;
+    for(const other of selected)if(effect.incompatibleWith?.includes(other.id)||other.incompatibleWith?.includes(effect.id))return `Эффекты «${other.name}» и «${effect.name}» несовместимы.`;
+    selected.push(effect);
+  }
+}

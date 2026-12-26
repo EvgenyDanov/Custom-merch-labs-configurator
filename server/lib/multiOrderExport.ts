@@ -199,13 +199,14 @@ function plannedRasterWork(line:MultiOrderLine) {
   let pixels=0;
   for(const {product,project} of variants(line.product,line.project)) {
     const scale=sizeScale(product,project.size);
-    const forceClip=!isApparel(product), bounded=forceClip||printPricingMode(product)==='quote';
+    const forceClip=!isApparel(product), bounded=forceClip||printPricingMode(product)==='quote'||line.price.screenGroups!==undefined;
     const margin=project.safeMarginMm??(forceClip?product.printMarginMm:0);
     const marginMm=typeof margin==='number'&&Number.isFinite(margin)&&margin>0?margin:0;
     const zones=new Map<string,PrintSafeZone>();
-    const groups=line.price.dtfGroups===undefined
+    const plans=line.price.screenGroups??line.price.dtfGroups;
+    const groups=plans===undefined
       ? groupPrints(product,project).prints.map(g=>({...g,indices:g.layers.map(l=>project.layers.indexOf(l)),planned:false}))
-      : line.price.dtfGroups.filter(g=>g.size===project.size).map(g=>{
+      : plans.filter(g=>g.size===project.size).map(g=>{
         const piece=product.pieces.find(p=>p.id===g.pieceId);
         const layers=g.layerIndices.map(i=>project.layers[i]);
         if(!piece||layers.some(l=>!l)||!layers.length)throw new HttpError(422,'В снимке позиции повреждён план печати.');

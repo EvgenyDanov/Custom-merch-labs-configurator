@@ -129,6 +129,8 @@ export interface PrintFile {
   planned?: boolean;
   memberCount?: number;
   format?: string;
+  /** Информация о красках из зафиксированного расчёта шелкографии. */
+  screen?: NonNullable<PriceResponse['screenGroups']>[number];
   /** Only supplied if a very large non-apparel layout is rasterized below 300 dpi. */
   rasterDpi?: number;
 }
@@ -141,17 +143,10 @@ export interface ExportResult {
   warnings: string[];
 }
 
-async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}, plan?:DtfGroupPlan, boundedRaster=false): Promise<PrintFile> {
-  const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
-  // Для крупной нефутболочной развёртки не превышаем лимит памяти. DPI записывается
-  // фактический, масштаб в мм и исходники слоёв сохранены; обычные файлы - 300 dpi.
-  const rasterDpi=boundedRaster ? Math.min(DPI,Math.max(1,Math.floor(25.4*Math.min(
-    (MAX_SIDE_PX-1)/Math.max(w,h),Math.sqrt((MAX_ORIGINAL_PIXELS-100000)/(w*h)))))) : DPI;
-  const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : rasterDpi/25.4;
-  const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
-  if (wPx > MAX_SIDE_PX || hPx > MAX_SIDE_PX) {
-    throw new Error(`Принт на детали «${g.piece.name}» слишком большой для экспорта (${Math.round(w)}×${Math.round(h)} мм).`);
-  }
+/** Общий рендер прозрачного композита, без кодирования PNG и без растра 300 dpi
+ * при анализе. Путь отрисовки слоёв и маски один и тот же для оценки и ТЗ. */
+function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:number,uploadsDir:string,
+  imgCache:Map<string,Image>,warnings:string[],registerCustomFont?: (id:TypographyFontId)=>void,strict=false) {
   ensureFont();
   const canvas = createCanvas(wPx, hPx);
   const ctx = canvas.getContext('2d');
@@ -160,6 +155,7 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   // Дальше рисуем в миллиметрах лекала; scale переводит их в размер выбранного изделия.
   const k = density * scale;
   let minDpi: number | null = null;
+  let cachePixels=0;
 
   const draw = async (mask:Pt[][]|undefined, diagnostics:boolean) => {
     ctx.save();
@@ -180,15 +176,26 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
       ctx.setTransform(k, 0, 0, k, 0, 0);
       ctx.translate(l.cx - g.x0, l.cy - g.y0);
       ctx.rotate((l.rotation * Math.PI) / 180);
+      if(strict && l.type==='image' && !l.file)throw new Error('Файл слоя для анализа цвета не найден.');
       if (l.type === 'image' && l.file) {
         const p = uploadPath(uploadsDir, l.file);
         if (!p || !fs.existsSync(p)) {
+          if (strict) throw new Error('Файл слоя для анализа цвета не найден.');
           if (diagnostics) warnings.push(`Файл слоя на детали «${g.piece.name}» не найден, слой пропущен.`);
         } else {
           let img = imgCache.get(p);
           if (!img) {
+            if(strict && ((l.srcWidthPx??0)*(l.srcHeightPx??0)>40_000_000 ||
+                fs.statSync(p).size>20*1024*1024)) throw new Error('Слишком большое изображение для автоматического анализа красок.');
             img = await loadImage(p);
-            imgCache.set(p, img);
+            if(strict && (img.width>MAX_SIDE_PX || img.height>MAX_SIDE_PX || img.width*img.height>40_000_000))
+              throw new Error('Слишком большое изображение для автоматического анализа красок.');
+            // При анализе держим небольшой кэш декодированных изображений; иначе несколько
+            // больших загруженных слоёв удерживали бы в памяти все растры одновременно.
+            if(!strict || cachePixels+img.width*img.height<=4_000_000) {
+              imgCache.set(p,img);
+              cachePixels+=img.width*img.height;
+            }
           }
           ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
           if (diagnostics && l.srcWidthPx && !p.endsWith('.svg')) {
@@ -216,6 +223,23 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
     }
     ctx.restore();
   };
+
+  return {canvas,ctx,draw,get minDpi(){return minDpi;}};
+}
+
+async function renderPrint(g: PrintGroup, layerKey:string, scale: number, uploadsDir: string, imgCache: Map<string, Image>, warnings: string[], texture: Canvas|undefined, pdfOnly: boolean, registerCustomFont?: (id:TypographyFontId)=>void, crop?: {marginMm:number; inner:Pt[][]}, plan?:DtfGroupPlan, boundedRaster=false): Promise<PrintFile> {
+  const w = (g.x1 - g.x0) * scale, h = (g.y1 - g.y0) * scale;
+  // Для крупной нефутболочной развёртки не превышаем лимит памяти. DPI записывается
+  // фактический, масштаб в мм и исходники слоёв сохранены; обычные файлы - 300 dpi.
+  const rasterDpi=boundedRaster ? Math.min(DPI,Math.max(1,Math.floor(25.4*Math.min(
+    (MAX_SIDE_PX-1)/Math.max(w,h),Math.sqrt((MAX_ORIGINAL_PIXELS-100000)/(w*h)))))) : DPI;
+  const density = pdfOnly ? Math.min(PX_PER_MM, 1800 / Math.max(w, h)) : rasterDpi/25.4;
+  const wPx = Math.max(1, Math.round(w * density)), hPx = Math.max(1, Math.round(h * density));
+  if (wPx > MAX_SIDE_PX || hPx > MAX_SIDE_PX) {
+    throw new Error(`Принт на детали «${g.piece.name}» слишком большой для экспорта (${Math.round(w)}×${Math.round(h)} мм).`);
+  }
+  const painter=printPainter(g,scale,density,wPx,hPx,uploadsDir,imgCache,warnings,registerCustomFont);
+  const {canvas,ctx,draw}=painter;
 
   // Сохраняем uncut PNG до обрезки. Повторно рисуем в той же плоскости, чтобы
   // обрезка совпадала с 2D/3D, включая прозрачность и повороты всех слоёв.
@@ -254,7 +278,7 @@ async function renderPrint(g: PrintGroup, layerKey:string, scale: number, upload
   const name = `${slug(g.piece.name)}_${Math.round(w)}x${Math.round(h)}mm.png`;
   if (originalPng?.equals(png)) originalPng=undefined; // нет видимой разницы — не дублируем файл
   const originalFiles=crop ? [...new Set(g.layers.flatMap(l=>l.type==='image' && l.file && uploadPath(uploadsDir,l.file) ? [l.file] : []))] : undefined;
-  return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi, png, thumbnail,
+  return { name, layerKey, pieceId: g.piece.id, pieceName: g.piece.name, label: g.label, x: g.x0 * scale, y: g.y0 * scale, w, h, palette: printPalette(g.layers), minDpi:painter.minDpi, png, thumbnail,
     ...(crop ? {safeCropMm:crop.marginMm,emptyAfterCrop,originalPng,originalFiles,...(originalPng && originalSize?{originalSize}:{})} : {}),
     ...(plan ? {planned:true,memberCount:g.layers.length,format:plan.format} : {}),
     ...(rasterDpi<DPI ? {rasterDpi} : {}) };
@@ -295,6 +319,46 @@ function plannedGroups(product:Product,project:Project,plans:DtfGroupPlan[]) {
     const group:PrintGroup={piece,layers,label:plan.label,x0:plan.x0,y0:plan.y0,x1:plan.x1,y1:plan.y1,outsideRatio:0};
     return {group,plan};
   });
+}
+
+/** Обрезка используется одинаково при анализе красок и экспорте.
+ * Для старых снимков без safeMarginMm прежнее поведение сохраняется. */
+function groupCrop(product:Product,project:Project,g:PrintGroup,scale:number,zones:Map<string,PrintSafeZone>) {
+  const forceClip=!isApparel(product);
+  const margin=project.safeMarginMm ?? (forceClip?product.printMarginMm:0);
+  const marginMm=typeof margin==='number' && Number.isFinite(margin) && margin>0 ? margin : 0;
+  if (!forceClip && !marginMm) return undefined;
+  let zone=zones.get(g.piece.id);
+  if(!zone) { zone=printSafeZone(g.piece.contour,marginMm/scale); zones.set(g.piece.id,zone); }
+  const outside=g.layers.some(l=>printTouchesMargin(zone!,l) || !zone!.inner.reduce((inside,ring)=>inside!==pointInPolygon(l.cx,l.cy,ring),false));
+  return forceClip || outside ? {marginMm,inner:zone.inner} : undefined;
+}
+
+/** Те же физические границы обрезки для консервативного ключа формы. */
+export function screenGroupCrop(product:Product,project:Project,plan:DtfGroupPlan) {
+  const entry=plannedGroups(product,project,[plan])[0];
+  if(!entry)throw new Error('Размер группы для анализа не совпадает с проектом.');
+  return groupCrop(product,project,entry.group,sizeScale(product,project.size),new Map());
+}
+
+/** Прозрачная уменьшенная копия именно производственной группы. product/project
+ * должны относиться к выбранному размеру, как результат variants(). Максимум
+ * 512×512, без промежуточного полноразмерного композита или кодирования PNG.
+ * Отсутствие исходника — ошибка анализа, а не повод молча пропускать цвет. */
+export async function renderScreenProxy(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,
+  registerCustomFont?: (id:TypographyFontId)=>void,maxSide=512):Promise<{rgba:Uint8ClampedArray;width:number;height:number}> {
+  if(!Number.isInteger(maxSide)||maxSide<1||maxSide>512) throw new Error('Некорректный размер копии для анализа красок.');
+  const entry=plannedGroups(product,project,[plan])[0];
+  if(!entry)throw new Error('Размер группы для анализа не совпадает с проектом.');
+  const g=entry.group, scale=sizeScale(product,project.size);
+  const w=(g.x1-g.x0)*scale,h=(g.y1-g.y0)*scale;
+  if(!(Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0))throw new Error('Некорректные размеры группы для анализа красок.');
+  const density=Math.min(PX_PER_MM,maxSide/Math.max(w,h));
+  const width=Math.max(1,Math.round(w*density)),height=Math.max(1,Math.round(h*density));
+  const crop=groupCrop(product,project,g,scale,new Map());
+  const painter=printPainter(g,scale,density,width,height,uploadsDir,new Map(),[],registerCustomFont,true);
+  await painter.draw(crop?.inner,false);
+  return {rgba:painter.ctx.getImageData(0,0,width,height).data,width,height};
 }
 
 // Читаем небольшими полосами: не создаём дополнительный буфер всей картинки 300 dpi.
@@ -350,7 +414,9 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean,budget?:ArchiveBudg
   const source=sizes[reference];
   const unique=[...new Set(warnings)];
   await card.render({...source,warnings:unique},sizes);
-  return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique};
+  const screenFiles=price.screenGroups!==undefined?sizes.flatMap(size=>size.prints.flatMap(p=>p.screen?
+    [{file:'prints/'+p.name,group:p.screen}]:[])):undefined;
+  return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique,...(screenFiles!==undefined?{screenFiles}:{})};
 }
 
 // В пределах проекта индексы однозначно задают исходные слои. При градации может
@@ -372,27 +438,20 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   const imgCache = new Map<string, Image>();
 
   const textures = new Map<string, Canvas>();
-  const entries: {group:PrintGroup;plan?:DtfGroupPlan}[] = priceResp.dtfGroups===undefined
+  const productionPlans=priceResp.screenGroups??priceResp.dtfGroups;
+  const entries: {group:PrintGroup;plan?:DtfGroupPlan}[] = productionPlans===undefined
     ? groupPrints(product, project).prints.map(group=>({group}))
-    : plannedGroups(product,project,priceResp.dtfGroups);
+    : plannedGroups(product,project,productionPlans);
   const groups=entries.map(e=>e.group);
   // У старых снимков нет safeMarginMm: экспорт и архив остаются прежними.
   const forceClip=!isApparel(product);
   const margin=project.safeMarginMm ?? (forceClip?product.printMarginMm:0);
   const marginMm=typeof margin==='number' && Number.isFinite(margin) && margin>0 ? margin : 0;
   const zones=new Map<string,PrintSafeZone>();
-  function cropFor(g:PrintGroup) {
-    if (!forceClip && !marginMm) return undefined;
-    let zone=zones.get(g.piece.id);
-    if(!zone) { zone=printSafeZone(g.piece.contour,marginMm/scale); zones.set(g.piece.id,zone); }
-    // Если каждый повёрнутый прямоугольник целиком внутри зоны, исходный файл
-    // не меняется. Проверка центра важна в том числе для полностью выпавших слоёв.
-    const outside=g.layers.some(l=>printTouchesMargin(zone!,l) || !zone!.inner.reduce((inside,ring)=>inside!==pointInPolygon(l.cx,l.cy,ring),false));
-    return forceClip || outside ? {marginMm,inner:zone.inner} : undefined;
-  }
   const resolution = Math.min(1400, Math.floor(4000 / Math.sqrt(new Set(groups.map(g => g.piece.id)).size)));
   for (const {group:g,plan} of entries) {
     const piece = g.piece;
+    const screen=priceResp.screenGroups?.find(group=>group===plan);
     let texture = textures.get(piece.id);
     if (!texture && first) {
       const k = resolution / Math.max(piece.width, piece.height);
@@ -404,15 +463,19 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     }
     // Сортировка нанесений и состав групп могут различаться после градации.
     const layerKey=g.layers.map(l=>project.layers.indexOf(l)).join(',');
-    const crop=cropFor(g);
+    const crop=groupCrop(product,project,g,scale,zones);
     const key=printKey(g,layerKey,scale,crop);
     const shared=files.get(key);
     if (shared && !texture) {
-      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{})});
+      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{}),...(screen?{screen,palette:screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[]}: {})});
       if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
-    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan,forceClip||printPricingMode(product)==='quote');
+    const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan,forceClip||printPricingMode(product)==='quote'||!!screen);
+    if(screen){
+      pf.screen=screen;
+      pf.palette=screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[];
+    }
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
     if (!shared) {
       reserveArchive(budget,pf.png.length+(pf.originalPng?.length??0));
@@ -498,7 +561,8 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
         originalUpload:l.file && uploadPath(opts.uploadsDir,l.file)?'originals/uploads/'+path.basename(l.file):null});
     }
   }
-  const manifest=JSON.stringify({version:1,layers,groups:opts.price?.dtfGroups},null,2);
+  const manifest=JSON.stringify({version:1,layers,groups:opts.price?.screenGroups??opts.price?.dtfGroups,
+    ...(opts.price?.screenGroups!==undefined?{screenPrinting:{note:'Краски и Pantone определены ориентировочно; маски форм не сформированы. Сверить оттенки с образцами и согласовать с дизайнером.'}}:{})},null,2);
   reserveArchive(archiveBudget,Buffer.byteLength(manifest));
   zip.file('originals/manifest.json',manifest);
 }
@@ -508,7 +572,7 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   opts={...opts,price};
   if(opts.maxArchiveBytes!==undefined&&(!Number.isSafeInteger(opts.maxArchiveBytes)||opts.maxArchiveBytes<=0))throw archiveBudgetExceeded();
   const budget=opts.maxArchiveBytes===undefined?undefined:{max:opts.maxArchiveBytes,used:0};
-  const { prints, pdf, warnings, preview } = await prepare(opts, false,budget);
+  const { prints, pdf, warnings, preview, screenFiles } = await prepare(opts, false,budget);
   const zip = new JSZip();
   const sources=new Set<string>();
   for (const p of prints) {
@@ -523,7 +587,14 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
     }
     for(const f of p.originalFiles ?? []) sources.add(f);
   }
-  if (price.dtfGroups!==undefined) await addLayerOriginals(zip,opts,sources,budget);
+  if (price.dtfGroups!==undefined||price.screenGroups!==undefined) await addLayerOriginals(zip,opts,sources,budget);
+  if(screenFiles!==undefined) {
+    const manifest=JSON.stringify({version:1,
+      note:'Ориентировочный подбор красок. В prints — цветной макет, не цветоделённые маски. Перед печатью согласуйте краски и формы с дизайнером.',
+      groups:screenFiles},null,2);
+    reserveArchive(budget,Buffer.byteLength(manifest));
+    zip.file('screen-printing.json',manifest);
+  }
   for(const f of sources) {
     const source=uploadPath(opts.uploadsDir,f);
     if(source && fs.existsSync(source)) {
