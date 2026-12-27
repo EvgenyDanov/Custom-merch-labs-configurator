@@ -1,7 +1,8 @@
 import type {ScreenInkSample} from "../../shared/screenAnalysis";
 import { api, h, uuid } from './api';
-import { parseScreenSettings, defaultScreenEffectVisual, getScreenEffectVisual, screenEffectChoices, screenEffectChoice, type ScreenEffectVariant, type ScreenEffectChoice, SCREEN_EFFECT_VISUAL_KINDS, type ScreenEffectVisual, type ScreenEffectVisualKind, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS, type ScreenStoredBook, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
+import { parseScreenSettings, defaultScreenEffectVisual, getScreenEffectVisual, screenEffectChoices, screenEffectChoice, screenEffectModes, screenEffectMergeReplacement, SCREEN_EFFECT_MODES, SCREEN_EFFECT_MODE_LABELS, type ScreenEffectVariant, type ScreenEffectChoice, SCREEN_EFFECT_VISUAL_KINDS, type ScreenEffectVisual, type ScreenEffectVisualKind, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS, type ScreenStoredBook, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
 import { screenTariff } from '../../shared/screenPricing';
+import type { ScreenEffectMode } from '../../shared/screenColorEffects';
 import { parseScreenBook, MAX_SCREEN_BOOK_BYTES, MAX_SCREEN_BOOK_COLORS } from './screenBookImport';
 import {parseAcbBook} from './screenAcbImport';
 import {openPaletteColorEditor} from './paletteColorEditor';
@@ -298,6 +299,13 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       t.id==='water'||t.id==='discharge'?h('p',{class:'muted small-t'},'Включайте автоматический расчёт только после испытаний ваших материалов.') : null);
   }
   function redrawTechnologies(){techList.replaceChildren(...draft.technologies.map(technologyEditor));}
+  function conflictScopeControl(value:'area'|'print'|undefined,onChange:(value:'area'|'print')=>void){
+    const select=h('select',{'aria-label':'Область запрета несовместимых эффектов',onchange:(e:Event)=>{
+      const value=(e.target as HTMLSelectElement).value;if(value==='area'||value==='print')onChange(value);
+    }},h('option',{value:'area'},'На одной цветовой области'),h('option',{value:'print'},'На всём принте'));
+    select.value=value??'area';
+    return field('Область технологического запрета',select,'Если хотя бы у одного из двух несовместимых эффектов указан весь принт, они запрещены даже на разных цветах. Для фольги действует отдельный технологический запрет: только один её цвет на всё изделие.');
+  }
   /** Compatibility editor is lazy: a large effects catalogue need not mount an O(n²) checkbox grid. */
   function renderEffectCompatibility(e:ScreenEffectSetting,body:HTMLElement){
     const allowed=e.technologies??draft.technologies.map(t=>t.id);
@@ -338,7 +346,8 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       return control;
     });
     body.replaceChildren(h('b',{},'Допустимые краски'),h('div',{class:'screen-compatibility-grid'},...technologyChecks),hint,
-      h('b',{},'Не совмещать со спецэффектами'),conflictChecks.length?h('div',{class:'screen-compatibility-grid'},...conflictChecks):h('span',{class:'muted small-t'},'Других эффектов пока нет.'));
+      conflictScopeControl(e.incompatibilityScope,value=>{e.incompatibilityScope=value;touched();refreshOpenCompatibility();}),
+      h('b',{},'Несовместимые эффекты'),conflictChecks.length?h('div',{class:'screen-compatibility-grid'},...conflictChecks):h('span',{class:'muted small-t'},'Других эффектов пока нет.'));
   }
   function refreshOpenCompatibility(){
     effectsList.querySelectorAll<HTMLDetailsElement>('details[data-effect-id][open]').forEach(details=>{
@@ -355,6 +364,36 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     }
   }
   const overridePriceKeys=['autoQuote','tariffExtraColors','extraForms','perPrintRub','percent'] as const;
+
+  const modeHints:Record<ScreenEffectMode,string>={
+    modify:'Сохраняет цвет исходной краски и её форму.',
+    replace:'Вместо исходной краски наносится спецматериал.',
+    overlay:'Новая форма поверх выбранных цветов; исходные краски остаются.',
+  };
+  /** Scope controls are separate from the visual simulation: changing texture
+   * must not silently change the manufacturer's physical process. */
+  function applicationModeFields(current:()=>Pick<ScreenEffectSetting,'id'|'applicationModes'|'mergeReplacementColors'> & {familyId?:string},
+    writeModes:(modes:ScreenEffectMode[])=>void,writeMerge:(merge:boolean)=>void){
+    const body=h('div',{class:'screen-effect-mode-editor'});
+    const error=h('small',{class:'err',role:'status'});
+    function draw(){
+      const effect=current(),active=screenEffectModes(effect);
+      const controls=SCREEN_EFFECT_MODES.map(mode=>{
+        const item=check(SCREEN_EFFECT_MODE_LABELS[mode],active.includes(mode),value=>{
+          const before=screenEffectModes(current());
+          const next=value?[...before,mode]:before.filter(m=>m!==mode);
+          if(!next.length){item.querySelector('input')!.checked=true;error.textContent='Выберите хотя бы один способ нанесения.';return;}
+          error.textContent='';writeModes(next);draw();
+        });
+        item.querySelector('input')!.dataset.applicationMode=mode;
+        return h('div',{class:'screen-effect-mode-choice'},item,h('small',{class:'muted'},modeHints[mode]));
+      });
+      body.replaceChildren(h('b',{},'Допустимые способы нанесения'),h('div',{class:'screen-compatibility-grid'},...controls),error,
+        ...(active.includes('replace')?[check('Объединять заменяемые цвета в одну форму одного материала',screenEffectMergeReplacement(effect),value=>{writeMerge(value);draw();}),
+        h('small',{class:'muted'},'Например, золотая фольга на красном и жёлтом: общая форма клея. Для оттеночных красок, например флюра, отключите — каждому исходному цвету нужна своя форма.')]:[]));
+    }
+    draw();return body;
+  }
   function variantEditor(parent:ScreenEffectSetting,variant:ScreenEffectVariant,onChange:()=>void){
     const sample=effectSample(screenEffectChoice(draft,variant.id)??parent);
     const variantName=h('strong',{},variant.name);
@@ -383,7 +422,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       priceFields.replaceChildren(toggle,own?h('div',{class:'screen-effect-variant-pricing'},
         check('Автоматический расчёт для этого цвета',current.autoQuote,v=>{variant.autoQuote=v;changed();}),
         grid(field('Доп. тарифных цветов',num(current.tariffExtraColors,0,12,1,variant.name+' доп. тарифных цветов',v=>{variant.tariffExtraColors=v;})),
-          field('Доп. физических форм',num(current.extraForms,0,12,1,variant.name+' доп. форм',v=>{variant.extraForms=v;})),
+          field('Доп. физических форм',num(current.extraForms,0,12,1,variant.name+' доп. форм',v=>{variant.extraForms=v;}),'Сверх стандартной операции для цветовых назначений.'),
           field('Надбавка за одно нанесение, ₽',num(current.perPrintRub,0,1000000,.01,variant.name+' наценка руб.',v=>{variant.perPrintRub=v;})),
           field('Наценка, %',num(current.percent,0,1000,.01,variant.name+' наценка %',v=>{variant.percent=v;})))):h('small',{class:'muted'},'Наследует стоимость основного эффекта.'));
     }
@@ -399,10 +438,10 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     const compatFields=h('div',{class:'screen-effect-variant-fields screen-variant-compatibility'});
     compatFields.addEventListener('refreshcompat',()=>drawVariantCompatibility());
     function drawVariantCompatibility(){
-      const own=variant.technologies!==undefined||variant.incompatibleWith!==undefined,current=effective();
+      const own=variant.technologies!==undefined||variant.incompatibleWith!==undefined||variant.incompatibilityScope!==undefined,current=effective();
       const toggle=check('Индивидуальная совместимость',own,value=>{
-        if(value){variant.technologies=[...(current.technologies??draft.technologies.map(t=>t.id))];variant.incompatibleWith=[...(current.incompatibleWith??[])];}
-        else {delete variant.technologies;delete variant.incompatibleWith;}
+        if(value){variant.technologies=[...(current.technologies??draft.technologies.map(t=>t.id))];variant.incompatibleWith=[...(current.incompatibleWith??[])];variant.incompatibilityScope=current.incompatibilityScope??'area';}
+        else {delete variant.technologies;delete variant.incompatibleWith;delete variant.incompatibilityScope;}
         changed();refreshOpenCompatibility();
       });
       const compatibleTech=(current.technologies??draft.technologies.map(t=>t.id));
@@ -415,6 +454,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
             variant.technologies=v?[...new Set([...ids,t.id])]:ids.filter(id=>id!==t.id);changed();
           });return control;
         })),
+        conflictScopeControl(current.incompatibilityScope,value=>{variant.incompatibilityScope=value;changed();refreshOpenCompatibility();}),
         h('b',{},'Несовместимые эффекты'),h('div',{class:'screen-compatibility-grid'},...compatibleOther.map(other=>{
           const direct=(current.incompatibleWith??[]).includes(other.id),reverse=(other.incompatibleWith??[]).includes(variant.id);
           return check(other.name,direct||reverse,v=>{
@@ -432,10 +472,22 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
             }
             changed();refreshOpenCompatibility();
           });
-        })),h('small',{class:'muted'},'Запрет действует в обе стороны. Снятие снимает обратный запрет для этого цвета.')):h('small',{class:'muted'},'Наследует ограничения основного эффекта; обратные запреты других эффектов также действуют.'));
+        })),h('small',{class:'muted'},'Запрет действует в обе стороны в выбранной области. Для старого режима «весь принт» запрет всегда действует на весь принт.')):h('small',{class:'muted'},'Наследует ограничения основного эффекта; обратные запреты других эффектов также действуют.'));
     }
-    drawPrices();drawVariantVisual();drawVariantCompatibility();
-    const advanced=h('details',{class:'screen-compatibility'},h('summary',{},'Индивидуальные настройки'),priceFields,visualFields,compatFields);
+    const modeFields=h('div',{class:'screen-effect-variant-fields screen-variant-application-modes'});
+    modeFields.addEventListener('refreshscope',()=>drawVariantModes());
+    function drawVariantModes(){
+      const own=variant.applicationModes!==undefined||variant.mergeReplacementColors!==undefined;
+      const toggle=check('Индивидуальные способы нанесения',own,value=>{
+        if(value){const now=effective();variant.applicationModes=screenEffectModes(now);variant.mergeReplacementColors=screenEffectMergeReplacement(now);}
+        else {delete variant.applicationModes;delete variant.mergeReplacementColors;}
+        changed();drawVariantModes();
+      });
+      modeFields.replaceChildren(toggle,own?applicationModeFields(effective,modes=>{variant.applicationModes=modes;changed();},merge=>{variant.mergeReplacementColors=merge;changed();})
+        :h('small',{class:'muted'},'Наследует технологию нанесения основного эффекта: '+screenEffectModes(effective()).map(mode=>SCREEN_EFFECT_MODE_LABELS[mode]).join(', ')+'.'));
+    }
+    drawPrices();drawVariantVisual();drawVariantCompatibility();drawVariantModes();
+    const advanced=h('details',{class:'screen-compatibility'},h('summary',{},'Индивидуальные настройки'),priceFields,visualFields,compatFields,modeFields);
     const details=h('details',{class:'screen-effect-variant-card','data-effect-variant':variant.id},
       h('summary',{class:'screen-effect-variant-summary'},sample,h('span',{class:'screen-effect-heading'},variantName,variantColor),
         stateBadge),
@@ -462,7 +514,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       redrawEffects(e.id);const el=effectsList.querySelector<HTMLDetailsElement>('details[data-effect-variant="'+id+'"]');if(el){el.open=true;el.scrollIntoView({block:'nearest'});}touched();refreshPreviewOptions();
     }},'＋ Добавить цвет');
     return h('section',{class:'screen-effect-variants'},h('h3',{},'Цветовые варианты'),
-      h('p',{class:'muted small-t'},'Клиент выбирает один цвет для принта. Общая стоимость и параметры наследуются; при необходимости задайте отдельные условия. При отключении спецэффекта недоступны все его цвета.'),entries,add);
+      h('p',{class:'muted small-t'},(e.id==='foil'?'На всём изделии разрешён только один цвет фольги (из-за дополнительного нагрева). Один вариант можно наносить на разные участки в сочетании с обычными красками. ':'Клиент может выбрать разные варианты на непересекающихся цветах. ')+'Цена, способы нанесения и параметры наследуются; при необходимости задайте отдельные условия. При отключении спецэффекта недоступны все его варианты.'),entries,add);
   }
   function effectVisualEditor(e:ScreenEffectSetting,summarySample:HTMLElement,onVisualChange:()=>void,saveOverride?:(next:ScreenEffectVisual)=>void) {
     const initial=getScreenEffectVisual(e);
@@ -537,6 +589,10 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
         }
       }
     }
+    function scopeChanged(){
+      touched();refreshSummary();
+      for(const field of body.querySelectorAll<HTMLElement>('.screen-variant-application-modes'))field.dispatchEvent(new Event('refreshscope'));
+    }
     const body=h('div',{class:'screen-effect-body'},
       h('div',{class:'row'},field('Название эффекта',str(e.name,label+' название',80,v=>{e.name=v;refreshSummary();refreshPreviewOptions();refreshOpenCompatibility();})),
         h('button',{type:'button',class:'small danger','aria-label':'Удалить эффект '+e.name,onclick:()=>{
@@ -553,11 +609,13 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
         check('Автоматический расчёт',e.autoQuote,v=>{e.autoQuote=v;refreshSummary();touched();})),
       h('h3',{},'Внешний вид'),
       effectVisualEditor(e,swatch,refreshSummary),
+      h('details',{class:'screen-compatibility screen-effect-scope'},h('summary',{},'Нанесение на отдельные цвета'),
+        applicationModeFields(()=>e,modes=>{e.applicationModes=modes;scopeChanged();},merge=>{e.mergeReplacementColors=merge;scopeChanged();})),
       ...(e.variants?.length?[variantsEditor(e,refreshSummary)]:[]),
       h('p',{class:'screen-hint small-t'},'Вид в 3D приблизительный: он зависит от освещения, экрана и цвета ткани. Это не меняет цвет исходника, формы, цену или ТЗ.'),
       h('details',{class:'screen-compatibility screen-effect-pricing'},h('summary',{},'Стоимость и подготовка'),
         grid(field('Доп. тарифных цветов',num(e.tariffExtraColors,0,12,1,label+' доп. тарифных цветов',v=>e.tariffExtraColors=v)),
-          field('Доп. физических форм',num(e.extraForms,0,12,1,label+' доп. форм',v=>e.extraForms=v)),
+          field('Доп. физических форм',num(e.extraForms,0,12,1,label+' доп. форм',v=>e.extraForms=v),'Сверх стандартной операции: наложение уже добавляет одну форму.'),
           field('Надбавка за одно нанесение, ₽',num(e.perPrintRub,0,1000000,.01,label+' наценка руб.',v=>e.perPrintRub=v)),
           field('Наценка, %',num(e.percent,0,1000,.01,label+' наценка %',v=>e.percent=v)))),
       details);
@@ -589,8 +647,8 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
           field('Минимальная стоимость, ₽',num(draft.minOrderRub,0,1000000,.01,'Минимальная стоимость',v=>draft.minOrderRub=v)),
           field('Множитель шт. для минимальной ставки',num(draft.minRateMultiplier,0,100000,.01,'Множитель минимальной ставки',v=>draft.minRateMultiplier=v),'Например 150 × базовая ставка.'))),
       card('Краски и совместимость','Водная краска только на светлой ткани (светлота L* от 70), вытравка только на тёмной (L* ниже 50); на ткани среднего тона доступна пластизоль. Шкала L*: 0 — чёрный, 100 — белый. Разные типы красок шелкографии не смешиваются на одном изделии, даже на разных деталях.',techList),
-      card('Спецэффекты','Выберите эффекты, которые можно назначать отдельным принтам. Откройте карточку, чтобы настроить внешний вид, цены и совместимость.',
-        h('p',{class:'screen-hint'},'Дополнительные тарифные цвета эффектов не суммируются между собой (берётся максимальная надбавка); дополнительные физические формы и денежные надбавки учитываются отдельно. В каждом эффекте можно указать допустимые краски и несовместимые эффекты.'),
+      card('Спецэффекты','Выберите эффекты для всего принта, отдельных красок или их групп. Откройте карточку для настройки способа нанесения, внешнего вида, цены и совместимости.',
+        h('p',{class:'screen-hint'},'Условные тарифные цвета не являются физическими формами (берётся максимальная надбавка). Наложение добавляет форму, добавка/замена используют исходную форму, если не настроено иначе. Доп. формы в тарифе учитываются сверх стандартной операции, денежные наценки — отдельно. Совместимость проверяется для пересекающихся областей или всего принта по выбранному технологическому правилу.'),
         effectsList,h('button',{type:'button',onclick:()=>{
           if(draft.effects.length>=40){report(status,'Допускается до 40 эффектов.',true);return;}
           const id='custom-'+uuid().replace(/-/g,'').slice(0,12);
@@ -601,7 +659,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       card('Рекомендация шелкографии','Подсказка появляется для подходящего ДТФ-макета, только если тираж выше порога, автоматический расчёт возможен и есть экономия.',
         grid(field('Предлагать при тираже более, шт.',num(draft.recommendAboveQty,0,100000,1,'Порог рекомендации',v=>draft.recommendAboveQty=v)),
           field('Минимальная экономия, ₽',num(draft.recommendMinSavingsRub,0,1000000,.01,'Минимальная экономия',v=>draft.recommendMinSavingsRub=v)))),
-      card('Проверка тарифа вручную','Не включает стоимость изделия, определение красок или производственное согласование. Используйте для проверки изменённых ставок.',
+      card('Проверка тарифа вручную','Ручной тест прежнего тарифа целого принта; не включает стоимость изделия, цветоделение или производственное согласование. Для цветовых назначений фактические формы вычисляются автоматически в макете.',
         grid(field('Ширина, мм',previewW),field('Высота, мм',previewH),field('Тираж, шт.',previewQty),field('Формы, включая подложку',previewForms),field('Краска',previewTech),
           h('label',{class:'screen-check'},previewHoodie,h('span',{},'Толстовка'))),
         h('div',{},h('h3',{},'Дополнительные эффекты'),previewEffectList),result),

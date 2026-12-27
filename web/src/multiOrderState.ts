@@ -1,6 +1,7 @@
 import { MIXED_APPLICATION_OVERLAP, isScreenLayer, printApplicationConflict } from '../../shared/printApplications';
+import { FOIL_COLOR_CONFLICT } from '../../shared/screenSettings';
 import { supportsScreenPrinting } from '../../shared/productMode';
-import { screenGroupsReady } from './screenPrintingClient';
+import { screenGroupsReady, retainScopedClearMarkers } from './screenPrintingClient';
 import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderTotals, PriceResponse, Product, Project } from '../../shared/types';
 
 export type ConfigState=Pick<Project,'optionId'|'color'|'supplierColor'|'size'|'technique'|'quantity'|'sizeQuantities'|'layers'|'screenPrinting'>;
@@ -41,11 +42,12 @@ export function lineFromResponse(line:MultiOrderLine):LocalOrderLine {
   return {id:line.id,product:line.product,state:stateFromProject(line.project),price:line.price,stamp:0,savedProject:line.project,
     labels:line.project.layers.flatMap(l=>l.file?[[l.file,'Изображение'] as [string,string]]:[]),edits:[],cursor:-1};
 }
-export function lineProblem(line:LocalOrderLine):string|undefined {
+export function lineProblem(line:LocalOrderLine,catalog?:readonly {id:string;familyId?:string}[]):string|undefined {
   if(line.state.quantity<=0)return 'Укажите количество изделий.';
   if(!line.state.layers.some(layer=>layer.visible))return 'Добавьте видимый принт.';
   if(screenLine(line)&&(!line.state.layers.length||line.state.layers.some(l=>l.visible&&isScreenLayer(line.state,l)))){
-    const conflict=printApplicationConflict(line.state);if(conflict)return conflict;
+    const conflict=printApplicationConflict(line.state,catalog);if(conflict)return conflict;
+    const foilProblem=line.price?.problems.find(p=>p.includes(FOIL_COLOR_CONFLICT));if(foilProblem)return foilProblem;
     const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
     if(!screenGroupsReady(line.price?.screenGroups,sizes,line.state.layers.some(l=>!!l.application)))return 'Дождитесь проверки видимых нанесений для шелкографии или скорректируйте макет.';
   }
@@ -120,11 +122,13 @@ export class MultiOrderSession {
     do {
       const generation=this.generation;
       const stamps=new Map(this.items.map(line=>[line.id,line.stamp]));
-      const request:DraftRequest={items:this.items.map(line=>({
-        id:line.id,project:structuredClone({productId:line.product.id,productVersion:line.product.version,...line.state}),
-        ...(line.sourceProjectId?{sourceProjectId:line.sourceProjectId}:{}),
-        ...(line.sourceLineId?{sourceLineId:line.sourceLineId}:{})
-      })),...(this.id?{revision:this.revision}:{})};
+      const request:DraftRequest={items:this.items.map(line=>{
+        const project=structuredClone({productId:line.product.id,productVersion:line.product.version,...line.state});
+        // Preserve explicit clear markers through undo on each independent line.
+        // Old projects that have never had scoped effects retain their legacy shape.
+        retainScopedClearMarkers(project.layers,[...(line.savedProject?.layers??[]),...line.edits.flatMap(edit=>edit.layers)],project);
+        return {id:line.id,project,...(line.sourceProjectId?{sourceProjectId:line.sourceProjectId}:{}),...(line.sourceLineId?{sourceLineId:line.sourceLineId}:{})};
+      }),...(this.id?{revision:this.revision}:{})};
       const response=await transport(this.id,request);
       this.id=response.id;this.revision=response.revision;this.lastResponse=response;
       this.savedGeneration=generation;

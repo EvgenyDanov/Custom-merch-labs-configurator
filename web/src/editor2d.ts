@@ -11,6 +11,8 @@ import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from
 import { getSafePreview, type SafePreview } from './printSafeZonePreview';
 import { SafeZonePulse } from './safeZonePulse';
 import { screenResizeAllowed, type ScreenEquipment } from './screenPrintingClient';
+import { applyPreviewRaster } from './screenEffectPreview';
+import type { ScreenInk } from '../../shared/screenAnalysis';
 
 interface View {
   piece: Piece;
@@ -75,6 +77,8 @@ export class Editor2D {
   private product: Product | null = null;
   private color = '#ffffff';
   private layers: Layer[] = [];
+  private colorHighlight?:{layerId:string;color:string;inks:readonly ScreenInk[]};
+  private highlightCache?:{source:CanvasImageSource;key:string;canvas:HTMLCanvasElement};
   private k = 1;
   private zoom = 1;
   private garmentScale = 1;
@@ -185,6 +189,7 @@ export class Editor2D {
   }
 
   setProduct(p: Product) {
+    if(this.product?.id!==p.id){this.colorHighlight=undefined;this.highlightCache=undefined;}
     this.product = p;
     this.seamPulses.clear();
     this.activePieceId = (p.pieces.find(t => t.side === 'front' && t.printable !== false)
@@ -201,7 +206,33 @@ export class Editor2D {
   setLayers(layers: Layer[]) {
     this.layers = layers;
     if (this.selectedId && !layers.some((l) => l.id === this.selectedId)) this.selectedId = null;
+    if(this.colorHighlight&&!layers.some(l=>l.id===this.colorHighlight!.layerId&&l.visible)){this.colorHighlight=undefined;this.highlightCache=undefined;}
     this.build();
+  }
+
+  /** Selection-only tint; no change to layers, hit boxes or production exports. */
+  setScreenColorHighlight(layerId:string|null,sourceHex?:string,inks:readonly ScreenInk[]=[]){
+    const next=layerId&&sourceHex&&inks.length?{layerId,color:sourceHex.toLowerCase(),inks}:undefined;
+    if(JSON.stringify(next)===JSON.stringify(this.colorHighlight))return;
+    this.colorHighlight=next;this.highlightCache=undefined;this.build();
+  }
+  private highlightedImage(layer:Layer,source:CanvasImageSource):CanvasImageSource {
+    const selection=this.colorHighlight;
+    if(selection?.layerId!==layer.id)return source;
+    const key=JSON.stringify([selection.color,selection.inks.map(i=>[i.sourceHex,i.tonalRole]),layer.width,layer.height]);
+    if(this.highlightCache?.source===source&&this.highlightCache.key===key)return this.highlightCache.canvas;
+    // One bounded private raster for the selected print. Konva uses the same
+    // original transformation and scene clip; no extra hit target or canvas layer.
+    const scale=512/Math.max(1,layer.width,layer.height),canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(layer.width*scale));canvas.height=Math.max(1,Math.round(layer.height*scale));
+    try{
+      const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+      ctx.drawImage(source,0,0,canvas.width,canvas.height);
+      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+      applyPreviewRaster(pixels.data,undefined,{color:selection.color,inks:selection.inks});
+      ctx.putImageData(pixels,0,0);
+      this.highlightCache={source,key,canvas};return canvas;
+    }catch{return source;}
   }
 
   /** Привязать к месту после изменения чисел в панели. */
@@ -441,10 +472,10 @@ export class Editor2D {
     let node: Konva.Shape;
     const common = { x: l.cx, y: l.cy, width: l.width, height: l.height, offsetX: l.width / 2, offsetY: l.height / 2, rotation: l.rotation, draggable: true };
     if (l.type === 'text') {
-      node = new Konva.Image({ ...common, image: renderTextCanvas(l, Math.min(6, Math.max(1, this.k * 2))) });
+      node = new Konva.Image({ ...common, image: this.highlightedImage(l,renderTextCanvas(l, Math.min(6, Math.max(1, this.k * 2)))) });
     } else {
       const img = l.file ? getImage(l.file) : null;
-      node = img ? new Konva.Image({ ...common, image: img }) : new Konva.Rect({ ...common, fill: 'rgba(120,120,120,0.25)' });
+      node = img ? new Konva.Image({ ...common, image: this.highlightedImage(l,img) }) : new Konva.Rect({ ...common, fill: 'rgba(120,120,120,0.25)' });
     }
     if (safe) {
       // Только сцена: исходный слой, размеры и hit-box остаются полными.

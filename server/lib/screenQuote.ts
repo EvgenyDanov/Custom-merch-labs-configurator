@@ -11,10 +11,11 @@ import { variants } from '../../shared/sizing';
 import { sizeScale, layerExtent, isPrintable } from '../../shared/prints';
 import { screenGroupCrop } from './export';
 import { CUSTOM_FONT_ID } from '../../shared/textTypography';
-import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, scopedEffectCompatibility, screenEffectChoice, screenEffectChoices, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat, MIXED_APPLICATION_OVERLAP, mixedDtfPrice } from '../../shared/screenPricing';
 import { hasScreenLayers, isScreenLayer, layerApplication, printApplicationConflict } from '../../shared/printApplications';
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
+import { normalizedColorEffects, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
 
 export const SCREEN_SETTINGS_KEY='screen-printing-v1';
@@ -92,7 +93,7 @@ export function screenWorkBudget(project:Pick<Project,'layers'|'quantity'|'sizeQ
 export function screenPrintsPresent(product:Product,project:Project,price:PriceResponse,settings:ScreenPrintingSettings) {
   const wantsScreen=project.layers.some(l=>l.visible&&isScreenLayer(project,l));
   const wantsDtf=project.layers.some(l=>l.visible&&!isScreenLayer(project,l));
-  const conflict=printApplicationConflict(project);
+  const conflict=printApplicationConflict(project,screenEffectChoices(settings));
   if(conflict)throw new HttpError(422,conflict);
   const overlap=price.problems.find(problem=>problem.includes(MIXED_APPLICATION_OVERLAP));
   if(overlap)throw new HttpError(422,overlap);
@@ -102,7 +103,7 @@ export function screenPrintsPresent(product:Product,project:Project,price:PriceR
     const application=layerApplication(project,layer);
     if(application.technique!=='screen')continue;
     if(!settings.technologies.some(t=>t.enabled&&t.id===application.technology))throw new HttpError(422,'Выбранный тип краски временно недоступен. Выберите другой.');
-    const incompatible=effectCompatibility(settings,application.technology,application.effects);
+    const incompatible=scopedEffectCompatibility(settings,application.technology,application.effects,application.colorEffects??[]);
     if(incompatible)throw new HttpError(422,incompatible);
   }
   for(const row of variants(product,project).filter(r=>r.count>0)) {
@@ -115,6 +116,17 @@ export function screenPrintsPresent(product:Product,project:Project,price:PriceR
       throw new HttpError(422,'Не удалось подтвердить видимый принт для шелкографии. Переместите принт внутрь зоны или выберите ДТФ.'+sizeLabel);
     if(groups.some(g=>g.hasVisibleArtwork===undefined))
       throw new HttpError(422,'Не удалось проверить все нанесения. Упростите макет или повторите расчёт.');
+    // An order priced by hand may legitimately exceed the press limit, but
+    // must not silently apply an invalid/missing selected color region.
+    const scopedProblem=groups.find(g=>g.effectPlanProblem)?.effectPlanProblem;
+    if(scopedProblem)throw new HttpError(422,scopedProblem+sizeLabel);
+    for(const [index,layer] of row.project.layers.entries()){
+      const a=layerApplication(row.project,layer);
+      if(!layer.visible||a.technique!=='screen'||!a.colorEffects?.length)continue;
+      const proof=groups.find(g=>g.layerIndices.length===1&&g.layerIndices[0]===index);
+      if(!proof||proof.hasVisibleArtwork!==true||!proof.effectOperations?.length||!proof.analysis?.inks.some(ink=>ink.role==='ink'))
+        throw new HttpError(422,'Не удалось подтвердить области выбранных спецэффектов. Проверьте принт и повторите расчёт.'+sizeLabel);
+    }
     // New individual choices cannot quietly omit an entirely blank screen
     // group while accepting a different visible DTF/spot group.
     if(project.layers.some(l=>l.application!==undefined)&&groups.some(g=>!g.hasVisibleArtwork||g.analysis?.status==='empty'))
@@ -186,7 +198,7 @@ function groupGeometry(product:Product,project:Project,g:ScreenGroupPlan,layers:
     }
   }
   return JSON.stringify({width:mm(g.widthMm),height:mm(g.heightMm),fabric:project.color.toLowerCase(),technology:g.technology,
-    effects:[...g.effects].sort(),crop,layers:layers.map(l=>({type:l.type,
+    effects:[...g.effects].sort(),...(g.colorEffects?.length?{colorEffects:normalizedColorEffects(g.colorEffects)}:{}),crop,layers:layers.map(l=>({type:l.type,
       text:l.type==='text'?l.text:undefined,color:l.type==='text'?l.color:undefined,typography:l.typography,
       x:mm((l.cx-g.x0)*scale),y:mm((l.cy-g.y0)*scale),width:mm(l.width*scale),height:mm(l.height*scale),rotation:l.rotation}))});
 }
@@ -287,7 +299,9 @@ export class ScreenQuoteEngine {
       }catch{return manual('Исходное изображение не найдено.');}
     }
     if(totalPx>maxSourcePixels)return manual('Большой макет требует проверки технологом.');
-    let geometryKey:string;try{geometryKey=groupGeometry(row.product,row.project,group,layers);}catch{return manual('Не удалось проверить точную обрезку макета.');}
+    let geometryKey:string;
+    try{geometryKey=groupGeometry(row.product,row.project,{...group,colorEffects:undefined},layers);}
+    catch{return manual('Не удалось проверить точную обрезку макета.');}
     const customFonts=layers.some(l=>l.typography&&CUSTOM_FONT_ID.test(l.typography.font));
     const fontManifest=customFonts?this.db.getSetting('custom-typography-fonts-v1'):null;
     const key=checksum(JSON.stringify([bookKey,geometryKey,statKeys,fontManifest]));
@@ -297,11 +311,35 @@ export class ScreenQuoteEngine {
       options:{fabricHex:item.project.color,maxForms:settings.maxForms,book:settings.book,technology:group.technology}};
     const result=await this.enqueue(key,input,!customFonts);
     if(!result)return manual('Не удалось автоматически проанализировать макет. Проверит технолог.');
-    group.designKey=result.designKey;group.hasVisibleArtwork=result.visible;
+    // The source raster does not depend on scoped treatment. Reuse its bounded
+    // analysis cache, but derive an independent production identity including
+    // the exact selected effect modes and regions.
+    group.designKey=group.colorEffects?.length?checksum(JSON.stringify([result.designKey,normalizedColorEffects(group.colorEffects)])):result.designKey;
+    group.hasVisibleArtwork=result.visible;
     return result.analysis;
   }
 
-  async prices(items:QuoteItem[],pricing:Pricing,settings?:ScreenPrintingSettings):Promise<Map<string,PriceResponse>> {
+  private palettePlan(item:QuoteItem,settings:ScreenPrintingSettings,index?:number){
+    const project:Project={...item.project,quantity:1,
+      ...(item.project.sizeQuantities?{sizeQuantities:{[item.project.size]:1}}:{}),
+      ...(index!==undefined?{layers:item.project.layers.map((l,i)=>i===index?l:{...l,visible:false})}:{})};
+    const rows=variants(item.product,project).filter(r=>r.count>0);
+    const row=rows.find(r=>r.project.size===project.size)??rows[0];
+    const planning=planScreenGroups(item.product,project,settings,{mergeNearby:false,individualPalettes:true});
+    return {project,row,groups:planning.groups};
+  }
+  /** Optional, one-layer preview even before entering a quantity. The real
+   * order calculation remains unchanged and proof is required for every size. */
+  async palette(product:Product,project:Project,index:number,settings=getScreenSettings(this.db)):Promise<ScreenLayerPalette|null>{
+    const l=project.layers[index];
+    if(!l?.visible||!isScreenLayer(project,l)||!screenEnabledFor(product,settings))return null;
+    const item={id:project.id,product,project},plan=this.palettePlan(item,settings,index);
+    const row=plan.row,group=plan.groups.find(g=>g.layerIndices.length===1&&g.layerIndices[0]===index&&g.size===row?.project.size);
+    if(!row||!group)return null;
+    const analysis=await this.group(item,group,row,settings,checksum(JSON.stringify([settings.book,settings.maxForms])));
+    return group.hasVisibleArtwork===true?{layerId:l.id,layerIndex:index,analysis}:null;
+  }
+  async prices(items:QuoteItem[],pricing:Pricing,settings?:ScreenPrintingSettings,includePalettes=true):Promise<Map<string,PriceResponse>> {
     const output=new Map<string,PriceResponse>();
     const screen=items.filter(item=>isScreenProject(item.product,item.project));
     for(const item of items)if(!isScreenProject(item.product,item.project))output.set(item.id,calcPrice({...item,pricing,project:item.project.layers.some(l=>l.application!==undefined)?{...item.project,technique:printTechniqueName(item.product)}:item.project}));
@@ -352,11 +390,31 @@ export class ScreenQuoteEngine {
         chosen=alternatives;result=compared;
       }
     }
+    let paletteBudget=8;
+    for(const item of chosen){
+      const price=result.get(item.id)!;
+      if(!includePalettes||!screenEnabledFor(item.product,settings))continue;
+      const palettes:ScreenLayerPalette[]=[],indices=item.project.layers.flatMap((layer,i)=>layer.visible&&isScreenLayer(item.project,layer)?[i]:[]);
+      let plan:ReturnType<ScreenQuoteEngine['palettePlan']>|undefined;
+      for(const index of indices){
+        const layer=item.project.layers[index];
+        const existing=price.screenGroups?.find(g=>g.size===item.project.size&&g.layerIndices.length===1&&g.layerIndices[0]===index);
+        if(existing?.hasVisibleArtwork===true&&existing.analysis){palettes.push({layerId:layer.id,layerIndex:index,analysis:existing.analysis});continue;}
+        if(paletteBudget<=0||Date.now()>deadline||groupCount>maxGroups)continue;
+        plan??=this.palettePlan(item,settings);
+        const row=plan.row,group=plan.groups.find(g=>g.layerIndices.length===1&&g.layerIndices[0]===index&&g.size===row?.project.size);
+        if(!row||!group)continue;
+        paletteBudget--;
+        const analysis=await this.group(item,group,row,settings,bookKey);
+        if(group.hasVisibleArtwork===true)palettes.push({layerId:layer.id,layerIndex:index,analysis});
+      }
+      if(palettes.length)price.screenPalettes=palettes;
+    }
     for(const [id,price] of result)output.set(id,price);
     return output;
   }
-  async price(product:Product,project:Project,pricing:Pricing,settings?:ScreenPrintingSettings) {
+  async price(product:Product,project:Project,pricing:Pricing,settings?:ScreenPrintingSettings,includePalettes=true) {
     if(!isScreenProject(product,project))return calcPrice({product,project:project.layers.some(l=>l.application!==undefined)?{...project,technique:printTechniqueName(product)}:project,pricing});
-    return (await this.prices([{id:project.id,product,project}],pricing,settings)).get(project.id)!;
+    return (await this.prices([{id:project.id,product,project}],pricing,settings,includePalettes)).get(project.id)!;
   }
 }

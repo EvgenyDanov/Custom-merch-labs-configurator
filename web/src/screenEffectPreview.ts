@@ -3,11 +3,14 @@ import type { Layer, Project } from '../../shared/types';
 import { layerApplication } from '../../shared/printApplications';
 import { getScreenEffectVisual, type ScreenEffectSetting, type ScreenEffectVisual } from '../../shared/screenSettings';
 import { layerExtent } from '../../shared/prints';
-import { enhanceFluorescentRaster, fluorescentWeight } from '../../shared/fluorescentPreview';
+import { enhanceFluorescentRaster, enhanceFluorescentPixel, fluorescentWeight } from '../../shared/fluorescentPreview';
+import { createScreenColorClassifier, createScreenColorCoverage, resolveScreenColorTargets, isFluorescentSourceColor } from '../../shared/screenColorEffects';
+import type { ScreenInk } from '../../shared/screenAnalysis';
 import { puffHeightField, type PuffHeight } from './puffGeometry';
 
 export type EffectCatalog = readonly Pick<ScreenEffectSetting,'id'|'visual'|'enabled'>[];
-export type EffectRecipe = { surface: [number,number,number,number]; accent: [number,number,number,number]; tint?: {color:string; amount:number}; fluorescent?:number; fluorescentOnly?:boolean; reflectiveOnly?:boolean };
+type EffectiveVisual=ScreenEffectVisual&{replaceTint?:boolean};
+export type EffectRecipe = { surface: [number,number,number,number]; accent: [number,number,number,number]; tint?: {color:string; amount:number; fixed?:boolean; anchor?:string}; fluorescent?:number; fluorescentOnly?:boolean; reflectiveOnly?:boolean; regions?:{inks:readonly ScreenInk[]; recipes:Record<string,EffectRecipe>; fallback:EffectRecipe} };
 const NOTHING: EffectRecipe = {surface:[0,0,0,0],accent:[0,0,0,0]};
 const unit=(n:number)=>Math.min(1,Math.max(0,Number.isFinite(n)?n:0));
 const q=(n:number)=>Math.round(unit(n)*255);
@@ -43,7 +46,7 @@ function reflectiveByteWeight(r:number,g:number,b:number){
 /** Packed non-color data, intentionally independent of production colors or tariffs.
  * Surface = premultiplied roughness, metalness, print strength, foam; accent = relief,
  * emission, glitter, retroreflection. Zero everywhere outside the visible artwork. */
-export function combinePrintEffects(visuals: readonly ScreenEffectVisual[]): EffectRecipe {
+export function combinePrintEffects(visuals: readonly EffectiveVisual[]): EffectRecipe {
   const active=visuals.filter(v=>unit(v.intensity)>0);
   if(!active.length)return NOTHING;
   const strength=Math.max(...active.map(v=>unit(v.intensity)));
@@ -53,26 +56,146 @@ export function combinePrintEffects(visuals: readonly ScreenEffectVisual[]): Eff
   return {
     surface:[q(rough*strength),q(max(v=>v.kind==='foil'?1:v.kind==='metallic'?.83:v.kind==='glitter'?.48:0)),q(strength),q(max(v=>v.kind==='puff'?v.relief:0))],
     accent:[q(max(v=>v.relief)),q(max(v=>v.kind==='glow'?1:0)),q(max(v=>v.kind==='glitter'?1:0)),q(max(v=>v.kind==='reflective'?1:0))],
-    ...(tint?{tint:{color:tint.color!,amount:unit(tint.intensity)}}:{}),
+    ...(tint?{tint:{color:tint.color!,amount:tint.replaceTint?1:unit(tint.intensity),...(tint.replaceTint?{fixed:true}:{})}}:{}),
     ...(active.every(v=>v.kind==='reflective')?{reflectiveOnly:true}:{}),
     ...(active.every(v=>v.kind==='fluorescent')?{fluorescentOnly:true}:{}),
     ...(max(v=>v.kind==='fluorescent'?1:0)>0?{fluorescent:max(v=>v.kind==='fluorescent'?1:0)}:{})
   };
 }
-export function effectRecipeForLayer(layer:Layer,legacy:Pick<Project,'technique'|'screenPrinting'>,catalog:EffectCatalog):EffectRecipe {
+/** Global summary establishes resource budgets; regional recipes determine actual pixels.
+ * Only source-color classes (never Pantone display RGB) select a region. */
+export function effectRecipeForLayer(layer:Layer,legacy:Pick<Project,'technique'|'screenPrinting'>,catalog:EffectCatalog,inks:readonly ScreenInk[]=[]):EffectRecipe {
   const application=layerApplication(legacy,layer);
   if(application.technique!=='screen')return NOTHING;
-  return combinePrintEffects(application.effects.map(id=>getScreenEffectVisual(catalog.find(e=>e.id===id)??{id})));
+  const visual=(id:string)=>getScreenEffectVisual(catalog.find(e=>e.id===id)??{id});
+  const base=new Map<string,EffectiveVisual>(application.effects.map(id=>[id,visual(id)]));
+  const selected=new Map<string,Map<string,EffectiveVisual>>();
+  const choices=application.colorEffects??[];
+  // Validate persisted anchors together, otherwise distinct stale selectors
+  // could each independently resolve to the same new color and silently
+  // merge incompatible previews. Keep whole/legacy scopes while correcting.
+  const explicit=[...new Set(choices.flatMap(choice=>choice.colors??[]))];
+  const validTargets=!explicit.length||(!resolveScreenColorTargets({effectId:'scope',mode:'overlay',colors:explicit},inks).missing.length);
+  for(const choice of choices){
+    const effect=catalog.find(e=>e.id===choice.effectId);
+    // Unavailable/unknown scoped effects or absent color analysis never bleed
+    // onto an entire design. Old whole-print choices retain their behavior.
+    if(!effect?.enabled)continue;
+    const v:EffectiveVisual=visual(choice.effectId);
+    if(choice.mode!=='replace')delete v.color; // modifiers and clear overlays preserve base pigment
+    else if(v.color)v.replaceTint=true; // a material replacement does not blend the former pigment hue
+    // Whole scoped preview is possible before analysis, but after a palette
+    // arrives use the same actual ink regions and densities as the reference
+    // mask (never turn exposed underbase/white substrate into a new coating).
+    // Fluorescent materials additionally require an eligible chromatic key.
+    const fluorescent=v.kind==='fluorescent';
+    if(choice.colors===undefined&&!inks.length){base.set(choice.effectId,v);continue;}
+    if(!inks.length||choice.colors!==undefined&&!validTargets)continue;
+    const targets=resolveScreenColorTargets(choice,inks);
+    const colors=fluorescent?targets.colors.filter(isFluorescentSourceColor):targets.colors;
+    if(fluorescent&&choice.colors!==undefined&&colors.length!==targets.colors.length)continue;
+    for(const key of colors){
+      let region=selected.get(key);
+      if(!region){region=new Map();selected.set(key,region);}
+      region.set(choice.effectId,v);
+    }
+  }
+  const fallback=combinePrintEffects([...base.values()]);
+  if(!selected.size)return fallback;
+  const recipes:Record<string,EffectRecipe>=Object.create(null);
+  const summary=[...base.values()];
+  for(const [color,visuals] of selected){
+    const recipe=recipes[color]=combinePrintEffects([...new Map([...base,...visuals]).values()]);
+    if(recipe.tint?.fixed&&inks.some(ink=>ink.sourceHex.toLowerCase()===color&&ink.tonalRole))recipe.tint.anchor=color;
+    summary.push(...visuals.values());
+  }
+  return {...combinePrintEffects(summary),regions:{inks,recipes,fallback}};
+}
+/** Display only a cyan selection wash; preserve alpha and use original source
+ * class before changing any preview RGB. Used in 2D and 3D without production edits. */
+export function applyPreviewRaster(rgba:Uint8Array|Uint8ClampedArray,recipe:EffectRecipe=NOTHING,highlight?:{color:string;inks:readonly ScreenInk[]}):void {
+  const inks=recipe.regions?.inks??highlight?.inks;
+  const classify=inks?.length?createScreenColorClassifier(inks):undefined;
+  const coverage=inks?.length?createScreenColorCoverage(inks):undefined;
+  const target=highlight&&resolveScreenColorTargets({effectId:'highlight',mode:'overlay',colors:[highlight.color]},highlight.inks).colors[0];
+  const separateHighlight=highlight&&inks!==highlight.inks?createScreenColorClassifier(highlight.inks):undefined;
+  const highlightCoverage=highlight&&inks!==highlight.inks?createScreenColorCoverage(highlight.inks):coverage;
+  const tints=new Map<string,[number,number,number]>();
+  const rgbFor=(color:string)=>{let rgb=tints.get(color);if(!rgb){rgb=[1,3,5].map(n=>parseInt(color.slice(n,n+2),16)) as [number,number,number];tints.set(color,rgb);}return rgb;};
+  function transform(i:number,p:EffectRecipe,r:number,g:number,b:number){
+    if(p.fluorescent)enhanceFluorescentPixel(rgba,i,p.fluorescent);
+    if(p.tint){
+      const rgb=rgbFor(p.tint.color);
+      // Fixed-color replacements remove the previous hue even when metalness
+      // or specular strength are below one. Within a tonal family, retain a
+      // bounded lightness modulation instead of flattening its texture.
+      let shade=1;
+      if(p.tint.anchor){
+        const anchor=rgbFor(p.tint.anchor),l=.2126*r+.7152*g+.0722*b,ref=.2126*anchor[0]+.7152*anchor[1]+.0722*anchor[2];
+        shade=Math.max(.35,Math.min(1.2,(l+18)/(ref+18)));
+      }
+      for(let j=0;j<3;j++)rgba[i+j]=Math.round(rgba[i+j]*(1-p.tint.amount)+rgb[j]*shade*p.tint.amount);
+    }
+  }
+  for(let i=0;i+3<rgba.length;i+=4){
+    if(!rgba[i+3])continue;
+    const r=rgba[i],g=rgba[i+1],b=rgba[i+2];
+    const color=classify?.(r,g,b);
+    const region=recipe.regions?.recipes[color??''];
+    const amount=region?(coverage?.(r,g,b,color)??1):0;
+    const fallback=recipe.regions?.fallback??recipe;
+    if(region&&amount>0){
+      transform(i,region,r,g,b);
+      if(amount<1){
+        const rr=rgba[i],gg=rgba[i+1],bb=rgba[i+2];
+        rgba[i]=r;rgba[i+1]=g;rgba[i+2]=b;transform(i,fallback,r,g,b);
+        rgba[i]=Math.round(rr*amount+rgba[i]*(1-amount));rgba[i+1]=Math.round(gg*amount+rgba[i+1]*(1-amount));rgba[i+2]=Math.round(bb*amount+rgba[i+2]*(1-amount));
+      }
+    }else transform(i,fallback,r,g,b);
+    const highlightedColor=separateHighlight?separateHighlight(r,g,b):color;
+    if(target&&target===highlightedColor){
+      // Selection density follows the exact same regional mask as the
+      // production estimate. It is not a reduction in source alpha.
+      const h=.68*(highlightCoverage?.(r,g,b,highlightedColor)??1);
+      rgba[i]=Math.round(rgba[i]*(1-h)+8*h);rgba[i+1]=Math.round(rgba[i+1]*(1-h)+205*h);rgba[i+2]=Math.round(rgba[i+2]*(1-h)+255*h);
+    }
+  }
 }
 export const hasPrintEffect=(recipe:EffectRecipe)=>recipe.surface[2]>0;
 
 /** Source-over same alpha and layer order as the color painter. Ordinary prints erase
  * effect channels below them, while transparent holes preserve underlying effects. */
-export function blendEffectMask(surface:Uint8Array,accent:Uint8Array,stride:number,mask:Uint8ClampedArray,w:number,h:number,x:number,y:number,recipe:EffectRecipe,fluorescent?:Uint8Array) {
-  const values=recipe.surface, extras=recipe.accent;
+export function blendEffectMask(surface:Uint8Array,accent:Uint8Array,stride:number,mask:Uint8ClampedArray,w:number,h:number,x:number,y:number,layerRecipe:EffectRecipe,fluorescent?:Uint8Array) {
+  const classify=layerRecipe.regions?createScreenColorClassifier(layerRecipe.regions.inks):undefined;
+  const coverage=layerRecipe.regions?createScreenColorCoverage(layerRecipe.regions.inks):undefined;
+  const fallback=layerRecipe.regions?.fallback??layerRecipe;
   for(let row=0; row<h; row++)for(let col=0; col<w; col++){
     const source=(row*w+col)*4,a=mask[source+3];if(!a)continue;
+    const r=mask[source],g=mask[source+1],b=mask[source+2],color=classify?.(r,g,b);
+    const region=layerRecipe.regions?.recipes[color??''];
+    const amount=region?(coverage?.(r,g,b,color)??1):0;
+    const recipe=region&&amount>0?region:fallback;
+    const values=recipe.surface, extras=recipe.accent;
     const i=((row+y)*stride+col+x)*4;
+    if(region&&amount>0&&amount<1){
+      // Halftone density scales only the selected coating, NOT source alpha:
+      // unprinted/ordinary opaque source still properly occludes lower layers.
+      const pigment=extras[3]||fallback.accent[3]?reflectiveByteWeight(r,g,b):0;
+      const fluor=recipe.fluorescent||fallback.fluorescent?fluorescentWeight(r,g,b):0;
+      const sf=extras[3]?(recipe.reflectiveOnly?pigment:1):(recipe.fluorescentOnly?fluor:1);
+      const bf=fallback.accent[3]?(fallback.reflectiveOnly?pigment:1):(fallback.fluorescentOnly?fluor:1);
+      for(let j=0;j<4;j++){
+        const af=extras[3]?(j===3?pigment:1):(recipe.fluorescentOnly?fluor:1);
+        const baf=fallback.accent[3]?(j===3?pigment:1):(fallback.fluorescentOnly?fluor:1);
+        const s=values[j]*sf*amount+fallback.surface[j]*bf*(1-amount);
+        const e=extras[j]*af*amount+fallback.accent[j]*baf*(1-amount);
+        surface[i+j]=Math.round((s*a+surface[i+j]*(255-a))/255);
+        accent[i+j]=Math.round((e*a+accent[i+j]*(255-a))/255);
+      }
+      if(fluorescent){const value=q(fluor*((recipe.fluorescent??0)*amount+(fallback.fluorescent??0)*(1-amount))),n=i/4;
+        fluorescent[n]=a===255?value:Math.round((value*a+fluorescent[n]*(255-a))/255);}
+      continue;
+    }
     const fluorPigment=recipe.fluorescent?fluorescentWeight(mask[source],mask[source+1],mask[source+2]):0;
     if(fluorescent){
       const value=q(fluorPigment*(recipe.fluorescent??0));
@@ -153,6 +276,15 @@ export class EffectPainter {
     local.putImageData(pixels,0,0);
     if(tint){local.save();local.globalCompositeOperation='source-atop';local.globalAlpha=tint.amount;
       local.fillStyle=tint.color;local.fillRect(0,0,box.w,box.h);local.restore();}
+    ctx.drawImage(canvas,box.x*piece.width/w,box.y*piece.height/h,box.w*piece.width/w,box.h*piece.height/h);
+  }
+  visual(ctx:CanvasRenderingContext2D,layer:Layer,piece:PieceSize,w:number,h:number,draw:Draw,recipe:EffectRecipe=NOTHING,highlight?:{color:string;inks:readonly ScreenInk[]}) {
+    const item=this.raster(layer,piece,w,h,draw);
+    if(!item)return;
+    const {box,canvas,ctx:local}=item;
+    const pixels=local.getImageData(0,0,box.w,box.h);
+    applyPreviewRaster(pixels.data,recipe,highlight);
+    local.putImageData(pixels,0,0);
     ctx.drawImage(canvas,box.x*piece.width/w,box.y*piece.height/h,box.w*piece.width/w,box.h*piece.height/h);
   }
   mask(layer:Layer,piece:PieceSize,target:EffectMaps,draw:Draw,recipe:EffectRecipe,clip?:Path2D) {

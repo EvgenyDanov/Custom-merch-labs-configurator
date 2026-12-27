@@ -4,7 +4,8 @@ import { gridProblem, sizedProduct } from '../../shared/sizing';
 import { printSafeZone } from '../../shared/printSafeZone';
 import { isDarkColor } from '../../shared/colors';
 import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
-import { effectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { scopedEffectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { normalizedColorEffects, type ScreenColorEffect } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -26,7 +27,7 @@ export function sanitizeLayerApplication(raw: unknown, settings:ScreenPrintingSe
     if(Object.keys(value).some(k=>k!=='technique'))throw invalid();
     return {technique:'dtf'};
   }
-  if(value.technique!=='screen'||Object.keys(value).some(k=>!['technique','technology','effects'].includes(k)))throw invalid();
+  if(value.technique!=='screen'||Object.keys(value).some(k=>!['technique','technology','effects','colorEffects'].includes(k)))throw invalid();
   const technology=value.technology as ScreenTechnology;
   const old=previous?.technique==='screen'?previous:undefined;
   if(!['plastisol','water','discharge'].includes(technology)||
@@ -37,10 +38,35 @@ export function sanitizeLayerApplication(raw: unknown, settings:ScreenPrintingSe
     typeof e!=='string'||e.length>64||(!screenEffectChoice(settings,e)?.enabled&&!old?.effects?.includes(e))))
     throw new HttpError(400,'Проверьте спецэффекты принта.');
   const sorted=(effects as string[]).slice().sort();
-  const conflict=effectCompatibility(settings,technology,sorted);
-  const unchanged=old?.technology===technology&&JSON.stringify([...(old.effects??[])].sort())===JSON.stringify(sorted);
+  // An omitted field from an older client must not erase a saved selective
+  // treatment. The current client explicitly sends [] when removing them.
+  const requested=value.colorEffects===undefined?(old?.colorEffects??[]):value.colorEffects;
+  const invalidScoped=()=>new HttpError(400,'Проверьте спецэффекты выбранных цветов.');
+  if(!Array.isArray(requested)||requested.length>16)throw invalidScoped();
+  let targetCount=0;
+  const parsed:ScreenColorEffect[]=[];
+  for(const entry of requested){
+    if(!entry||typeof entry!=='object'||Array.isArray(entry)||
+      Object.keys(entry).some(k=>!['effectId','mode','colors'].includes(k))||
+      typeof entry.effectId!=='string'||!entry.effectId||entry.effectId.length>64||
+      !['modify','replace','overlay'].includes(entry.mode))throw invalidScoped();
+    let colors:string[]|undefined;
+    if(entry.colors!==undefined){
+      if(!Array.isArray(entry.colors)||!entry.colors.length||entry.colors.length>32||entry.colors.some((c:unknown)=>typeof c!=='string'||!HEX.test(c)))throw invalidScoped();
+      colors=entry.colors.map((c:string)=>c.toLowerCase());
+      targetCount+=colors!.length;
+      if(new Set(colors).size!==colors!.length||targetCount>128)throw invalidScoped();
+    }
+    parsed.push({effectId:entry.effectId,mode:entry.mode,...(colors?{colors}:{})});
+  }
+  const scoped=normalizedColorEffects(parsed),oldScoped=normalizedColorEffects(old?.colorEffects);
+  const unchanged=old?.technology===technology&&JSON.stringify([...(old.effects??[])].sort())===JSON.stringify(sorted)&&JSON.stringify(oldScoped)===JSON.stringify(scoped);
+  // Reject unknown IDs in new selections. Historical disabled/removed
+  // choices remain openable for correction, just as their legacy equivalents.
+  if(!unchanged&&scoped.some(e=>!screenEffectChoice(settings,e.effectId)?.enabled))throw invalidScoped();
+  const conflict=scopedEffectCompatibility(settings,technology,sorted,scoped);
   if(conflict&&!unchanged)throw new HttpError(422,conflict);
-  return {technique:'screen',technology,...(sorted.length?{effects:sorted}:{})};
+  return {technique:'screen',technology,...(sorted.length?{effects:sorted}:{}),...(scoped.length?{colorEffects:scoped}:{})};
 }
 
 export function sanitizeColors(raw: unknown): ColorOption[] {

@@ -123,7 +123,7 @@ export interface Pattern {
 
 /** Per-print choice. Absent in older designs: use project-level legacy settings. */
 /** Effect IDs identify effective choices, including the stable IDs of color variants. */
-export type PrintApplication = { technique: 'dtf' } | { technique: 'screen'; technology: import('./screenSettings').ScreenTechnology; effects?: string[] };
+export type PrintApplication = { technique: 'dtf' } | { technique: 'screen'; technology: import('./screenSettings').ScreenTechnology; effects?: string[]; colorEffects?: import('./screenColorEffects').ScreenColorEffect[] };
 
 export interface Layer {
   id: string;
@@ -270,6 +270,8 @@ export interface PriceResponse {
   dtfGroups?: DtfGroupPlan[];
   /** Immutable plan of a new screen-printing quote/order (not the legacy area price). */
   screenGroups?: import('./screenPricing').ScreenGroupPlan[];
+  /** Per-source-layer visible ink palette for assigning scoped finishes. */
+  screenPalettes?: import('./screenColorEffects').ScreenLayerPalette[];
   /** null — прайс не настроен или посчитать нельзя; причины в problems. */
   price: PriceResult | null;
   problems: string[];

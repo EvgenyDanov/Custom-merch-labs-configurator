@@ -151,3 +151,7 @@
 .screen-settings .screen-effect-variant-fields,.screen-settings .screen-effect-variant-pricing {display:grid;gap:10px;min-width:0;padding-top:10px;}
 .screen-settings .screen-effect-variant-fields+.screen-effect-variant-fields {border-top:1px solid var(--line);}
 .screen-settings .screen-effect-variant-summary .screen-effect-badge[hidden] {display:none;}
+.screen-settings .screen-effect-mode-editor {display:grid;gap:10px;padding-top:12px;min-width:0;}
+.screen-settings .screen-effect-mode-choice {display:grid;gap:4px;min-width:0;}
+.screen-settings .screen-effect-mode-choice small {padding-left:24px;line-height:1.35;}
+.screen-settings .screen-effect-mode-editor .err:empty {display:none;}

@@ -2,14 +2,16 @@ import type { Layer, PriceResponse, PrintApplication, Project } from '../../shar
 import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { h } from './api';
 import { layerApplication, hasScreenLayers } from '../../shared/printApplications';
-import type { ScreenEffectVisual } from '../../shared/screenSettings';
+import { SCREEN_EFFECT_MODE_LABELS, scopedEffectChoiceCompatibility, type ScreenEffectVisual } from '../../shared/screenSettings';
+import { normalizedColorEffects, resolveScreenColorTargets, screenInkColors, isFluorescentSourceColor, type ScreenColorEffect, type ScreenEffectMode } from '../../shared/screenColorEffects';
+import type { ScreenInk } from '../../shared/screenAnalysis';
 import { DTF_NAME } from '../../shared/dtf';
 import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 
 // Only the public, deliberately small part of the server settings is sent here.
 export type ScreenTechnologyId='plastisol'|'water'|'discharge';
 export interface ScreenEquipment {widthMm:number;heightMm:number}
-export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];visual?:ScreenEffectVisual;familyId?:string;familyName?:string;variantName?:string;}
+export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];visual?:ScreenEffectVisual;familyId?:string;familyName?:string;variantName?:string;applicationModes?:ScreenEffectMode[];mergeReplacementColors?:boolean;incompatibilityScope?:'area'|'print';}
 export interface ScreenPublicSettings {
   enabled:boolean;
   equipment:ScreenEquipment;
@@ -71,7 +73,7 @@ export function screenInitialFit(shape:Shape,equipment:ScreenEquipment):number|n
   return Math.max(Math.min(1,maxFactor),minFactor);
 }
 export function screenGroupsReady(groups:readonly ScreenGroupPlan[]|undefined,sizes:readonly string[],strict=false):boolean {
-  return !!groups?.length&&groups.every(g=>g.hasVisibleArtwork!==undefined&&!!g.formatId&&(!strict||(g.hasVisibleArtwork===true&&g.analysis?.status!=='empty')))&&
+  return !!groups?.length&&groups.every(g=>!g.effectPlanProblem&&g.hasVisibleArtwork!==undefined&&!!g.formatId&&(!strict||(g.hasVisibleArtwork===true&&g.analysis?.status!=='empty')))&&
     sizes.every(size=>groups.some(g=>g.size===size&&g.hasVisibleArtwork===true&&g.analysis?.status!=='empty'));
 }
 /** Small order guidance: identical forms can share an actual production run across items. */
@@ -146,6 +148,63 @@ export function screenEffectProblem(effects:readonly ScreenPublicEffect[],id:str
   const conflict=chosen.find(other=>other!==id&&(effect.incompatibleWith?.includes(other)||effects.find(e=>e.id===other)?.incompatibleWith?.includes(id)));
   return conflict?'Несовместим с эффектом «'+(effects.find(e=>e.id===conflict)?.label??conflict)+'».':null;
 }
+/** The public catalog is deliberately free of tariff/accounting details.
+ * Scoped and legacy choices are validated together by the same catalog helper
+ * used by the server, not by the former whole-print conflict test. */
+export function screenScopedEffectProblem(catalog:readonly ScreenPublicEffect[],technology:ScreenTechnologyId,
+  legacy:readonly string[],assignments:readonly ScreenColorEffect[],inks?:readonly ScreenInk[]):string|null {
+  if(inks){
+    const explicit=[...new Set(assignments.flatMap(a=>a.colors??[]))];
+    if(explicit.length&&resolveScreenColorTargets({effectId:'preview',mode:'modify',colors:explicit},inks).missing.length)
+      return 'Некоторые выбранные цвета больше не обнаружены или совпали. Выберите область заново.';
+  }
+  if(inks)for(const a of assignments){
+    const material=catalog.find(e=>e.id===a.effectId);
+    if(material?.visual?.kind==='fluorescent'||(!material?.visual&&material?.id==='fluorescent')){
+      const {colors}=resolveScreenColorTargets(a,inks),eligible=colors.filter(isFluorescentSourceColor);
+      if(!eligible.length||a.colors!==undefined&&eligible.length!==colors.length)
+        return 'Для флуоресцентной краски выберите цветные области. Белый, серый и чёрный не имеют исходного неонового тона.';
+    }
+  }
+  const resolved=assignments.map(a=>{
+    if(a.colors===undefined||!inks)return a;
+    return {...a,colors:resolveScreenColorTargets(a,inks).colors};
+  });
+  const compatibility=scopedEffectChoiceCompatibility(catalog.map(effect=>({...effect,name:effect.label})),technology,legacy,resolved);
+  if(compatibility)return compatibility;
+  return null;
+}
+export function scopedAssignmentKey(a:ScreenColorEffect):string {
+  return JSON.stringify(normalizedColorEffects([a])[0]??a);
+}
+export function appendScopedEffect(catalog:readonly ScreenPublicEffect[],technology:ScreenTechnologyId,
+  legacy:readonly string[],existing:readonly ScreenColorEffect[],choice:ScreenColorEffect,editingKey?:string,legacyEditingId?:string,
+  inks?:readonly ScreenInk[]):{ok:true;effects:string[];colorEffects:ScreenColorEffect[]}|{ok:false;reason:string} {
+  if(editingKey!==undefined&&!existing.some(a=>scopedAssignmentKey(a)===editingKey))return {ok:false,reason:'Выбранный спецэффект уже изменён. Откройте настройки заново.'};
+  if(legacyEditingId!==undefined&&!legacy.includes(legacyEditingId))return {ok:false,reason:'Сохранённый спецэффект уже изменён. Откройте настройки заново.'};
+  if((choice.colors!==undefined&&!choice.colors.length))return {ok:false,reason:'Выберите хотя бы один цвет или весь принт.'};
+  // Merge only identical recipes. Distinct modes/variants remain independent and
+  // are validated per affected source region; never silently replace another.
+  const effects=legacy.filter(id=>id!==legacyEditingId);
+  const colorEffects=normalizedColorEffects([...existing.filter(a=>editingKey===undefined||scopedAssignmentKey(a)!==editingKey),choice]);
+  if(effects.length+colorEffects.length>16)return {ok:false,reason:'Можно выбрать не более 16 спецэффектов.'};
+  if(colorEffects.some(a=>(a.colors?.length??0)>32)||colorEffects.reduce((n,a)=>n+(a.colors?.length??0),0)>128)
+    return {ok:false,reason:'Слишком много цветовых назначений. Сократите число областей или выберите весь принт.'};
+  const reason=screenScopedEffectProblem(catalog,technology,effects,colorEffects,inks);
+  return reason?{ok:false,reason}:{ok:true,effects,colorEffects};
+}
+/** A new client must explicitly clear an optional persisted scoped field after
+ * Undo; omission is reserved for old clients incapable of editing this field. */
+export function retainScopedClearMarkers(next:Layer[],previous:readonly Layer[],legacy?:Pick<Project,'technique'|'screenPrinting'>):void {
+  const applied=new Set(previous.filter(l=>l.application?.technique==='screen'&&l.application.colorEffects!==undefined).map(l=>l.id));
+  for(const l of next)if(applied.has(l.id)){
+    // Undo may restore an actual pre-migration project layer. Resolve it
+    // against its restored piece rules (NOT the previous explicit choice).
+    // For such layers the server otherwise keeps the explicit saved app.
+    if(!l.application&&legacy)l.application=layerApplication(legacy,l);
+    if(l.application?.technique==='screen'&&l.application.colorEffects===undefined)l.application.colorEffects=[];
+  }
+}
 const fmt=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2});
 function swatch(hex:string,label:string) {
   return h('span',{class:'screen-ink-swatch',title:label,'aria-label':label,style:{backgroundColor:/^#[0-9a-f]{6}$/i.test(hex)?hex:'transparent'}});
@@ -154,20 +213,39 @@ export function screenInkDetails(group:ScreenGroupPlan) {
   const a=group.analysis;
   const node=h('div',{class:'screen-ink-details ym-hide-content'});
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
-  node.append(h('div',{class:'screen-ink-heading'},h('b',{},a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
+  node.append(h('div',{class:'screen-ink-heading'},h('b',{},group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
   if(a.mode==='tonal')node.append(h('div',{class:'muted small-t'},'Растровое нанесение · предварительный подбор форм'));
   if(group.effectNames?.length)node.append(h('div',{class:'muted small-t'},'Спецэффекты: '+group.effectNames.join(', ')));
-  if(a.status!=='ok'||a.reason)node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
+  if(group.formBreakdown){
+    const b=group.formBreakdown;
+    const parts=[b.ordinary?b.ordinary+' обычн.':null,b.underbase?b.underbase+' подложка':null,b.replacement?b.replacement+' замена':null,b.overlay?b.overlay+' поверх':null,b.extra?b.extra+' доп.':null].filter(Boolean);
+    node.append(h('div',{class:'screen-physical-forms'},h('b',{},`Формы: ${b.original} → ${b.total}`),h('span',{class:'muted small-t'},parts.join(' · '))));
+  }
+  if(group.effectOperations?.length)node.append(h('div',{class:'screen-effect-operations'},...group.effectOperations.map(op=>{
+    const named=screenInkColors(a);
+    const colors=op.colors.map(hex=>named.find(ink=>ink.sourceHex===hex)?.name||hex.toUpperCase());
+    const change=op.formsAdded-op.formsRemoved+op.extraForms;
+    return h('div',{class:'screen-effect-operation'},
+      h('strong',{},op.name),h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[op.mode]+(change?` · ${change>0?'+':''}${change} форм`:' · без доп. форм')),
+      h('span',{class:'screen-op-colors'},...op.colors.map((hex,i)=>swatch(hex,colors[i])),h('span',{class:'muted small-t'},colors.join(', '))));
+  })));
+  if(group.effectPlanProblem)node.append(h('div',{class:'warn small-t'},group.effectPlanProblem));
+  const reducedLimitOnly=a.status==='manual'&&!!a.reviewCodes?.length&&a.reviewCodes.every(code=>code==='form-limit')&&
+    group.formBreakdown&&group.formBreakdown.total<group.formBreakdown.original&&!group.formLimit&&!group.effectPlanProblem;
+  if((a.status!=='ok'||a.reason)&&!reducedLimitOnly)node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
+  if(reducedLimitOnly)node.append(h('div',{class:'muted small-t'},'После замены число форм укладывается в лимит оборудования.'));
   for(const ink of a.inks){
     const under=ink.role==='underbase';
+    const replacement=!under?group.effectOperations?.find(op=>op.mode==='replace'&&op.colors.includes(ink.sourceHex.toLowerCase())):undefined;
     node.append(h('div',{class:'screen-ink-row'},
       h('div',{class:'screen-ink-colors'},under?null:swatch(ink.sourceHex,'Исходный оттенок '+ink.sourceHex),
-        under?null:h('span',{class:'muted','aria-hidden':'true'},'→'),swatch(ink.hex,'Образец краски '+ink.hex)),
-      h('div',{class:'screen-ink-label'},h('strong',{},under?(ink.name||'Белая подложка'):ink.name||'Смесевая краска'),
+        under||replacement?null:h('span',{class:'muted','aria-hidden':'true'},'→'),replacement?null:swatch(ink.hex,'Образец краски '+ink.hex)),
+      h('div',{class:'screen-ink-label'},h('strong',{},under?(ink.name||'Белая подложка'):replacement?'Исходный цвет '+ink.sourceHex.toUpperCase():ink.name||'Смесевая краска'),
+        replacement?h('span',{class:'muted small-t'},'Заменяется эффектом «'+replacement.name+'»'):null,
         !under&&ink.tonalRole?h('span',{class:'muted small-t'},screenTonalRoleLabel(ink.tonalRole)):null,
-        !under&&h('span',{class:'muted small-t'},`${ink.sourceHex.toUpperCase()} → ${ink.hex.toUpperCase()}`)),
-      !under&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`)));
+        !under&&!replacement&&h('span',{class:'muted small-t'},`${ink.sourceHex.toUpperCase()} → ${ink.hex.toUpperCase()}`)),
+      !under&&!replacement&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`)));
   }
   if(a.inks.some(ink=>ink.role==='ink'&&ink.matchPercent!=null))node.append(h('div',{class:'muted small-t'},'Цвета и процент совпадения приблизительные. Реальный оттиск зависит от ткани и красок.'));
   return node;

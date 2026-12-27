@@ -3,6 +3,10 @@
  * SCREEN_PREVIEW_PLAYWRIGHT=/path/to/node_modules/playwright \
  * SCREEN_PREVIEW_CHROMIUM=/path/to/chromium node --import tsx deploy/check-screen-preview.mjs
  * With locally available playwright, both environment variables may be omitted.
+ * For selective effects, use separate small WebGL checks in a fresh browser:
+ * SCREEN_PREVIEW_SCOPED_ONLY=1 (materials, 2D/3D highlight, snapshot isolation);
+ * SCREEN_PREVIEW_SCOPED_DRAG_ONLY=1 (low/high rendering); or
+ * SCREEN_PREVIEW_SCOPED_RESTORE_ONLY=1 (source/geometry/resource restoration).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,6 +22,9 @@ import { matchMeshesToPieces } from '../server/lib/shapeMatch.ts';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require=createRequire(import.meta.url);
 const { chromium }=require(process.env.SCREEN_PREVIEW_PLAYWRIGHT||'playwright');
+const scopedDrag=process.env.SCREEN_PREVIEW_SCOPED_DRAG_ONLY==='1';
+const scopedRestore=process.env.SCREEN_PREVIEW_SCOPED_RESTORE_ONLY==='1';
+const scopedOnly=process.env.SCREEN_PREVIEW_SCOPED_ONLY==='1'||scopedDrag||scopedRestore;
 const glbPath=path.join(root,'examples','test-tshirt-clo.glb');
 const pieces=parsePatternSvg(fs.readFileSync(path.join(root,'examples','test-tshirt-clo-300dpi.svg'),'utf8'),{mmPerUnit:25.4/300}).pieces.map((p,i)=>({...p,id:`p${i+1}`,side:'other',glbKey:`k${i}`}));
 const bindings=matchMeshesToPieces(readGlbGeometry(fs.readFileSync(glbPath)),pieces).bindings;
@@ -35,15 +42,17 @@ const complexRanges=[['#12372a','#406958'],['#192e53','#60758f'],['#4d5f50','#a1
 const neonComplex='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><defs>'+complexRanges.map((range,i)=>`<linearGradient id="t${i}" x1="0" x2="1" y1="0" y2="1"><stop stop-color="${range[0]}"/><stop offset="1" stop-color="${range[1]}"/></linearGradient>`).join('')+'</defs>'+
   complexRanges.map((_,i)=>{const x=(i%3)*106.6,y=Math.floor(i/3)*90;return `<g transform="translate(${x} ${y})"><path d="M4 5H100V84H4Z M8 8H17V17H8Z" fill="url(#t${i})" fill-rule="evenodd"/><path d="M10 69L32 32 49 53 73 18 98 62V82H10Z" fill="url(#t${i})" opacity=".82" stroke="#131313" stroke-width="2"/><path d="M15 72L33 48 39 61 48 45 63 68 79 32 90 75" stroke="#090909" stroke-width="2" fill="none"/><path d="M13 25H27M13 28H23" stroke="#adadad" stroke-width="2" fill="none"/></g>`;}).join('')+'</svg>';
 
+const scopedColors=['#ff0000','#ffff00','#00ff00','#ffffff','#0000ff','#808080','#000000'];
+const scopedArt='<svg xmlns="http://www.w3.org/2000/svg" width="350" height="180">'+scopedColors.map((c,i)=>i===0?`<path fill="${c}" fill-rule="evenodd" d="M0 0H50V180H0Z M15 72H35V108H15Z"/>`:`<rect x="${i*50}" width="50" height="180" fill="${c}"/>`).join('')+'</svg>';
 const opaque='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180"><path d="M0 0 H240 V180 H0Z" fill="#050505"/><path d="M20 20 H220 V160 H20Z M38 38H202V142H38Z" fill="#e33125" fill-rule="evenodd"/><circle cx="120" cy="90" r="30" fill="#b9c9dd"/></svg>';
 const server=await createServer({configFile:path.join(root,'web','vite.config.ts'),server:{host:'localhost',port:0,strictPort:true,hmr:false,ws:false,watch:null},clearScreen:false});
 let browser;
 try{
   await server.listen();const port=server.httpServer.address().port;console.log('Preview test server',port,(await fetch(`http://localhost:${port}/src/preview3d.ts`)).status);
   browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,headless:true,args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.SCREEN_PREVIEW_HARDWARE==='1'?[]:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'])]});
-  const page=await browser.newPage({viewport:{width:720,height:700}});
+  const page=await browser.newPage({viewport:scopedOnly?{width:500,height:500}:{width:720,height:700}});
   let errors=[],warnings=[];page.on('pageerror',err=>errors.push(String(err)));page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.log('Browser error:',m.text().slice(0,2000));}if(m.type()==='warning')warnings.push(m.text());});
-  await page.route('**/effect-test.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><body style="background:#20242a;margin:0"><div id="p" style="position:relative;width:720px;height:700px"></div></body>'}));
+  await page.route('**/effect-test.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><body style="background:#20242a;margin:0"><div id="p" style="position:relative;width:'+ (scopedOnly?500:720) +'px;height:'+ (scopedOnly?500:700) +'px"></div></body>'}));
   // Dev CSS transforms import the HMR client. This isolated browser test does
   // not use a WebSocket; implement only the CSS/hot-context hooks, no app code.
   await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:`export function updateStyle(id,css){let s=document.querySelector('style[data-test-vite-id="'+CSS.escape(id)+'"]');if(!s){s=document.createElement('style');s.dataset.testViteId=id;document.head.append(s);}s.textContent=css;} export function removeStyle(){} export function createHotContext(){return {accept(){},dispose(){},prune(){},on(){},send(){},invalidate(){},data:{}};} export function injectQuery(u){return u;}`}));
@@ -53,6 +62,7 @@ try{
   await page.route('**/uploads/reflective-city.svg',r=>r.fulfill({contentType:'image/svg+xml',body:reflectiveCity}));
   await page.route('**/uploads/neon.svg',r=>r.fulfill({contentType:'image/svg+xml',body:neon}));
   await page.route('**/uploads/neon-complex.svg',r=>r.fulfill({contentType:'image/svg+xml',body:neonComplex}));
+  await page.route('**/uploads/scoped.svg',r=>r.fulfill({contentType:'image/svg+xml',body:scopedArt}));
   await page.route('**/uploads/opaque.svg',r=>r.fulfill({contentType:'image/svg+xml',body:opaque}));
   page.on('requestfailed',r=>console.log('Failed request',r.url(),r.failure()));page.on('response',r=>{if(r.status()>=400)console.log('Failed response',r.status(),r.url());});
   await page.goto(`http://localhost:${port}/effect-test.html`);
@@ -91,10 +101,84 @@ try{
     assert.ok(actual>=expected&&actual<=expected+(b.puffMeshes||0),`${label}: unbounded geometry resources (${actual}, expected ${expected}.. ${expected+(b.puffMeshes||0)})`);
   }
   function visualDifference(a,b,label){let n=0;for(let i=0;i<a.pixels.length;i+=4)if(a.pixels[i+3]>0&&b.pixels[i+3]>0&&Math.max(...[0,1,2].map(j=>Math.abs(a.pixels[i+j]-b.pixels[i+j])))>12)n++;assert.ok(n>30,`${label}: effect absent (${n} pixels)`);return n;}
-  const baseline={front:await capture('front'),back:await capture('back')};
-  const darkBaseline={front:await capture('front',true),back:await capture('back',true)};
+  const baseline=scopedOnly?null:{front:await capture('front'),back:await capture('back')};
+  const darkBaseline=scopedOnly?null:{front:await capture('front',true),back:await capture('back',true)};
   const assign=effects=>page.evaluate(effects=>window.assignFixtureEffects(effects),effects);
   const mix=['reflective','glow','puff','foil'];
+  if(scopedOnly){
+    const choices=[{effectId:'puff',mode:'modify',colors:[scopedColors[0]]},{effectId:'foil',mode:'replace',colors:[scopedColors[1]]},{effectId:'foil-silver',mode:'replace',colors:[scopedColors[2]]},{effectId:'glow',mode:'overlay',colors:[scopedColors[3]]},{effectId:'fluorescent',mode:'replace',colors:[scopedColors[4]]},{effectId:'reflective',mode:'overlay',colors:[scopedColors[5]]}];
+    const palette={layerId:'0',layerIndex:0,analysis:{status:'ok',inks:scopedColors.map(sourceHex=>({role:'ink',sourceHex,hex:'#9f9faf',name:'Shared displayed swatch',coverage:100/scopedColors.length,matchPercent:null,deltaE:null}))}};
+    await page.evaluate(async()=>{const p=window.previewHarness,{getImage}=await import('/src/api.ts');window.fixtureLayers=window.fixtureLayers.map((l,i)=>i===0?{...l,file:'scoped.svg',rotation:0,application:{technique:'dtf'}}:{...l,visible:false,application:{technique:'dtf'}});p.setLayers(window.fixtureLayers);const until=performance.now()+8000;while(!getImage('scoped.svg')&&performance.now()<until)await new Promise(r=>setTimeout(r,40));if(!getImage('scoped.svg'))throw new Error('Scoped fixture not loaded');});
+    const source=await capture('front');
+    const readTextures=()=>page.evaluate(()=>{const p=window.previewHarness,l=window.fixtureLayers[0],piece=p.product.pieces.find(x=>x.id===l.pieceId),z=p.printZones.find(x=>x.pieceId===l.pieceId),maps=z.fullEffects;
+      const sample=(band,vertical=.25)=>({x:l.cx-l.width/2+(band+.5)*l.width/7,y:l.cy-l.height/2+vertical*l.height});
+      const copy=document.createElement('canvas');copy.width=z.canvas.width;copy.height=z.canvas.height;const read=copy.getContext('2d',{willReadFrequently:true});read.drawImage(z.canvas,0,0);
+      const cpu=(x,y)=>[...read.getImageData(Math.round(x/piece.width*(copy.width-1)),Math.round(y/piece.height*(copy.height-1)),1,1).data];
+      const material=(x,y)=>{if(!maps)return undefined;const i=(Math.round(y/piece.height*(maps.height-1))*maps.width+Math.round(x/piece.width*(maps.width-1)))*4;return {surface:[...maps.surface.image.data.subarray(i,i+4)],accent:[...maps.accent.image.data.subarray(i,i+4)],fluor:maps.fluorescent?.image.data[i/4],height:maps.puffHeight?.data[i/4]};};
+      const bytes=read.getImageData(0,0,copy.width,copy.height).data;let hash=2166136261;for(let i=0;i<bytes.length;i++)hash=Math.imul(hash^bytes[i],16777619);
+      return {hash:hash>>>0,patches:Array.from({length:7},(_,i)=>{const s=sample(i);return {rgb:cpu(s.x,s.y),...material(s.x,s.y)};}),hole:material(sample(0,.5).x,sample(0,.5).y),puffMeshes:p.printZones.reduce((n,z)=>n+(z.puffMeshes?.size??0),0)};});
+    const sourceTextures=await readTextures();
+    // Selective assignments cannot appear until the authoritative color palette
+    // is available. The previously loaded unrelated artwork must stay intact.
+    await page.evaluate(choices=>{const p=window.previewHarness;window.fixtureLayers[0].application={technique:'screen',technology:'plastisol',colorEffects:choices};p.setLayers(window.fixtureLayers);},choices);
+    assert.ok((await capture('front')).bytes.equals(source.bytes),'missing palette does not apply whole-print effect');
+    await page.evaluate(palette=>window.previewHarness.setScreenPalettes([palette]),palette);
+    const bound=await page.evaluate(palette=>{const p=window.previewHarness,old=p.layers,next=old.map((l,i)=>i===0?{...l,file:'new-upload-same-inks.svg'}:l);const oldCount=p.layerInks(old[0]).length;
+      p.layers=next;const stale=p.layerInks(next[0]).length;p.layers=old;
+      p.setScreenPalettes([palette],next);const beforeSetLayers=p.layerInks(old[0]).length;p.layers=next;const afterFresh=p.layerInks(next[0]).length;
+      p.layers=old;p.setScreenPalettes([palette],old);const restored=p.layerInks(old[0]).length;return {oldCount,stale,beforeSetLayers,afterFresh,restored};},palette);
+    assert.deepEqual(bound,{oldCount:7,stale:0,beforeSetLayers:0,afterFresh:7,restored:7},'fresh palette for replaced source with identical ink keys');
+    const selected=await capture('front'),texture=await readTextures();
+    console.log('Scoped rendered material samples:',JSON.stringify(texture));
+    assert.ok(selected.puffMeshes>0&&selected.puffTriangles>0,'selected puff builds actual raised geometry');
+    assert.ok(texture.patches[0].surface[3]>80&&texture.patches[0].surface[1]===0&&texture.patches[0].height>0);
+    assert.ok(texture.patches[1].surface[1]>200&&texture.patches[1].surface[3]===0&&texture.patches[1].rgb[0]>texture.patches[1].rgb[2]);
+    assert.ok(texture.patches[2].surface[1]>200&&texture.patches[2].surface[3]===0&&texture.patches[2].rgb[2]>texture.patches[2].rgb[1]);
+    assert.ok(texture.patches[3].accent[1]>100&&texture.patches[3].surface[3]===0);
+    assert.ok(texture.patches[4].fluor>50&&texture.patches[4].surface[3]===0);
+    assert.ok(texture.patches[5].accent[3]>25&&texture.patches[5].surface[3]===0);
+    assert.deepEqual(texture.patches[6].surface,[0,0,0,0]);assert.deepEqual(texture.patches[6].accent,[0,0,0,0]);
+    assert.deepEqual(texture.patches[6].rgb,sourceTextures.patches[6].rgb,'ordinary black region exact');
+    assert.deepEqual(texture.hole.surface,[0,0,0,0]);assert.deepEqual(texture.hole.accent,[0,0,0,0]);assert.equal(texture.hole.height,0);
+    assert.ok(selected.mem.textures<=source.mem.textures+3,'one packed map pair and optional fluorescence map');
+    sameSilhouette(source,selected,'scoped effects');visualDifference(source,selected,'scoped effects');
+    if(!scopedDrag&&!scopedRestore){
+    console.log('Scoped materials and silhouette verified; capturing snapshot.');
+    const identities=()=>page.evaluate(()=>{const p=window.previewHarness;return p.printZones.map(z=>({effect:z.fullEffects?.surface.uuid,accent:z.fullEffects?.accent.uuid,geometry:z.meshes.map(m=>m.geometry.uuid)}));});
+    const beforeHighlight=await identities();
+    const cleanSnapshot=await page.evaluate(()=>window.previewHarness.snapshot());
+    console.log('Clean scoped snapshot captured.');
+    await page.evaluate(()=>window.previewHarness.setScreenColorHighlight('0','#000000'));
+    console.log('Color highlight set.');
+    const highlighted=await capture('front'),highlightTex=await readTextures();assert.notDeepEqual(highlighted.bytes,selected.bytes);
+    assert.notDeepEqual(highlightTex.patches[6].rgb,texture.patches[6].rgb);
+    assert.deepEqual(highlightTex.patches.slice(0,6),texture.patches.slice(0,6),'3D selection tint touches only matching color');
+    assert.deepEqual(await identities(),beforeHighlight,'selection reuses packed maps and puff geometry');
+    console.log('3D highlight patch verified, checking snapshot isolation.');
+    assert.ok(await page.evaluate(()=>window.previewHarness.snapshot())===cleanSnapshot,'selection never leaks into saved snapshot');
+    assert.ok((await capture('front')).bytes.equals(highlighted.bytes),'selection restored after snapshot');
+    await page.evaluate(()=>window.previewHarness.setScreenColorHighlight(null));
+    assert.ok((await capture('front')).bytes.equals(selected.bytes),'selection clears exactly');
+    console.log('3D highlight and snapshot isolation verified.');
+    // Real Konva node source with the same color selection and no changed hitbox.
+    const twoD=await page.evaluate(async palette=>{const {Editor2D}=await import('/src/editor2d.ts');const p=window.previewHarness,el=document.createElement('div');Object.assign(el.style,{position:'absolute',left:'0',top:'0',width:'500px',height:'500px'});document.body.append(el);const e=new Editor2D(el);try{const layers=window.fixtureLayers;e.setProduct(p.product);e.setLayers(layers);const node=()=>e.nodes.get('0');const pixels=()=>{const c=document.createElement('canvas');c.width=350;c.height=180;const ctx=c.getContext('2d');ctx.drawImage(node().image(),0,0,350,180);return Array.from({length:7},(_,i)=>[...ctx.getImageData(i*50+25,45,1,1).data]);};const initial=pixels(),shape=[node().width(),node().height(),node().x(),node().y()];e.setScreenColorHighlight('0','#ffff00',palette.analysis.inks);const changed=pixels(),newShape=[node().width(),node().height(),node().x(),node().y()];e.setScreenColorHighlight(null);return {initial,changed,restored:pixels(),shape,newShape};}finally{e.dispose();el.remove();}},palette);
+    assert.deepEqual(twoD.initial.slice(2),twoD.changed.slice(2));assert.deepEqual(twoD.initial[0],twoD.changed[0]);assert.notDeepEqual(twoD.initial[1],twoD.changed[1]);assert.deepEqual(twoD.initial,twoD.restored);assert.deepEqual(twoD.shape,twoD.newShape);
+    console.log('2D highlight verified.');
+    }else if(scopedDrag){
+    console.log('Scoped materials verified; checking low/high re-render.');
+    await page.evaluate(()=>{const p=window.previewHarness;p.setInteracting(true);p.setLayers(window.fixtureLayers);});const low=await capture('front');assert.equal(low.puffMeshes,0,'drag uses optical relief');
+    await page.evaluate(()=>window.previewHarness.setInteracting(false));assert.ok((await capture('front')).bytes.equals(selected.bytes),'scoped drag restores full geometry and maps');
+    console.log('Scoped low/high-resolution transition verified.');
+    }
+    if(scopedRestore){
+      await page.evaluate(()=>{const p=window.previewHarness;window.fixtureLayers[0].application={technique:'dtf'};p.setLayers(window.fixtureLayers);p.setScreenPalettes([]);});const restored=await capture('front');let changed=0,maxDelta=0;for(let i=0;i<source.pixels.length;i++){const d=Math.abs(source.pixels[i]-restored.pixels[i]);if(d){changed++;maxDelta=Math.max(maxDelta,d);}}const restoredTextures=await readTextures();console.log('Scoped DTF restore diff:',{changed,maxDelta,mem:restored.mem,sourceMem:source.mem,puffMeshes:restored.puffMeshes,sourceTexture:sourceTextures.hash,restoredTexture:restoredTextures.hash});assert.equal(restoredTextures.hash,sourceTextures.hash,'original full color texture restored');assert.ok(restored.bytes.equals(source.bytes),'all scoped render operations restore ordinary source');assert.equal(restored.mem.textures,source.mem.textures);assert.equal(restored.puffMeshes,0);
+      console.log('Scoped DTF restore, original source, geometry and texture release verified.');
+    }
+    assert.equal(errors.length,0,errors.join('\n'));assert.equal(warnings.filter(w=>w.includes('Спецэффекты 3D недоступны')).length,0);
+    console.log(scopedRestore?'Scoped source and GPU restoration passed.':scopedDrag?'Scoped effects, selective geometry and low/high transition passed.':'Scoped effects, true raised selective geometry, original alpha, separate foil colors, 2D/3D highlight and snapshot isolation passed.');
+  }
+  if(scopedOnly){await page.evaluate(()=>window.previewHarness.dispose());}else{
+
   // Flashlight must expose the actual textile under the beam, even on black
   // garments. This is measured outside the print; the optical halo is not
   // counted as cloth illumination. Track both dark and light fabrics.
@@ -455,6 +539,7 @@ try{
   assert.deepEqual(await page.evaluate(()=>({available:window.previewHarness.effectsPreviewAvailable,dark:window.previewHarness.effectDarkPreview,warning:!document.querySelector('.preview-effects-status').hidden,notice:window.fallbackNotice})),{available:false,dark:false,warning:true,notice:1});
   assert.ok(warnings.some(w=>w.includes('Спецэффекты 3D недоступны')),'driver failure reported');
   await page.evaluate(()=>window.previewHarness.dispose());console.log('Custom shader failure recovery: full silhouette, original artwork, warning and dark-preview reset passed.');
+  }
   }
   }
   }

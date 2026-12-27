@@ -6,6 +6,7 @@ import { isApparel, printPricingMode } from '../../shared/productMode';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { createTechCard } from './techCard';
+import {buildScreenEffectRegions,type ScreenEffectRegion} from './screenEffectRegions';
 import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
 import { HttpError } from './guards';
@@ -132,6 +133,8 @@ export interface PrintFile {
   format?: string;
   /** Информация о красках из зафиксированного расчёта шелкографии. */
   screen?: NonNullable<PriceResponse['screenGroups']>[number];
+  /** Optional low-resolution reference only, never production films. */
+  effectRegions?:ScreenEffectRegion[];
   /** План конкретного размера в смешанном заказе, для списка файлов по технологиям. */
   mixedPlan?: DtfGroupPlan;
   /** Only supplied if a very large non-apparel layout is rasterized below 300 dpi. */
@@ -427,15 +430,33 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean,budget?:ArchiveBudg
     sizes.push(data);
     warnings.push(...data.warnings);
   }
+  // Freeze region previews from the same clipped artwork and saved effect plan.
+  // Limit work for large multi-size/multi-item orders; hash-equivalent rows reuse
+  // the same preview. Existing ordinary/DТФ files never take this extra path.
+  const regionBudget={remainingPixels:12_000_000,remainingFiles:64};
+  const regionCache=new Map<string,{name:string;regions:ScreenEffectRegion[]}>();
+  for(const size of sizes)for(const print of size.prints){
+    if(!print.screen?.effectOperations?.length)continue;
+    const key=JSON.stringify([print.name,print.screen.analysis?.inks,print.screen.effectOperations]);
+    let cached=regionCache.get(key);
+    if(!cached){
+      cached={name:String(regionCache.size+1).padStart(3,'0')+'_'+print.name.replace(/\.png$/i,''),regions:await buildScreenEffectRegions(print.thumbnail,print.screen,regionBudget)};
+      regionCache.set(key,cached);
+    }
+    print.effectRegions=cached.regions;
+  }
   const source=sizes[reference];
   const unique=[...new Set(warnings)];
   await card.render({...source,warnings:unique},sizes);
   const screenFiles=price.screenGroups!==undefined?sizes.flatMap(size=>size.prints.flatMap(p=>p.screen?
-    [{file:'prints/'+p.name,group:p.screen}]:[])):undefined;
+    [{file:'prints/'+p.name,group:p.screen,...(p.effectRegions?{effectRegions:p.effectRegions.map(r=>{
+      const key=JSON.stringify([p.name,p.screen!.analysis?.inks,p.screen!.effectOperations]);
+      return {operationIndex:r.operationIndex,width:r.width,height:r.height,...(r.bytes?{file:'effect-regions/'+regionCache.get(key)!.name+'_'+String(r.operationIndex+1).padStart(2,'0')+'.png'}:{note:r.note})};
+    })}:{})}]:[])):undefined;
   const mixedFiles=hasMixedPrintPlans(price)?sizes.flatMap(size=>size.prints.flatMap(p=>p.mixedPlan?
     [{file:'prints/'+p.name,technique:p.screen?'screen' as const:'dtf' as const,group:p.mixedPlan}]:[])):undefined;
   return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique,
-    ...(screenFiles!==undefined?{screenFiles}:{}),...(mixedFiles!==undefined?{mixedFiles}:{})};
+    ...(screenFiles!==undefined?{screenFiles}:{}),...(mixedFiles!==undefined?{mixedFiles}:{}),regionCache};
 }
 
 // В пределах проекта индексы однозначно задают исходные слои. При градации может
@@ -594,7 +615,7 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   opts={...opts,price};
   if(opts.maxArchiveBytes!==undefined&&(!Number.isSafeInteger(opts.maxArchiveBytes)||opts.maxArchiveBytes<=0))throw archiveBudgetExceeded();
   const budget=opts.maxArchiveBytes===undefined?undefined:{max:opts.maxArchiveBytes,used:0};
-  const { prints, pdf, warnings, preview, screenFiles, mixedFiles } = await prepare(opts, false,budget);
+  const { prints, pdf, warnings, preview, screenFiles, mixedFiles, regionCache } = await prepare(opts, false,budget);
   const zip = new JSZip();
   const sources=new Set<string>();
   for (const p of prints) {
@@ -611,8 +632,13 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   }
   if (price.dtfGroups!==undefined||price.screenGroups!==undefined) await addLayerOriginals(zip,opts,sources,budget);
   if(screenFiles!==undefined) {
+    for(const cached of regionCache.values())for(const region of cached.regions)if(region.bytes){
+      reserveArchive(budget,region.bytes.length);
+      zip.file('effect-regions/'+cached.name+'_'+String(region.operationIndex+1).padStart(2,'0')+'.png',region.bytes);
+    }
     const manifest=JSON.stringify({version:1,
       note:'Ориентировочный подбор красок. В prints — цветной макет, не цветоделённые маски. Перед печатью согласуйте краски и формы с дизайнером.',
+      ...(regionCache.size?{effectRegionsNote:'effect-regions — чёрные области с прозрачным фоном, только справочные маски выбора спецэффектов. Не являются фотоплёнками или готовым цветоделением.'}:{}),
       groups:screenFiles},null,2);
     reserveArchive(budget,Buffer.byteLength(manifest));
     zip.file('screen-printing.json',manifest);

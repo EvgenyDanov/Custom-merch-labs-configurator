@@ -1,0 +1,129 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import type {AddressInfo} from 'node:net';
+import {createCanvas} from '@napi-rs/canvas';
+import {createApp} from '../app';
+import {defaultScreenSettings, SCREEN_NAME} from '../../shared/screenSettings';
+import {DTF_NAME} from '../../shared/dtf';
+import {FIXED_SIZE} from '../../shared/productMode';
+import type {PriceResponse, Product, Project} from '../../shared/types';
+import type {ScreenColorEffect, ScreenLayerPalette} from '../../shared/screenColorEffects';
+
+const adminToken='scope-test-admin-token';
+const colors=['#ff0000','#00ff00','#0000ff','#ffff00','#ff00ff','#00ffff'];
+const contact={name:'Тест',phone:'+7 900 123-45-67',safeMarginMm:5};
+async function instance(t:import('node:test').TestContext){
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-test-scoped-'));
+  const ctx=createApp({dataDir,adminToken});
+  const server=ctx.app.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.close();ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  const req=(url:string,options:RequestInit={})=>fetch(base+url,options);
+  const send=(url:string,body:unknown,method='POST',admin=false)=>req(url,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});
+  async function json<T=any>(r:Response,status=200):Promise<T>{const obj=await r.json();assert.equal(r.status,status,JSON.stringify(obj));return obj;}
+  const settings=defaultScreenSettings();settings.enabled=true;settings.book=colors.map((hex,i)=>({name:'Test '+i,hex}));
+  settings.effects=settings.effects.map(e=>({...e,autoQuote:true,tariffExtraColors:0,perPrintRub:0,percent:0,extraForms:0}));
+  const save=async()=>json(await send('/api/admin/screen-printing',{settings},'PUT',true));await save();
+  const t0=new Date().toISOString(),piece=randomUUID();
+  const p:Product={id:randomUUID(),name:'Тестовое изделие',status:'draft',version:0,patternId:'',createdAt:t0,updatedAt:t0,productMode:'flat',sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:'dtf',printMarginMm:5,screenPrinting:{enabled:true},
+    pieces:[{id:piece,name:'Печать',side:'front',glbKey:'front',width:320,height:300,contour:[[0,0],[320,0],[320,300],[0,300]]}],sizes:[{name:FIXED_SIZE,scale:1}],colors:[{name:'Белый',hex:'#ffffff',dark:false}],fabric:ctx.db.getPricing().fabrics[0].name,techniques:[DTF_NAME],garmentRates:[100,90,80,70]};
+  ctx.db.insertProduct(p);const product=ctx.db.publishProduct(p,t0);
+  async function upload(fills:string[]){
+    const canvas=createCanvas(fills.length*30,40),c=canvas.getContext('2d');fills.forEach((hex,i)=>{c.fillStyle=hex;c.fillRect(i*30,0,30,40);});
+    const form=new FormData();form.set('file',new Blob([new Uint8Array(canvas.toBuffer('image/png'))],{type:'image/png'}),'scoped.png');
+    return (await json<{file:string}>(await req('/api/uploads',{method:'POST',body:form}))).file;
+  }
+  const layer=(file:string,colorEffects?:ScreenColorEffect[])=>({id:randomUUID(),type:'image' as const,file,pieceId:piece,cx:70,cy:100,width:50,height:50,rotation:0,visible:true,application:{technique:'screen' as const,technology:'plastisol' as const,...(colorEffects?{colorEffects}:{})}});
+  const design=(layers:ReturnType<typeof layer>[],quantity=100,color='#191919')=>({productId:p.id,productVersion:product.version,size:FIXED_SIZE,quantity,color,technique:SCREEN_NAME,layers});
+  return {...ctx,req,send,json,settings,save,product,upload,layer,design};
+}
+
+test('Scoped real raster: authoritative palette, modify/replace/overlay, save and clearing',async t=>{
+  const a=await instance(t),file=await a.upload(colors.slice(0,3)),layer=a.layer(file);
+  const base=a.design([layer]);
+  const original=await a.json<PriceResponse>(await a.send('/api/price',base));
+  assert.ok(original.price,JSON.stringify(original));assert.equal(original.screenGroups?.[0].forms,4);
+  const pal=original.screenPalettes?.[0];assert.equal(pal?.layerId,layer.id);assert.equal(pal?.layerIndex,0);
+  assert.deepEqual(pal?.analysis.inks.filter(i=>i.role==='ink').map(i=>i.sourceHex).sort(),colors.slice(0,3).sort());
+  const scoped:ScreenColorEffect[]=[{effectId:'puff',mode:'modify',colors:['#FF0000']},{effectId:'foil',mode:'replace',colors:['#00ff00']},{effectId:'gel',mode:'overlay',colors:['#0000ff']}];
+  const p=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',{...base,layers:[{...layer,application:{...layer.application,colorEffects:scoped}}]}),201);
+  assert.ok(p.price,JSON.stringify(p));assert.equal(p.screenGroups?.[0].forms,5);
+  assert.equal(p.screenGroups?.[0].formBreakdown?.underbase,1);assert.equal(p.screenGroups?.[0].formBreakdown?.overlay,1);
+  assert.equal(p.screenGroups?.[0].effectOperations?.length,3);assert.notEqual(original.screenGroups?.[0].designKey,p.screenGroups?.[0].designKey);
+  const saved=p.project.layers[0].application;assert.equal(saved?.technique,'screen');assert.equal(saved.colorEffects?.find(x=>x.effectId==='puff')?.colors?.[0],'#ff0000');
+  const opened=await a.json<{project:Project}&PriceResponse>(await a.req('/api/projects/'+p.project.id));assert.deepEqual(opened.project.layers[0].application,saved);
+  const order=await a.json(await a.send('/api/projects/'+p.project.id+'/order',contact),201);
+  const frozen=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(frozen&&'project' in frozen);assert.equal(frozen.price.screenGroups?.[0].forms,5);
+  assert.equal(frozen.price.screenPalettes,undefined);
+  const update=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects/'+p.project.id,base,'PUT'));
+  assert.deepEqual(update.project.layers[0].application,saved,'omitted new field preserved for old clients');
+  const cleared=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects/'+p.project.id,{...base,layers:[{...layer,application:{...layer.application,colorEffects:[]}}]},'PUT'));
+  assert.equal(cleared.project.layers[0].application?.technique,'screen');assert.equal(cleared.project.layers[0].application.colorEffects,undefined);assert.equal(cleared.screenGroups?.[0].forms,4);
+  assert.deepEqual(a.db.getStoredOrderSnapshot(order.orderId),frozen);
+});
+
+test('Scoped real raster: merged source palettes and zero quantity palette endpoint',async t=>{
+  const a=await instance(t),r=a.layer(await a.upload([colors[0]])),g={...a.layer(await a.upload([colors[1]])),cx:130};
+  const pr=a.design([r,g]);const quote=await a.json<PriceResponse>(await a.send('/api/price',pr));
+  assert.ok(quote.price);assert.equal(quote.screenPalettes?.length,2);
+  const inks=(palette:ScreenLayerPalette|undefined)=>palette?.analysis.inks.filter(i=>i.role==='ink').map(i=>i.sourceHex);
+  assert.deepEqual(inks(quote.screenPalettes?.find(x=>x.layerId===r.id)),[colors[0]]);
+  assert.deepEqual(inks(quote.screenPalettes?.find(x=>x.layerId===g.id)),[colors[1]]);
+  const zero={...pr,quantity:0};const pending=await a.json<PriceResponse>(await a.send('/api/price',zero));
+  assert.equal(pending.price,null);assert.deepEqual(inks(pending.screenPalettes?.find(x=>x.layerId===r.id)),[colors[0]]);
+  const exact=await a.json<{palette:ScreenLayerPalette|null}>(await a.send('/api/screen-printing/palette',{...zero,targetLayerId:g.id}));
+  assert.equal(exact.palette?.layerIndex,1);assert.deepEqual(inks(exact.palette??undefined),[colors[1]]);
+  const dtf={...zero,layers:[{...r,application:{technique:'dtf'}}],technique:DTF_NAME};
+  assert.equal((await a.json(await a.send('/api/screen-printing/palette',{...dtf,targetLayerId:r.id}))).palette,null);
+  assert.equal((await a.json<PriceResponse>(await a.send('/api/price',{...dtf,quantity:51}))).screenPalettes,undefined);
+});
+
+test('Scoped real raster: invalid targets cannot submit; fixed foil replacement can rescue physical limit',async t=>{
+  const a=await instance(t),layer=a.layer(await a.upload(colors)),pr=a.design([layer]);
+  const original=await a.json<PriceResponse>(await a.send('/api/price',pr));assert.equal(original.price,null);assert.equal(original.screenGroups?.[0].formLimit?.estimatedForms,7);
+  const replace=[{effectId:'foil',mode:'replace',colors:[colors[0],colors[1]]}];
+  const edit=(colorEffects:unknown)=>({...pr,layers:[{...layer,application:{...layer.application,colorEffects}}]});
+  const rescued=await a.json<PriceResponse>(await a.send('/api/price',edit(replace)));assert.ok(rescued.price,JSON.stringify(rescued));assert.equal(rescued.screenGroups?.[0].forms,6);assert.equal(rescued.screenGroups?.[0].formLimit,undefined);
+  const invalid=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',edit([{effectId:'puff',mode:'modify',colors:['#123456']} ])),201);
+  assert.ok(invalid.screenGroups?.[0].effectPlanProblem);assert.equal(invalid.price,null);
+  assert.equal((await a.send('/api/projects/'+invalid.project.id+'/order',contact)).status,422);
+  for(const payload of [
+    [{effectId:'puff',mode:'bad',colors:[colors[0]]}],
+    [{effectId:'puff',mode:'modify',colors:[]}],
+    [{effectId:'puff',mode:'modify',colors:['#GGGGGG']}],
+    [{effectId:'puff',mode:'modify',colors:[colors[0],colors[0].toUpperCase()]}],
+    [{effectId:'unknown',mode:'modify',colors:[colors[0]]}],
+    [{effectId:'puff',mode:'modify',colors:[colors[0]],price:0}],
+  ])assert.equal((await a.send('/api/price',edit(payload))).status,400);
+  assert.equal((await a.send('/api/price',edit([{effectId:'puff',mode:'replace',colors:[colors[0]]}]))).status,422);
+  assert.equal((await a.send('/api/price',edit([{effectId:'foil',mode:'replace',colors:[colors[0]]},{effectId:'foil-silver',mode:'replace',colors:[colors[0]]}]))).status,422);
+  assert.equal((await a.send('/api/price',edit([{effectId:'foil',mode:'replace',colors:[colors[0]]},{effectId:'foil-silver',mode:'replace',colors:[colors[1]]}]))).status,422);
+
+});
+
+test('Один вариант фольги на изделие: свои варианты, раздельные принты, скрытые слои и позиции заказа',async t=>{
+  const a=await instance(t),source=await a.upload(colors.slice(0,2));
+  const foil=a.settings.effects.find(e=>e.id==='foil')!;
+  foil.variants!.push({id:'copper-transfer',name:'Медь',visual:{color:'#bb8844'}});await a.save();
+  const gold=a.layer(source,[{effectId:'foil',mode:'replace',colors:[colors[0]]}]);
+  const copper={...a.layer(source,[{effectId:'copper-transfer',mode:'replace',colors:[colors[1]]}]),cx:180};
+  const same={...copper,application:{...copper.application,colorEffects:[{effectId:'foil',mode:'replace' as const,colors:[colors[1]]}]}};
+  const ordinary={...copper,application:{...copper.application,colorEffects:[]}};
+  assert.equal((await a.send('/api/price',a.design([gold,copper]))).status,422);
+  assert.ok((await a.json<PriceResponse>(await a.send('/api/price',a.design([gold,same])))).price);
+  assert.ok((await a.json<PriceResponse>(await a.send('/api/price',a.design([gold,ordinary])))).price);
+  const hidden=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',a.design([gold,{...copper,visible:false}])),201);
+  assert.ok(hidden.price);assert.deepEqual(hidden.project.layers[1].application,copper.application);
+  assert.equal((await a.send('/api/projects/'+hidden.project.id,a.design([gold,copper]),'PUT')).status,422);
+  const line1=randomUUID(),line2=randomUUID();
+  const d=await a.json<import('../../shared/types').MultiOrderDraftResponse>(await a.send('/api/order-drafts',{items:[{id:line1,project:a.design([gold])},{id:line2,project:a.design([copper])}]}),201);
+  assert.ok(d.items.every(item=>!!item.price.price));
+  const order=await a.json(await a.send('/api/order-drafts/'+d.id+'/order',{...contact,revision:d.revision,safeMargins:{[line1]:5,[line2]:5}}),201);
+  const snap=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(snap&&'kind' in snap);assert.deepEqual(snap.items.map(item=>item.price.screenGroups?.[0].effectOperations?.[0].effectId),['foil','copper-transfer']);
+  assert.deepEqual(a.db.getStoredOrderSnapshot(order.orderId),snap);
+});

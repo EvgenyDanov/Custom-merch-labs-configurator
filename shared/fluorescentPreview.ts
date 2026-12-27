@@ -54,6 +54,10 @@ function enhance(data:Uint8Array|Uint8ClampedArray,index:number,strength:number)
   data[index+1]=Math.round(nextLow+(g-low)*k);
   data[index+2]=Math.round(nextLow+(b-low)*k);
 }
+/** Allocation-free selective preview pass. Call only for visible pixels. */
+export function enhanceFluorescentPixel(data:Uint8Array|Uint8ClampedArray,index:number,strength:number):void {
+  enhance(data,index,unit(strength));
+}
 export function fluorescentRgb(rgb:readonly [number,number,number],strength=1):[number,number,number] {
   const bytes=new Uint8ClampedArray(rgb);
   enhance(bytes,0,unit(strength));

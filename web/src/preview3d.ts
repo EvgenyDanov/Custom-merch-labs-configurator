@@ -18,6 +18,8 @@ import './screenEffectPreview.css';
 import { PreviewFlashlight } from './previewFlashlight';
 import { ReflectiveBloom } from './reflectiveBloom';
 import { makePuffGeometry, PUFF_EXTRA_TRIANGLES, type PuffHeight } from './puffGeometry';
+import { screenInkColors, type ScreenLayerPalette } from '../../shared/screenColorEffects';
+import type { ScreenInk } from '../../shared/screenAnalysis';
 
 interface PrintZone {
   key: string;
@@ -31,6 +33,8 @@ interface PrintZone {
   lowTex: THREE.CanvasTexture;
   fullSig?: string;
   lowSig?: string;
+  fullMaterialSig?:string;
+  lowMaterialSig?:string;
   effectFailed?:boolean;
   effectMaterial?: EffectMaterial;
   fullEffects?: EffectMaps;
@@ -83,6 +87,9 @@ export class Preview3D {
   private effectCatalog:EffectCatalog=[];
   private effectLegacy:Pick<Project,'technique'|'screenPrinting'>={technique:''};
   private effectKey='';
+  private screenPalettes=new Map<string,{layerIndex:number;inks:ScreenInk[];sourceKey?:string}>();
+  private paletteKey='';
+  private colorHighlight?:{layerId:string;color:string};
   private effectDarkPreview=false;
   private flashlight:PreviewFlashlight;
   private reflectiveBloom?:ReflectiveBloom;
@@ -602,6 +609,7 @@ export class Preview3D {
   }
 
   setProduct(product: Product, keepCamera = false) {
+    if(this.product?.id!==product.id){this.screenPalettes.clear();this.paletteKey='';this.colorHighlight=undefined;}
     const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
     this.viewIndicator?.setGeneric(!isApparel(product));
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
@@ -671,7 +679,7 @@ export class Preview3D {
 
   /** Visual settings only. Historical projects keep per-piece effect choices. */
   setPrintEffects(effects:EffectCatalog,legacy:Pick<Project,'technique'|'screenPrinting'>={technique:''}) {
-    const key=JSON.stringify([effects.map(e=>[e.id,e.visual]),legacy.technique,legacy.screenPrinting]);
+    const key=JSON.stringify([effects.map(e=>[e.id,e.visual,e.enabled]),legacy.technique,legacy.screenPrinting]);
     if(this.effectKey===key)return;
     this.effectKey=key;
     this.effectCatalog=effects;
@@ -679,6 +687,40 @@ export class Preview3D {
     this.redrawTextures();
   }
 
+  /** Server source-color palette, not displayed Pantone colors. No client
+   * analysis/texture work on ordinary price updates with the same palette. */
+  private sourceKey(layer:Layer){return JSON.stringify([layer.type,layer.file,layer.text,layer.color,layer.typography]);}
+  setScreenPalettes(palettes:readonly ScreenLayerPalette[],sourceLayers:readonly Layer[]=this.layers) {
+    // The caller can supply the next immutable layout before setLayers(), so
+    // a new upload with identical ink anchors does not keep a stale binding.
+    const next=palettes.map(p=>({layerId:p.layerId,layerIndex:p.layerIndex,inks:screenInkColors(p.analysis),
+      sourceKey:sourceLayers[p.layerIndex]?.id===p.layerId?this.sourceKey(sourceLayers[p.layerIndex]):undefined}));
+    const key=JSON.stringify(next.map(p=>[p.layerId,p.layerIndex,p.sourceKey,p.inks.map(ink=>[ink.sourceHex,ink.role,ink.tonalRole])]));
+    if(this.paletteKey===key)return;
+    this.paletteKey=key;
+    this.screenPalettes=new Map(next.map(p=>[p.layerId,{layerIndex:p.layerIndex,inks:p.inks,sourceKey:p.sourceKey}]));
+    this.redrawTextures();
+  }
+  setScreenColorHighlight(layerId:string|null,sourceHex?:string){
+    const next=layerId&&sourceHex?{layerId,color:sourceHex.toLowerCase()}:undefined;
+    if(next?.layerId===this.colorHighlight?.layerId&&next?.color===this.colorHighlight?.color)return;
+    this.colorHighlight=next;this.redrawTextures();
+  }
+  private layerInks(layer:Layer):readonly ScreenInk[] {
+    const palette=this.screenPalettes.get(layer.id);
+    if(!palette||this.layers[palette.layerIndex]!==layer)return [];
+    const source=this.sourceKey(layer);
+    if(palette.sourceKey===undefined)palette.sourceKey=source;
+    return palette.sourceKey===source?palette.inks:[];
+  }
+  private recipeForLayer(layer:Layer){
+    return effectRecipeForLayer(layer,this.effectLegacy,this.effectCatalog,this.layerInks(layer));
+  }
+  private highlightForLayer(layer:Layer){
+    if(this.colorHighlight?.layerId!==layer.id)return undefined;
+    const inks=this.layerInks(layer);
+    return inks.length?{color:this.colorHighlight.color,inks}:undefined;
+  }
   private releaseZoneEffects(zone:PrintZone,destroyController=false) {
     // Keep shader uniforms/controller alive while Three caches this material's
     // program variants. Only the model teardown destroys the shader hook.
@@ -687,10 +729,12 @@ export class Preview3D {
     this.releasePuffGeometry(zone);
     zone.fullEffects?.dispose();zone.fullEffects=undefined;
     zone.lowEffects?.dispose();zone.lowEffects=undefined;
+    zone.fullMaterialSig=zone.lowMaterialSig=undefined;
   }
 
   setLayers(layers: Layer[]) {
     this.layers = layers;
+    if(this.colorHighlight&&!layers.some(l=>l.id===this.colorHighlight!.layerId&&l.visible))this.colorHighlight=undefined;
     this.redrawTextures();
   }
 
@@ -714,12 +758,12 @@ export class Preview3D {
     if(this.disposed)return;
     if(this.garmentModel){
       // Bound total texture memory even if imported models use hundreds of print surfaces.
-      const pieces=new Set(this.layers.filter(l=>l.visible&&hasPrintEffect(effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog))).map(l=>l.pieceId));
+      const pieces=new Set(this.layers.filter(l=>l.visible&&hasPrintEffect(this.recipeForLayer(l))).map(l=>l.pieceId));
       const activeZones=this.printZones.filter(z=>pieces.has(z.pieceId)).length;
       const active=Math.max(1,activeZones);
       this.effectFullLimit=Math.max(32,Math.min(768,Math.floor(Math.sqrt(2_000_000/active))));
       this.effectLowLimit=Math.max(32,Math.min(256,Math.floor(Math.sqrt(320_000/active))));
-      const puffPieces=new Set(this.layers.filter(l=>l.visible&&effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog).surface[3]>0).map(l=>l.pieceId));
+      const puffPieces=new Set(this.layers.filter(l=>l.visible&&this.recipeForLayer(l).surface[3]>0).map(l=>l.pieceId));
       const puffMeshes=this.printZones.filter(z=>puffPieces.has(z.pieceId)).reduce((n,z)=>n+z.meshes.length,0);
       this.puffTriangleBudget=Math.floor(PUFF_EXTRA_TRIANGLES/Math.max(1,puffMeshes));
       for(const zone of this.printZones)this.updateZone(zone);
@@ -736,7 +780,7 @@ export class Preview3D {
   private zoneSignature(zone: PrintZone): string {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const layers = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible);
-    const recipes=layers.map(l=>effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog));
+    const recipes=layers.map(l=>this.recipeForLayer(l));
     const ls = layers.map((l,i) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography, recipes[i]]);
     const effectLimits=recipes.some(hasPrintEffect)?[this.effectFullLimit,this.effectLowLimit]:undefined;
     const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product)) : undefined;
@@ -744,20 +788,25 @@ export class Preview3D {
   }
 
   private updateZone(zone: PrintZone) {
-    const sig = this.zoneSignature(zone);
+    const materialSig = this.zoneSignature(zone);
+    // Hover/focus highlight affects only the baked color texture, never the
+    // two packed data maps or raised puff geometry. Keep their signatures
+    // separate so sweeping over swatches is responsive and allocation-free.
+    const highlight=this.layers.filter(l=>l.pieceId===zone.pieceId&&l.visible).map(l=>this.highlightForLayer(l));
+    const sig=JSON.stringify([materialSig,highlight]);
     if (this.interacting) {
-      if (zone.lowSig !== sig) {
-        this.drawPrintZone(zone, zone.lowCanvas, zone.lowTex);
+      if (zone.lowSig !== sig||zone.lowMaterialSig!==materialSig) {
+        this.drawPrintZone(zone, zone.lowCanvas, zone.lowTex,zone.lowMaterialSig!==materialSig);
         zone.lowSig = sig;
-        zone.fullSig = undefined;
+        zone.lowMaterialSig=zone.effectFailed?undefined:materialSig;
       }
       zone.mat.map = zone.lowTex;
       this.applyZoneEffects(zone,zone.lowEffects);
     } else {
-      if (zone.fullSig !== sig) {
-        this.drawPrintZone(zone, zone.canvas, zone.tex);
+      if (zone.fullSig !== sig||zone.fullMaterialSig!==materialSig) {
+        this.drawPrintZone(zone, zone.canvas, zone.tex,zone.fullMaterialSig!==materialSig);
         zone.fullSig = sig;
-        zone.lowSig = undefined;
+        zone.fullMaterialSig=zone.effectFailed?undefined:materialSig;
       }
       zone.mat.map = zone.tex;
       this.applyZoneEffects(zone,zone.fullEffects);
@@ -802,9 +851,9 @@ export class Preview3D {
     }
   }
 
-  private drawPrintZone(zone:PrintZone,canvas:HTMLCanvasElement,tex:THREE.CanvasTexture){
+  private drawPrintZone(zone:PrintZone,canvas:HTMLCanvasElement,tex:THREE.CanvasTexture,materialDirty=true){
     zone.effectFailed=false;
-    try{this.paintPrintZone(zone,canvas,tex,this.effectShadersAvailable);}
+    try{this.paintPrintZone(zone,canvas,tex,this.effectShadersAvailable,materialDirty);}
     catch(error){
       // One bad/unsupported artwork mask must never abort the redraw of other
       // zones or erase the garment. Keep the original application artwork.
@@ -817,7 +866,7 @@ export class Preview3D {
     }
   }
 
-  private paintPrintZone(zone: PrintZone, canvas: HTMLCanvasElement, tex: THREE.CanvasTexture, effects:boolean) {
+  private paintPrintZone(zone: PrintZone, canvas: HTMLCanvasElement, tex: THREE.CanvasTexture, effects:boolean,materialDirty=true) {
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -843,17 +892,24 @@ export class Preview3D {
         if (layers.length) {
           const mask=getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product));
           const recipes=layers.filter(l=>!mask||(this.product&&!isApparel(this.product))||isPrintPlaced(piece,l))
-            .map(layer=>({layer,recipe:effectRecipeForLayer(layer,this.effectLegacy,this.effectCatalog)}));
+            .map(layer=>({layer,recipe:this.recipeForLayer(layer)}));
           ctx.save();
           try{
             if (mask) ctx.clip(mask.inner,'evenodd');
             for (const {layer,recipe} of recipes) {
-              if(effects&&recipe.fluorescent)this.effectPainter.fluorescent(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.fluorescent,recipe.tint);
-              else if(effects&&recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
+              const highlight=this.highlightForLayer(layer);
+              if(effects&&(highlight||recipe.regions&&(recipe.tint||recipe.fluorescent))){
+                // The regional summary may contain a tint from another color;
+                // only the source pixel's own resolved recipe mutates preview RGB.
+                this.effectPainter.visual(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe,highlight);
+              }
+              else if(effects&&!recipe.regions&&recipe.fluorescent)this.effectPainter.fluorescent(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.fluorescent,recipe.tint);
+              else if(effects&&!recipe.regions&&recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
               else drawLayerMm(ctx,layer);
             }
           }finally{ctx.restore();}
-          if(effects&&recipes.some(x=>hasPrintEffect(x.recipe))) {
+          if(!materialDirty&&effects){/* transient color tint only: reuse packed maps and puff geometry */}
+          else if(effects&&recipes.some(x=>hasPrintEffect(x.recipe))) {
             // Auxiliary maps are at most 768px; while dragging at most 256px.
             // They follow the same piece mask, UV mapping, layer order, and image readiness.
             const slot=canvas===zone.lowCanvas?'lowEffects':'fullEffects';
@@ -924,10 +980,13 @@ export class Preview3D {
   /** Снимок рисуется на светлой подложке, а не на прозрачном фоне. */
   private withBackdrop<T>(fn: () => T): T {
     this.scene.background = new THREE.Color(0xf3f4f8);
+    const highlight=this.colorHighlight;
+    if(highlight){this.colorHighlight=undefined;this.redrawTextures();}
     try {
       return fn();
     } finally {
       this.scene.background = null;
+      if(highlight){this.colorHighlight=highlight;this.redrawTextures();}
     }
   }
 

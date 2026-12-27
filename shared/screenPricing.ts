@@ -1,7 +1,8 @@
 import ClipperLib from 'clipper-lib';
 import type { DtfGroupPlan, Layer, PriceLine, PriceResponse, Pricing, Product, Project, Pt } from './types';
 import type { ScreenAnalysis } from './screenAnalysis';
-import { effectCompatibility, screenEffectChoice, type ScreenFormat, type ScreenPrintingSettings, type ScreenTechnology } from './screenSettings';
+import { normalizedColorEffects, resolveScreenColorTargets, screenInkColors, isFluorescentSourceColor, type ScreenColorEffect, type ScreenEffectMode } from './screenColorEffects';
+import { effectCompatibility, scopedEffectCompatibility, screenEffectChoice, screenEffectChoices, screenEffectMergeReplacement, getScreenEffectVisual, type ScreenFormat, type ScreenPrintingSettings, type ScreenTechnology } from './screenSettings';
 import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
 import { isApparel, sizeMode, supportsScreenPrinting } from './productMode';
@@ -13,12 +14,30 @@ import { calcPrice } from './pricing';
 import { layerApplication, isScreenLayer, printApplicationConflict, screenTechnologyAllowed, MIXED_APPLICATION_OVERLAP } from './printApplications';
 
 export interface ScreenFormLimit {estimatedForms:number;maxForms:number;atLeast:boolean}
+/** Resolved source-color recipe in the quoted composition; physical stencil
+ * counts are separate from tariff surcharges. Legacy full-print effects are
+ * included as 'extra' in the breakdown, not silently migrated. */
+export interface ScreenEffectOperation {
+  effectId:string;name:string;mode:ScreenEffectMode;colors:string[];
+  formsAdded:number;formsRemoved:number;extraForms:number;merged:boolean;
+}
+export interface ScreenFormBreakdown {
+  original:number;underbase:number;ordinary:number;replaced:number;
+  replacement:number;overlay:number;extra:number;total:number;
+}
+export interface ScreenScopedPlan {effectOperations:ScreenEffectOperation[];formBreakdown:ScreenFormBreakdown;effectIds:string[]}
+
 export interface ScreenGroupPlan extends DtfGroupPlan {
   quantity:number;
   widthMm:number;
   heightMm:number;
   technology:ScreenTechnology;
   effects:string[];
+  colorEffects?:ScreenColorEffect[];
+  effectOperations?:ScreenEffectOperation[];
+  formBreakdown?:ScreenFormBreakdown;
+  /** Invalid/stale source targets require repair; not merely a manual quote. */
+  effectPlanProblem?:string;
   technologyName?:string;
   effectNames?:string[];
   members:NonNullable<PriceLine['members']>;
@@ -127,12 +146,15 @@ function overlappingAtoms(items:Footprint[]):Atom[] {
  * still requires the customer to move it or choose the same application. */
 export { MIXED_APPLICATION_OVERLAP } from './printApplications';
 
-function applicationKey(application:ReturnType<typeof layerApplication>) {
-  return application.technique==='dtf'?'dtf':JSON.stringify([application.technology,[...new Set(application.effects)].sort()]);
+function applicationKey(application:ReturnType<typeof layerApplication>,index:number,individualPalettes=false) {
+  if(application.technique==='dtf')return 'dtf';
+  const scoped=normalizedColorEffects(application.colorEffects);
+  return JSON.stringify([application.technology,[...new Set(application.effects)].sort(),
+    ...(scoped.length||individualPalettes?[index,scoped]:[])]);
 }
-export function planScreenGroups(product:Product,project:Project,settings:ScreenPrintingSettings,options:{mergeNearby?:boolean}={}):ScreenGroupPlanning {
+export function planScreenGroups(product:Product,project:Project,settings:ScreenPrintingSettings,options:{mergeNearby?:boolean;individualPalettes?:boolean}={}):ScreenGroupPlanning {
   const result:ScreenGroupPlanning={groups:[],warnings:[],problems:[]};
-  const conflict=printApplicationConflict(project);
+  const conflict=printApplicationConflict(project,screenEffectChoices(settings));
   if(conflict)result.problems.push(conflict);
   const wantsScreen=project.layers.some(l=>l.visible&&isScreenLayer(project,l));
   const wantsDtf=project.layers.some(l=>l.visible&&!isScreenLayer(project,l));
@@ -147,7 +169,7 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
     const margin=(row.project.safeMarginMm??(forceClip?row.product.printMarginMm:0)??0)/scale;
     const before=result.groups.length;
     for(const piece of row.product.pieces){
-      const buckets=new Map<string,{technology:ScreenTechnology;effects:string[];items:Footprint[]}>();
+      const buckets=new Map<string,{technology:ScreenTechnology;effects:string[];colorEffects:ScreenColorEffect[];items:Footprint[]}>();
       const footprints:{key:string;item:Footprint}[]=[];
       let zone:PrintSafeZone|undefined,inner:ClipperLib.Paths|undefined,ordinal=0;
       for(const [index,layer] of row.project.layers.entries()){
@@ -172,12 +194,12 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
           if(screen)result.warnings.push(prefix+`Принт на детали «${piece.name}» полностью скрыт безопасной зоной.`);
           continue;
         }
-        const key=applicationKey(application);
+        const key=applicationKey(application,index,options.individualPalettes);
         footprints.push({key,item});
         if(!screen)continue;
         const effects=[...new Set(application.effects)].sort();
         let bucket=buckets.get(key);
-        if(!bucket){bucket={technology:application.technology,effects,items:[]};buckets.set(key,bucket);}
+        if(!bucket){bucket={technology:application.technology,effects,colorEffects:normalizedColorEffects(application.colorEffects),items:[]};buckets.set(key,bucket);}
         bucket.items.push(item);
         const outside=outsideContourRatio(piece,layer);
         if(outside>.05)result.warnings.push(prefix+`Принт на детали «${piece.name}» частично выходит за контур (${Math.round(outside*100)}%).`);
@@ -193,9 +215,9 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
         if(a.key!==b.key&&overlaps(a.item,b.item)&&hasArea(intersection(a.item.paths,b.item.paths))){incompatibleOverlap=true;break;}
       }
       if(incompatibleOverlap)result.problems.push(prefix+`«${piece.name}»: ${MIXED_APPLICATION_OVERLAP}`);
-      const built:{group:Atom;technology:ScreenTechnology;effects:string[]}[]=[];
+      const built:{group:Atom;technology:ScreenTechnology;effects:string[];colorEffects:ScreenColorEffect[]}[]=[];
       const fit=(b:Bounds)=>screenFormat(settings,width(b)*scale,height(b)*scale);
-      for(const {technology,effects,items} of buckets.values()){
+      for(const {technology,effects,colorEffects,items} of buckets.values()){
         const atoms=overlappingAtoms(items);
         // Same physical technology + effect selection only; independent
         // bucket composition never merges across production passes.
@@ -210,16 +232,17 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
           if(!best)break;
           atoms.splice(best.j,1);atoms.splice(best.i,1,best.group);
         }
-        built.push(...atoms.map(group=>({group,technology,effects})));
+        built.push(...atoms.map(group=>({group,technology,effects,colorEffects})));
       }
       built.sort((a,b)=>position(a.group,b.group));
-      for(const [i,{group:g,technology,effects}] of built.entries()){
+      for(const [i,{group:g,technology,effects,colorEffects}] of built.entries()){
         const members=g.members.sort((a,b)=>a.index-b.index),format=fit(g);
         const label=built.length>1?`${piece.name}, принт ${i+1}`:piece.name;
         if(!format)result.problems.push(prefix+`Нанесение «${label}» не помещается в доступные форматы шелкографии.`);
         result.groups.push({size:row.project.size,pieceId:piece.id,label,quantity:row.count,technology,effects:effects.slice(),
+          ...(colorEffects.length?{colorEffects:normalizedColorEffects(colorEffects)}:{}),
           technologyName:settings.technologies.find(t=>t.id===technology)?.name??technology,
-          effectNames:effects.map(id=>screenEffectChoice(settings,id)?.name??id),
+          effectNames:[...new Set([...effects,...colorEffects.map(e=>e.effectId)])].map(id=>screenEffectChoice(settings,id)?.name??id),
           layerIds:members.map(m=>m.layer.id),layerIndices:members.map(m=>m.index),members:members.map(m=>m.member),
           x0:g.x0,y0:g.y0,x1:g.x1,y1:g.y1,widthMm:width(g)*scale,heightMm:height(g)*scale,
           ...(format?{format:format.name,formatId:format.id}:{})});
@@ -240,7 +263,71 @@ export function mixedDtfPrice(product:Product,project:Project,pricing:Pricing):P
   return {...response,dtfGroups:response.dtfGroups?.map(group=>({...group,layerIndices:group.layerIndices.map(i=>indices[i])}))};
 }
 
-interface TariffInput {widthMm:number;heightMm:number;quantity:number;forms:number;technology:ScreenTechnology;effects?:string[];hoodie?:boolean}
+/** Calculate the actual stencils before choosing the tariff. A target is a
+ * source-color identifier (never the nearest Pantone or global material hue).
+ * All scoped effects concern one layer, so an overlay's selected regions can
+ * share exactly one stencil; replacement masks merge only if the material is
+ * explicitly configured as identical. The automatic underbase stays separate.
+ * Raw analysis remains untouched for audit and future palette editing. */
+export function planScopedScreenEffects(settings:ScreenPrintingSettings,technology:ScreenTechnology,
+  legacyIds:readonly string[],assignments:readonly ScreenColorEffect[],analysis:ScreenAnalysis|undefined):
+  {ok:true;plan:ScreenScopedPlan}|{ok:false;reason:string} {
+  const normalized=normalizedColorEffects(assignments);
+  const incompatible=scopedEffectCompatibility(settings,technology,legacyIds,normalized);
+  if(incompatible)return {ok:false,reason:incompatible};
+  const inks=screenInkColors(analysis);
+  if(!inks.length||!analysis||analysis.status==='empty')return {ok:false,reason:'Не удалось определить видимые цветовые области спецэффектов. Измените назначение или повторите анализ.'};
+  // Two distinct saved source anchors must not silently collapse into the
+  // same new region even if they belong to otherwise compatible effects.
+  // Validate the union injectively before resolving each recipe independently.
+  const explicitTargets=[...new Set(normalized.flatMap(s=>s.colors??[]))];
+  if(explicitTargets.length){
+    const union=resolveScreenColorTargets({effectId:'scope-evidence',mode:'modify',colors:explicitTargets},inks);
+    if(union.missing.length)return {ok:false,reason:'Выбранные исходные цвета больше не найдены однозначно: '+union.missing.join(', ')+'. Выберите область заново.'};
+  }
+  const resolved:ScreenColorEffect[]=[];
+  for(const selection of normalized){
+    const resolution=resolveScreenColorTargets(selection,inks);
+    let {colors}=resolution;
+    const {missing}=resolution;
+    const material=screenEffectChoice(settings,selection.effectId);
+    if(material&&getScreenEffectVisual(material).kind==='fluorescent'){
+      const eligible=colors.filter(isFluorescentSourceColor);
+      if(selection.colors!==undefined&&eligible.length!==colors.length||!eligible.length)
+        return {ok:false,reason:'Флуоресцентная краска подбирается по исходному цветовому тону. Выберите цветные области; для белого, серого и чёрного неоновый оттенок нужно выбрать отдельно.'};
+      colors=eligible;
+    }
+    if(missing.length||!colors.length)return {ok:false,reason:`Цвета спецэффекта «${screenEffectChoice(settings,selection.effectId)?.name??selection.effectId}» ${missing.join(', ')} больше не найдены в принте. Выберите область заново.`};
+    resolved.push({...selection,colors:[...new Set(colors)].sort()});
+  }
+  // Palette matching can move the identifier a small perceptual distance.
+  // Recheck the resolved assignments too, so near targets cannot circumvent
+  // the overlap policy or apply competing replacement inks to the same form.
+  const conflict=scopedEffectCompatibility(settings,technology,legacyIds,resolved);
+  if(conflict)return {ok:false,reason:conflict};
+  const original=analysis.inks.length,underbase=analysis.inks.filter(ink=>ink.role==='underbase').length;
+  const effects:ScreenEffectOperation[]=[];
+  let replaced=0,replacement=0,overlay=0;
+  let extra=[...new Set(legacyIds)].reduce((sum,id)=>sum+(screenEffectChoice(settings,id)?.extraForms??0),0);
+  for(const selection of resolved){
+    const choice=screenEffectChoice(settings,selection.effectId);
+    if(!choice)return {ok:false,reason:`Спецэффект «${selection.effectId}» недоступен.`};
+    const colors=selection.colors!;
+    const removed=selection.mode==='replace'?analysis.inks.filter(ink=>ink.role!=='underbase'&&colors.includes(ink.sourceHex.toLowerCase())).length:0;
+    const merged=selection.mode==='replace'&&screenEffectMergeReplacement(choice)&&removed>1;
+    const added=selection.mode==='overlay'?1:selection.mode==='replace'?(merged?1:removed):0;
+    replaced+=removed;replacement+=selection.mode==='replace'?added:0;overlay+=selection.mode==='overlay'?added:0;
+    extra+=choice.extraForms;
+    effects.push({effectId:choice.id,name:choice.name,mode:selection.mode,colors,formsAdded:added,formsRemoved:removed,extraForms:choice.extraForms,merged});
+  }
+  const formBreakdown={original,underbase,ordinary:original-underbase-replaced,replaced,replacement,overlay,extra,
+    total:original-replaced+replacement+overlay+extra};
+  if(formBreakdown.ordinary<0||formBreakdown.total<1)return {ok:false,reason:'Не удалось однозначно определить печатные формы спецэффектов.'};
+  const plan={effectOperations:effects,formBreakdown,effectIds:[...new Set([...legacyIds,...effects.map(e=>e.effectId)])].sort()};
+  return {ok:true,plan};
+}
+
+interface TariffInput {widthMm:number;heightMm:number;quantity:number;forms:number;technology:ScreenTechnology;effects?:string[];hoodie?:boolean;scopePlan?:ScreenScopedPlan}
 interface TariffParts {format:ScreenFormat;rate:number;tariffColors:number;physicalForms:number;setupRub:number}
 function tariffParts(settings:ScreenPrintingSettings,input:TariffInput):({ok:true}&TariffParts)|{ok:false;reason:string} {
   if(!Number.isSafeInteger(input.quantity)||input.quantity<=0||input.quantity>5_000_000)return {ok:false,reason:'Укажите положительный целый тираж.'};
@@ -248,13 +335,22 @@ function tariffParts(settings:ScreenPrintingSettings,input:TariffInput):({ok:tru
   if(!format)return {ok:false,reason:'Нанесение превышает доступный физический формат.'};
   const technology=settings.technologies.find(t=>t.id===input.technology&&t.enabled);
   if(!technology||!technology.autoQuote)return {ok:false,reason:'Стоимость выбранного типа краски уточнит менеджер.'};
-  const effectIds=[...new Set(input.effects??[])];
-  const incompatible=effectCompatibility(settings,input.technology,effectIds);
+  // One variable surcharge per real effect operation. Equal effect+mode
+  // assignments have already been unioned into a single mask, while distinct
+  // modes are different production passes even when they use the same material
+  // ID on disjoint colors. Preserve legacy one-surcharge-per-effect behavior.
+  const legacyIds=[...new Set(input.effects??[])];
+  const scopedOperationIds=input.scopePlan?.effectOperations.map(op=>op.effectId)??[];
+  const scopedIds=new Set(scopedOperationIds);
+  const effectIds=input.scopePlan
+    ?[...input.scopePlan.effectIds.filter(id=>!scopedIds.has(id)),...scopedOperationIds]
+    :legacyIds;
+  const incompatible=input.scopePlan?undefined:effectCompatibility(settings,input.technology,effectIds);
   if(incompatible)return {ok:false,reason:incompatible};
   const effects=effectIds.map(id=>screenEffectChoice(settings,id));
   if(effects.some(e=>!e?.enabled||!e.autoQuote))return {ok:false,reason:'Стоимость выбранного спецэффекта уточнит менеджер.'};
   const selected=effects.filter((e):e is NonNullable<typeof e>=>!!e);
-  const physicalForms=input.forms+selected.reduce((sum,e)=>sum+e.extraForms,0);
+  const physicalForms=input.scopePlan?.formBreakdown.total??(input.forms+selected.reduce((sum,e)=>sum+e.extraForms,0));
   if(!Number.isInteger(input.forms)||input.forms<1||physicalForms>settings.maxForms)return {ok:false,reason:`Нужно ${physicalForms} форм, оборудование допускает не более ${settings.maxForms}.`};
   // Историческое правило: условные цвета тарифа (надбавки) не являются формами.
   const tariffColors=Math.min(format.rates.length,physicalForms+technology.tariffExtraColors+Math.max(0,...selected.map(e=>e.tariffExtraColors)));
@@ -301,7 +397,7 @@ function allocate(total:number,weights:readonly number[]):number[]{
   return out;
 }
 interface ItemWork { input:ScreenOrderInput; response:PriceResponse; dtf?:PriceResponse; lines:PriceLine[]; printCents:number;notes:string[] }
-interface GroupWork { item:ItemWork; group:ScreenGroupPlan; index:number; multiplier:number;forms:number }
+interface GroupWork { item:ItemWork; group:ScreenGroupPlan; index:number; multiplier:number;forms:number;scopePlan?:ScreenScopedPlan }
 
 /** Один расчёт смешанного заказа. Суммы тиражей складываются только при общей точной форме. */
 export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricing,settings:ScreenPrintingSettings):Map<string,PriceResponse> {
@@ -309,7 +405,8 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
     const dtf=input.dtf===undefined?mixedDtfPrice(input.product,input.project,pricing):input.dtf??undefined;
     return {input,dtf,response:{price:null,problems:[...input.planning.problems,...dtf?.problems??[]],warnings:[...input.planning.warnings,...dtf?.warnings??[]],
       ...(dtf?{dtfGroups:dtf.dtfGroups??[]}:{}),
-      screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,formLimit:_limit,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
+      screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,formLimit:_limit,effectOperations:_operations,formBreakdown:_breakdown,effectPlanProblem:_effectProblem,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
+        ...(g.colorEffects?.length?{colorEffects:normalizedColorEffects(g.colorEffects)}:{}),
         ...(g.analysis?{analysis:{...g.analysis,inks:g.analysis.inks.map(c=>({...c}))}}:{})}))},lines:[],printCents:0,notes:[]};
   });
   const runs=new Map<string,GroupWork[]>();
@@ -318,7 +415,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
     if(!project.quantity)continue;
     const groups=item.response.screenGroups!;
     const expectsScreen=groups.length>0||project.layers.some(l=>l.visible&&isScreenLayer(project,l))||!item.dtf;
-    const conflict=printApplicationConflict(project);
+    const conflict=printApplicationConflict(project,screenEffectChoices(settings));
     if(conflict&&!item.response.problems.includes(conflict))item.response.problems.push(conflict);
     // A hidden screen layer is still preserved in the saved design; it does
     // not require a separate visible artwork proof or Pantone book.
@@ -335,20 +432,51 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       }
       const inks=g.analysis?.inks??[];
       const forms=inks.length;
+      let scopePlan:ScreenScopedPlan|undefined;
+      if(g.colorEffects?.length){
+        if(g.hasVisibleArtwork!==true){
+          g.effectPlanProblem='Не удалось подтвердить видимую область выбранных спецэффектов. Повторите анализ принта.';
+          item.response.problems.push(`${label}: ${g.effectPlanProblem}`);continue;
+        }
+        const scoped=planScopedScreenEffects(settings,g.technology,g.effects,g.colorEffects,g.analysis);
+        if(!scoped.ok){g.effectPlanProblem=scoped.reason;item.response.problems.push(`${label}: ${scoped.reason}`);continue;}
+        scopePlan=scoped.plan;g.effectOperations=scopePlan.effectOperations;g.formBreakdown=scopePlan.formBreakdown;
+      }
       // Physical screens, not unique Pantone names or tariff-only surcharges.
-      // Report even when the quote is manual; consult only real analysis, not a
-      // generic failure or an empty raster. The underbase is already in inks.
+      // A replacement may eliminate some physical plates; use the resolved
+      // production recipe, not the pre-effect palette size. If the analyzer
+      // has an incomplete palette, retain the previous conservative floor only
+      // where no replacement could have eliminated the unknown color.
       const limitCode=g.analysis?.reviewCodes?.includes('form-limit')??false;
-      if(g.hasVisibleArtwork===true&&forms&&(g.analysis?.status==='ok'||limitCode)){
+      const complex=!!g.analysis?.reviewCodes?.includes('complex');
+      const incompleteLimit=limitCode&&forms<=settings.maxForms;
+      // A missing Pantone book alone does not affect a known list of source
+      // inks. For a scoped recipe we can still identify a physical overflow
+      // even though auto-price is blocked until the book is configured.
+      const scopedBookOnly=!!scopePlan&&!!g.analysis?.reviewCodes?.length&&g.analysis.reviewCodes.every(code=>code==='book');
+      if(g.hasVisibleArtwork===true&&forms&&(g.analysis?.status==='ok'||limitCode||scopedBookOnly)){
         const extra=[...new Set(g.effects)].reduce((sum,id)=>{
           const effect=screenEffectChoice(settings,id);
           return sum+(effect?.enabled?effect.extraForms:0);
         },0);
-        const estimate=Math.max(forms,limitCode?settings.maxForms+1:0)+extra;
+        const estimate=scopePlan
+          ?scopePlan.formBreakdown.total+(incompleteLimit&&!scopePlan.formBreakdown.replaced?settings.maxForms+1-forms:0)
+          :Math.max(forms,limitCode?settings.maxForms+1:0)+extra;
         if(estimate>settings.maxForms)g.formLimit={estimatedForms:estimate,maxForms:settings.maxForms,
-          atLeast:(limitCode&&forms<=settings.maxForms)||!!g.analysis?.reviewCodes?.includes('complex')};
+          atLeast:incompleteLimit||complex};
       }
-      if(g.analysis?.status!=='ok'||!forms){
+      // A verified, complete palette that ONLY exceeds the raw form count can
+      // become feasible with a fixed-material union. Never overrule another
+      // kind of review or a truncated / partially detected palette.
+      const rawLimitOnly=!!scopePlan&&g.analysis?.status==='manual'&&!!g.analysis.reviewCodes?.length&&
+        g.analysis.reviewCodes.every(code=>code==='form-limit')&&forms>settings.maxForms&&
+        // Every independent source-color anchor must still map injectively to
+        // the complete detected top-ink list, not merely have a plausible count.
+        resolveScreenColorTargets({effectId:'source-evidence',mode:'replace',colors:g.analysis.evidence?.independentSpots??[]},screenInkColors(g.analysis)).missing.length===0;
+      if(rawLimitOnly&&scopePlan!.formBreakdown.total>settings.maxForms){
+        item.response.problems.push(`${label}: с учётом спецэффектов нужно ${scopePlan!.formBreakdown.total} форм, оборудование допускает не более ${settings.maxForms}.`);continue;
+      }
+      if((g.analysis?.status!=='ok'&&!rawLimitOnly)||!forms){
         item.response.problems.push(`${label}: ${g.analysis?.reason??'Не удалось подтвердить необходимое количество форм. Стоимость уточнит менеджер.'}`);continue;
       }
       if(g.technology==='plastisol'&&project.color.toLowerCase()!=='#ffffff'&&!inks.some(i=>i.role==='underbase')){
@@ -356,7 +484,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       }
       // Проверяем отдельно: отсутствующий/устаревший формат, неутверждённая
       // технология и лишние физические формы никогда не получают цену.
-      const check=tariffParts(settings,{widthMm:g.widthMm,heightMm:g.heightMm,quantity:g.quantity,forms,technology:g.technology,effects:g.effects});
+      const check=tariffParts(settings,{widthMm:g.widthMm,heightMm:g.heightMm,quantity:g.quantity,forms,technology:g.technology,effects:g.effects,scopePlan});
       if(!check.ok){item.response.problems.push(`${label}: ${check.reason}`);continue;}
       g.forms=check.physicalForms;
       if(item.response.problems.length)continue;
@@ -364,9 +492,9 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       // серверного рендера с точными физическими габаритами и clipping.
       // Технология, набор красок, ткань и эффекты также обязаны совпадать.
       const key=g.designKey?JSON.stringify([g.designKey,Math.round(g.widthMm*UNIT),Math.round(g.heightMm*UNIT),check.format.id,
-        project.color.toLowerCase(),g.technology,[...g.effects].sort(),inks.map(i=>[i.role,i.name,i.hex,i.sourceHex])]):
+        project.color.toLowerCase(),g.technology,[...g.effects].sort(),inks.map(i=>[i.role,i.name,i.hex,i.sourceHex]),scopePlan?.effectOperations]):
         JSON.stringify(['unique',item.input.id,index]);
-      const entry={item,group:g,index,multiplier:screenHoodie(product)?settings.hoodieMultiplier:1,forms};
+      const entry={item,group:g,index,multiplier:screenHoodie(product)?settings.hoodieMultiplier:1,forms,scopePlan};
       const existing=runs.get(key);if(existing)existing.push(entry);else runs.set(key,[entry]);
     }
   }
@@ -377,7 +505,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
     if(!valid.length)continue;
     const first=valid[0],qty=valid.reduce((sum,e)=>sum+e.group.quantity,0);
     const parts=tariffParts(settings,{widthMm:first.group.widthMm,heightMm:first.group.heightMm,quantity:qty,forms:first.forms,
-      technology:first.group.technology,effects:first.group.effects});
+      technology:first.group.technology,effects:first.group.effects,scopePlan:first.scopePlan});
     if(!parts.ok){for(const e of valid)e.item.response.problems.push(parts.reason);continue;}
     const weights=valid.map(e=>e.group.quantity*e.multiplier);
     const weightedQty=weights.reduce((a,b)=>a+b,0);

@@ -536,7 +536,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const g=file.screen;
         // Один и тот же файл может печататься на нескольких размерах. Объединяем
         // отображение только когда и фактические краски, и технологии совпадают.
-        const key=JSON.stringify([file.name,g.format,g.technology,g.technologyName,g.effects,g.effectNames,g.analysis,g.designKey,g.sharedRunQty,g.forms]);
+        const key=JSON.stringify([file.name,g.format,g.technology,g.technologyName,g.effects,g.effectNames,g.analysis,g.designKey,g.sharedRunQty,g.forms,g.effectOperations,g.formBreakdown,g.effectPlanProblem]);
         const list=byDesign.get(key)??[];
         list.push({file,group:g});
         byDesign.set(key,list);
@@ -556,8 +556,9 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const rows=g.analysis?.inks??[];
         const qty=groupRows.reduce((n,r)=>n+r.group.quantity,0);
         const sizesText=groupRows.map(r=>fixed?'':r.group.size+' · '+r.group.quantity+' шт.').filter(Boolean).join(', ');
-        const status=g.analysis?.status==='ok'?(g.analysis.mode==='tonal'?'Предварительный растровый план':'Предварительный подбор'):g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
-        const formCount=g.forms??(g.analysis?.status==='ok'?rows.length:undefined);
+        const rescued=g.forms!==undefined&&!!g.formBreakdown&&g.analysis?.status==='manual'&&g.analysis.reviewCodes?.every(code=>code==='form-limit');
+        const status=rescued?'Предварительный план с учётом замены красок':g.analysis?.status==='ok'?(g.analysis.mode==='tonal'?'Предварительный растровый план':'Предварительный подбор'):g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
+        const formCount=g.forms??g.formBreakdown?.total??(g.analysis?.status==='ok'?rows.length:undefined);
         const rub=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' руб.';
         const money=[g.setupRub!==undefined?'Формы (доля): '+rub(groupRows.reduce((n,r)=>n+(r.group.setupRub??0),0)): '',
           g.printRub!==undefined?'Итого печать с формами: '+rub(groupRows.reduce((n,r)=>n+(r.group.printRub??0),0)): ''].filter(Boolean).join(' · ');
@@ -565,9 +566,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           g.effectNames?.length?'Эффекты: '+g.effectNames.join(', '):'',
           g.format??g.formatId,dimensions(file.w,file.h), 'На позицию: '+qty+' шт.',
           g.sharedRunQty!==undefined?'Общий тираж форм: '+g.sharedRunQty+' шт.':'',
-          formCount!==undefined?'Форм: '+formCount:'Формы: уточнить',
+          formCount!==undefined?(g.forms===undefined&&g.formBreakdown?'Оценка форм: ':'Форм: ')+formCount:'Формы: уточнить',
+          g.formBreakdown?'До эффектов: '+g.formBreakdown.original+'; после: '+g.formBreakdown.total:'',
           g.designKey?'Комплект: '+g.designKey.slice(0,12):''].filter(Boolean).join(' · ');
-        const message=[status,g.analysis?.reason,money].filter(Boolean).join(' · ');
+        const message=[status,rescued?'Исходный лимит пересчитан после замены красок.':g.analysis?.reason,g.effectPlanProblem,money].filter(Boolean).join(' · ');
         const details=wrap(sizesText||'Без размерного ряда',W-2*M-16,9);
         const lines=wrap(info,W-2*M-16,10);
         const statusLines=wrap(message,W-2*M-16,10);
@@ -579,7 +581,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           top+=25;
           for(const row of details){text(pg,row,M+8,top+10,9,muted);top+=12;}
           for(const row of lines){text(pg,row,M+8,top+11,10,ink);top+=13;}
-          for(const row of statusLines){text(pg,row,M+8,top+11,10,g.analysis?.status==='ok'?muted:gapColor);top+=13;}
+          for(const row of statusLines){text(pg,row,M+8,top+11,10,g.analysis?.status==='ok'||rescued?muted:gapColor);top+=13;}
           rect(pg,M,top,W-2*M,20,pale);
           text(pg,'Исходный оттенок',M+10,top+14,9,muted);
           text(pg,'Приблизительная краска / Pantone',M+194,top+14,9,muted);
@@ -603,10 +605,46 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           text(pg,base?'—':paint.sourceHex,M+30,top+15,10,ink,146);
           pg.drawRectangle({x:M+194,y:H-top-18,width:13,height:13,color:hexColor(paint.hex),borderColor:line,borderWidth:.5});
           const role=screenTonalRoleLabel(paint.tonalRole);
-          text(pg,base?(paint.name||'Белая подложка')+' · '+paint.hex:[role,paint.name||'Краска не подобрана',paint.hex].filter(Boolean).join(' · '),M+214,top+15,10,ink,350);
+          const replaced=!base&&g.effectOperations?.some(op=>op.mode==='replace'&&op.colors.includes(paint.sourceHex.toLowerCase()));
+          text(pg,base?(paint.name||'Белая подложка')+' · '+paint.hex:[role,paint.name||'Краска не подобрана',paint.hex,replaced?'заменяется эффектом':''].filter(Boolean).join(' · '),M+214,top+15,10,replaced?muted:ink,350);
           text(pg,base||paint.matchPercent===null?'—':mm(paint.matchPercent)+' %',M+570,top+15,10,ink,112);
           text(pg,base||paint.deltaE===null?'—':mm(paint.deltaE),M+700,top+15,10,muted,70);
           top+=rowHeight;
+        }
+        if(g.effectOperations?.length){
+          const modes={modify:'Добавка к краске',replace:'Вместо краски',overlay:'Поверх краски'};
+          const continued=()=>{
+            if(top+35>540){nextPage();rect(pg,M,top,W-2*M,23,ink);text(pg,file.label+' · prints/'+file.name+' · спецэффекты',M+8,top+15,10,rgb(1,1,1),W-2*M-16);top+=25;}
+          };
+          continued();
+          text(pg,'Спецэффекты по областям · чёрное на схеме — выбранная область (не фотоплёнка)',M+8,top+15,10,ink);
+          top+=22;
+          for(const [operationIndex,op] of g.effectOperations.entries()){
+            const region=file.effectRegions?.find(r=>r.operationIndex===operationIndex);
+            const selected=op.colors.map(hex=>{const paint=rows.find(p=>p.role==='ink'&&p.sourceHex.toLowerCase()===hex.toLowerCase());return hex+(paint?.name?' ('+paint.name+')':'');});
+            const label=op.name+' · '+modes[op.mode];
+            const counts=['Форм: +'+op.formsAdded+' / −'+op.formsRemoved,op.extraForms?'доп. формы: '+op.extraForms:'',op.merged?'общая форма вместо нескольких цветов':''].filter(Boolean).join(' · ');
+            const lines=wrap([label+' · '+counts,'Цветовые области: '+selected.join(', '),region?.note].filter(Boolean).join(String.fromCharCode(10)),W-2*M-108,9);
+            // Long color lists can exceed an entire page. Keep them intact
+            // and paginate bounded chunks, showing the reference image once.
+            for(let offset=0;offset<lines.length;offset+=22){
+              const part=lines.slice(offset,offset+22),showRegion=offset===0&&region?.bytes;
+              const height=Math.max(showRegion?64:30,part.length*12+12);
+              if(top+height>540){
+                nextPage();rect(pg,M,top,W-2*M,23,ink);
+                text(pg,file.label+' · prints/'+file.name+' · спецэффекты',M+8,top+15,10,rgb(1,1,1),W-2*M-16);
+                top+=25;
+              }
+              rect(pg,M,top,W-2*M,height,pale);
+              for(const [i,row] of part.entries())text(pg,row,M+10,top+13+i*12,9,ink,W-2*M-108);
+              if(showRegion){
+                const image=await pdf.embedPng(showRegion),fit=image.scaleToFit(82,52);
+                pg.drawRectangle({x:W-M-91,y:H-top-59,width:85,height:54,color:rgb(1,1,1),borderColor:line,borderWidth:.5});
+                pg.drawImage(image,{...fit,x:W-M-49-fit.width/2,y:H-top-32-fit.height/2});
+              }
+              top+=height+4;
+            }
+          }
         }
         top+=10;
       }

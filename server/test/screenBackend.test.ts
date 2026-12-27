@@ -411,14 +411,15 @@ test('Единая фольга: миграция старого каталог�
   const goldExpected=screenTariff(legacy,{widthMm:50,heightMm:50,quantity:51,forms:1,technology:'plastisol',effects:['foil']});
   const silverExpected=screenTariff(legacy,{widthMm:50,heightMm:50,quantity:51,forms:1,technology:'plastisol',effects:['foil-silver']});
   assert.ok(goldExpected.ok&&silverExpected.ok);
-  const mixed=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',{...source,layers:[first,second]}),201);
-  assert.ok(mixed.price,JSON.stringify(mixed));
-  assert.equal(mixed.price.printTotal,goldExpected.total+silverExpected.total);
-  assert.equal(mixed.screenGroups?.length,2);
-  assert.deepEqual(mixed.screenGroups?.map(g=>g.effects),[['foil'],['foil-silver']]);
-  assert.deepEqual(mixed.screenGroups?.map(g=>g.effectNames),[[gold.name],[silver.name]]);
-  assert.notEqual(mixed.screenGroups?.[0].designKey,mixed.screenGroups?.[1].designKey);
-  assert.deepEqual(mixed.project.layers.map(l=>l.application),[first.application,second.application]);
+  // One foil color per garment, even on disjoint positions. The old variant
+  // tariff and exact historical variant ID still work on separate products.
+  assert.equal((await a.send('/api/projects',{...source,layers:[first,second]})).status,422);
+  const goldProject=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',{...source,layers:[first]}),201);
+  const silverProject=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',{...source,layers:[second]}),201);
+  assert.equal(goldProject.price?.printTotal,goldExpected.total);
+  assert.equal(silverProject.price?.printTotal,silverExpected.total);
+  assert.notEqual(goldProject.screenGroups?.[0].designKey,silverProject.screenGroups?.[0].designKey);
+  assert.deepEqual(silverProject.project.layers[0].application,second.application);
   const conflict={...source,layers:[{...first,application:{technique:'screen',technology:'plastisol',effects:['foil','foil-silver']}}]};
   assert.equal((await a.send('/api/price',conflict)).status,422,'два цвета одного эффекта нельзя назначить одному принту');
   // Pre-individual legacy projects retain exactly the same selected silver ID.
@@ -426,23 +427,32 @@ test('Единая фольга: миграция старого каталог�
     screenPrinting:{pieces:{[first.pieceId]:{technology:'plastisol',effects:['foil-silver']}}}}),201);
   assert.equal(historical.price?.printTotal,silverExpected.total);
   assert.deepEqual(historical.project.screenPrinting?.pieces?.[first.pieceId]?.effects,['foil-silver']);
-  const order=await a.json(await a.send(`/api/projects/${mixed.project.id}/order`,{...customer,safeMarginMm:5}),201);
+  const order=await a.json(await a.send(`/api/projects/${silverProject.project.id}/order`,{...customer,safeMarginMm:5}),201);
   const frozen=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(frozen&&'project' in frozen);
-  assert.deepEqual(frozen.price.screenGroups?.map(g=>g.effectNames),[[gold.name],[silver.name]]);
+  assert.deepEqual(frozen.price.screenGroups?.map(g=>g.effectNames),[[silver.name]]);
+  // A formerly allowed mixed-color saved project remains openable but is
+  // blocked from submission under today's production rule.
+  const mixedOld={...goldProject.project,id:randomUUID(),layers:[goldProject.project.layers[0],silverProject.project.layers[0]]};
+  a.db.insertProject(mixedOld);
+  const old=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${mixedOld.id}`));
+  assert.equal(old.price,null);assert.deepEqual(old.project.layers.map(l=>l.application),[first.application,second.application]);
+  assert.equal((await a.send(`/api/projects/${mixedOld.id}/order`,{...customer,safeMarginMm:5})).status,422);
+  const repaired=await a.json<{project:Project}&PriceResponse>(await a.send(`/api/projects/${mixedOld.id}`,{...mixedOld,layers:[mixedOld.layers[0],{...mixedOld.layers[1],visible:false}]},'PUT'));
+  assert.equal(repaired.price?.printTotal,goldExpected.total);
   // A later admin disables only the silver variant. The draft stays editable;
   // new silver artwork and checkout with that disabled choice are blocked.
   await a.save({effects:legacyEffects.map(e=>e.id==='foil-silver'?{...e,enabled:false}:e)});
   assert.equal((await a.send('/api/price',{...source,layers:[second]})).status,400);
   const stillGold=await a.json<PriceResponse>(await a.send('/api/price',{...source,layers:[first]}));
   assert.equal(stillGold.price?.printTotal,goldExpected.total);
-  const opened=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${mixed.project.id}`));
-  assert.deepEqual(opened.project.layers.map(l=>l.application),[first.application,second.application]);assert.equal(opened.price,null);
-  assert.equal((await a.send(`/api/projects/${mixed.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
+  const opened=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${silverProject.project.id}`));
+  assert.deepEqual(opened.project.layers.map(l=>l.application),[second.application]);assert.equal(opened.price,null);
+  assert.equal((await a.send(`/api/projects/${silverProject.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
   assert.deepEqual(a.db.getStoredOrderSnapshot(order.orderId),frozen);
   const exportResult=await a.req(`/api/admin/orders/${order.orderId}/export`,{headers});assert.equal(exportResult.status,200);
   const zip=await JSZip.loadAsync(await exportResult.arrayBuffer());
   const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
-  assert.deepEqual(manifest.groups.map((g:any)=>g.group.effectNames),[[gold.name],[silver.name]]);
+  assert.deepEqual(manifest.groups.map((g:any)=>g.group.effectNames),[[silver.name]]);
 });
 
 test('API сообщает превышение лимита на реальном многоцветном растре и не предлагает шелкографию при ДТФ',async t=>{

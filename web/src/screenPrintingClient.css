@@ -124,3 +124,50 @@
   .effect-preview-controls {left:8px;bottom:8px;max-width:calc(100% - 16px);}
   .effect-preview-toolbar button {min-height:44px;padding:6px 11px;}
 }
+
+/* Per-source-color effect editor. Color chips intentionally display both
+   original and Pantone swatches; text and explicit selection rings work with
+   any artwork palette and all UI themes. */
+.screen-scoped-effects {display:grid;min-width:0;}
+.screen-scoped-effects > :not(summary) {margin-top:8px;}
+.screen-assigned-effects,.screen-effect-scope,.screen-scoped-mode {display:grid;gap:7px;min-width:0;}
+.screen-assignment {display:grid;gap:5px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:7px;min-width:0;overflow-wrap:anywhere;}
+.screen-assignment-name,.screen-scope-heading {display:flex;align-items:center;gap:7px;min-width:0;}
+.screen-assignment-name .application-effect-swatch {width:23px;height:23px;}
+.screen-scope-heading b {flex:1;}
+.screen-assignment-buttons {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;}
+.screen-assignment-buttons button {font-size:11px;min-width:0;padding:5px;white-space:normal;}
+.screen-assignment--legacy {border-style:dashed;}
+.screen-region-chips {display:flex;flex-wrap:wrap;gap:4px;min-width:0;}
+.screen-region-chip,.screen-region-whole {display:inline-flex;align-items:center;gap:4px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:11px;max-width:100%;overflow-wrap:anywhere;}
+.screen-region-chip i,.screen-region-samples i {display:block;border:1px solid var(--line);border-radius:4px;width:13px;height:13px;flex:none;}
+.screen-region-all {display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:36px;padding:6px 8px;white-space:normal;text-align:left;}
+.screen-region-all[aria-pressed=true],.screen-region-card[aria-pressed=true],.screen-scoped-effect-option[aria-pressed=true] {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-soft);color:var(--text);}
+.screen-region-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;max-height:300px;overflow:auto;min-width:0;padding:1px;}
+.screen-region-card {display:grid;gap:4px;justify-items:start;min-width:0;min-height:69px;padding:6px;line-height:1.3;text-align:left;white-space:normal;background:var(--panel-2);border:1px solid var(--line);box-shadow:none;}
+.screen-region-card strong {font-size:10px;font-weight:650;overflow-wrap:anywhere;}
+.screen-region-card .small-t {font-size:10px;}
+.screen-region-samples {display:flex;width:100%;gap:3px;align-items:center;}
+.screen-region-samples i {width:20px;height:20px;}
+.screen-region-card[aria-pressed=true] .screen-region-samples::after {content:'✓';margin-left:auto;color:var(--text);font-size:12px;}
+.screen-scoped-catalog {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0;}
+.screen-scoped-effect-option {display:flex;align-items:center;gap:5px;min-height:42px;min-width:0;padding:6px;white-space:normal;text-align:left;line-height:1.25;font-size:11px;background:var(--panel-2);border:1px solid var(--line);box-shadow:none;}
+.screen-scoped-effect-option .application-effect-swatch {width:23px;height:23px;}
+.screen-scoped-effect-option span:last-child {overflow-wrap:anywhere;min-width:0;}
+.screen-scoped-effect-option:disabled {opacity:.55;}
+.screen-scoped-family {display:grid;gap:5px;grid-column:1/-1;padding:6px;border:1px solid var(--line);border-radius:8px;min-width:0;}
+.screen-scoped-variants {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0;}
+.screen-scoped-mode {border:1px solid var(--line);background:var(--panel-2);border-radius:8px;padding:8px;overflow-wrap:anywhere;}
+.screen-scoped-apply {white-space:normal;min-height:36px;}
+.screen-scoped-effects button:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
+.screen-physical-forms {display:grid;gap:4px;border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--panel-2);min-width:0;}
+.screen-effect-operations {display:grid;gap:5px;min-width:0;}
+.screen-effect-operation {display:grid;gap:3px;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0;overflow-wrap:anywhere;}
+.screen-op-colors {display:flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0;}
+.screen-op-colors .screen-ink-swatch {width:12px;height:12px;border-radius:3px;}
+@media (max-width:600px){
+  .screen-scoped-effect-option,.screen-assignment-buttons button,.screen-region-all,.screen-scoped-apply {min-height:44px;}
+}
+.screen-scoped-effect-option.screen-effect-option-wide {grid-column:1/-1;}
+.screen-scoped-variants .screen-effect-option-wide {grid-column:auto;}
+.screen-region-card .screen-region-hex {font-variant-numeric:tabular-nums;letter-spacing:.01em;}

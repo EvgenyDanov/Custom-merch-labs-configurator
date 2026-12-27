@@ -1,0 +1,145 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendScopedEffect, scopedAssignmentKey, screenScopedEffectProblem, retainScopedClearMarkers, screenGroupsReady } from '../../web/src/screenPrintingClient';
+import type { ScreenPublicEffect } from '../../web/src/screenPrintingClient';
+import type { ScreenColorEffect } from '../../shared/screenColorEffects';
+import type { ScreenInk } from '../../shared/screenAnalysis';
+import type { Layer } from '../../shared/types';
+
+const colors=['#ff0000','#00ff00','#0000ff'];
+const ink=(hex:string):ScreenInk=>({role:'ink',sourceHex:hex,hex,name:hex,coverage:33,deltaE:0,matchPercent:100});
+const inks=colors.map(ink);
+const catalog:ScreenPublicEffect[]=[
+  {id:'puff',label:'Пафф',enabled:true,applicationModes:['modify']},
+  {id:'foil',label:'Фольга · Золото',enabled:true,familyId:'foil',applicationModes:['replace']},
+  {id:'foil-silver',label:'Фольга · Серебро',enabled:true,familyId:'foil',applicationModes:['replace']},
+  {id:'metallic',label:'Металлик',enabled:true,applicationModes:['replace']},
+  {id:'gel',label:'Гель',enabled:true,applicationModes:['overlay']},
+  {id:'reflective',label:'Светоотражение',enabled:true,applicationModes:['replace','overlay'],technologies:['plastisol']},
+];
+const gold:ScreenColorEffect={effectId:'foil',mode:'replace',colors:[colors[0]]};
+const silver:ScreenColorEffect={effectId:'foil-silver',mode:'replace',colors:[colors[1]]};
+const metallic:ScreenColorEffect={effectId:'metallic',mode:'replace',colors:[colors[0]]};
+const puff:ScreenColorEffect={effectId:'puff',mode:'modify',colors:[colors[2]]};
+
+test('Разные варианты фольги запрещены даже на разных цветовых областях',()=>{
+  const existing=[gold,puff];
+  const add=appendScopedEffect(catalog,'plastisol',[],existing,silver,undefined,undefined,inks);
+  assert.equal(add.ok,false);
+  assert.match(screenScopedEffectProblem(catalog,'plastisol',[],[gold,silver],inks)!,/один цвет фольги/);
+  assert.match(screenScopedEffectProblem(catalog,'plastisol',[],[gold,{...silver,colors:[colors[0]]}],inks)!,/один цвет фольги/);
+  assert.ok(screenScopedEffectProblem(catalog,'plastisol',[],[gold,{...puff,colors:undefined}],inks));
+  assert.deepEqual(existing,[gold,puff]);
+});
+
+test('Одинаковые операции объединяют явно выбранные области, а не превращают пустой выбор во весь принт',()=>{
+  const result=appendScopedEffect(catalog,'plastisol',[],[metallic],{...metallic,colors:[colors[1]]},undefined,undefined,inks);
+  assert.ok(result.ok);
+  assert.deepEqual(result.colorEffects,[{...metallic,colors:[colors[1],colors[0]]}]);
+  assert.equal(appendScopedEffect(catalog,'plastisol',[],[],{...gold,colors:[]}).ok,false);
+  const all=appendScopedEffect(catalog,'plastisol',[],[],{effectId:'gel',mode:'overlay'});
+  assert.ok(all.ok);
+  assert.deepEqual(all.colorEffects,[{effectId:'gel',mode:'overlay'}]);
+});
+
+test('Изменение области не удаляет другие назначения, прежний режим преобразуется только явным действием',()=>{
+  const edited=appendScopedEffect(catalog,'plastisol',[],[metallic,puff],{...metallic,colors:[colors[1]]},scopedAssignmentKey(metallic),undefined,inks);
+  assert.ok(edited.ok);
+  assert.deepEqual(edited.colorEffects,[{...metallic,colors:[colors[1]]},puff]);
+  assert.equal(appendScopedEffect(catalog,'plastisol',[],[puff],gold,scopedAssignmentKey(gold),undefined,inks).ok,false);
+  // Whole-print legacy foil conflicts with the new same-area variant; conversion removes only chosen legacy foil.
+  assert.equal(appendScopedEffect(catalog,'plastisol',['foil'],[],silver,undefined,undefined,inks).ok,false);
+  const converted=appendScopedEffect(catalog,'plastisol',['foil','puff'],[],silver,undefined,'foil',inks);
+  assert.ok(converted.ok);
+  assert.deepEqual(converted.effects,['puff']);
+  assert.deepEqual(converted.colorEffects,[silver]);
+});
+
+test('Необнаруженный цвет, недоступная технология и устаревший способ блокируют новое назначение',()=>{
+  assert.equal(appendScopedEffect(catalog,'plastisol',[],[],{...puff,colors:['#cccccc']},undefined,undefined,inks).ok,false);
+  assert.equal(appendScopedEffect(catalog,'plastisol',[],[],{...puff,mode:'replace'}).ok,false);
+  assert.equal(appendScopedEffect(catalog,'water',[],[],{effectId:'reflective',mode:'overlay'}).ok,false);
+  assert.ok(screenScopedEffectProblem(catalog,'plastisol',[],[gold],inks.slice(1)));
+  assert.equal(screenScopedEffectProblem(catalog,'plastisol',[],[metallic,{effectId:'gel',mode:'overlay',colors:[colors[0]]}],inks),null);
+});
+
+test('Undo сохраняет явную очистку полей для старых клиентов, но не изменяет несвязанные слои',()=>{
+  const base=(id:string):Layer=>({id,pieceId:'p',type:'text',text:'Hi',color:'#f00',cx:0,cy:0,width:20,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol',effects:[]}});
+  const old=base('a');if(old.application?.technique==='screen')old.application.colorEffects=[gold];
+  const next=[base('a'),base('b')];
+  retainScopedClearMarkers(next,[old,base('b')]);
+  assert.deepEqual(next[0].application,{technique:'screen',technology:'plastisol',effects:[],colorEffects:[]});
+  assert.deepEqual(next[1],base('b'));
+});
+
+test('Невалидный сохранённый план области запрещает оформление, ручной расчёт без конфликтов сохраняется',()=>{
+  const g={size:'M',hasVisibleArtwork:true,formatId:'a4',analysis:{status:'manual'}} as any;
+  assert.equal(screenGroupsReady([g],['M'],true),true);
+  assert.equal(screenGroupsReady([{...g,effectPlanProblem:'Цвет не обнаружен'}],['M'],true),false);
+});
+
+test('Undo до миграции из настроек детали восстанавливает прежний способ и явно очищает области',()=>{
+  const legacy:Layer={id:'a',pieceId:'front',type:'text',text:'Hi',color:'#ff0000',cx:0,cy:0,width:20,height:30,rotation:0,visible:true};
+  const previous:Layer={...legacy,application:{technique:'screen',technology:'plastisol',effects:[],colorEffects:[puff]}};
+  retainScopedClearMarkers([legacy],[previous],{technique:'Шелкография',screenPrinting:{pieces:{front:{technology:'plastisol',effects:['foil']}}}});
+  assert.deepEqual(legacy.application,{technique:'screen',technology:'plastisol',effects:['foil'],colorEffects:[]});
+});
+
+test('Очередь заказа явно очищает прежние области при восстановлении старого макета, не изменяя исходный снимок',async()=>{
+  const {MultiOrderSession,lineFromResponse}=await import('../../web/src/multiOrderState');
+  const layer:Layer={id:'x',pieceId:'front',type:'text',text:'Hi',color:'#ff0000',cx:0,cy:0,width:20,height:30,rotation:0,visible:true};
+  const legacy={...layer};
+  const scoped={...layer,application:{technique:'screen',technology:'plastisol',colorEffects:[puff]}} as Layer;
+  const product={id:'product',version:1,screenPrinting:{enabled:true}} as any;
+  const project={id:'project',productId:product.id,productVersion:1,technique:'Шелкография',screenPrinting:{pieces:{front:{technology:'plastisol',effects:['foil']}}},size:'M',quantity:1,color:'#ffffff',layers:[scoped]} as any;
+  const price={price:null,problems:[],warnings:[]};
+  const line=lineFromResponse({id:'line',product,project,price});
+  line.state.layers=[legacy];
+  const session=new MultiOrderSession([line],line.id,()=>{});
+  await session.flush(async(_id,request)=>{
+    assert.deepEqual(request.items[0].project.layers[0].application,{technique:'screen',technology:'plastisol',effects:['foil'],colorEffects:[]});
+    assert.equal(line.state.layers[0].application,undefined);
+    assert.deepEqual(line.savedProject?.layers[0].application,scoped.application);
+    return {id:'draft',revision:1,items:[{id:line.id,product,project:{...project,...request.items[0].project},price}],totals:{quantity:1,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:1}};
+  });
+});
+
+test('Два старых оттенка не объединяются молча при адаптивном подборе целей',()=>{
+  const similar=[ink('#ff0000')];
+  const a:ScreenColorEffect={effectId:'puff',mode:'modify',colors:['#fe0000']};
+  const b:ScreenColorEffect={effectId:'gel',mode:'overlay',colors:['#fd0000']};
+  assert.equal(screenScopedEffectProblem(catalog,'plastisol',[],[a],similar),null);
+  assert.match(screenScopedEffectProblem(catalog,'plastisol',[],[a,b],similar)!,/совпали/);
+});
+
+test('Порядок изделий: один цвет фольги на каждую независимую видимую позицию',async()=>{
+  const {lineFromResponse,lineProblem}=await import('../../web/src/multiOrderState');
+  const layer=(id:string,effectId:string,visible=true):Layer=>({id,pieceId:id,type:'text',text:'Hi',color:'#ff0000',cx:0,cy:0,width:20,height:30,rotation:0,visible,application:{technique:'screen',technology:'plastisol',colorEffects:[{effectId,mode:'replace'}]}});
+  const product={id:'p',version:1,screenPrinting:{enabled:true}} as any;
+  const project={id:'pr',productId:'p',productVersion:1,technique:'Шелкография',screenPrinting:{},size:'M',quantity:1,color:'#ffffff',layers:[layer('a','foil'),layer('b','foil-silver')]} as any;
+  const price={price:null,problems:[],warnings:[],screenGroups:[{size:'M',formatId:'a4',hasVisibleArtwork:true,analysis:{status:'ok'}} as any]};
+  const line=lineFromResponse({id:'line',product,project,price});
+  assert.match(lineProblem(line,catalog)!,/один цвет фольги/);
+  line.state.layers[1].visible=false;assert.equal(lineProblem(line,catalog),undefined);
+  line.state.layers[1]=layer('b','foil');assert.equal(lineProblem(line,catalog),undefined);
+  const second=lineFromResponse({id:'second',product,project:{...project,layers:[layer('z','foil-silver')]},price});
+  assert.equal(lineProblem(second,catalog),undefined);
+});
+
+test('Фольга допускает весь принт или отдельную область с другой совместимой краской',()=>{
+  const whole:ScreenColorEffect={effectId:'foil',mode:'replace'};
+  assert.ok(appendScopedEffect(catalog,'plastisol',[],[],whole,undefined,undefined,inks).ok);
+  assert.ok(appendScopedEffect(catalog,'plastisol',[],[],gold,undefined,undefined,inks).ok);
+  assert.ok(appendScopedEffect(catalog,'plastisol',[],[puff],gold,undefined,undefined,inks).ok);
+  assert.equal(appendScopedEffect(catalog,'plastisol',[],[gold],silver,undefined,undefined,inks).ok,false);
+});
+
+test('Фольга допускает обычное нанесение на другой детали изделия',async()=>{
+  const {lineFromResponse,lineProblem}=await import('../../web/src/multiOrderState');
+  const layer=(id:string,application:Layer['application']):Layer=>({id,pieceId:id,type:'text',text:'Hi',color:'#ff0000',cx:0,cy:0,width:20,height:30,rotation:0,visible:true,application});
+  const product={id:'p',version:1,screenPrinting:{enabled:true}} as any;
+  const project={id:'pr',productId:'p',productVersion:1,technique:'Шелкография',screenPrinting:{},size:'M',quantity:1,color:'#ffffff',layers:[layer('a',{technique:'screen',technology:'plastisol',colorEffects:[{effectId:'foil',mode:'replace'}]}),layer('b',{technique:'dtf'})]} as any;
+  const price={price:null,problems:[],warnings:[],screenGroups:[{size:'M',formatId:'a4',hasVisibleArtwork:true,analysis:{status:'ok'}} as any],dtfGroups:[{size:'M'} as any]};
+  const line=lineFromResponse({id:'line',product,project,price});
+  assert.equal(lineProblem(line,catalog),undefined);
+});

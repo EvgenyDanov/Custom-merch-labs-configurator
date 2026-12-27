@@ -322,7 +322,7 @@ test('mixed production snapshot exports each technique, correct source pixels, p
   assert.deepEqual(screens.groups,[{file:'prints/'+result.prints[1].name,group:screen}]);
   for(const [file,source] of sources)
     assert.deepEqual(await zip.file('originals/uploads/'+file)!.async('nodebuffer'),source);
-  const text=await allText(result.pdf);
+  const text=(await allText(result.pdf)).replace(/\s+/g,' ');
   for(const phrase of ['ДТФ-печать + Шелкография','Шелкография · Пластизоль','Фольга · золото','TEST GREEN 002','ДТФ-печать · A6','Шелкография · А4'])
     assert.ok(text.includes(phrase),phrase+' not found in PDF');
   assert.doesNotMatch(text,/TEST RED 001/);
@@ -396,4 +396,47 @@ test('mixed size range reuses stable DTF/screen files but retains each size plan
   assert.deepEqual(mixed.filter((g:{technique:string})=>g.technique==='screen').map((g:{group:ScreenGroupPlan})=>g.group.quantity),[30,25]);
   const screens=JSON.parse(await zip.file('screen-printing.json')!.async('string')).groups;
   assert.deepEqual(screens.map((g:{group:ScreenGroupPlan})=>[g.group.size,g.group.quantity]),[['M',30],['L',25]]);
+});
+
+test('scoped finish production references preserve clipped source artwork and freeze the selected color masks',async t=>{
+  const {opts,group,sources}=fixture(t);
+  const legacy=await buildExport(opts);
+  group.colorEffects=[{effectId:'puff',mode:'modify',colors:['#ff0000']},{effectId:'foil-silver',mode:'replace',colors:['#00ff00']}];
+  group.effectOperations=[
+    {effectId:'puff',name:'Пафф',mode:'modify',colors:['#ff0000'],formsAdded:0,formsRemoved:0,extraForms:0,merged:false},
+    {effectId:'foil-silver',name:'Фольга · Серебро',mode:'replace',colors:['#00ff00'],formsAdded:1,formsRemoved:1,extraForms:0,merged:false}
+  ];
+  group.formBreakdown={original:3,underbase:1,ordinary:1,replaced:1,replacement:1,overlay:0,extra:0,total:3};
+  group.effectNames=['Пафф','Фольга · Серебро'];
+  const result=await buildExport(opts);
+  assert.deepEqual(result.prints[0].png,legacy.prints[0].png,'reference masks must not recolor the production artwork');
+  const zip=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
+  assert.match(manifest.effectRegionsNote,/справочные маски/);
+  const references=manifest.groups[0].effectRegions;
+  assert.equal(references.length,2);
+  assert.deepEqual(manifest.groups[0].group.effectOperations,group.effectOperations);
+  assert.deepEqual(manifest.groups[0].group.formBreakdown,group.formBreakdown);
+  const points=[[.9,.2],[.19,.28],[.5,.87],[.15,.85]];
+  const redMask=await zip.file(references[0].file)!.async('nodebuffer');
+  const greenMask=await zip.file(references[1].file)!.async('nodebuffer');
+  assert.deepEqual((await pngPixels(redMask,points)).map(p=>p[3]),[255,0,0,255]);
+  assert.deepEqual((await pngPixels(greenMask,points)).map(p=>p[3]),[0,255,0,0]);
+  for(const [file,source] of sources)
+    assert.deepEqual(await zip.file('originals/uploads/'+file)!.async('nodebuffer'),source);
+  const text=(await allText(result.pdf)).replace(/\s+/g,' ');
+  for(const phrase of ['Спецэффекты по областям','Пафф · Добавка к краске','Фольга · Серебро · Вместо краски','#ff0000','#00ff00','До эффектов: 3; после: 3','не фотоплёнка','заменяется эффектом'])
+    assert.ok(text.includes(phrase),phrase+' not found in PDF');
+  const direct=await buildPdf(opts);
+  assert.match(await allText(direct.pdf),/Спецэффекты по областям/);
+  const items:MultiOrderLine[]=[{id:'one-scope',product:opts.product,project:opts.project,price:opts.price}];
+  const snapshot:MultiOrderSnapshot={kind:'multi',draftId:'scope',items,totals:aggregateMultiOrder(items)};
+  const multi=await buildMultiOrderExport({snapshot,pricing:opts.pricing,uploadsDir:opts.uploadsDir,order:{id:5,date:'2026-01-01',comment:''}});
+  const multiZip=await JSZip.loadAsync(multi.zip);
+  const multiManifest=JSON.parse(await multiZip.file('manifest.json')!.async('string'));
+  const folder=multiManifest.items[0].folder;
+  const inner=JSON.parse(await multiZip.file(folder+'/screen-printing.json')!.async('string'));
+  assert.deepEqual(inner.groups[0].group.effectOperations,group.effectOperations);
+  assert.deepEqual(await multiZip.file(folder+'/'+inner.groups[0].effectRegions[0].file)!.async('nodebuffer'),redMask);
+  assert.match(await allText(multi.pdf),/Спецэффекты по областям/);
 });

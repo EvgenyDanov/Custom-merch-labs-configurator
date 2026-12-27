@@ -5,6 +5,7 @@ import { effectiveSafeMargin, isApparel, printPricingMode, printTechniqueName, s
 import { variants } from '../../shared/sizing';
 import { groupPrints } from '../../shared/prints';
 import { printApplicationConflict } from '../../shared/printApplications';
+import { screenEffectChoices } from '../../shared/screenSettings';
 import type { Db } from './db';
 import { getBranding } from './branding';
 import { HttpError } from './guards';
@@ -200,12 +201,12 @@ export class OrderDrafts {
     const screenSettings=hasScreen?getScreenSettings(this.db):undefined;
     // Identical physical screen-form runs can span different sizes and positions.
     // DTF is deliberately still priced independently for each order item.
-    const prices=await this.screenQuotes.prices(prepared,pricing,screenSettings);
+    const prices=await this.screenQuotes.prices(prepared,pricing,screenSettings,false);
     const items:MultiOrderLine[]=prepared.map(({id,project,product,rows},i)=>{
       try {
         const price=prices.get(id)!;
         if(isScreenProject(product,project)){
-          const conflict=printApplicationConflict(project);if(conflict)throw new HttpError(422,conflict);
+          const conflict=printApplicationConflict(project,screenEffectChoices(screenSettings!));if(conflict)throw new HttpError(422,conflict);
           screenPrintsPresent(product,project,price,screenSettings!);verifyScreenSources(this.db,project,this.ensureFont);
         }
         else if(price.dtfGroups||!isApparel(product)||printPricingMode(product)==='quote')for(const row of rows)

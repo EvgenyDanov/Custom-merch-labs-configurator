@@ -1,4 +1,5 @@
 import type { ScreenInkSample } from './screenAnalysis';
+import type { ScreenColorEffect, ScreenEffectMode } from './screenColorEffects';
 import {validLabD50,validScreenCmyk,screenLabD50ToHex,screenCmykToApproxHex} from './screenColorLab';
 export interface ScreenStoredBook {name:string;samples:ScreenInkSample[];referenceOnly:boolean;}
 export const MAX_STORED_SCREEN_BOOKS=12;
@@ -69,6 +70,9 @@ export interface ScreenEffectVariant {
   percent?:number;
   technologies?:ScreenTechnology[];
   incompatibleWith?:string[];
+  incompatibilityScope?:'area'|'print';
+  applicationModes?:ScreenEffectMode[];
+  mergeReplacementColors?:boolean;
   visual?:ScreenEffectVariantVisual;
 }
 export interface ScreenEffectSetting {
@@ -91,6 +95,13 @@ export interface ScreenEffectSetting {
   technologies?: ScreenTechnology[];
   /** Конфликтующие эффекты: запрет симметричен, независимо от стороны записи. */
   incompatibleWith?: string[];
+  /** Распространять явные запреты на весь принт, даже на непересекающиеся цвета. */
+  incompatibilityScope?: 'area'|'print';
+  /** Разрешённые способы применения к цветовой области. Отсутствие — безопасный профиль эффекта. */
+  applicationModes?: ScreenEffectMode[];
+  /** При замене разных красок одним фиксированным материалом используем общую форму;
+   * для оттеночных красок сохраняем отдельные формы. */
+  mergeReplacementColors?: boolean;
   /** Цветовые варианты одного спецэффекта; цены по умолчанию наследуются. */
   variants?:ScreenEffectVariant[];
 }
@@ -114,6 +125,40 @@ export interface ScreenPrintingSettings {
   recommendMinSavingsRub: number;
   technologies: ScreenTechnologySetting[];
   effects: ScreenEffectSetting[];
+}
+
+export const SCREEN_EFFECT_MODES: readonly ScreenEffectMode[]=['modify','replace','overlay'];
+export const SCREEN_EFFECT_MODE_LABELS:Record<ScreenEffectMode,string>={
+  modify:'Добавка к краске',replace:'Вместо краски',overlay:'Поверх краски',
+};
+/** Profiles are defaults, not universal ink-chemistry guarantees. Admin settings
+ * are authoritative; old whole-print effect pricing is unaffected. */
+export function screenEffectModes(effect:Pick<ScreenEffectSetting,'id'|'applicationModes'> & {familyId?:string}):ScreenEffectMode[]{
+  if(effect.applicationModes!==undefined)return [...effect.applicationModes];
+  switch(effect.familyId??effect.id){
+    case 'puff':return ['modify'];
+    case 'foil':case 'foil-gold':case 'foil-silver':case 'fluorescent':case 'metallic':return ['replace'];
+    case 'glitter':return ['overlay','replace'];
+    case 'reflective':return ['replace','overlay'];
+    case 'high-density':return ['modify','overlay'];
+    default:return ['overlay'];
+  }
+}
+export function screenEffectMergeReplacement(effect:Pick<ScreenEffectSetting,'id'|'mergeReplacementColors'> & {familyId?:string}):boolean{
+  if(effect.mergeReplacementColors!==undefined)return effect.mergeReplacementColors;
+  return ['foil','foil-gold','foil-silver','reflective'].includes(effect.familyId??effect.id);
+}
+
+/** A garment gets one heat-press foil material; ordinary inks and the same
+ * foil on separate regions remain valid. Stable legacy IDs work even before
+ * the public catalog loads, while custom choices are recognized by family. */
+export type FoilEffectReference={id:string;familyId?:string};
+export function isFoilEffect(id:string,catalog?:readonly FoilEffectReference[]):boolean{
+  return id==='foil'||id==='foil-gold'||id==='foil-silver'||!!catalog?.some(effect=>effect.id===id&&effect.familyId==='foil');
+}
+export const FOIL_COLOR_CONFLICT='На одном изделии можно использовать только один цвет фольги. Разные варианты фольги несовместимы из-за дополнительного нагрева.';
+export function foilColorConflict(effectIds:readonly string[],catalog?:readonly FoilEffectReference[]):string|undefined {
+  return new Set(effectIds.filter(id=>isFoilEffect(id,catalog))).size>1?FOIL_COLOR_CONFLICT:undefined;
 }
 
 export type ScreenEffectChoice=Omit<ScreenEffectSetting,'variants'> & {familyId?:string;familyName?:string;variantName?:string};
@@ -265,6 +310,10 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
       ? techIds.filter(t=>raw.includes(t)) : (fail(`${name}: выберите хотя бы один допустимый тип краски без повторов.`),[]);
   const conflictChoice=(raw:unknown,name:string,id:string):string[]=>Array.isArray(raw)&&raw.length<=79&&raw.every(t=>typeof t==='string'&&idPattern.test(t)&&t!==id)&&new Set(raw).size===raw.length
       ? [...raw].sort() as string[] : (fail(`${name}: укажите уникальные идентификаторы несовместимых эффектов, исключая сам эффект.`),[]);
+  const scopeChoice=(raw:unknown,name:string):'area'|'print'=>raw==='area'||raw==='print'?raw:(fail(`${name}: область запрета — цветовая область или весь принт.`),'area');
+  const modeChoice=(raw:unknown,name:string):ScreenEffectMode[]=>Array.isArray(raw)&&raw.length>0&&raw.length<=SCREEN_EFFECT_MODES.length&&
+    raw.every(m=>SCREEN_EFFECT_MODES.includes(m as ScreenEffectMode))&&new Set(raw).size===raw.length
+      ? [...raw] as ScreenEffectMode[] : (fail(`${name}: выберите хотя бы один способ нанесения без повторов.`),[]);
   const visualChoice=(raw:unknown,name:string,partial:boolean):ScreenEffectVariantVisual=>{
     if(!object(raw)||Object.keys(raw).some(k=>!['kind','color','intensity','roughness','relief'].includes(k))){fail(`${name}: неверные параметры 3D.`);return {};}
     const v:ScreenEffectVariantVisual={};
@@ -289,7 +338,7 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
     const variants:ScreenEffectVariant[]|undefined=v.variants===undefined?undefined:
       Array.isArray(v.variants)&&v.variants.length>0&&v.variants.length<=24?v.variants.map((raw,index)=>{
         const vv=object(raw)?raw:{};
-        if(!object(raw)||Object.keys(vv).some(k=>!['id','name','description','enabled','autoQuote','tariffExtraColors','extraForms','perPrintRub','percent','technologies','incompatibleWith','visual'].includes(k)))fail(`${name}: неверный цветовой вариант ${index+1}.`);
+        if(!object(raw)||Object.keys(vv).some(k=>!['id','name','description','enabled','autoQuote','tariffExtraColors','extraForms','perPrintRub','percent','technologies','incompatibleWith','incompatibilityScope','applicationModes','mergeReplacementColors','visual'].includes(k)))fail(`${name}: неверный цветовой вариант ${index+1}.`);
         const variantId=effectId(vv.id,`${name} вариант ${index+1}`);
         if(variantIds.has(variantId))fail(`Идентификатор варианта повторяется: ${variantId}.`);variantIds.add(variantId);
         const title=label(vv.name,`${name}: название варианта ${index+1}`,80);
@@ -302,6 +351,9 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
           ...(vv.percent===undefined?{}:{percent:number(vv.percent,`${title}: процент`,0,1000)}),
           ...(vv.technologies===undefined?{}:{technologies:techChoice(vv.technologies,title)}),
           ...(vv.incompatibleWith===undefined?{}:{incompatibleWith:conflictChoice(vv.incompatibleWith,title,variantId)}),
+          ...(vv.incompatibilityScope===undefined?{}:{incompatibilityScope:scopeChoice(vv.incompatibilityScope,title)}),
+          ...(vv.applicationModes===undefined?{}:{applicationModes:modeChoice(vv.applicationModes,title)}),
+          ...(vv.mergeReplacementColors===undefined?{}:{mergeReplacementColors:flag(vv.mergeReplacementColors,`${title}: объединение форм при замене`)}),
           ...(vv.visual===undefined?{}:{visual:visualChoice(vv.visual,title,true)})};
       }):(fail(`${name}: можно задать от 1 до 24 вариантов цвета.`),[]);
     if(variants){
@@ -309,6 +361,9 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
       if(new Set(variants.map(variant=>variant.name.toLocaleLowerCase('ru'))).size!==variants.length)fail(`${name}: названия вариантов не должны повторяться.`);
     }
     return {id,name,visual,technologies:allowedTech,incompatibleWith:conflicts,description:label(v.description,`${name}: описание`,300,true),enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),
+      ...(v.incompatibilityScope===undefined?{}:{incompatibilityScope:scopeChoice(v.incompatibilityScope,name)}),
+      ...(v.applicationModes===undefined?{}:{applicationModes:modeChoice(v.applicationModes,name)}),
+      ...(v.mergeReplacementColors===undefined?{}:{mergeReplacementColors:flag(v.mergeReplacementColors,`${name}: объединение форм при замене`)}),
       tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true),extraForms:number(v.extraForms,`${name}: дополнительные формы`,0,12,true),perPrintRub:rub(v.perPrintRub,`${name}: доплата`),percent:number(v.percent,`${name}: процент`,0,1000),...(variants?{variants}:{})};
   });
   // Consolidate former independent foil entries, preserving selection IDs, prices,
@@ -345,7 +400,10 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
         base.variants.push({id:'foil-silver',name:title,description:silver.description,enabled:silver.enabled,
           ...different('autoQuote',silver.autoQuote),...different('tariffExtraColors',silver.tariffExtraColors),...different('extraForms',silver.extraForms),
           ...different('perPrintRub',silver.perPrintRub),...different('percent',silver.percent),...different('technologies',silver.technologies),
-          ...different('incompatibleWith',silver.incompatibleWith?.filter(id=>!familyIds.has(id))),visual});
+          ...different('incompatibleWith',silver.incompatibleWith?.filter(id=>!familyIds.has(id))),
+          ...((silver.incompatibilityScope??'area')!==(base.incompatibilityScope??'area')?{incompatibilityScope:silver.incompatibilityScope??'area'}:{}),
+          ...(JSON.stringify(screenEffectModes(silver))!==JSON.stringify(screenEffectModes(base))?{applicationModes:screenEffectModes(silver)}:{}),
+          ...(screenEffectMergeReplacement(silver)!==screenEffectMergeReplacement(base)?{mergeReplacementColors:screenEffectMergeReplacement(silver)}:{}),visual});
         base.enabled=base.enabled||silver.enabled;
         effects.splice(effects.indexOf(silver),1);
       }else if(effectList.some(raw=>object(raw)&&raw.id==='foil'&&raw.visual===undefined)){
@@ -377,11 +435,65 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
 export function effectCompatibility(settings:Pick<ScreenPrintingSettings,'effects'>,technology:ScreenTechnology,effectIds:readonly string[]):string|undefined {
   const selected:ScreenEffectChoice[]=[];
   const choices=screenEffectChoices(settings);
+  const foilProblem=foilColorConflict(effectIds,choices);if(foilProblem)return foilProblem;
   for(const id of new Set(effectIds)){
     const effect=choices.find(e=>e.id===id);
     if(!effect||!effect.enabled)return `Эффект «${effect?.name??id}» недоступен.`;
     if(effect.technologies&&!effect.technologies.includes(technology))return `Эффект «${effect.name}» несовместим с выбранным типом краски.`;
     for(const other of selected)if((effect.familyId!==undefined&&effect.familyId===other.familyId)||effect.incompatibleWith?.includes(other.id)||other.incompatibleWith?.includes(effect.id))return `Эффекты «${other.name}» и «${effect.name}» несовместимы.`;
     selected.push(effect);
+  }
+}
+
+/** Validate declared color scopes. Recheck using the *resolved* source colors
+ * after the artwork is analysed, because nearby stale selectors can resolve to
+ * the same real ink. Different disjoint areas may use incompatible finishes. */
+export function scopedEffectCompatibility(settings:Pick<ScreenPrintingSettings,'effects'>,technology:ScreenTechnology,
+  legacyEffectIds:readonly string[],assignments:readonly ScreenColorEffect[]):string|undefined {
+  return scopedEffectChoiceCompatibility(screenEffectChoices(settings),technology,legacyEffectIds,assignments);
+}
+/** The same validation for the API's flat catalog, without a second variant
+ * expansion. The UI can use it without receiving internal tariff fields. */
+export type ScopedEffectChoice=Pick<ScreenEffectChoice,'id'|'name'|'enabled'|'technologies'|'incompatibleWith'|'incompatibilityScope'|'familyId'|'applicationModes'>;
+export function scopedEffectChoiceCompatibility(catalog:readonly ScopedEffectChoice[],technology:ScreenTechnology,
+  legacyEffectIds:readonly string[],assignments:readonly ScreenColorEffect[]):string|undefined {
+  const chosenIds=[...legacyEffectIds,...assignments.filter(a=>a.colors===undefined||a.colors.length>0).map(a=>a.effectId)];
+  const foilProblem=foilColorConflict(chosenIds,catalog);if(foilProblem)return foilProblem;
+  const selected:{effect:ScopedEffectChoice;application?:ScreenColorEffect}[]=[];
+  const explicitConflict=(a:ScopedEffectChoice,b:ScopedEffectChoice)=>a.incompatibleWith?.includes(b.id)||b.incompatibleWith?.includes(a.id);
+  const conflicts=(a:ScopedEffectChoice,b:ScopedEffectChoice)=>(a.familyId!==undefined&&a.familyId===b.familyId)||explicitConflict(a,b);
+  for(const id of new Set(legacyEffectIds)){
+    const effect=catalog.find(e=>e.id===id);
+    if(!effect?.enabled)return `Эффект «${effect?.name??id}» недоступен.`;
+    if(effect.technologies&&!effect.technologies.includes(technology))return `Эффект «${effect.name}» несовместим с выбранным типом краски.`;
+    for(const {effect:other} of selected)if(conflicts(effect,other))return `Эффекты «${other.name}» и «${effect.name}» несовместимы.`;
+    selected.push({effect});
+  }
+  for(const application of assignments){
+    const effect=catalog.find(e=>e.id===application.effectId);
+    if(!effect?.enabled)return `Эффект «${effect?.name??application.effectId}» недоступен.`;
+    if(effect.technologies&&!effect.technologies.includes(technology))return `Эффект «${effect.name}» несовместим с выбранным типом краски.`;
+    if(!screenEffectModes(effect).includes(application.mode))return `Способ нанесения «${effect.name}» недоступен.`;
+    if(application.colors!==undefined&&(!Array.isArray(application.colors)||!application.colors.length||application.colors.some(c=>typeof c!=='string'||!HEX.test(c))))
+      return `Для эффекта «${effect.name}» выберите хотя бы один исходный цвет.`;
+    const targets=application.colors?.map(c=>c.toLowerCase());
+    for(const {effect:other,application:otherApplication} of selected){
+      const otherTargets=otherApplication?.colors?.map(c=>c.toLowerCase());
+      // Explicit production conflicts may apply across disjoint color masks.
+      // Other material families remain area-level; foil was checked garment-wide above.
+      if((effect.incompatibilityScope==='print'||other.incompatibilityScope==='print')&&explicitConflict(effect,other))
+        return `Эффекты «${other.name}» и «${effect.name}» нельзя совмещать в одном принте.`;
+      if(targets&&otherTargets&&!targets.some(c=>otherTargets.includes(c)))continue;
+      if(other.id===effect.id)return `Эффект «${effect.name}» назначен несколько раз на одну область.`;
+      if(conflicts(effect,other))
+        return `Эффекты «${other.name}» и «${effect.name}» несовместимы в одной цветовой области.`;
+      // Each visible source ink can have one choice of replacement. Modifying
+      // an ink that is already replaced with an unrelated recipe is also not a
+      // supported automatic recipe. Independent overlays remain catalog-controlled.
+      if(otherApplication&&application.mode!=='overlay'&&otherApplication.mode!=='overlay'&&
+        (application.mode==='replace'||otherApplication.mode==='replace'))
+        return `Нельзя заменить и одновременно изменить одну краску несколькими эффектами («${other.name}», «${effect.name}»).`;
+    }
+    selected.push({effect,application});
   }
 }
