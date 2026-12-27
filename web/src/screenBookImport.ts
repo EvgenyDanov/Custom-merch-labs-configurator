@@ -1,4 +1,5 @@
 import type { ScreenInkSample } from '../../shared/screenAnalysis';
+import {validLabD50,validScreenCmyk,screenLabD50ToHex,screenCmykToApproxHex} from '../../shared/screenColorLab';
 
 export const MAX_SCREEN_BOOK_COLORS=5000;
 export const MAX_SCREEN_BOOK_BYTES=750*1024;
@@ -66,11 +67,14 @@ export function parseScreenBook(text:string,filename:string):ScreenInkSample[] {
   if(!Array.isArray(entries)||!entries.length||entries.length>MAX_SCREEN_BOOK_COLORS)throw new Error('Нужен список от 1 до '+MAX_SCREEN_BOOK_COLORS+' цветов.');
   const used=new Set<string>();
   return entries.map((entry,i)=>{
-    const sample=entry as {name?:unknown;hex?:unknown;rgb?:unknown}|null;
+    const sample=entry as {name?:unknown;hex?:unknown;rgb?:unknown;labD50?:unknown;cmyk?:unknown}|null;
     const name=fmtName(sample?.name),hex=colorHex(sample?.hex,sample?.rgb);
     if(!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||!hex)throw new Error('Цвет №'+(i+1)+': укажите название и корректный HEX/RGB.');
     const key=name.toLocaleLowerCase('ru');
     if(used.has(key))throw new Error('Повторяющийся цвет: '+name);
-    used.add(key);return {name,hex};
+    used.add(key);
+    if(sample?.labD50!==undefined){if(!validLabD50(sample.labD50)||sample.cmyk!==undefined)throw new Error('Цвет №'+(i+1)+': некорректный Lab D50.');return {name,hex:screenLabD50ToHex(sample.labD50),labD50:sample.labD50};}
+    if(sample?.cmyk!==undefined){if(!validScreenCmyk(sample.cmyk))throw new Error('Цвет №'+(i+1)+': некорректный CMYK.');return {name,hex:screenCmykToApproxHex(sample.cmyk),cmyk:sample.cmyk};}
+    return {name,hex};
   });
 }

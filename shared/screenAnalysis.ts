@@ -1,8 +1,9 @@
 /** Предварительное определение смесевых красок. Это не готовое цветоделение:
  *  не сокращаем картинку до заранее заданного количества цветов и не строим маски.
- *  Все расстояния — между экранными sRGB/D65 образцами, а не физическими выкрасками.
+ *  Для RGB-книг сравнение в Lab D65, для ACB Lab — в общей системе D50; это не физические выкраски.
  */
-export type ScreenInkSample = {name:string;hex:string};
+import {screenRgbToLabD50,validLabD50,type ScreenLab,type ScreenCmyk} from './screenColorLab';
+export type ScreenInkSample = {name:string;hex:string;labD50?:ScreenLab;cmyk?:ScreenCmyk};
 export type ScreenInk = {
   role:'ink'|'underbase'; sourceHex:string; hex:string; name:string;
   deltaE:number|null; matchPercent:number|null;
@@ -255,20 +256,21 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   // Invalid, duplicated names are not accepted ambiguously. Missing book never invents Pantone codes.
   const names=new Set<string>();
   const samples:{name:string;hex:string;lab:Lab}[]=[];
+  const nativeLab=book.some(sample=>validLabD50(sample?.labD50));
   let invalid=false;
   for(const sample of book){
     const name=typeof sample?.name==='string'?sample.name.trim():'';
-    if(!name||name.length>120||typeof sample.hex!=='string'||!HEX.test(sample.hex)||names.has(name.toLowerCase())){invalid=true;continue;}
-    names.add(name.toLowerCase());samples.push({name,hex:sample.hex.toLowerCase(),lab:screenRgbToLab(rgbFromHex(sample.hex))});
+    if(!name||name.length>120||sample.cmyk!==undefined||(sample.labD50!==undefined&&!validLabD50(sample.labD50))||typeof sample.hex!=='string'||!HEX.test(sample.hex)||names.has(name.toLowerCase())){invalid=true;continue;}
+    names.add(name.toLowerCase());samples.push({name,hex:sample.hex.toLowerCase(),lab:sample.labD50??(nativeLab?screenRgbToLabD50(rgbFromHex(sample.hex)):screenRgbToLab(rgbFromHex(sample.hex)))});
   }
   if(!samples.length||invalid)issues.push(!samples.length?'Книга печатных красок не настроена.':'В книге красок есть недопустимые или повторяющиеся образцы.');
   const inks:ScreenInk[]=[];
   if(!white&&options.technology==='plastisol')inks.push({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',name:'Белая подложка',deltaE:null,matchPercent:null,coverage:100});
   const used=new Set<string>();
   for(const c of clusters){
-    const sourceHex=rgbHex(c.rgb);let nearest:typeof samples[number]|undefined,delta=Infinity;
+    const sourceHex=rgbHex(c.rgb), sourceLab=nativeLab?screenRgbToLabD50(c.rgb):c.lab;let nearest:typeof samples[number]|undefined,delta=Infinity;
     for(const sample of samples){
-      const d=screenDeltaE2000(c.lab,sample.lab);
+      const d=screenDeltaE2000(sourceLab,sample.lab);
       if(d<delta){delta=d;nearest=sample;}
     }
     if(nearest){

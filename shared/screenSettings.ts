@@ -1,4 +1,8 @@
 import type { ScreenInkSample } from './screenAnalysis';
+import {validLabD50,validScreenCmyk,screenLabD50ToHex,screenCmykToApproxHex} from './screenColorLab';
+export interface ScreenStoredBook {name:string;samples:ScreenInkSample[];referenceOnly:boolean;}
+export const MAX_STORED_SCREEN_BOOKS=12;
+export const MAX_STORED_SCREEN_COLORS=10000;
 
 export const SCREEN_NAME = 'Шелкография';
 export type ScreenTechnology = 'plastisol' | 'water' | 'discharge';
@@ -44,6 +48,9 @@ export interface ScreenPrintingSettings {
   enabled: boolean;
   /** Книга реальных образцов красок поставляется администратором. */
   book: ScreenInkSample[];
+  /** Active matching book; other books are admin-only and never merged implicitly. */
+  bookName?: string;
+  savedBooks?: ScreenStoredBook[];
   maxForms: number;
   equipment: {widthMm:number; heightMm:number};
   formats: ScreenFormat[];
@@ -141,16 +148,33 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
     if(Math.min(a.widthMm,a.heightMm)>Math.min(b.widthMm,b.heightMm)||Math.max(a.widthMm,a.heightMm)>Math.max(b.widthMm,b.heightMm)||a.widthMm*a.heightMm>=b.widthMm*b.heightMm)fail('Форматы должны строго возрастать и вмещать предыдущие форматы.');
     if(a.rates.length!==b.rates.length)fail('У всех форматов должно быть одинаковое число строк тарифа.');
   }
-  const bookList=Array.isArray(o.book)&&o.book.length<=5000?o.book:(fail('Допускается до 5000 образцов красок.'),[]);
-  const names=new Set<string>();
-  const book:ScreenInkSample[]=bookList.map((raw,i)=>{
-    const v=object(raw)?raw:{};
-    const name=label(v.name,`Название краски ${i+1}`,100);
-    if(names.has(name.toLocaleLowerCase('ru')))fail(`Название краски повторяется: ${name}.`);
-    names.add(name.toLocaleLowerCase('ru'));
-    const hex=typeof v.hex==='string'&&HEX.test(v.hex)?v.hex.toLowerCase():(fail(`Краска ${i+1}: нужен HEX #RRGGBB.`),'#000000');
-    return {name,hex};
+  const parseBook=(raw:unknown,referenceOnly:boolean):ScreenInkSample[]=>{
+    const list=Array.isArray(raw)&&raw.length<=5000?raw:(fail('Допускается до 5000 образцов в книге.'),[]);
+    const names=new Set<string>();
+    return list.map((raw,i)=>{
+      const v=object(raw)?raw:{};
+      const name=label(v.name,`Название краски ${i+1}`,100);
+      if(names.has(name.toLocaleLowerCase('ru')))fail(`Название краски повторяется: ${name}.`);
+      names.add(name.toLocaleLowerCase('ru'));
+      const hex=typeof v.hex==='string'&&HEX.test(v.hex)?v.hex.toLowerCase():(fail(`Краска ${i+1}: нужен HEX #RRGGBB.`),'#000000');
+      const sample:ScreenInkSample={name,hex};
+      if(v.labD50!==undefined){if(validLabD50(v.labD50)&&v.cmyk===undefined){sample.labD50=v.labD50;sample.hex=screenLabD50ToHex(v.labD50);}else fail(`Краска ${i+1}: недопустимый Lab D50.`);}
+      if(v.cmyk!==undefined){if(referenceOnly&&validScreenCmyk(v.cmyk)&&v.labD50===undefined){sample.cmyk=v.cmyk;sample.hex=screenCmykToApproxHex(v.cmyk);}else fail(`Краска ${i+1}: CMYK допускается только в справочной книге.`);}
+      return sample;
+    });
+  };
+  const book=parseBook(o.book,false);
+  const bookName=o.bookName===undefined?undefined:label(o.bookName,'Название активной книги',100);
+  const archiveRaw=o.savedBooks===undefined?[]:o.savedBooks;
+  const archiveList=Array.isArray(archiveRaw)&&archiveRaw.length<=MAX_STORED_SCREEN_BOOKS?archiveRaw:(fail('Допускается до 12 дополнительных книг.'),[]);
+  const bookNames=new Set<string>();if(book.length)bookNames.add((bookName??'Текущая книга').toLocaleLowerCase('ru'));
+  const savedBooks:ScreenStoredBook[]=archiveList.map((raw,i)=>{
+    const v=object(raw)?raw:{};const name=label(v.name,`Название книги ${i+1}`,100),referenceOnly=flag(v.referenceOnly,`${name}: справочная книга`);
+    const key=name.toLocaleLowerCase('ru');if(bookNames.has(key))fail(`Книга с таким названием уже существует: ${name}.`);bookNames.add(key);
+    return {name,samples:parseBook(v.samples,referenceOnly),referenceOnly};
   });
+  if(book.length+savedBooks.reduce((n,b)=>n+b.samples.length,0)>MAX_STORED_SCREEN_COLORS)fail('Суммарно допускается до 10 000 цветов во всех книгах.');
+  if(new TextEncoder().encode(JSON.stringify({book,savedBooks,bookName})).length>850*1024)fail('Общий размер книг превышает 850 КБ. Удалите неиспользуемую книгу.');
   const techIds:ScreenTechnology[]=['plastisol','water','discharge'];
   const techList=Array.isArray(o.technologies)&&o.technologies.length===3?o.technologies:(fail('Нужно указать все три типа красок.'),[]);
   const technologies:ScreenTechnologySetting[]=techIds.flatMap(id=>{
@@ -180,7 +204,7 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
       tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true),extraForms:number(v.extraForms,`${name}: дополнительные формы`,0,12,true),perPrintRub:rub(v.perPrintRub,`${name}: доплата`),percent:number(v.percent,`${name}: процент`,0,1000)};
   });
   for(const effect of effects)if(effect.incompatibleWith?.some(id=>!effectIds.has(id)))fail(`${effect.name}: указан неизвестный несовместимый эффект.`);
-  const settings:ScreenPrintingSettings={enabled,book,maxForms,equipment,formats,quantityTiers,
+  const settings:ScreenPrintingSettings={enabled,book,...(bookName?{bookName}:{}),...(savedBooks.length?{savedBooks}:{}),maxForms,equipment,formats,quantityTiers,
     hoodieMultiplier:number(o.hoodieMultiplier,'Коэффициент толстовок',1,10),minQty:number(o.minQty,'Порог минимального тиража',1,100000,true),
     minOrderRub:rub(o.minOrderRub,'Минимальная стоимость'),minRateMultiplier:number(o.minRateMultiplier,'Коэффициент минимального тарифа',0,100000),
     recommendAboveQty:number(o.recommendAboveQty,'Рекомендовать при тираже более',0,100000,true),recommendMinSavingsRub:rub(o.recommendMinSavingsRub,'Минимальная выгода'),technologies,effects};

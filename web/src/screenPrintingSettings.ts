@@ -1,7 +1,9 @@
+import type {ScreenInkSample} from "../../shared/screenAnalysis";
 import { api, h, uuid } from './api';
-import { parseScreenSettings, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
+import { parseScreenSettings, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS, type ScreenStoredBook, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
 import { screenTariff } from '../../shared/screenPricing';
 import { parseScreenBook, MAX_SCREEN_BOOK_BYTES, MAX_SCREEN_BOOK_COLORS } from './screenBookImport';
+import {parseAcbBook} from './screenAcbImport';
 import './screenPrintingSettings.css';
 
 const URL='/api/admin/screen-printing';
@@ -17,7 +19,7 @@ const card=(title:string,description:string,...children:HTMLElement[])=>h('secti
 export async function renderScreenPrintingSettings(panel:HTMLElement) {
   let saved=(await api<{settings:ScreenPrintingSettings}>(URL,{admin:true,cache:'no-store'})).settings;
   let draft=structuredClone(saved);
-  let dirty=false,busy=false,bookPage=0;
+  let dirty=false,busy=false,bookPage=0,viewedBook='';
   let previewTechnology:ScreenTechnology='plastisol',previewEffects:string[]=[];
   const controls=h('fieldset',{class:'screen-settings-fields'});
   const form=h('form',{class:'screen-settings',noValidate:true},controls);
@@ -97,66 +99,99 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     })));
     preview();
   }
+  const activeBookName=()=>draft.bookName??'Текущая книга';
+  const archive=()=>draft.savedBooks??(draft.savedBooks=[]);
+  const currentBook=():ScreenStoredBook=>archive().find(b=>b.name===viewedBook)??{name:activeBookName(),samples:draft.book,referenceOnly:false};
+  const bookChoice=h('select',{'aria-label':'Библиотека красок'});
+  const activateBook=h('button',{type:'button',class:'primary'},'Использовать для подбора');
+  const bookInfo=h('span',{class:'small-t muted'});
+  function updateBookChoice(){
+    if(viewedBook&&!archive().some(b=>b.name===viewedBook))viewedBook='';
+    bookChoice.replaceChildren(h('option',{value:''},activeBookName()+' · активная ('+draft.book.length+')'),...archive().map(b=>h('option',{value:b.name},b.name+' · '+b.samples.length+(b.referenceOnly?' · справочная':''))));
+    bookChoice.value=viewedBook;const current=currentBook();activateBook.hidden=!viewedBook;activateBook.disabled=!viewedBook||current.referenceOnly||!current.samples.length;
+    bookInfo.textContent=current.referenceOnly?'Справочная книга: не участвует в автоматическом подборе обычных смесевых красок.':viewedBook?'Включите эту книгу для подбора; текущая сохранится в списке.':'Только активная книга используется для автоматического подбора красок.';
+  }
+  function storageCheck(book:ScreenInkSample[],books:ScreenStoredBook[],bookName?:string){
+    if(books.length>MAX_STORED_SCREEN_BOOKS||book.length+books.reduce((n,b)=>n+b.samples.length,0)>MAX_STORED_SCREEN_COLORS||new TextEncoder().encode(JSON.stringify({book,savedBooks:books,bookName})).length>850*1024)throw new Error('Достигнут лимит хранения книг (10 000 цветов / 850 КБ). Удалите неиспользуемую книгу.');
+  }
   function redrawBook(reset=false) {
-    if(reset)bookPage=0;
+    if(reset)bookPage=0;updateBookChoice();const selected=currentBook().samples;
     const q=bookSearch.value.trim().toLocaleLowerCase();
-    const matches=draft.book.filter(c=>!q||c.name.toLocaleLowerCase().includes(q)||c.hex.toLocaleLowerCase().includes(q));
+    const matches=selected.filter(c=>!q||c.name.toLocaleLowerCase().includes(q)||c.hex.toLocaleLowerCase().includes(q));
     const pages=Math.max(1,Math.ceil(matches.length/PAGE_SIZE));
     bookPage=Math.min(bookPage,pages-1);
     const visible=matches.slice(bookPage*PAGE_SIZE,(bookPage+1)*PAGE_SIZE);
     bookGrid.replaceChildren(...visible.map(c=>h('article',{class:'screen-book-card'},
       h('div',{class:'screen-book-swatch',style:{backgroundColor:c.hex},'aria-hidden':'true'}),
-      h('div',{class:'screen-book-name'},h('b',{},c.name),h('span',{class:'muted small-t'},c.hex)),
+      h('div',{class:'screen-book-name'},h('b',{},c.name),h('span',{class:'muted small-t'},c.hex),c.labD50?h('span',{class:'muted small-t'},'Lab '+c.labD50.map(x=>Math.round(x*10)/10).join(' / ')):c.cmyk?h('span',{class:'muted small-t'},'CMYK '+c.cmyk.join(' / ')+' %'):null),
       h('button',{type:'button',class:'small danger','aria-label':'Удалить краску '+c.name,onclick:()=>{
-        draft.book=draft.book.filter(s=>s!==c);touched();redrawBook();
+        const idx=selected.indexOf(c);if(idx>=0)selected.splice(idx,1);touched();redrawBook();
       }},'Удалить'))));
     bookPrev.disabled=bookPage<=0;bookNext.disabled=bookPage>=pages-1;
-    bookCount.textContent=!draft.book.length?'Книга пуста':!matches.length?'Ничего не найдено':(bookPage*PAGE_SIZE+1)+'–'+(bookPage*PAGE_SIZE+visible.length)+' из '+matches.length.toLocaleString('ru-RU')+' · всего '+draft.book.length.toLocaleString('ru-RU');
+    bookCount.textContent=!selected.length?'Книга пуста':!matches.length?'Ничего не найдено':(bookPage*PAGE_SIZE+1)+'–'+(bookPage*PAGE_SIZE+visible.length)+' из '+matches.length.toLocaleString('ru-RU')+' · всего '+selected.length.toLocaleString('ru-RU');
   }
   function bookCard(){
-    const file=h('input',{type:'file',accept:'.json,.csv','aria-label':'Файл книги красок'});
+    const file=h('input',{type:'file',accept:'.acb,.json,.csv','aria-label':'Файл книги красок'});
     const importButton=h('button',{type:'button',onclick:async()=>{
       const selected=file.files?.[0];
-      if(!selected||!selected.size||selected.size>MAX_FILE){report(bookStatus,'Выберите непустой JSON или CSV до 750 КБ.',true);return;}
+      if(!selected||!selected.size||selected.size>MAX_FILE){report(bookStatus,'Выберите непустой ACB, JSON или CSV до 750 КБ.',true);return;}
       if(busy)return;
       busy=true;updateButtons();
       try{
-        const book=parseScreenBook(await selected.text(),selected.name);
-        if(draft.book.length&&!confirm('Заменить текущую книгу из '+draft.book.length+' цветов новой книгой из '+book.length+' цветов? Изменения вступят в силу после сохранения.'))return;
-        draft.book=book;bookSearch.value='';redrawBook(true);file.value='';touched();
-        report(bookStatus,'Загружено '+book.length.toLocaleString('ru-RU')+' цветов. Сохраните настройки для применения.');
+        let incoming:ScreenStoredBook;
+        if(/\.acb$/i.test(selected.name)){const acb=parseAcbBook(await selected.arrayBuffer(),selected.name);incoming={name:acb.name,samples:acb.samples,referenceOnly:acb.referenceOnly};}
+        else {const text=await selected.text();const samples=parseScreenBook(text,selected.name);const meta=/\.json$/i.test(selected.name)?JSON.parse(text.replace(/^\uFEFF/,'')):null;const name=typeof meta?.name==='string'?meta.name.trim():selected.name.replace(/\.(json|csv)$/i,'').trim();incoming={name:name.slice(0,100)||'Книга красок',samples,referenceOnly:meta?.referenceOnly===true||samples.some(s=>s.cmyk!==undefined)};}
+        const key=incoming.name.toLocaleLowerCase('ru'),existing=archive().find(b=>b.name.toLocaleLowerCase('ru')===key);
+        if(/[\u0000-\u001f\u007f]/.test(incoming.name))throw new Error('Недопустимое название книги.');
+        if(draft.book.length&&activeBookName().toLocaleLowerCase('ru')===key){
+          if(incoming.referenceOnly)throw new Error('Справочная книга не может заменить активную.');
+          if(!confirm('Заменить активную книгу «'+activeBookName()+'»?'))return;
+          storageCheck(incoming.samples,archive(),incoming.name);draft.book=incoming.samples;draft.bookName=incoming.name;viewedBook='';
+        }else if(!draft.book.length&&!incoming.referenceOnly){
+          const books=archive().filter(b=>b!==existing);if(existing&&!confirm('Заменить сохранённую книгу «'+existing.name+'»?'))return;
+          storageCheck(incoming.samples,books,incoming.name);draft.book=incoming.samples;draft.bookName=incoming.name;draft.savedBooks=books;viewedBook='';
+        }else{
+          if(existing&&!confirm('Заменить сохранённую книгу «'+existing.name+'»?'))return;
+          const books=[...archive().filter(b=>b!==existing),incoming];storageCheck(draft.book,books,draft.bookName);draft.savedBooks=books;viewedBook=incoming.name;
+        }
+        bookSearch.value='';redrawBook(true);file.value='';touched();
+        report(bookStatus,'Загружено '+incoming.samples.length.toLocaleString('ru-RU')+' цветов. '+(incoming.referenceOnly?'Справочная книга. ':'')+'Сохраните настройки для применения.');
       }catch(e){report(bookStatus,message(e),true);}
       finally{busy=false;updateButtons();}
     }},'Импортировать книгу');
+    bookChoice.onchange=()=>{viewedBook=bookChoice.value;bookSearch.value='';redrawBook(true);};
+    activateBook.onclick=()=>{
+      const selected=archive().find(b=>b.name===viewedBook);if(!selected||selected.referenceOnly||!selected.samples.length)return;
+      const books=archive().filter(b=>b!==selected);if(draft.book.length)books.push({name:activeBookName(),samples:draft.book,referenceOnly:false});
+      try{storageCheck(selected.samples,books,selected.name);draft.book=selected.samples;draft.bookName=selected.name;draft.savedBooks=books;viewedBook='';bookSearch.value='';redrawBook(true);touched();report(bookStatus,'Книга выбрана для подбора. Сохраните настройки.');}catch(e){report(bookStatus,message(e),true);}
+    };
     const exportButton=h('button',{type:'button',onclick:()=>{
-      if(!draft.book.length){report(bookStatus,'Книга пуста.',true);return;}
-      const url=globalThis.URL.createObjectURL(new Blob([JSON.stringify({samples:draft.book},null,2)],{type:'application/json'}));
-      const a=h('a',{href:url,download:'screen-ink-book.json'});document.body.append(a);a.click();a.remove();
-      setTimeout(()=>globalThis.URL.revokeObjectURL(url),1000);
+      const selected=currentBook();if(!selected.samples.length){report(bookStatus,'Книга пуста.',true);return;}
+      const url=globalThis.URL.createObjectURL(new Blob([JSON.stringify({name:selected.name,referenceOnly:selected.referenceOnly,samples:selected.samples})],{type:'application/json'}));
+      const a=h('a',{href:url,download:selected.name.replace(/[\\/:*?"<>|]/g,'-')+'.json'});document.body.append(a);a.click();a.remove();setTimeout(()=>globalThis.URL.revokeObjectURL(url),1000);
     }},'Экспорт JSON');
     const name=h('input',{type:'text',maxLength:100,placeholder:'Название из вашей книги','aria-label':'Название краски'});
     const hex=h('input',{type:'text',maxLength:7,placeholder:'#RRGGBB','aria-label':'HEX краски'});
     const add=h('button',{type:'button',onclick:()=>{
-      if(draft.book.length>=MAX_BOOK){report(bookStatus,'Книга уже содержит '+MAX_BOOK+' цветов.',true);return;}
+      const selected=currentBook().samples;if(selected.length>=MAX_BOOK){report(bookStatus,'Книга уже содержит '+MAX_BOOK+' цветов.',true);return;}
       try{
         const [sample]=parseScreenBook(JSON.stringify([{name:name.value,hex:hex.value}]),'color.json');
-        if(draft.book.some(c=>c.name.toLocaleLowerCase()===sample.name.toLocaleLowerCase()))throw new Error('Краска с таким названием уже существует.');
-        draft.book.push(sample);name.value='';hex.value='';bookSearch.value='';bookPage=Math.floor((draft.book.length-1)/PAGE_SIZE);touched();redrawBook();
-        report(bookStatus,'Краска добавлена в черновик.');
+        if(selected.some(c=>c.name.toLocaleLowerCase()===sample.name.toLocaleLowerCase()))throw new Error('Краска с таким названием уже существует.');
+        selected.push(sample);try{storageCheck(draft.book,archive(),draft.bookName);}catch(e){selected.pop();throw e;}
+        name.value='';hex.value='';bookSearch.value='';bookPage=Math.floor((selected.length-1)/PAGE_SIZE);touched();redrawBook();report(bookStatus,'Краска добавлена в черновик.');
       }catch(e){report(bookStatus,message(e),true);}
     }},'＋ Добавить');
     const clear=h('button',{type:'button',class:'danger ghost',onclick:()=>{
-      if(draft.book.length&&confirm('Очистить книгу красок? Автоматический подбор станет недоступен. Изменения вступят в силу после сохранения.')){
-        draft.book=[];draft.enabled=false;draw();touched();report(bookStatus,'Книга очищена, шелкография отключена в черновике.');
-      }
-    }},'Очистить книгу');
-    bookSearch.oninput=()=>redrawBook(true);bookPrev.onclick=()=>{bookPage--;redrawBook();};bookNext.onclick=()=>{bookPage++;redrawBook();};
-    redrawBook();
-    return card('Книга красок','Загрузите разрешённые для работы экранные образцы из вашей книги Pantone или собственной палитры смесевых красок. Названия и цветовые значения должны соответствовать реальным образцам; совпадение на экране не гарантирует цвет оттиска.',
-      h('div',{class:'screen-import'},h('div',{class:'small-t muted'},'JSON: массив объектов {name, hex}, либо {samples:[…]}. Поддерживается rgb: [R,G,B]. CSV UTF-8: name;hex или name;r;g;b. До 5 000 образцов.'),
-        file,h('div',{class:'row'},importButton,exportButton,clear)),
-      h('div',{class:'screen-inline-add'},field('Название или код',name),field('HEX',hex),add),
-      bookStatus,bookSearch,bookGrid,h('div',{class:'screen-pagination'},bookCount,h('div',{class:'row'},bookPrev,bookNext)));
+      const selected=currentBook();if(!selected.samples.length&&!viewedBook)return;
+      if(!confirm('Удалить книгу «'+selected.name+'»? Изменения вступят в силу после сохранения.'))return;
+      if(viewedBook){draft.savedBooks=archive().filter(b=>b.name!==viewedBook);viewedBook='';}else{draft.book=[];delete draft.bookName;draft.enabled=false;}
+      draw();touched();report(bookStatus,'Книга удалена в черновике.');
+    }},'Удалить книгу');
+    bookSearch.oninput=()=>redrawBook(true);bookPrev.onclick=()=>{bookPage--;redrawBook();};bookNext.onclick=()=>{bookPage++;redrawBook();};redrawBook();
+    return card('Библиотеки красок','Загрузите разрешённые для работы книги Pantone или собственные палитры. Для обычной шелкографии рекомендуем Solid Coated. Исходные Lab из ACB используются при сравнении цветов; HEX служит только для предпросмотра. CMYK без ICC — справочная книга. Совпадение на экране не гарантирует цвет оттиска.',
+      h('div',{class:'screen-import'},h('div',{class:'small-t muted'},'ACB (Lab, RGB, CMYK), JSON: {name, samples:[{name, hex, labD50?}]}, CSV UTF-8: name;hex или name;r;g;b. До 5 000 образцов в книге.'),file,h('div',{class:'row'},importButton,exportButton,clear)),
+      field('Выбранная библиотека',bookChoice),h('div',{class:'row'},activateBook,bookInfo),
+      h('div',{class:'screen-inline-add'},field('Название или код',name),field('HEX',hex),add),bookStatus,bookSearch,bookGrid,h('div',{class:'screen-pagination'},bookCount,h('div',{class:'row'},bookPrev,bookNext)));
   }
   function redrawRates(){
     const open=new Set([...rateList.querySelectorAll<HTMLDetailsElement>('details[open]')].map(e=>e.dataset.format));
