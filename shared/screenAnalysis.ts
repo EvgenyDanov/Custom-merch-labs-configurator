@@ -374,12 +374,13 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   // orthogonal hue component remains approximately in the ink direction.
   // Slightly wider residuals need positive spatial contact with that family;
   // an isolated different hue or coherent flat color remains a candidate.
-  type Candidate={bin:Bin;plan:number;compatible:Set<number>;near:number;mixedNear:number;weakNeutral:boolean;extended:boolean;minimumContact:number};const candidates=new Map<number,Candidate>();
+  type Candidate={bin:Bin;plan:number;compatible:Set<number>;near:number;mixedNear:number;weakNeutral:boolean;extended:boolean;minimumContact:number;bridge?:[number,number];relaxedAlpha:boolean};const candidates=new Map<number,Candidate>();
   const chromaVector=(rgb:RGB):RGB=>{const mean=(rgb[0]+rgb[1]+rgb[2])/3;return [rgb[0]-mean,rgb[1]-mean,rgb[2]-mean];};
   for(const b of bins){
     if(modeled.has(b.id)||b.core>=2&&b.core>=b.weight*.65)continue;
     const c=b.lab,labC=Math.hypot(c[1],c[2]),v=chromaVector(b.rgb),mag=Math.hypot(...v);
     let best=-1,bestScore=Infinity;const compatible=new Set<number>();
+    const rare=b.core===0&&b.weight<=total*.0005;
     for(const [i,p] of plans.entries()){
       const anchor=p.clusters.find(c=>c.tonalRole==='main')??p.clusters[0];
       const uncertainty=Math.min(15,255/Math.max(1,b.maxAlpha)*1.5);
@@ -396,14 +397,54 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       if(Number.isFinite(score))compatible.add(i);
       if(score<bestScore){best=i;bestScore=score;}
     }
-    if(best>=0)candidates.set(b.id,{bin:b,plan:best,compatible,near:0,mixedNear:0,
-      weakNeutral:labC<=24&&[...compatible].some(i=>plans[i].neutral),
-      // A diluted shade/alpha fringe may lie slightly outside the immediate
-      // edge of a modeled family. Expand context only for tiny unstructured
-      // low-chroma or translucent candidates, never a vivid opaque accent.
-      extended:b.core===0&&b.weight<=total*.005&&(labC<=24||b.maxAlpha<255),
-      minimumContact:b.maxAlpha<=64&&labC<=20?.60:.75,
-    });
+    let bridge:[number,number]|undefined;
+    if(best<0&&rare){
+      // A weak mixed tone between two established tonal families can be
+      // slightly outside either individual hue model. Treat it as eligible
+      // only with both families in its local spatial neighbourhood (below).
+      // This is a geometric mixture hypothesis, not a minimum-area deletion.
+      // An identical single pixel isolated from the transition is retained.
+      let bestBridge=Infinity;
+      for(let i=0;i<plans.length;i++)for(let j=i+1;j<plans.length;j++){
+        const p=plans[i],q=plans[j];if(p.neutral&&q.neutral)continue;
+        const ink=(p:typeof plans[number])=>p.clusters.find(c=>c.tonalRole==='main')??p.clusters[0];
+        const pa=ink(p),qa=ink(q),a=chromaVector(pa.rgb),z=chromaVector(qa.rgb);
+        const dot3=(a:RGB,b:RGB)=>a.reduce((n,x,k)=>n+x*b[k],0);
+        const aa=dot3(a,a),zz=dot3(z,z),az=dot3(a,z),va=dot3(v,a),vz=dot3(v,z);
+        const uncertainty=Math.min(15,255/Math.max(1,b.maxAlpha)*1.5);
+        let error=Infinity,primary=i;
+        if(p.neutral||q.neutral){
+          const colored=p.neutral?qa:pa,axis=p.neutral?z:a,len=Math.hypot(...axis),proj=len?dot3(v,axis)/len:0;
+          const perp=Math.sqrt(Math.max(0,mag*mag-proj*proj));
+          const inkC=Math.hypot(colored.lab[1],colored.lab[2]);
+          // Diluting a chromatic ink with black/gray/light tones may shift
+          // the apparent hue. A vivid independent accent is not eligible.
+          if(len&&proj>=0&&mag<=len*1.05+uncertainty&&labC<=inkC*.82+5&&hueDistance(hue(b.rgb),hue(colored.rgb))<=42&&perp<=Math.max(8,mag*.62)+uncertainty){error=perp/Math.max(10,mag);primary=p.neutral?j:i;}
+        }else{
+          // Independent chroma axes can mix; nonnegative coefficients and
+          // a bounded total contribution keep the candidate in the ink cone.
+          const det=aa*zz-az*az;
+          if(det>1e-4){
+            const ca=(va*zz-vz*az)/det,cz=(vz*aa-va*az)/det;
+            const residual=Math.hypot(...v.map((x,k)=>x-ca*a[k]-cz*z[k]));
+            if(ca>=.05&&cz>=.05&&ca+cz<=1.05&&residual<=8+uncertainty){error=residual/Math.max(10,mag);primary=ca>=cz?i:j;}
+          }
+        }
+        if(error<bestBridge){bestBridge=error;bridge=[i,j];best=primary;}
+      }
+    }
+    if(best>=0){
+      const relaxedAlpha=rare&&b.maxAlpha<255&&labC<=8;
+      candidates.set(b.id,{bin:b,plan:best,compatible,near:0,mixedNear:0,
+        weakNeutral:labC<=24&&[...compatible].some(i=>plans[i].neutral),
+        // A diluted shade/alpha fringe may lie slightly outside the immediate
+        // edge of a modeled family. Expand context only for tiny unstructured
+        // low-chroma or translucent candidates, never a vivid opaque accent.
+        extended:b.core===0&&b.weight<=total*.005&&(labC<=24||b.maxAlpha<255),
+        minimumContact:b.maxAlpha<=64&&labC<=20||relaxedAlpha?.60:.75,
+        bridge,relaxedAlpha,
+      });
+    }
   }
   if(candidates.size){
     const assigned=new Map<number,number>();for(const [i,p] of plans.entries())for(const id of p.ids)assigned.set(id,i);
@@ -411,6 +452,24 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const i=(y*w+x)*4;if(!d[i+3])continue;
       const candidate=candidates.get(idAt(i));if(!candidate)continue;
+      if(candidate.bridge){
+        const [a,b]=candidate.bridge,tones=new Set<number>();let hasA=false,hasB=false,adjacent=false;
+        for(let dy=-5;dy<=5;dy++){
+          for(let dx=-5;dx<=5;dx++){
+            if((!dx&&!dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+            const j=((y+dy)*w+x+dx)*4;if(d[j+3]<16)continue;
+            const id=idAt(j),owner=assigned.get(id);
+            if(owner!==a&&owner!==b)continue;
+            hasA ||= owner===a;hasB ||= owner===b;
+            adjacent ||= Math.abs(dx)<=3&&Math.abs(dy)<=3;
+            if(tones.size<3)tones.add(id);
+            if(hasA&&hasB&&adjacent&&tones.size>=3)break;
+          }
+          if(hasA&&hasB&&adjacent&&tones.size>=3)break;
+        }
+        if(hasA&&hasB&&adjacent&&tones.size>=3)candidate.near+=d[i+3]/255;
+        continue;
+      }
       let near=false,mixed=false;
       // A neutral shade intermixed in a tonal colored region may be made
       // from the already-established gray/black ink; there need not be a
@@ -436,7 +495,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
         }
         if(near&&(!candidate.weakNeutral||mixed))break;
       }
-      if(!near&&candidate.extended&&!(candidate.weakNeutral&&mixed)){
+      if((!near||candidate.relaxedAlpha&&!mixed)&&candidate.extended&&!(candidate.weakNeutral&&mixed)){
         // Bounded second ring: at most 72 additional neighbor probes, and
         // only for a very small ambiguous residual bin. Extended contact
         // needs a related tonal family AND varied neighboring shade bins.
@@ -450,7 +509,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
         }
         if(related&&mixed)near=true;
       }
-      if(near)candidate.near+=d[i+3]/255;
+      if(near&&(!candidate.relaxedAlpha||mixed))candidate.near+=d[i+3]/255;
       else if(candidate.weakNeutral&&mixed)candidate.mixedNear+=d[i+3]/255;
     }
     for(const {bin,plan,near,mixedNear,minimumContact} of candidates.values()){

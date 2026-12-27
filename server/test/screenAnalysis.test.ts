@@ -297,3 +297,22 @@ test('тональный макет с большим непрозрачным �
   assert.ok(a.inks.some(i=>i.sourceHex==='#000000'&&i.role==='ink'&&!i.tonalRole));
   assert.match(a.reason!,/совпадает с цветом ткани/);
 });
+
+test('тональный переход: единичный смешанный оттенок требует соседства обеих красок, изолированный такой же пиксель сохраняется',()=>{
+  const w=256,h=192;
+  for(const [left,right,blend,forms] of [
+    [[230,20,16],[18,220,19],[84,85,13],5],
+    [[-1,-1,-1],[151,80,209],[100,103,151],5],
+  ] as const){
+    const fixture=(isolated:boolean)=>run(w,h,(x,y)=>{
+      if(x===128&&y===85||isolated&&x===24&&y===160)return [...blend,255];
+      const n=(x*37+y*53+(x*y)%97)%256;
+      if(x<128&&left[0]<0){const v=n;return [v,v,v,255];}
+      const ink=x<128?left:right,k=.25+.75*n/255;
+      return [Math.round(ink[0]*k),Math.round(ink[1]*k),Math.round(ink[2]*k),255];
+    },{fabricHex:'#222222',book:[{name:'near red',hex:'#ed1811'},{name:'dark red',hex:'#86170e'},{name:'near green',hex:'#14d21c'},{name:'dark green',hex:'#0b7512'},{name:'violet ink',hex:'#9854d0'},{name:'violet shadow',hex:'#4b2c70'},{name:'Black',hex:'#080808'},{name:'Gray',hex:'#555555'},{name:'Blend',hex:'#'+blend.map(v=>v.toString(16).padStart(2,'0')).join('')}]});
+    const joined=fixture(false);assert.equal(joined.status,'ok',JSON.stringify(joined));assert.equal(joined.inks.length,forms,JSON.stringify(joined));
+    const isolated=fixture(true);assert.equal(isolated.inks.length,forms+1,JSON.stringify(isolated));
+    assert.ok(isolated.inks.some(i=>i.name==='Blend'&&i.role==='ink'&&!i.tonalRole));
+  }
+});
