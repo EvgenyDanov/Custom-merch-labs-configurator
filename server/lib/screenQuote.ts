@@ -16,7 +16,8 @@ import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type Scree
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
 import { HttpError } from './guards';
 
-const settingKey='screen-printing-v1';
+export const SCREEN_SETTINGS_KEY='screen-printing-v1';
+const settingKey=SCREEN_SETTINGS_KEY;
 export const screenEnabledFor=(product:Product,settings:ScreenPrintingSettings)=>
   settings.enabled===true && supportsScreenPrinting(product);
 const settingsCache=new WeakMap<Db,{raw:string|null;settings:ScreenPrintingSettings}>();

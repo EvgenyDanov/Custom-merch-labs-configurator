@@ -23,6 +23,7 @@ import { calcPrice, parsePricing } from '../shared/pricing';
 import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { SCREEN_NAME } from '../shared/screenSettings';
+import { seedScreenBooks } from './lib/screenBookSeed';
 import { getScreenSettings, saveScreenSettings, screenEnabledFor, ScreenQuoteEngine, screenProjectTechnique, normalizeScreenProject, screenPrintsPresent, isScreenProject, screenWorkBudget, verifyScreenSources } from './lib/screenQuote';
 import { FIXED_SIZE, effectiveSafeMargin, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../shared/productMode';
 import { groupPrints } from '../shared/prints';
@@ -77,6 +78,7 @@ function sniffImage(buf: Buffer): 'png' | 'jpg' | 'svg' | null {
 export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
   const db = new Db(opts.dataDir);
+  seedScreenBooks(db);
   const fonts = new FontCatalog(db);
   const supplierPalettes = new SupplierPalettes(db);
   const screenQuotes = new ScreenQuoteEngine(db);
