@@ -1,6 +1,7 @@
 import type { Layer, PriceResponse } from '../../shared/types';
 import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { h } from './api';
+import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 
 // Only the public, deliberately small part of the server settings is sent here.
 export type ScreenTechnologyId='plastisol'|'water'|'discharge';
@@ -71,6 +72,7 @@ export function screenInkDetails(group:ScreenGroupPlan) {
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
   node.append(h('div',{class:'screen-ink-heading'},h('b',{},a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
+  if(a.mode==='tonal')node.append(h('div',{class:'muted small-t'},'Растровое нанесение · предварительный подбор форм'));
   if(group.effectNames?.length)node.append(h('div',{class:'muted small-t'},'Спецэффекты: '+group.effectNames.join(', ')));
   if(a.status!=='ok'||a.reason)node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
   for(const ink of a.inks){
@@ -78,7 +80,8 @@ export function screenInkDetails(group:ScreenGroupPlan) {
     node.append(h('div',{class:'screen-ink-row'},
       h('div',{class:'screen-ink-colors'},under?null:swatch(ink.sourceHex,'Исходный оттенок '+ink.sourceHex),
         under?null:h('span',{class:'muted','aria-hidden':'true'},'→'),swatch(ink.hex,'Образец краски '+ink.hex)),
-      h('div',{class:'screen-ink-label'},h('strong',{},under?'Белая подложка':ink.name||'Смесевая краска'),
+      h('div',{class:'screen-ink-label'},h('strong',{},under?(ink.name||'Белая подложка'):ink.name||'Смесевая краска'),
+        !under&&ink.tonalRole?h('span',{class:'muted small-t'},screenTonalRoleLabel(ink.tonalRole)):null,
         !under&&h('span',{class:'muted small-t'},`${ink.sourceHex.toUpperCase()} → ${ink.hex.toUpperCase()}`)),
       !under&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`)));
   }

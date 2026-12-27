@@ -9,8 +9,10 @@ export type ScreenInk = {
   deltaE:number|null; matchPercent:number|null;
   /** Приблизительная доля видимой (взвешенной по альфе) площади, в процентах. Не плотность формы. */
   coverage:number;
+  /** Optional role in a preliminary tonal plan, not an actual production mask. */
+  tonalRole?:'neutral'|'black'|'main'|'shadow';
 };
-export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string};
+export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal'};
 export interface ScreenAnalysisOptions {
   fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge';
 }
@@ -60,7 +62,7 @@ export function screenDeltaE2000(a:Lab,b:Lab):number {
 export const screenMatchPercent=(deltaE:number):number=>Math.round(Math.max(0,100*Math.exp(-deltaE/25))*10)/10;
 
 type Bin={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;id:number};
-type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number};
+type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number;tonalRole?:ScreenInk['tonalRole']};
 const dist2=(a:RGB,b:RGB)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;
 const chordDistance=(p:RGB,a:RGB,b:RGB)=>{
   const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],d=x*x+y*y+z*z;
@@ -137,6 +139,11 @@ function whiteRamp(bins:Bin[],total:number):Cluster|undefined {
   if(substantial.length<8)return;
   const anchor=substantial.reduce((a,b)=>dist2(b.rgb,white)>dist2(a.rgb,white)?b:a);
   if(dist2(anchor.rgb,white)<55**2)return;
+  // Even if each swatch contains tiny texture, disconnected groups of
+  // discrete gray/shaded colors are not a continuous halftone ramp.
+  const axis=anchor.rgb.map((v,i)=>v-white[i]),axisLen=dist2(anchor.rgb,white);
+  const positions=substantial.map(b=>axis.reduce((s,v,i)=>s+(b.rgb[i]-white[i])*v,0)/axisLen).sort((a,b)=>a-b);
+  if(positions.some((p,i)=>i>0&&(p-positions[i-1]>.18||(p-positions[i-1])*Math.sqrt(axisLen/3)>12)))return;
   let far=0,core=0,dominant=0;
   for(const bin of bins){
     if(chordDistance(bin.rgb,white,anchor.rgb)>6)far+=bin.weight;
@@ -146,6 +153,158 @@ function whiteRamp(bins:Bin[],total:number):Cluster|undefined {
   // Repeated flat swatches, independently chosen accents and multihue blends are not ramps.
   if(far>total*.0009||core>total*.48||dominant>=2)return;
   return {rgb:anchor.rgb,lab:anchor.lab,weight:total,core,maxAlpha:anchor.maxAlpha,anchorWeight:anchor.weight,anchorCore:anchor.core};
+}
+/** Tonal printing inference uses alpha-weighted hue families and actual
+ * local texture evidence. It estimates plausible spot inks/halftones, never
+ * reduces a palette to the equipment budget and never produces film masks.
+ * Separate stable flat colors stay in the normal spatial clustering path. */
+const brightness=(rgb:RGB)=>Math.max(...rgb);
+const hue=(rgb:RGB)=>{
+  const [r,g,b]=rgb,max=Math.max(r,g,b),min=Math.min(r,g,b),delta=max-min;
+  return delta?((max===r?(g-b)/delta:max===g?(b-r)/delta+2:(r-g)/delta+4)*60+360)%360:0;
+};
+const hueDistance=(a:number,b:number)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+const weightOf=(bins:readonly Bin[])=>bins.reduce((sum,b)=>sum+b.weight,0);
+const quantile=(bins:readonly Bin[],q:number,value:(bin:Bin)=>number)=>{
+  const sorted=bins.slice().sort((a,b)=>value(a)-value(b));
+  const target=weightOf(sorted)*q;let sum=0;
+  for(const bin of sorted){sum+=bin.weight;if(sum>=target)return value(bin);}
+  return sorted.length?value(sorted[sorted.length-1]):0;
+};
+const strongest=(bins:readonly Bin[])=>bins.reduce((a,b)=>b.weight>a.weight||b.weight===a.weight&&b.maxAlpha>a.maxAlpha?b:a);
+const makeTonal=(anchor:Bin,bins:readonly Bin[],role:NonNullable<ScreenInk['tonalRole']>):Cluster=>({
+  rgb:anchor.rgb,lab:anchor.lab,weight:weightOf(bins),core:bins.reduce((sum,b)=>sum+b.core,0),maxAlpha:anchor.maxAlpha,
+  anchorWeight:anchor.weight,anchorCore:anchor.core,tonalRole:role,
+});
+function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
+  if(bins.length<8||w<12||h<12)return;
+  type Family={neutral:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number};
+  const neutral:Bin[]=[],chromatic:Bin[]=[];
+  for(const b of bins){
+    // The small chroma tolerance absorbs quantization close to a genuinely
+    // achromatic axis; coherent deliberately colored fills remain excluded.
+    if(Math.hypot(b.lab[1],b.lab[2])<8)neutral.push(b);else chromatic.push(b);
+  }
+  const families:Family[]=[];
+  const add=(members:Bin[],isNeutral:boolean)=>{
+    const mass=weightOf(members);
+    if(members.length<8||mass<total*.025)return;
+    const core=members.reduce((n,b)=>n+b.core,0);
+    // Several solid intentional color patches are not stochastic/tonal art.
+    if(core>mass*.35)return;
+    const binsAt=new Float64Array(16);
+    for(const b of members)binsAt[Math.min(15,Math.floor(brightness(b.rgb)/16))]+=b.weight;
+    const enoughBands=Array.from(binsAt).filter(v=>v>=mass*.007).length>=5;
+    const span=quantile(members,.95,b=>brightness(b.rgb))-quantile(members,.05,b=>brightness(b.rgb));
+    if(!enoughBands||span<40)return;
+    families.push({neutral:isNeutral,members,mass,linked:0,all:0,texture:0});
+  };
+  add(neutral,true);
+  // Hue seeds are weighted actual RGB sectors, not preselected Pantones or
+  // a fixed K. Circular hue is invariant for ordinary darkening of spot ink.
+  const sectors=Array.from({length:72},()=>[] as Bin[]);
+  for(const b of chromatic)sectors[Math.min(71,Math.floor(hue(b.rgb)/5))].push(b);
+  const pending=new Set(chromatic.map(b=>b.id));
+  for(let n=0;n<72&&pending.size;n++){
+    const masses=sectors.map(list=>list.reduce((sum,b)=>sum+(pending.has(b.id)?b.weight:0),0));
+    let peak=-1,peakMass=0;
+    for(let i=0;i<72;i++){
+      let m=0;for(let j=-2;j<=2;j++)m+=masses[(i+j+72)%72];
+      if(m>peakMass){peak=i;peakMass=m;}
+    }
+    if(peak<0||peakMass<total*.025)break;
+    const near=chromatic.filter(b=>pending.has(b.id)&&hueDistance(hue(b.rgb),peak*5+2.5)<=18);
+    if(!near.length)break;
+    const center=hue(strongest(near).rgb);
+    const members=chromatic.filter(b=>pending.has(b.id)&&hueDistance(hue(b.rgb),center)<=18);
+    for(const b of members)pending.delete(b.id);
+    add(members,false);
+  }
+  if(!families.length)return;
+  // Bounded one-pass spatial evidence. A photographic rainbow has few
+  // neighbours from the same narrow hue sector, unlike textured lettering or
+  // an isolated neutral halftone. Smooth two-color transitions and separate
+  // flat stripes don't supply enough local tonal variation.
+  const owner=new Map<number,Family>();for(const f of families)for(const b of f.members)owner.set(b.id,f);
+  const familyAt=(i:number)=>d[i+3]>=64?owner.get(exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3)):undefined;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4,f=familyAt(i);if(!f)continue;
+    for(const j of [x+1<w?i+4:-1,y+1<h?i+4*w:-1]){
+      if(j<0||d[j+3]<64)continue;
+      const g=familyAt(j),mass=Math.min(d[i+3],d[j+3])/255;
+      f.all+=mass;if(g&&g!==f)g.all+=mass;
+      if(g!==f)continue;
+      f.linked+=mass;
+      if(Math.max(Math.abs(d[i]-d[j]),Math.abs(d[i+1]-d[j+1]),Math.abs(d[i+2]-d[j+2]))>=10)f.texture+=mass;
+    }
+  }
+  const modeled=new Set<number>(),out:Cluster[]=[];
+  let lightHighlights=false;
+  for(const f of families){
+    if(f.linked<Math.max(20,f.mass*.35)||f.linked<f.all*.68||f.texture<f.linked*.07)continue;
+    let members=f.members.slice();
+    // Preserve independently solid white or gray elements in a tonal image;
+    // a tonal light region on underbase is not an explicit flat white mark.
+    // Other deliberately flat shades outside the planned ink anchors are
+    // returned to ordinary clustering below, not silently discarded.
+    const stable=members.filter(b=>b.core>=2&&b.core>=b.weight*.65);
+    const stableMass=weightOf(stable);
+    if(stableMass>f.mass*.18&&stable.length>=2){
+      const sorted=stable.slice().sort((a,b)=>brightness(a.rgb)-brightness(b.rgb));
+      if(brightness(sorted.at(-1)!.rgb)-brightness(sorted[0].rgb)>28)continue;
+    }
+    const stableIds=new Set(stable.map(b=>b.id));
+    if(f.neutral){
+      // A solid top-white element is distinct even when the neighbouring
+      // photograph has bright tones carried by substrate or underbase.
+      members=members.filter(b=>!stableIds.has(b.id)||brightness(b.rgb)<225);
+      if(members.length<8)continue;
+      const mass=weightOf(members);
+      const dark=members.filter(b=>brightness(b.rgb)<=24),light=members.filter(b=>brightness(b.rgb)>=205);
+      const middle=members.filter(b=>brightness(b.rgb)>24&&brightness(b.rgb)<205);
+      let anchors:Bin[],roles:NonNullable<ScreenInk['tonalRole']>[];
+      if(dark.length&&middle.length&&weightOf(dark)>=mass*.08&&weightOf(middle)>=mass*.12&&weightOf(light)>=mass*.08){
+        const black=strongest(dark),target=quantile(middle,.20,b=>brightness(b.rgb));
+        const gray=strongest(middle.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
+        anchors=[black,gray];roles=['black','neutral'];
+      }else{
+        const target=quantile(members,.15,b=>brightness(b.rgb)),candidates=members.filter(b=>Math.abs(brightness(b.rgb)-target)<=12);
+        anchors=[strongest(candidates)];roles=['neutral'];
+      }
+      members=members.filter(b=>!stableIds.has(b.id)||anchors.some(a=>screenDeltaE2000(a.lab,b.lab)<=3));
+      lightHighlights ||= weightOf(members.filter(b=>brightness(b.rgb)>=205))>=weightOf(members)*.08;
+      const partitions=anchors.map(()=>[] as Bin[]);
+      for(const b of members)partitions[anchors.length===2&&brightness(b.rgb)>24?1:0].push(b);
+      for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
+    }else{
+      const main=strongest(members),bright=brightness(main.rgb);
+      // A substantial darker tail within this hue warrants a distinct shadow
+      // ink instead of pretending that dozens of lightness values are inks.
+      // Modest brightness variation can be a single spot ink halftone.
+      const cut=bright-Math.max(25,bright*.18),shadow=members.filter(b=>brightness(b.rgb)<=cut);
+      let anchors:Bin[]=[main],roles:NonNullable<ScreenInk['tonalRole']>[]=['main'];
+      if(shadow.length>=3&&weightOf(shadow)>=f.mass*.08){
+        const target=quantile(shadow,.5,b=>brightness(b.rgb));
+        const chosen=strongest(shadow.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
+        if(screenDeltaE2000(main.lab,chosen.lab)>=8){anchors.push(chosen);roles.push('shadow');}
+      }
+      // An independently stable flat swatch not matching either tonal ink
+      // still needs its own form, even when it shares the hue family.
+      members=members.filter(b=>!stableIds.has(b.id)||anchors.some(a=>screenDeltaE2000(a.lab,b.lab)<=3));
+      const partitions=anchors.map(()=>[] as Bin[]);
+      for(const b of members)partitions[anchors.length===2&&brightness(b.rgb)<=cut?1:0].push(b);
+      for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
+    }
+    for(const b of members)modeled.add(b.id);
+  }
+  if(!out.length)return;
+  const remaining=bins.filter(b=>!modeled.has(b.id));
+  // A genuinely opaque one-pixel accent is still meaningful. Only ignore
+  // extremely weak partially transparent quantization specks, and only if
+  // their *total* contribution is negligible, as in the flat-color analyzer.
+  const tiny=remaining.filter(b=>b.weight<1&&b.maxAlpha<255);
+  const noise=weightOf(tiny),tinyIds=new Set(tiny.map(b=>b.id));
+  return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:noise>total*.002,lightHighlights};
 }
 function nearestCluster(bin:Bin,clusters:readonly Cluster[]):{index:number;distance:number} {
   let index=-1,distance=Infinity;
@@ -344,9 +503,21 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   if(!total)return {status:'empty',inks:[],reason:'Нет видимых пикселей.'};
   const fabric=options.fabricHex.toLowerCase(),white=fabric==='#ffffff';
   const ramp=white?whiteRamp(bins,total):undefined;
-  const {clusters,complex}=ramp?{clusters:[ramp],complex:false}:selectClusters(bins,total,rgba,width,height,exactMode);
+  const tonal=!ramp?tonalPlan(bins,total,rgba,width,height,exactMode):undefined;
+  let clusters:Cluster[],complex:boolean;
+  if(ramp){clusters=[ramp];complex=false;}
+  else if(tonal){
+    let rest:{clusters:Cluster[];complex:boolean}={clusters:[],complex:false};
+    if(tonal.remaining.length){
+      const ids=new Set(tonal.remaining.map(b=>b.id)),masked=new Uint8ClampedArray(rgba);
+      for(let i=0;i<masked.length;i+=4){if(!ids.has(exactMode?masked[i]*65536+masked[i+1]*256+masked[i+2]:(masked[i]>>3)*1024+(masked[i+1]>>3)*32+(masked[i+2]>>3)))masked[i+3]=0;}
+      rest=selectClusters(tonal.remaining,weightOf(tonal.remaining),masked,width,height,exactMode);
+    }
+    clusters=[...tonal.clusters,...rest.clusters];complex=tonal.uncertain||rest.complex;
+  }else ({clusters,complex}=selectClusters(bins,total,rgba,width,height,exactMode));
   const issues:string[]=[];
   const warnings:string[]=[];
+  if(tonal)warnings.push('Растр: оттенки передаются полутонами. '+(tonal.lightHighlights?(white?'Светлые участки используют фон белой ткани. ':'Светлые участки могут использовать белую подложку. '):'')+'Число форм и краски уточнит технолог.');
   if(complex)issues.push('Промежуточные оттенки требуют проверки цветоделения.');
   if(clusters.length>1&&bins.length>8&&bins.every(b=>b.maxAlpha<=64))issues.push('Весь рисунок сильно полупрозрачный; число красок требует проверки цветоделения.');
   if(!clusters.length)return manual('Не удалось уверенно выделить видимую краску.');
@@ -364,7 +535,7 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   }
   if(!samples.length||invalid)issues.push(!samples.length?'Книга печатных красок не настроена.':'В книге красок есть недопустимые или повторяющиеся образцы.');
   const inks:ScreenInk[]=[];
-  if(!white&&options.technology==='plastisol')inks.push({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',name:'Белая подложка',deltaE:null,matchPercent:null,coverage:100});
+  if(!white&&options.technology==='plastisol')inks.push({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',name:tonal?.lightHighlights?'Белая подложка и светлые полутона':'Белая подложка',deltaE:null,matchPercent:null,coverage:100});
   const used=new Set<string>();
   for(const c of clusters){
     const sourceHex=rgbHex(c.rgb), sourceLab=nativeLab?screenRgbToLabD50(c.rgb):c.lab;let nearest:typeof samples[number]|undefined,delta=Infinity;
@@ -377,9 +548,9 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
       if(used.has(nearest.name)&&!warnings.some(w=>w.startsWith('Разные исходные')))warnings.push('Разные исходные оттенки попали в один образец краски. Число форм рассчитано по исходным краскам; подбор требует согласования.');
       used.add(nearest.name);
     }
-    if(sourceHex===fabric&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issues.push('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
-    inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total)});
+    if(sourceHex===fabric&&!c.tonalRole&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issues.push('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
+    inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total),...(c.tonalRole?{tonalRole:c.tonalRole}:{})});
   }
   if(inks.length>options.maxForms)issues.push(`Предварительно выделено ${inks.length} ${complex?'или более ':''}кандидатов на формы, лимит оборудования — ${options.maxForms}. Число красок требует согласования.`);
-  return issues.length?manual([...issues,...warnings].join(' '),inks):{status:'ok',inks,...(warnings.length?{reason:warnings.join(' ')}:{})};
+  return issues.length?{...manual([...issues,...warnings].join(' '),inks),...(tonal?{mode:'tonal' as const}:{})}:{status:'ok',inks,...(tonal?{mode:'tonal' as const}:{}),...(warnings.length?{reason:warnings.join(' ')}:{})};
 }

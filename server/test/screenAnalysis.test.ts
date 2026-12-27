@@ -215,3 +215,20 @@ test('general two-ink JPEG sweep: rounded corners, narrow wedges and holes acros
     assert.ok(accepted>=(quality===90?34:30),`${quality}: ${accepted}/${pairs} supported`);
   }
 });
+
+test('тональный нейтральный растр отделяет светлую подложку от самостоятельных белой и серой плашек',()=>{
+  const a=run(256,128,(x,y)=>{
+    if(x>=216)return y<64?[255,255,255,255]:[160,160,160,255];
+    const v=(x*37+y*53+(x*y)%97)%256;return [v,v,v,255];
+  },{fabricHex:'#191919',book:[{name:'Dark ink',hex:'#090909'},{name:'Gray ink',hex:'#404040'},{name:'Independent gray',hex:'#a0a0a0'},{name:'Independent white',hex:'#ffffff'}]});
+  assert.equal(a.status,'ok');assert.equal(a.mode,'tonal');
+  assert.equal(a.inks[0].role,'underbase');assert.match(a.inks[0].name,/светлые полутона/);
+  assert.ok(a.inks.some(i=>i.tonalRole==='neutral'));
+  assert.ok(a.inks.some(i=>i.sourceHex==='#ffffff'&&i.role==='ink'&&!i.tonalRole));
+  assert.ok(a.inks.some(i=>i.sourceHex==='#a0a0a0'&&i.role==='ink'&&!i.tonalRole));
+});
+test('чисто хроматическая тоновая краска не переименовывает обычную белую подложку',()=>{
+  const a=run(128,96,(x,y)=>{const v=100+(x*37+y*53)%150;return [v,Math.round(v*.13),Math.round(v*.10),255];},{fabricHex:'#191919',book:[{name:'Red ink',hex:'#ef1814'},{name:'Red shadow',hex:'#86170e'}]});
+  assert.equal(a.status,'ok');assert.equal(a.mode,'tonal');assert.equal(a.inks[0].name,'Белая подложка');
+  assert.ok(a.inks.some(i=>i.tonalRole==='main'));assert.ok(a.inks.some(i=>i.tonalRole==='shadow'));
+});

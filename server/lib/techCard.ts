@@ -7,6 +7,7 @@ import type { Piece, PriceResponse, Product, Project } from '../../shared/types'
 import { isApparel, productMode, sizeMode } from '../../shared/productMode';
 import { hexToRgb } from '../../shared/colors';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
+import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 import { arrange, box } from '../../shared/layout';
 import { placement } from './placement';
 import type { PrintFile } from './export';
@@ -548,7 +549,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         const rows=g.analysis?.inks??[];
         const qty=groupRows.reduce((n,r)=>n+r.group.quantity,0);
         const sizesText=groupRows.map(r=>fixed?'':r.group.size+' · '+r.group.quantity+' шт.').filter(Boolean).join(', ');
-        const status=g.analysis?.status==='ok'?'Предварительный подбор':g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
+        const status=g.analysis?.status==='ok'?(g.analysis.mode==='tonal'?'Предварительный растровый план':'Предварительный подбор'):g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
         const formCount=g.forms??(g.analysis?.status==='ok'?rows.length:undefined);
         const rub=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' руб.';
         const money=[g.setupRub!==undefined?'Формы (доля): '+rub(groupRows.reduce((n,r)=>n+(r.group.setupRub??0),0)): '',
@@ -594,7 +595,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           if(!base)pg.drawRectangle({x:M+10,y:H-top-18,width:13,height:13,color:hexColor(paint.sourceHex),borderColor:line,borderWidth:.5});
           text(pg,base?'—':paint.sourceHex,M+30,top+15,10,ink,146);
           pg.drawRectangle({x:M+194,y:H-top-18,width:13,height:13,color:hexColor(paint.hex),borderColor:line,borderWidth:.5});
-          text(pg,base?'Белая подложка · '+paint.hex:(paint.name?paint.name+' · ':'Краска не подобрана · ')+paint.hex,M+214,top+15,10,ink,350);
+          const role=screenTonalRoleLabel(paint.tonalRole);
+          text(pg,base?(paint.name||'Белая подложка')+' · '+paint.hex:[role,paint.name||'Краска не подобрана',paint.hex].filter(Boolean).join(' · '),M+214,top+15,10,ink,350);
           text(pg,base||paint.matchPercent===null?'—':mm(paint.matchPercent)+' %',M+570,top+15,10,ink,112);
           text(pg,base||paint.deltaE===null?'—':mm(paint.deltaE),M+700,top+15,10,muted,70);
           top+=rowHeight;

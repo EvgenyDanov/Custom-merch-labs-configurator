@@ -130,6 +130,22 @@ test('screen proxy and production compose the same original colors, alpha, clipp
   assert.doesNotMatch(await allText(dtf.pdf),/Шелкография · Краски и формы/);
 });
 
+test('tonal form estimate preserves the exposed white base explanation in PDF and ZIP, not mask files',async t=>{
+  const {opts,group}=fixture(t);
+  const old=group.analysis!;
+  group.analysis={...old,mode:'tonal',reason:'Светлые полутона формируются белой подложкой; число форм ориентировочное.',inks:old.inks.map(ink=>ink.role==='underbase'?{...ink,name:'Белая подложка и светлые полутона'}:{...ink,tonalRole:'main'})};
+  const result=await buildExport(opts),zip=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
+  assert.deepEqual(manifest.groups[0].group.analysis,group.analysis);
+  assert.ok(!zip.file(/(?:mask|plate)/i).length);
+  const pdf=await allText(result.pdf);
+  assert.match(pdf,/Белая подложка и светлые полутона/);
+  assert.match(pdf,/Предварительный растровый план/);
+  assert.match(pdf,/Основная краска/);
+  assert.match(pdf,/Светлые полутона формируются белой подложкой/);
+  assert.match(pdf,/маски форм не сформированы/);
+});
+
 test('manual screen quote, missing analysis and multi-order snapshot retain original art, never fabricate Pantone',async t=>{
   const {opts,group}=fixture(t);
   const manual={...group,forms:undefined,sharedRunQty:undefined,setupRub:undefined,printRub:undefined,
