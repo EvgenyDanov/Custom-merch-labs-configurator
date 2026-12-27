@@ -24,6 +24,9 @@ const bindings=matchMeshesToPieces(readGlbGeometry(fs.readFileSync(glbPath)),pie
 const product={id:'preview-fixture',name:'Preview regression',version:1,status:'published',patternId:'p',colors:[],sizes:[{name:'M',scale:1}],fabric:'Хлопок',techniques:['ДТФ'],pieces,glbUrl:'/test-model.glb',glbBindings:bindings,createdAt:'',updatedAt:'',textile:{kind:'cotton',size:15,strength:48}};
 const transparent='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180"><path d="M0 0 H240 V180 H0Z M38 38H202V142H38Z" fill="#d5d5d5" fill-rule="evenodd"/><circle cx="120" cy="90" r="24" fill="#dd251b"/><path d="M0 0H44V36H0Z" fill="#1d9b21"/><path d="M196 144h44v36h-44Z" fill="#151b26"/></svg>';
 const phosphor='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180"><path d="M0 0H60V180H0Z" fill="#ffffff"/><path d="M60 0H120V180H60Z" fill="#808080"/><path d="M120 0H180V180H120Z" fill="#000000"/><path d="M180 0H240V180H180Z" fill="#ff0000"/></svg>';
+// Generated generic colors used to exercise hue families; not Pantone values.
+const neonColors=['#eeeeee','#808080','#000000','#a63386','#48963c','#b96725','#2696aa','#385bb2'];
+const neon='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">'+neonColors.map((c,i)=>`<rect x="${i*40}" width="40" height="180" fill="${c}"/>`).join('')+'</svg>';
 const opaque='<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180"><path d="M0 0 H240 V180 H0Z" fill="#050505"/><path d="M20 20 H220 V160 H20Z M38 38H202V142H38Z" fill="#e33125" fill-rule="evenodd"/><circle cx="120" cy="90" r="30" fill="#b9c9dd"/></svg>';
 const server=await createServer({configFile:path.join(root,'web','vite.config.ts'),server:{host:'localhost',port:0,strictPort:true,hmr:false,ws:false,watch:null},clearScreen:false});
 let browser;
@@ -39,6 +42,7 @@ try{
   await page.route('**/test-model.glb',r=>r.fulfill({path:glbPath,contentType:'model/gltf-binary'}));
   await page.route('**/uploads/transparent.svg',r=>r.fulfill({contentType:'image/svg+xml',body:transparent}));
   await page.route('**/uploads/phosphor.svg',r=>r.fulfill({contentType:'image/svg+xml',body:phosphor}));
+  await page.route('**/uploads/neon.svg',r=>r.fulfill({contentType:'image/svg+xml',body:neon}));
   await page.route('**/uploads/opaque.svg',r=>r.fulfill({contentType:'image/svg+xml',body:opaque}));
   page.on('requestfailed',r=>console.log('Failed request',r.url(),r.failure()));page.on('response',r=>{if(r.status()>=400)console.log('Failed response',r.status(),r.url());});
   await page.goto(`http://localhost:${port}/effect-test.html`);
@@ -77,7 +81,7 @@ try{
   const darkBaseline={front:await capture('front',true),back:await capture('back',true)};
   const assign=effects=>page.evaluate(effects=>window.assignFixtureEffects(effects),effects);
   const mix=['reflective','glow','puff','foil'];
-  if(process.env.SCREEN_PREVIEW_GLOW_ONLY!=='1'&&process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'){
+  if(process.env.SCREEN_PREVIEW_NEON_ONLY!=='1'&&process.env.SCREEN_PREVIEW_GLOW_ONLY!=='1'&&process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'){
   await assign(mix);const mixed={front:await capture('front'),back:await capture('back')};
   for(const side of ['front','back']){sameSilhouette(baseline[side],mixed[side],side+' first mixed');if(side==='front')visualDifference(baseline[side],mixed[side],side+' first mixed');}
   await assign(['glow','reflective','high-density','gel']);for(const side of ['front','back'])sameSilhouette(baseline[side],await capture(side),side+' switched');
@@ -98,7 +102,7 @@ try{
   }
   await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'ordinary image restored after lighting variants');
   }
-  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'){
+  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_NEON_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'){
   // Dedicated opaque four-tone artwork: use daylight pixel colors to locate
   // the stripe interiors in the actual curved CLO projection, then compare
   // dark-mode fluorescence at exactly the same screen locations.
@@ -127,8 +131,146 @@ try{
   assert.ok(levels.red[1]<levels.gray[1]&&levels.red[1]>levels.red[0]+20,'chromatic source emits dimmer turquoise');
   await page.evaluate(layers=>{window.fixtureLayers=layers;window.previewHarness.setLayers(layers);},previousLayers);await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'stripe test restored ordinary front');
   }
+  // --- Daylight fluorescent regression ---
+  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_GLOW_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'){
+    const prior=await page.evaluate(()=>structuredClone(window.fixtureLayers));
+    const priorCatalog=await page.evaluate(()=>structuredClone(window.previewHarness.effectCatalog));
+    await page.evaluate(async()=>{const p=window.previewHarness,{getImage}=await import('/src/api.ts');
+      window.fixtureLayers=window.fixtureLayers.map((l,i)=>i===0?{...l,file:'neon.svg',application:{technique:'dtf'}}:{...l,visible:false,application:{technique:'dtf'}});
+      p.setLayers(window.fixtureLayers);
+      // Older DBs already contain the previous .70 default. They must get a
+      // convincing preview without resetting their saved parameters.
+      const catalog=structuredClone(p.effectCatalog);catalog.find(e=>e.id==='fluorescent').visual.intensity=.70;
+      p.setPrintEffects(catalog,{technique:'ДТФ'});
+      const deadline=performance.now()+8000;while(!getImage('neon.svg')&&performance.now()<deadline)await new Promise(r=>setTimeout(r,40));
+      if(!getImage('neon.svg'))throw new Error('Neon color fixture not loaded');
+    });
+    const width=720,height=700,category=(r,g,b)=>{
+      const high=Math.max(r,g,b),low=Math.min(r,g,b);
+      if(low>170&&high-low<34)return 'white';
+      if(low>55&&high<165&&high-low<25)return 'gray';
+      if(r>g+25&&b>g+18&&r>b)return 'pink';
+      if(g>r+22&&g>b+28)return 'green';
+      if(r>g+35&&g>b+18)return 'orange';
+      if(g>r+25&&b>r+25&&Math.abs(g-b)<40)return 'cyan';
+      if(b>r+25&&b>g+20)return 'blue';
+      return '';
+    };
+    const average=(image,indices)=>[0,1,2].map(j=>Math.round(indices.reduce((sum,i)=>sum+image.pixels[i+j],0)/indices.length));
+    for(const [fabric,color] of [['black','#191919'],['white','#f5f5f5']]){
+      await assign(null);await page.evaluate(color=>window.previewHarness.setColor(color),color);const ordinary=await capture('front');
+      await assign(['fluorescent',null,null,null]);const fluorescentDay=await capture('front'),fluorescentDark=await capture('front',true);
+      sameSilhouette(ordinary,fluorescentDay,'fluorescent daylight '+fabric);
+      const buckets={white:[],gray:[],black:[],pink:[],green:[],orange:[],cyan:[],blue:[]};
+      // Sample stripe interiors only, no interpolated edges or GLB silhouette.
+      for(let y=height*.36|0;y<height*.60;y++){
+        const row={gray:[],pink:[]};
+        for(let x=width*.38|0;x<width*.62;x++){
+          const i=(y*width+x)*4,k=category(...ordinary.pixels.subarray(i,i+3));if(!k||ordinary.pixels[i+3]!==255)continue;
+          if(k==='gray'||k==='pink')row[k].push(x);
+          if([i-4*3,i+4*3,i-width*4*3,i+width*4*3].every(j=>category(...ordinary.pixels.subarray(j,j+3))===k))buckets[k].push(i);
+        }
+        // The black stripe lies between gray and pink; sample its center.
+        if(row.gray.length>8&&row.pink.length>8){
+          const left=row.gray[0]<row.pink[0]?row.gray:row.pink,right=left===row.gray?row.pink:row.gray;
+          const x0=left.at(-1),x1=right[0];if(x1-x0>7){
+            for(let x=Math.round(x0+(x1-x0)*.35);x<x0+(x1-x0)*.65;x++){
+              const i=(y*width+x)*4,rgb=ordinary.pixels.subarray(i,i+3);
+              if(Math.max(...rgb)<40&&ordinary.pixels[i+3]===255)buckets.black.push(i);
+            }
+          }
+        }
+      }
+      const stats=Object.fromEntries(Object.entries(buckets).map(([k,indices])=>{
+        assert.ok(indices.length>40,'neon stripe interior '+fabric+' '+k+': '+indices.length);
+        return [k,{count:indices.length,base:average(ordinary,indices),day:average(fluorescentDay,indices),dark:average(fluorescentDark,indices)}];
+      }));
+      console.log('Daylight fluorescent .70 hue families RGB:',fabric,stats);
+      for(const k of ['white','gray','black']){
+        assert.ok(Math.max(...stats[k].day)-Math.min(...stats[k].day)<45,`neutral ${fabric} ${k} not tinted`);
+        assert.ok(Math.max(...stats[k].day.map((v,j)=>Math.abs(v-stats[k].base[j])))<12,`neutral ${fabric} ${k} preserves daytime material`);
+      }
+      for(const k of ['pink','green','orange','cyan','blue']){
+        const {base,day,dark}=stats[k];
+        assert.ok(Math.max(...day)>Math.max(...base)+12,k+' neon visibly brighter on '+fabric);
+        assert.ok(Math.max(...dark)<95,k+' no self-glow in dark '+fabric);
+      }
+      assert.ok(stats.pink.day[0]>stats.pink.day[1]+35&&stats.pink.day[2]>stats.pink.day[1]+25,'pink family');
+      assert.ok(stats.green.day[1]>stats.green.day[0]+25&&stats.green.day[1]>stats.green.day[2]+30,'green family');
+      assert.ok(stats.orange.day[0]>stats.orange.day[2]+55&&stats.orange.day[1]>stats.orange.day[2]+20,'orange family');
+      assert.ok(stats.cyan.day[1]>stats.cyan.day[0]+25&&stats.cyan.day[2]>stats.cyan.day[0]+25,'cyan family');
+      assert.ok(stats.blue.day[2]>stats.blue.day[0]+20&&stats.blue.day[2]>stats.blue.day[1]+10,'blue family');
+      if(process.env.SCREEN_PREVIEW_CAPTURE_DIR){
+        const dir=process.env.SCREEN_PREVIEW_CAPTURE_DIR;fs.mkdirSync(dir,{recursive:true});
+        fs.writeFileSync(path.join(dir,'neon-'+fabric+'-ordinary.png'),ordinary.bytes);
+        fs.writeFileSync(path.join(dir,'neon-'+fabric+'-daylight.png'),fluorescentDay.bytes);
+        fs.writeFileSync(path.join(dir,'neon-'+fabric+'-dark.png'),fluorescentDark.bytes);
+      }
+      await assign(null);const restored=await capture('front');assert.deepEqual(restored.bytes,ordinary.bytes,'ordinary source restored exactly after neon '+fabric);
+      assert.equal(restored.mem.textures,ordinary.mem.textures,'optional fluorescent mask released');
+    }
+    await page.evaluate(({layers,catalog})=>{window.fixtureLayers=layers;const p=window.previewHarness;p.setPrintEffects(catalog,{technique:'ДТФ'});p.setColor('#191919');p.setLayers(layers);},{layers:prior,catalog:priorCatalog});
+    await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'neon fixture restored baseline');
+  }
+  // --- End daylight fluorescent regression ---
+  // --- Retroreflective and interactive torch regression ---
+  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_GLOW_ONLY!=='1'&&process.env.SCREEN_PREVIEW_NEON_ONLY!=='1'){
+    const previousLayers=await page.evaluate(()=>structuredClone(window.fixtureLayers));
+    await page.evaluate(async()=>{const p=window.previewHarness,{getImage}=await import('/src/api.ts');window.fixtureLayers=window.fixtureLayers.map((l,i)=>i===0?{...l,file:'phosphor.svg'}:{...l,visible:false});p.setLayers(window.fixtureLayers);const deadline=performance.now()+8000;while(!getImage('phosphor.svg')&&performance.now()<deadline)await new Promise(r=>setTimeout(r,40));if(!getImage('phosphor.svg'))throw new Error('Reflective fixture not loaded');});
+    const raw=await capture('front');await assign(['reflective',null,null,null]);const effect=await capture('front');
+    sameSilhouette(raw,effect,'reflective daylight');console.log('Reflective daylight changed pixels:',visualDifference(raw,effect,'reflective daylight'));
+    if(process.env.SCREEN_PREVIEW_CAPTURE_DIR){const dir=process.env.SCREEN_PREVIEW_CAPTURE_DIR;fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'reflective-day.png'),effect.bytes);}
+    // Black studio (no lamp/environment light at all) proves it is reflection,
+    // not white paint that emits light by itself.
+    await page.evaluate(()=>window.previewHarness.setLighting({...window.fixtureLighting,keyIntensity:0,fillIntensity:0,rimIntensity:0,ambientIntensity:0,environmentIntensity:0}));
+    const unlit=await capture('front');await assign(null);const unlitNormal=await capture('front');assert.deepEqual(unlit.bytes,unlitNormal.bytes,'reflective pigment cannot emit without incident light');
+    await page.evaluate(()=>window.previewHarness.setLighting(window.fixtureLighting));await assign(['reflective',null,null,null]);
+    assert.deepEqual((await capture('front')).bytes,effect.bytes,'ordinary light restored');
+    const exportBefore=await page.evaluate(()=>window.previewHarness.snapshot());
+    await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(true));
+    const center=await capture('front');sameSilhouette(raw,center,'center torch');assert.equal(center.mem.geometries,raw.mem.geometries);
+    assert.equal(await page.evaluate(()=>window.previewHarness.flashlight.light.visible),true);
+    const saveShot=async(name)=>{if(process.env.SCREEN_PREVIEW_CAPTURE_DIR)await page.locator('#p').screenshot({path:path.join(process.env.SCREEN_PREVIEW_CAPTURE_DIR,name+'.png')});};
+    await saveShot('reflective-torch-center');
+    const w=720,h=700,category=(r,g,b)=>{const max=Math.max(r,g,b),min=Math.min(r,g,b);if(min>175&&max-min<35)return 'white';if(min>60&&max<170&&max-min<25)return 'gray';if(r>125&&r-g>60&&r-b>60)return 'red';return '';};
+    const scanned=[];for(let y=h*.25|0;y<h*.75;y++){
+      const row={white:[],gray:[],red:[]};for(let x=w*.25|0;x<w*.75;x++){const i=(y*w+x)*4,k=category(...raw.pixels.subarray(i,i+3));if(k)row[k].push(x);}
+      if(Object.values(row).some(a=>a.length<8))continue;const g=row.gray,r=row.red;const left=g[0]<r[0]?g:r,right=left===g?r:g;const x0=left.at(-1),x1=right[0];if(x1-x0<8)continue;
+      scanned.push({y,white:row.white[Math.floor(row.white.length/2)],gray:g[Math.floor(g.length/2)],red:r[Math.floor(r.length/2)],black:Math.round((x0+x1)/2)});
+    }
+    assert.ok(scanned.length>10,'visible reflective tone stripes');const stripe=scanned[Math.floor(scanned.length/2)];
+    const averagePatch=(snap,x,y)=>{const rgb=[0,0,0];let n=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const i=((y+dy)*w+x+dx)*4;for(let c=0;c<3;c++)rgb[c]+=snap.pixels[i+c];n++;}return rgb.map(k=>Math.round(k/n));};
+    const brightness=rgb=>Math.round(.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]);
+    const returns={};for(const k of ['white','gray','red','black']){await page.mouse.move(stripe[k],stripe.y);const snap=await capture('front');sameSilhouette(raw,snap,k+' torch');returns[k]=averagePatch(snap,stripe[k],stripe.y);if(k==='white'||k==='black')await saveShot('reflective-torch-'+k);}
+    console.log('Centered torch return from source colors (RGB):',returns);
+    assert.ok(brightness(returns.white)>brightness(returns.gray)+18&&brightness(returns.gray)>brightness(returns.black)+30&&brightness(returns.black)<35,'white strongest, gray medium, black nearly none');
+    assert.ok(brightness(returns.white)>brightness(returns.red)+15,'colored dark pigment return reduced');
+    assert.ok(Math.max(...returns.white)-Math.min(...returns.white)<20,'reflected white not phosphor green');
+    // Same geometry, actual moving illumination on unprinted textile (not a
+    // cursor-sized overlay that only changes the artwork).
+    const centerX=w/2,ys=[];for(let y=0;y<h;y++)if(raw.pixels[(y*w+centerX)*4+3]>245)ys.push(y);
+    const upper=Math.round(ys[0]+(ys.at(-1)-ys[0])*.19),lower=Math.round(ys[0]+(ys.at(-1)-ys[0])*.8);
+    await page.mouse.move(centerX,upper);const up=await capture('front');await saveShot('reflective-torch-upper');
+    await page.mouse.move(centerX,lower);const down=await capture('front');await saveShot('reflective-torch-lower');
+    sameSilhouette(raw,up,'torch relocated upper');sameSilhouette(raw,down,'torch relocated lower');
+    assert.ok(brightness(averagePatch(up,centerX,upper))>brightness(averagePatch(down,centerX,upper))+4,'cloth follows upper beam');
+    assert.ok(brightness(averagePatch(down,centerX,lower))>brightness(averagePatch(up,centerX,lower))+4,'cloth follows lower beam');
+    // Keyboard controls set the same pointer beam; snapshot bypasses it and the
+    // CSS backdrop, and the next interactive frame restores it.
+    await page.locator('#p canvas').focus();await page.keyboard.press('Home');await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(()=>document.querySelector('#p').style.getPropertyValue('--cml-flashlight-x')),'45%');
+    assert.equal(await page.evaluate(()=>window.previewHarness.snapshot()),exportBefore,'flashlight never leaks into saved preview');
+    await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(false));assert.deepEqual((await capture('front')).bytes,effect.bytes,'normal lighting restored after torch');
+    assert.equal(await page.evaluate(()=>document.querySelector('#p').classList.contains('preview-effect-flashlight')),false);
+    // Repeat the spot/ordinary shader variants: no stale effect uniforms.
+    await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(true));assert.deepEqual((await capture('front')).bytes,center.bytes,'camera-centred torch restored');
+    await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(false));
+    await page.evaluate(layers=>{window.fixtureLayers=layers;window.previewHarness.setLayers(layers);},previousLayers);await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'ordinary design restored after torch');
+    console.log('Retroreflective daylight, source colors, local cloth beam, keyboard, snapshot isolation and restoration: passed.');
+  }
   assert.equal(errors.length,0,errors.join('\n'));assert.equal(warnings.filter(w=>w.includes('Спецэффекты 3D недоступны')).length,0,'unexpected effect fallback');
-  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1')console.log(process.env.SCREEN_PREVIEW_GLOW_ONLY==='1'?'Phosphor source-tone test: passed.':'Mixed screen effects, DTF restores, texture release, rapid drag and light-program variants: passed.');
+  if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_NEON_ONLY!=='1')console.log(process.env.SCREEN_PREVIEW_GLOW_ONLY==='1'?'Phosphor source-tone test: passed.':'Mixed screen effects, DTF restores, texture release, rapid drag and light-program variants: passed.');
+  if(process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY==='1'){await page.evaluate(()=>window.previewHarness.dispose());}else{
   // Simulate the driver's custom-fragment error callback by default (safe across
   // drivers). Optionally compile an intentionally invalid GLSL program on a
   // disposable test browser: SCREEN_PREVIEW_REAL_SHADER_FAILURE=1.
@@ -144,4 +286,5 @@ try{
   assert.deepEqual(await page.evaluate(()=>({available:window.previewHarness.effectsPreviewAvailable,dark:window.previewHarness.effectDarkPreview,warning:!document.querySelector('.preview-effects-status').hidden,notice:window.fallbackNotice})),{available:false,dark:false,warning:true,notice:1});
   assert.ok(warnings.some(w=>w.includes('Спецэффекты 3D недоступны')),'driver failure reported');
   await page.evaluate(()=>window.previewHarness.dispose());console.log('Custom shader failure recovery: full silhouette, original artwork, warning and dark-preview reset passed.');
+  }
 }finally{await browser?.close();await server.close();}

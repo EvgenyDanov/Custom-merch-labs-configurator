@@ -122,7 +122,11 @@
   text-shadow:0 var(--effect-depth) var(--effect-depth) #000b,0 -1px 1px #fff9,1px 0 1px #1119;
 }
 .screen-settings .screen-effect-sample[data-kind=glow]>span {color:color-mix(in srgb,#00c997 calc(var(--effect-intensity) * 100%),#243a34);text-shadow:0 0 var(--effect-glow) currentColor;}
-.screen-settings .screen-effect-sample[data-kind=fluorescent]>span {color:color-mix(in srgb,var(--effect-tint),#c2ff48 50%);text-shadow:0 0 calc(var(--effect-glow) * .3) currentColor;}
+/* Generic, simulated display colors, not copied Pantone swatches. */
+.screen-settings .screen-effect-sample[data-kind=fluorescent]>span {
+  background-image:linear-gradient(112deg,#ff36bf 12%,#ff7b12 34%,#faff00 48%,#a7ff00 60%,#10eaff 92%);
+  background-clip:text;-webkit-background-clip:text;color:transparent;filter:saturate(calc(.65 + var(--effect-intensity))) brightness(calc(.7 + var(--effect-intensity) * .38));
+}
 .screen-settings .screen-effect-pricing[open]>.screen-fields-grid {padding-top:12px;}
 @media(max-width:620px){
   .screen-settings .screen-effect-header {gap:9px;padding:10px;}

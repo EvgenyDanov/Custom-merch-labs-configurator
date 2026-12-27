@@ -15,6 +15,7 @@ import { isApparel, productMode } from '../../shared/productMode';
 import { StudioLighting } from './studioLighting';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
 import './screenEffectPreview.css';
+import { PreviewFlashlight } from './previewFlashlight';
 
 interface PrintZone {
   key: string;
@@ -78,6 +79,7 @@ export class Preview3D {
   private effectLegacy:Pick<Project,'technique'|'screenPrinting'>={technique:''};
   private effectKey='';
   private effectDarkPreview=false;
+  private flashlight:PreviewFlashlight;
   private effectShadersAvailable=true;
   private effectShaderFailed=false;
   private disposed=false;
@@ -159,6 +161,7 @@ export class Preview3D {
     this.controls.dampingFactor = 0.12;
     this.controls.minDistance = 50;
     this.controls.maxDistance = 600;
+    this.flashlight=new PreviewFlashlight(this.scene,container,this.renderer.domElement,this.controls,()=>{this.dirty=true;});
     if (showViewIndicator) this.viewIndicator = new ViewIndicator(container);
     this.controls.addEventListener('change', () => {
       this.dirty = true;
@@ -198,12 +201,22 @@ export class Preview3D {
    * configured regular lighting, and the lighting settings themselves stay untouched. */
   setEffectDarkPreview(dark:boolean){
     dark=dark&&this.effectShadersAvailable;
+    if(dark)this.flashlight.setActive(false);
     if(this.effectDarkPreview===dark)return;
     this.effectDarkPreview=dark;this.dirty=true;
   }
-  private renderFrame(dark=this.effectDarkPreview) {
+  /** Interactive torch is a separate, unsaved demonstration mode. */
+  setEffectFlashlightPreview(active:boolean){
+    active=active&&this.effectShadersAvailable;
+    if(active)this.effectDarkPreview=false;
+    this.flashlight.setActive(active);this.dirty=true;
+  }
+  private renderFrame(dark=this.effectDarkPreview,flash=this.flashlight.active) {
     this.flushTextureUpdates();
+    flash=flash&&this.flashlight.active&&this.effectShadersAvailable;
+    dark=dark||flash;
     this.lighting.syncCamera(this.camera);
+    this.flashlight.sync(this.camera,this.controls.target,flash);
     for(const zone of this.printZones)zone.effectMaterial?.setDark(dark);
     if(!dark){this.renderScene();return;}
     const lamps=[this.lighting.key,this.lighting.fill,this.lighting.rim,this.lighting.oppositeKey,this.lighting.oppositeFill,this.lighting.oppositeRim,this.lighting.hemisphere];
@@ -211,7 +224,7 @@ export class Preview3D {
     let failed=false;
     try{
       lamps.forEach(l=>{l.intensity*=.045;});this.scene.environmentIntensity*=.05;
-      this.scene.background=this.darkPreviewBackground;
+      this.scene.background=flash?null:this.darkPreviewBackground;
       failed=this.renderScene();
     }finally{
       lamps.forEach((l,i)=>{l.intensity=intensities[i];});this.scene.environmentIntensity=environment;this.scene.background=background;
@@ -225,7 +238,7 @@ export class Preview3D {
   private renderScene(){
     try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed)throw error;}
     if(this.effectShaderFailed){
-      this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;
+      this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);
       for(const zone of this.printZones){this.releaseZoneEffects(zone,true);zone.fullSig=zone.lowSig=undefined;}
       this.updateTextures();this.onEffectPreviewUnavailable();
       this.renderer.render(this.scene,this.camera);
@@ -766,11 +779,9 @@ export class Preview3D {
           try{
             if (mask) ctx.clip(mask.inner,'evenodd');
             for (const {layer,recipe} of recipes) {
-              if(effects&&recipe.fluorescent){ctx.save();ctx.filter=`saturate(${1+recipe.fluorescent*.65}) brightness(${1+recipe.fluorescent*.22})`}
-              try{
-                if(effects&&recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
-                else drawLayerMm(ctx,layer);
-              }finally{if(effects&&recipe.fluorescent)ctx.restore();}
+              if(effects&&recipe.fluorescent)this.effectPainter.fluorescent(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.fluorescent,recipe.tint);
+              else if(effects&&recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
+              else drawLayerMm(ctx,layer);
             }
           }finally{ctx.restore();}
           if(effects&&recipes.some(x=>hasPrintEffect(x.recipe))) {
@@ -865,7 +876,7 @@ export class Preview3D {
       this.renderer.setSize(resolution, resolution, false);
       this.camera.aspect = 1;
       this.camera.updateProjectionMatrix();
-      this.renderFrame(false);
+      this.renderFrame(false,false);
       return this.renderer.domElement.toDataURL('image/png', 1.0);
     } finally {
       this.renderer.setPixelRatio(oldPixelRatio);
@@ -877,10 +888,10 @@ export class Preview3D {
   }
 
   snapshot(): string {
-    return this.withBackdrop(() => {
-      this.renderFrame(false);
+    try{return this.withBackdrop(() => {
+      this.renderFrame(false,false);
       return this.renderer.domElement.toDataURL('image/png');
-    });
+    });}finally{this.dirty=true;}
   }
 
   dispose() {
@@ -888,6 +899,7 @@ export class Preview3D {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.offImage();
+    this.flashlight.dispose();
     this.controls.dispose();
     this.viewIndicator?.dispose();
     this.clearGarmentModel();

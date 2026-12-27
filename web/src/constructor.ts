@@ -421,19 +421,62 @@ function reportScreenLimit(){
   lastScreenLimitNotice=now;toast(screenLimitText(equipment()),true);
 }
 function updateEditorScreenLimit(){editor?.setPrintSizeLimit(modernApplicationProduct(product)?equipment():null,printUsesScreen);}
-let effectDarkPreview=false;
-function updateEffectDarkControl(){
-  const hasGlow=preview?.effectsPreviewAvailable!==false&&modernApplicationProduct(product)&&state.layers.some(l=>l.visible&&screenApplication(l)?.effects.some(id=>{
-    const effect=screenConfig?.effects?.find(e=>e.id===id);
-    return effect?.visual?.kind==='glow'||(!effect?.visual&&id==='glow');
-  }));
-  const toggle=document.getElementById('effect-dark-mode') as HTMLButtonElement|null;
-  if(toggle){toggle.hidden=!hasGlow;toggle.disabled=!hasGlow;toggle.setAttribute('aria-pressed',String(effectDarkPreview&&hasGlow));toggle.textContent=effectDarkPreview&&hasGlow?'Свет':'Темнота';}
-  if(!hasGlow&&effectDarkPreview){effectDarkPreview=false;preview?.setEffectDarkPreview(false);}
-  return hasGlow;
+type EffectPreviewMode='normal'|'dark'|'flashlight';
+let effectPreviewMode:EffectPreviewMode='normal';
+/** The effect preview mode is transient viewer state. It is not part of State,
+ * never saved with a print, and never sent to the pricing API. */
+function effectPreviewCapabilities(){
+  const kinds=new Set<string>();
+  if(preview?.effectsPreviewAvailable!==false&&modernApplicationProduct(product)){
+    for(const layer of state.layers){
+      if(!layer.visible)continue;
+      for(const id of screenApplication(layer)?.effects??[]){
+        const effect=screenConfig?.effects?.find(e=>e.id===id);
+        kinds.add(effect?.visual?.kind??id);
+      }
+    }
+  }
+  return {glow:kinds.has('glow'),reflective:kinds.has('reflective')};
+}
+function applyEffectPreviewMode(mode:EffectPreviewMode){
+  if(effectPreviewMode===mode)return;
+  // Deactivate both first. The two preview lights must never be active together.
+  preview?.setEffectDarkPreview(false);
+  preview?.setEffectFlashlightPreview(false);
+  effectPreviewMode=mode;
+  if(mode==='dark')preview?.setEffectDarkPreview(true);
+  if(mode==='flashlight')preview?.setEffectFlashlightPreview(true);
+}
+function updateEffectPreviewControls(){
+  const {glow,reflective}=effectPreviewCapabilities();
+  if((effectPreviewMode==='dark'&&!glow)||(effectPreviewMode==='flashlight'&&!reflective))
+    applyEffectPreviewMode('normal');
+  const normal=document.getElementById('effect-preview-mode-normal') as HTMLButtonElement|null;
+  const dark=document.getElementById('effect-dark-mode') as HTMLButtonElement|null;
+  const torch=document.getElementById('effect-flashlight-mode') as HTMLButtonElement|null;
+  const wrapper=document.getElementById('effect-preview-controls');
+  const hint=document.getElementById('effect-preview-hint');
+  if(wrapper)wrapper.hidden=!glow&&!reflective;
+  if(normal){normal.disabled=!glow&&!reflective;normal.setAttribute('aria-pressed',String(effectPreviewMode==='normal'));}
+  if(dark){dark.hidden=!glow;dark.disabled=!glow;dark.setAttribute('aria-pressed',String(effectPreviewMode==='dark'&&glow));}
+  if(torch){torch.hidden=!reflective;torch.disabled=!reflective;torch.setAttribute('aria-pressed',String(effectPreviewMode==='flashlight'&&reflective));}
+  if(hint){
+    hint.hidden=effectPreviewMode==='normal';
+    const touch=window.matchMedia('(pointer:coarse)').matches;
+    const message=effectPreviewMode==='dark'?'Предпросмотр свечения люминофора в темноте.':
+      effectPreviewMode==='flashlight'?(touch?'Проведите пальцем по изделию. Чтобы вращать модель, выключите фонарик.':'Наведите курсор на изделие. Выберите область модели клавишей Tab, стрелки перемещают свет, Home — центр.'):'';
+    if(hint.textContent!==message)hint.textContent=message;
+  }
+  return {glow,reflective};
+}
+function chooseEffectPreviewMode(mode:EffectPreviewMode){
+  const capabilities=updateEffectPreviewControls();
+  if((mode==='dark'&&!capabilities.glow)||(mode==='flashlight'&&!capabilities.reflective))return;
+  applyEffectPreviewMode(mode===effectPreviewMode?'normal':mode);
+  updateEffectPreviewControls();
 }
 function updatePreviewEffects(){
-  updateEffectDarkControl();
+  updateEffectPreviewControls();
   preview?.setPrintEffects(screenConfig?.effects??[],modernApplicationProduct(product)?{technique:state.technique,screenPrinting:state.screenPrinting}:undefined);
 }
 function loadScreenConfig(force=false){
@@ -568,7 +611,7 @@ const effectDisclosure=new Map<string,boolean>();
 function effectPreviewSwatch(effect:ScreenPublicEffect){
   const visual=effect.visual;
   if(!visual)return null;
-  const style=visual.color&&visual.kind!=='glow'?{backgroundColor:visual.color}:undefined;
+  const style=visual.color&&!['glow','reflective','fluorescent'].includes(visual.kind)?{backgroundColor:visual.color}:undefined;
   return h('span',{class:'application-effect-swatch','data-effect-kind':visual.kind,style,'aria-hidden':'true'});
 }
 /** Resolve the target against live state, not the snapshot held by a replaced
@@ -607,7 +650,9 @@ function singleEffectCard(layer:Layer,line:string,effect:ScreenPublicEffect,scre
   };
   return h('label',{class:'application-effect-card'+(selected?' selected':'')+(reason&&!selected?' unavailable':'')},
     check,effectPreviewSwatch(effect),h('span',{class:'application-effect-copy'},h('strong',{},effect.label),
-      effect.description?h('span',{class:'muted small-t'},effect.description):null,effect.visual?.kind==='glow'?h('span',{class:'muted small-t'},'Светлые участки светятся ярче.'):null,reason?h('span',{class:'warn small-t'},reason):null));
+      effect.description?h('span',{class:'muted small-t'},effect.description):null,effect.visual?.kind==='glow'?h('span',{class:'muted small-t'},'Светлые участки светятся ярче. В 3D выберите «Темнота».'):
+      effect.visual?.kind==='reflective'?h('span',{class:'muted small-t'},'В 3D включите «Фонарик» и наведите свет на принт.'):
+      effect.visual?.kind==='fluorescent'?h('span',{class:'muted small-t'},'Не светятся самостоятельно в темноте.'):null,reason?h('span',{class:'warn small-t'},reason):null));
 }
 function familyEffectCard(layer:Layer,line:string,family:Extract<ScreenEffectDisplayGroup,{kind:'family'}>,screen:Extract<ResolvedPrintApplication,{technique:'screen'}>){
   const catalog=screenConfig?.effects??[];
@@ -1841,7 +1886,7 @@ async function switchProduct(id: string) {
 
 function setProduct(p: Product, s: State, save=true) {
   clearRecommendation();
-  if(effectDarkPreview){effectDarkPreview=false;preview?.setEffectDarkPreview(false);}
+  applyEffectPreviewMode('normal');
   product = p;
   state = s;
   if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
@@ -1898,7 +1943,7 @@ async function boot() {
   }
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'), true);
-  preview.onEffectPreviewUnavailable=()=>{effectDarkPreview=false;updateEffectDarkControl();};
+  preview.onEffectPreviewUnavailable=()=>{effectPreviewMode='normal';updateEffectPreviewControls();};
   preview.setLighting(lightingConfig);
   editor.setSafeZoneSettings(safeZoneConfig);
   preview.setSafeMargin(safeZoneConfig.safeMarginMm);
@@ -2015,13 +2060,15 @@ async function boot() {
   $('face-back').onclick = () => preview.face('back');
   $('face-back').after(
     h('button',{class:'small',type:'button',hidden:true,id:'face-left',onclick:()=>preview.face('left')},'Слева'),
-    h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'),
-    h('button',{class:'small chip',type:'button',hidden:true,id:'effect-dark-mode','aria-pressed':'false',title:'Предпросмотр люминофора в темноте',onclick:(e:Event)=>{
-      if(!updateEffectDarkControl())return;
-      effectDarkPreview=!effectDarkPreview;preview.setEffectDarkPreview(effectDarkPreview);
-      (e.currentTarget as HTMLButtonElement).setAttribute('aria-pressed',String(effectDarkPreview));
-      (e.currentTarget as HTMLButtonElement).textContent=effectDarkPreview?'Свет':'Темнота';
-    }},'Темнота'));
+    h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'));
+  // Separate, preview-only lighting controls stay out of the model's rotation
+  // area; front/back controls remain available while aiming the flashlight.
+  $('pane3d').append(h('div',{class:'effect-preview-controls',hidden:true,id:'effect-preview-controls'},
+    h('div',{class:'effect-preview-toolbar',role:'group','aria-label':'Освещение предпросмотра спецэффектов'},
+      h('button',{class:'small chip',type:'button',id:'effect-preview-mode-normal','aria-pressed':'true',title:'Обычное освещение',onclick:()=>chooseEffectPreviewMode('normal')},'Обычный свет'),
+      h('button',{class:'small chip',type:'button',hidden:true,id:'effect-dark-mode','aria-pressed':'false',title:'Предпросмотр люминофора в темноте',onclick:()=>chooseEffectPreviewMode('dark')},'Темнота'),
+      h('button',{class:'small chip',type:'button',hidden:true,id:'effect-flashlight-mode','aria-pressed':'false',title:'Направить свет на светоотражающий принт',onclick:()=>chooseEffectPreviewMode('flashlight')},'Фонарик')),
+    h('p',{class:'effect-preview-hint',id:'effect-preview-hint',hidden:true,role:'status'})));
 
   // переключатель 2D/3D на телефоне
   const tabs = $('tabs-m');

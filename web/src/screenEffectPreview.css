@@ -6,3 +6,10 @@
   pointer-events:none; box-shadow:0 2px 8px #0002;
 }
 .preview-effects-status[hidden] {display:none;}
+/* The transparent 3D canvas uses one cheap CSS light wash for the dark
+   backdrop; the garment itself receives the actual camera-positioned spot. */
+.preview-effect-flashlight {
+  background:radial-gradient(circle at var(--cml-flashlight-x,50%) var(--cml-flashlight-y,50%),#26333e 0%,#18222d 16%,#090d18 43%) !important;
+}
+.preview-effect-flashlight canvas {cursor:crosshair;}
+.preview-effect-flashlight canvas:focus-visible {outline:2px solid #8cc4ff; outline-offset:-3px;}

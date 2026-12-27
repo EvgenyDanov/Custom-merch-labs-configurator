@@ -3,9 +3,10 @@ import type { Layer, Project } from '../../shared/types';
 import { layerApplication } from '../../shared/printApplications';
 import { getScreenEffectVisual, type ScreenEffectSetting, type ScreenEffectVisual } from '../../shared/screenSettings';
 import { layerExtent } from '../../shared/prints';
+import { enhanceFluorescentRaster, fluorescentWeight } from '../../shared/fluorescentPreview';
 
 export type EffectCatalog = readonly Pick<ScreenEffectSetting,'id'|'visual'|'enabled'>[];
-export type EffectRecipe = { surface: [number,number,number,number]; accent: [number,number,number,number]; tint?: {color:string; amount:number}; fluorescent?:number };
+export type EffectRecipe = { surface: [number,number,number,number]; accent: [number,number,number,number]; tint?: {color:string; amount:number}; fluorescent?:number; fluorescentOnly?:boolean; reflectiveOnly?:boolean };
 const NOTHING: EffectRecipe = {surface:[0,0,0,0],accent:[0,0,0,0]};
 const unit=(n:number)=>Math.min(1,Math.max(0,Number.isFinite(n)?n:0));
 const q=(n:number)=>Math.round(unit(n)*255);
@@ -21,6 +22,23 @@ export function phosphorEmissionWeight(rgb:readonly [number,number,number]):numb
   return Math.pow(light,1.3)*(1-.42*unit(chroma/(high+.08)));
 }
 
+/** Approximate coverage of exposed retroreflective beads. The returned light
+ * is white; dark and saturated source pigments suppress the return (linear RGB). */
+export function reflectiveReturnWeight(rgb:readonly [number,number,number]):number {
+  const color=rgb.map(unit),y=.2126*color[0]+.7152*color[1]+.0722*color[2];
+  const light=unit(y>.008856?1.16*Math.cbrt(y)-.16:9.033*y);
+  const peak=Math.max(...color),chroma=peak-Math.min(...color);
+  return Math.pow(light,1.9)*(1-.55*unit(chroma/(peak+.08)));
+}
+const reflectiveLinearByte=Float32Array.from({length:256},(_,i)=>{const s=i/255;return s<=.04045?s/12.92:Math.pow((s+.055)/1.055,2.4);});
+// 12-bit luminance LUT bounds CPU cost even for a large photographic mask.
+const reflectiveLightWeight=Float32Array.from({length:4096},(_,i)=>{const y=i/4095;return Math.pow(unit(y>.008856?1.16*Math.cbrt(y)-.16:9.033*y),1.9);});
+function reflectiveByteWeight(r:number,g:number,b:number){
+  const lr=reflectiveLinearByte[r],lg=reflectiveLinearByte[g],lb=reflectiveLinearByte[b];
+  const y=.2126*lr+.7152*lg+.0722*lb,peak=Math.max(lr,lg,lb),chroma=peak-Math.min(lr,lg,lb);
+  return reflectiveLightWeight[Math.round(y*4095)]*(1-.55*unit(chroma/(peak+.08)));
+}
+
 /** Packed non-color data, intentionally independent of production colors or tariffs.
  * Surface = premultiplied roughness, metalness, print strength, foam; accent = relief,
  * emission, glitter, retroreflection. Zero everywhere outside the visible artwork. */
@@ -30,11 +48,13 @@ export function combinePrintEffects(visuals: readonly ScreenEffectVisual[]): Eff
   const strength=Math.max(...active.map(v=>unit(v.intensity)));
   const rough=Math.min(...active.map(v=>unit(v.roughness)));
   const max=(f:(v:ScreenEffectVisual)=>number)=>Math.max(0,...active.map(v=>unit(f(v))*unit(v.intensity)));
-  const tint=active.filter(v=>v.kind!=='glow'&&v.color&&/^#[a-f\d]{6}$/i.test(v.color)).sort((a,b)=>b.intensity-a.intensity)[0];
+  const tint=active.filter(v=>v.kind!=='glow'&&v.kind!=='fluorescent'&&v.color&&/^#[a-f\d]{6}$/i.test(v.color)).sort((a,b)=>b.intensity-a.intensity)[0];
   return {
     surface:[q(rough*strength),q(max(v=>v.kind==='foil'?1:v.kind==='metallic'?.83:v.kind==='glitter'?.48:0)),q(strength),q(max(v=>v.kind==='puff'?v.relief:0))],
     accent:[q(max(v=>v.relief)),q(max(v=>v.kind==='glow'?1:0)),q(max(v=>v.kind==='glitter'?1:0)),q(max(v=>v.kind==='reflective'?1:0))],
     ...(tint?{tint:{color:tint.color!,amount:unit(tint.intensity)}}:{}),
+    ...(active.every(v=>v.kind==='reflective')?{reflectiveOnly:true}:{}),
+    ...(active.every(v=>v.kind==='fluorescent')?{fluorescentOnly:true}:{}),
     ...(max(v=>v.kind==='fluorescent'?1:0)>0?{fluorescent:max(v=>v.kind==='fluorescent'?1:0)}:{})
   };
 }
@@ -47,12 +67,41 @@ export const hasPrintEffect=(recipe:EffectRecipe)=>recipe.surface[2]>0;
 
 /** Source-over same alpha and layer order as the color painter. Ordinary prints erase
  * effect channels below them, while transparent holes preserve underlying effects. */
-export function blendEffectMask(surface:Uint8Array,accent:Uint8Array,stride:number,mask:Uint8ClampedArray,w:number,h:number,x:number,y:number,recipe:EffectRecipe) {
+export function blendEffectMask(surface:Uint8Array,accent:Uint8Array,stride:number,mask:Uint8ClampedArray,w:number,h:number,x:number,y:number,recipe:EffectRecipe,fluorescent?:Uint8Array) {
   const values=recipe.surface, extras=recipe.accent;
   for(let row=0; row<h; row++)for(let col=0; col<w; col++){
-    const a=mask[(row*w+col)*4+3];if(!a)continue;
+    const source=(row*w+col)*4,a=mask[source+3];if(!a)continue;
     const i=((row+y)*stride+col+x)*4;
-    if(a===255){surface.set(values,i);accent.set(extras,i);}
+    const fluorPigment=recipe.fluorescent?fluorescentWeight(mask[source],mask[source+1],mask[source+2]):0;
+    if(fluorescent){
+      const value=q(fluorPigment*(recipe.fluorescent??0));
+      const n=i/4;fluorescent[n]=a===255?value:Math.round((value*a+fluorescent[n]*(255-a))/255);
+    }
+    // Source mask is rendered from the untouched artwork, not the tinted or
+    // fluorescent display raster. Reflectivity therefore follows original ink
+    // brightness and alpha even when combining specialty finishes.
+    if(extras[3]){
+      const pigment=reflectiveByteWeight(mask[source],mask[source+1],mask[source+2]);
+      const coating=recipe.reflectiveOnly?pigment:1;
+      if(a===255){
+        if(coating===1)surface.set(values,i);else for(let j=0;j<4;j++)surface[i+j]=Math.round(values[j]*coating);
+        accent.set(extras,i);accent[i+3]=Math.round(extras[3]*pigment);
+      }else for(let j=0;j<4;j++){
+        surface[i+j]=Math.round((values[j]*coating*a+surface[i+j]*(255-a))/255);
+        accent[i+j]=Math.round((extras[j]*(j===3?pigment:1)*a+accent[i+j]*(255-a))/255);
+      }
+    }else if(recipe.fluorescentOnly){
+      // A standalone neon ink changes only chromatic marks. White, gray and
+      // black retain their ordinary material, including normal/roughness.
+      const coating=fluorPigment;
+      if(a===255){
+        if(coating===1){surface.set(values,i);accent.set(extras,i);}
+        else for(let j=0;j<4;j++){surface[i+j]=Math.round(values[j]*coating);accent[i+j]=Math.round(extras[j]*coating);}
+      }else for(let j=0;j<4;j++){
+        surface[i+j]=Math.round((values[j]*coating*a+surface[i+j]*(255-a))/255);
+        accent[i+j]=Math.round((extras[j]*coating*a+accent[i+j]*(255-a))/255);
+      }
+    }else if(a===255){surface.set(values,i);accent.set(extras,i);}
     else for(let j=0;j<4;j++){
       surface[i+j]=Math.round((values[j]*a+surface[i+j]*(255-a))/255);
       accent[i+j]=Math.round((extras[j]*a+accent[i+j]*(255-a))/255);
@@ -94,11 +143,22 @@ export class EffectPainter {
     // Same exact alpha, not original+another translucent copy (which would inflate alpha).
     ctx.drawImage(canvas,box.x*piece.width/w,box.y*piece.height/h,box.w*piece.width/w,box.h*piece.height/h);
   }
+  fluorescent(ctx:CanvasRenderingContext2D,layer:Layer,piece:PieceSize,w:number,h:number,draw:Draw,amount:number,tint?:EffectRecipe['tint']) {
+    const item=this.raster(layer,piece,w,h,draw);
+    if(!item)return;
+    const {box,canvas,ctx:local}=item;
+    const pixels=local.getImageData(0,0,box.w,box.h);
+    enhanceFluorescentRaster(pixels.data,amount);
+    local.putImageData(pixels,0,0);
+    if(tint){local.save();local.globalCompositeOperation='source-atop';local.globalAlpha=tint.amount;
+      local.fillStyle=tint.color;local.fillRect(0,0,box.w,box.h);local.restore();}
+    ctx.drawImage(canvas,box.x*piece.width/w,box.y*piece.height/h,box.w*piece.width/w,box.h*piece.height/h);
+  }
   mask(layer:Layer,piece:PieceSize,target:EffectMaps,draw:Draw,recipe:EffectRecipe,clip?:Path2D) {
     const item=this.raster(layer,piece,target.width,target.height,draw,clip);
     if(!item)return;
     const {box,ctx}=item;
-    blendEffectMask(target.surface.image.data as Uint8Array,target.accent.image.data as Uint8Array,target.width,ctx.getImageData(0,0,box.w,box.h).data,box.w,box.h,box.x,box.y,recipe);
+    blendEffectMask(target.surface.image.data as Uint8Array,target.accent.image.data as Uint8Array,target.width,ctx.getImageData(0,0,box.w,box.h).data,box.w,box.h,box.x,box.y,recipe,target.fluorescent?.image.data as Uint8Array|undefined);
   }
   clear(){if(this.scratch)this.scratch.width=this.scratch.height=1;this.scratch=undefined;}
 }
@@ -131,12 +191,14 @@ export function roundReliefHeight(surface:Uint8Array,accent:Uint8Array,width:num
 export class EffectMaps {
   readonly surface:THREE.DataTexture;
   readonly accent:THREE.DataTexture;
+  /** Optional, one byte/pixel, only for zones with fluorescent ink. */
+  fluorescent?:THREE.DataTexture;
   readonly width:number;
   readonly height:number;
   hasRelief=false;
   hasRetro=false;
   private reliefDistance?:Uint16Array;
-  constructor(piece:PieceSize,limit:number,mip:boolean){
+  constructor(piece:PieceSize,limit:number,private readonly mip:boolean){
     const k=limit/Math.max(piece.width,piece.height);
     this.width=Math.max(16,Math.round(piece.width*k));this.height=Math.max(16,Math.round(piece.height*k));
     const make=()=>{
@@ -149,6 +211,16 @@ export class EffectMaps {
   }
   draw(painter:EffectPainter,piece:PieceSize,layers:readonly {layer:Layer;recipe:EffectRecipe}[],draw:Draw,clip?:Path2D){
     (this.surface.image.data as Uint8Array).fill(0);(this.accent.image.data as Uint8Array).fill(0);
+    const needsFluorescent=layers.some(x=>x.recipe.fluorescent!==undefined&&x.recipe.fluorescent>0);
+    if(needsFluorescent){
+      if(!this.fluorescent){
+        const t=new THREE.DataTexture(new Uint8Array(this.width*this.height),this.width,this.height,THREE.RedFormat,THREE.UnsignedByteType);
+        t.flipY=false;t.colorSpace=THREE.NoColorSpace;t.unpackAlignment=1;
+        t.minFilter=this.mip?THREE.LinearMipmapLinearFilter:THREE.LinearFilter;t.magFilter=THREE.LinearFilter;t.generateMipmaps=this.mip;
+        this.fluorescent=t;
+      }
+      (this.fluorescent.image.data as Uint8Array).fill(0);
+    }else if(this.fluorescent){this.fluorescent.dispose();this.fluorescent=undefined;}
     const first=layers.findIndex(x=>hasPrintEffect(x.recipe));
     this.hasRelief=layers.some(x=>x.recipe.accent[0]>0);this.hasRetro=layers.some(x=>x.recipe.accent[3]>0);
     if(first>=0)for(let i=first;i<layers.length;i++)painter.mask(layers[i].layer,piece,this,draw,layers[i].recipe,clip);
@@ -156,9 +228,9 @@ export class EffectMaps {
       this.reliefDistance??=new Uint16Array(this.width*this.height);
       roundReliefHeight(this.surface.image.data as Uint8Array,this.accent.image.data as Uint8Array,this.width,this.height,Math.min(this.width/piece.width,this.height/piece.height),this.reliefDistance);
     }
-    this.surface.needsUpdate=this.accent.needsUpdate=true;
+    this.surface.needsUpdate=this.accent.needsUpdate=true;if(this.fluorescent)this.fluorescent.needsUpdate=true;
   }
-  dispose(){this.surface.dispose();this.accent.dispose();}
+  dispose(){this.surface.dispose();this.accent.dispose();this.fluorescent?.dispose();this.fluorescent=undefined;}
 }
 
 /** Extend the already allocated physical material; no overlay mesh or renderer.
@@ -167,6 +239,8 @@ export class EffectMaps {
 const shaderPars=`
 uniform sampler2D cmlEffectSurface;
 uniform sampler2D cmlEffectAccent;
+uniform sampler2D cmlEffectFluorescent;
+uniform bool cmlEffectFluorescentActive;
 uniform vec2 cmlEffectTexel;
 uniform vec2 cmlEffectSize;
 uniform bool cmlEffectActive;
@@ -198,6 +272,10 @@ if(cmlEffectActive){
 cmlSurface=texture2D(cmlEffectSurface,vMapUv);
 cmlAccent=texture2D(cmlEffectAccent,vMapUv);
 cmlStrength=cmlSurface.b;
+// Accent.a already includes original-source pigmentation and alpha. The
+// ordinary daylight deposit is slightly matte/silver-gray without tinting
+// the artwork, and dark-only standalone pixels retain normal cloth sheen.
+if(!cmlEffectDark&&cmlAccent.a>0.)diffuseColor.rgb*=1.-.17*cmlAccent.a;
 cmlCell=floor(vMapUv*cmlEffectSize*1.35);
 cmlGlint=cmlAccent.b*smoothstep(.72,.93,cmlRandom(cmlCell));
 if(cmlStrength>0.){
@@ -233,22 +311,33 @@ material.specularColor=mix(material.specularColor,vec3(.055),cmlPolish);
 material.specularF90=mix(material.specularF90,1.,cmlPolish);
 material.specularColorBlended=mix(material.specularColor,diffuseColor.rgb,metalnessFactor);
 #endif
-// Microspheres return incident light toward its source. Use the actual studio
-// directions (not a globally shiny/retroreflective fabric, not self-emission).
-// Native USE_RETROREFLECTION would change the shader program for the entire mesh.
-#if NUM_DIR_LIGHTS > 0
+// Microspheres return incident light toward its source. No additive light
+// without an actual studio/torch lamp, and no global material shader toggle.
+// This models a white return (3M 8010 data sheet; pigment attenuates it).
 if(cmlAccent.a>0.){
   vec3 cmlView=cmlNormalize(vViewPosition,normal);
   vec3 cmlReturn=vec3(0.);
+  #if NUM_DIR_LIGHTS > 0
   for(int cmlLamp=0;cmlLamp<NUM_DIR_LIGHTS;cmlLamp++){
     vec3 dir=directionalLights[cmlLamp].direction;
     float aligned=pow(saturate(dot(cmlView,dir)),8.);
     float incident=saturate(dot(normal,dir));
-    cmlReturn=max(cmlReturn,directionalLights[cmlLamp].color*aligned*(.15+.85*incident));
+    cmlReturn=max(cmlReturn,directionalLights[cmlLamp].color*aligned*(.12+.88*incident));
   }
-  totalEmissiveRadiance+=mix(vec3(.74),diffuseColor.rgb,.28)*cmlReturn*cmlAccent.a*1.7;
+  #endif
+  #if NUM_SPOT_LIGHTS > 0
+  for(int cmlSpot=0;cmlSpot<NUM_SPOT_LIGHTS;cmlSpot++){
+    IncidentLight beam;
+    getSpotLightInfo(spotLights[cmlSpot],-vViewPosition,beam);
+    if(beam.visible){
+      float aligned=pow(saturate(dot(cmlView,beam.direction)),18.);
+      float incident=saturate(dot(normal,beam.direction));
+      cmlReturn=max(cmlReturn,beam.color*aligned*(.1+.9*incident));
+    }
+  }
+  #endif
+  totalEmissiveRadiance+=cmlReturn*cmlAccent.a*2.15;
 }
-#endif
 // Source color encodes phosphor coverage, not the emission hue. A white
 // mark emits most, gray less, saturated colors are weighted by lightness and
 // chroma, and black does not emit. The model uses the same fixed turquoise
@@ -262,6 +351,27 @@ if(cmlAccent.g>0.){
   float weight=pow(light,1.3)*(1.-.42*clamp(chroma/(peak+.08),0.,1.));
   // #00c997 converted to linear RGB. Intensity remains the admin's recipe value.
   totalEmissiveRadiance+=vec3(0.,.584,.309)*weight*cmlAccent.g*(cmlEffectDark?1.85:.025);
+}
+// Daylight fluorescence is excited by incident studio light; it is not
+// phosphorescence or a permanently self-luminous surface. The single-channel
+// map limits it to chromatic source pixels in the relevant print.
+if(cmlEffectFluorescentActive && !cmlEffectDark){
+  float fluorescenceMask=texture2D(cmlEffectFluorescent,vMapUv).r;
+  if(fluorescenceMask>0.){
+    vec3 fluorIncident=ambientLightColor;
+    #if NUM_DIR_LIGHTS > 0
+    for(int fluorLamp=0;fluorLamp<NUM_DIR_LIGHTS;fluorLamp++){
+      fluorIncident+=directionalLights[fluorLamp].color*saturate(dot(normal,directionalLights[fluorLamp].direction));
+    }
+    #endif
+    #if NUM_HEMI_LIGHTS > 0
+    for(int fluorHemi=0;fluorHemi<NUM_HEMI_LIGHTS;fluorHemi++){
+      fluorIncident+=getHemisphereLightIrradiance(hemisphereLights[fluorHemi],normal);
+    }
+    #endif
+    float excitation=clamp(dot(fluorIncident,vec3(.2126,.7152,.0722))*.48,0.,1.0);
+    totalEmissiveRadiance+=cmlSourceColor*fluorescenceMask*excitation*.95;
+  }
 }
 // Tiny stationary glitter flecks catch the light; no animated noise or extra frame loop.
 float cmlAngle=saturate(dot(normal,cmlNormalize(vViewPosition,normal)));
@@ -280,12 +390,12 @@ export class EffectMaterial {
   private installed=false;
   private readonly previousCompile:THREE.Material['onBeforeCompile'];
   private readonly previousKey:THREE.Material['customProgramCacheKey'];
-  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false}};
+  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectFluorescent:{value:null as THREE.Texture|null},cmlEffectFluorescentActive:{value:false},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false}};
   constructor(private readonly mat:THREE.MeshPhysicalMaterial){
     this.previousCompile=mat.onBeforeCompile;this.previousKey=mat.customProgramCacheKey;
   }
   apply(maps:EffectMaps,piece:PieceSize){
-    const u=this.uniforms;u.cmlEffectSurface.value=maps.surface;u.cmlEffectAccent.value=maps.accent;
+    const u=this.uniforms;u.cmlEffectSurface.value=maps.surface;u.cmlEffectAccent.value=maps.accent;u.cmlEffectFluorescent.value=maps.fluorescent??null;u.cmlEffectFluorescentActive.value=!!maps.fluorescent;
     u.cmlEffectTexel.value.set(1/maps.width,1/maps.height);u.cmlEffectSize.value.set(piece.width,piece.height);u.cmlEffectRelief.value=maps.hasRelief;u.cmlEffectActive.value=true;
     if(!this.installed){
       this.installed=true;
@@ -301,13 +411,13 @@ export class EffectMaterial {
           .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+normalEffects)
           .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects);
       };
-      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v2';this.mat.needsUpdate=true;
+      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v3';this.mat.needsUpdate=true;
     }
   }
   setDark(dark:boolean){this.uniforms.cmlEffectDark.value=dark;}
   deactivate(){
     this.uniforms.cmlEffectActive.value=false;this.uniforms.cmlEffectRelief.value=false;
-    this.uniforms.cmlEffectSurface.value=this.uniforms.cmlEffectAccent.value=null;
+    this.uniforms.cmlEffectSurface.value=this.uniforms.cmlEffectAccent.value=this.uniforms.cmlEffectFluorescent.value=null;this.uniforms.cmlEffectFluorescentActive.value=false;
   }
   dispose(){
     this.deactivate();

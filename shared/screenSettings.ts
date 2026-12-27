@@ -43,8 +43,8 @@ export function defaultScreenEffectVisual(id:string):ScreenEffectVisual {
     case 'foil-silver':return {kind:'foil',color:'#d0d5df',intensity:.90,roughness:.16,relief:0};
     case 'puff':return {kind:'puff',intensity:.85,roughness:.65,relief:.78};
     case 'glitter':return {kind:'glitter',intensity:.85,roughness:.34,relief:.15};
-    case 'glow':return {kind:'glow',color:'#b7ef86',intensity:.70,roughness:.55,relief:0};
-    case 'fluorescent':return {kind:'fluorescent',intensity:.70,roughness:.5,relief:0};
+    case 'glow':return {kind:'glow',intensity:.70,roughness:.55,relief:0};
+    case 'fluorescent':return {kind:'fluorescent',intensity:.85,roughness:.5,relief:0};
     case 'metallic':return {kind:'metallic',intensity:.78,roughness:.3,relief:0};
     case 'high-density':return {kind:'high-density',intensity:.82,roughness:.45,relief:.9};
     case 'gel':return {kind:'gel',intensity:.85,roughness:.16,relief:.17};
@@ -163,7 +163,7 @@ export function defaultScreenSettings(): ScreenPrintingSettings {
     effects:[
       ['puff','Пафф','Вспененный объёмный принт'], ['glitter','Глиттер','Мерцающие частицы'],
       ['glow','Люминофор','Свечение в темноте'], ['foil','Фольга','Металлическая отражающая поверхность'],
-      ['fluorescent','Флуоресцентные краски','Яркие неоновые оттенки'], ['metallic','Металлик','Металлический блеск'],
+      ['fluorescent','Флуоресцентные краски','Кислотные оттенки исходных цветов при освещении'], ['metallic','Металлик','Металлический блеск'],
       ['high-density','Объёмная печать','Выраженный рельеф'], ['gel','Гель','Глянцевая поверхность'],
       ['reflective','Светоотражение','Отражение направленного света'],
     ].map(([id,name,description])=>({id,name,description,enabled:true,autoQuote:false,tariffExtraColors:1,extraForms:0,perPrintRub:0,percent:0,technologies:['plastisol','water','discharge'],incompatibleWith:[],visual:defaultScreenEffectVisual(id),...(id==='foil'?{variants:[{id:'foil',name:'Золото'},{id:'foil-silver',name:'Серебро',visual:{color:'#d0d5df'}}]}:{})})),

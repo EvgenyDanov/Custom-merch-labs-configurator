@@ -497,8 +497,9 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
         };
         return h('label',{class:'screen-effect-slider'},h('span',{class:'screen-slider-label'},name,output),el,h('small',{class:'muted'},hint));
       };
-      panel.replaceChildren(field('Вид в 3D',kind),...(e.variants?.length||visual.kind==='glow'?[]:[h('div',{class:'screen-effect-color-control'},tintCheck,tint)]),
+      panel.replaceChildren(field('Вид в 3D',kind),...(e.variants?.length||visual.kind==='glow'||visual.kind==='fluorescent'?[]:[h('div',{class:'screen-effect-color-control'},tintCheck,tint)]),
         ...(visual.kind==='glow'?[h('p',{class:'screen-hint small-t'},'Бирюзово-зелёное свечение: белые участки ярче, тёмные слабее. Днём цвет принта не меняется.')]:[]),
+        ...(visual.kind==='fluorescent'?[h('p',{class:'screen-hint small-t'},'Усиливает исходные цветные оттенки, сохраняя белые, серые и чёрные элементы. Кислотный эффект проявляется при освещении, а не светится самостоятельно в темноте. Экран не передаёт точный цвет флуоресцентной краски.')]:[]),
         slider('intensity','Выраженность','Сила визуального эффекта. 0% отключает отображение.'),
         slider('roughness','Шероховатость','0% — зеркальный блеск, 100% — матовая поверхность.'),
         slider('relief','Рельеф','Имитация объёма за счёт освещения, не физическая толщина.'),
