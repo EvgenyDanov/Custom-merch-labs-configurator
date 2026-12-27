@@ -229,7 +229,7 @@ export class Preview3D {
     dark=dark||flash;
     this.lighting.syncCamera(this.camera);
     this.flashlight.sync(this.camera,this.controls.target,flash);
-    for(const zone of this.printZones)zone.effectMaterial?.setDark(dark);
+    for(const zone of this.printZones)zone.effectMaterial?.setDark(dark,flash?this.flashlight.gain:1);
     if(!dark){this.renderScene();return;}
     const lamps=[this.lighting.key,this.lighting.fill,this.lighting.rim,this.lighting.oppositeKey,this.lighting.oppositeFill,this.lighting.oppositeRim,this.lighting.hemisphere];
     const intensities=lamps.map(l=>l.intensity),environment=this.scene.environmentIntensity,background=this.scene.background;
@@ -643,6 +643,7 @@ export class Preview3D {
 
   setColor(hex: string) {
     this.color = hex;
+    this.flashlight.setFabricColor(hex);
     for (const m of this.fabricMats) m.color = new THREE.Color(hex);
     if(!this.product || isApparel(this.product)) {
       for (const m of this.garmentMats) m.sheenColor = this.sheenFor(hex);

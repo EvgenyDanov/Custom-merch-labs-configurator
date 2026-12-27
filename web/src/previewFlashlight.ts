@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 
+export const FLASHLIGHT_REFERENCE_INTENSITY=1.65;
+/** Exposure-like boost for low-reflectance fabrics. The beam itself is a
+ * real spotlight; the calibrated retroreflection shader receives reference
+ * intensity independently so a dark shirt cannot bleach its print. */
+export function flashlightFabricGain(hex:string):number {
+  const match=/^#([0-9a-f]{6})$/i.exec(hex);
+  if(!match)return 1.15;
+  const n=Number.parseInt(match[1],16);
+  const linear=(v:number)=>{const s=v/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;};
+  const y=.2126*linear(n>>16)+.7152*linear((n>>8)&255)+.0722*linear(n&255);
+  const t=THREE.MathUtils.clamp((y-.015)/(.6-.015),0,1);
+  return 1.15+3.85*(1-t*t*(3-2*t));
+}
+
 /** Preview-only head-positioned spotlight. The target is a camera ray, not a
  * raycast against the model, so steering is independent of mesh complexity. */
 export class PreviewFlashlight {
-  readonly light=new THREE.SpotLight(0xfffaf0,1.65,0,.112,.76,0);
+  private fabricGain=flashlightFabricGain('#ffffff');
+  readonly light=new THREE.SpotLight(0xfffaf0,FLASHLIGHT_REFERENCE_INTENSITY*this.fabricGain,0,.112,.76,0);
   private ray=new THREE.Raycaster();
   private aim=new THREE.Vector2();
   private enabled=false;
@@ -24,6 +39,11 @@ export class PreviewFlashlight {
     canvas.addEventListener('keydown',this.onKey);
   }
   get active(){return this.enabled;}
+  get gain(){return this.fabricGain;}
+  setFabricColor(hex:string){
+    this.fabricGain=flashlightFabricGain(hex);
+    this.light.intensity=FLASHLIGHT_REFERENCE_INTENSITY*this.fabricGain;
+  }
   private aimAt(x:number,y:number){
     // x/y in normalized canvas coordinates, upper-left origin.
     x=THREE.MathUtils.clamp(x,0,1);y=THREE.MathUtils.clamp(y,0,1);

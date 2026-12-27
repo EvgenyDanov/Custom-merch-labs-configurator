@@ -95,6 +95,41 @@ try{
   const darkBaseline={front:await capture('front',true),back:await capture('back',true)};
   const assign=effects=>page.evaluate(effects=>window.assignFixtureEffects(effects),effects);
   const mix=['reflective','glow','puff','foil'];
+  // Flashlight must expose the actual textile under the beam, even on black
+  // garments. This is measured outside the print; the optical halo is not
+  // counted as cloth illumination. Track both dark and light fabrics.
+  if(process.env.SCREEN_PREVIEW_TORCH_CLOTH_ONLY==='1'||![process.env.SCREEN_PREVIEW_NEON_ONLY,process.env.SCREEN_PREVIEW_GLOW_ONLY,process.env.SCREEN_PREVIEW_FAILURE_ONLY,process.env.SCREEN_PREVIEW_PUFF_ONLY].includes('1')){
+    const prior=await page.evaluate(()=>structuredClone(window.fixtureLayers));
+    await page.evaluate(()=>{const p=window.previewHarness;window.fixtureLayers=window.fixtureLayers.map((l,i)=>({...l,visible:i===0,application:{technique:'screen',technology:'plastisol',effects:['reflective']}}));p.setLayers(window.fixtureLayers);});
+    const luma=(pixels,i)=>.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2];
+    const sample=(snap,x,y)=>{const a=[];for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){const i=((y+dy)*720+x+dx)*4;if(snap.pixels[i+3]>245)a.push(luma(snap.pixels,i));}const mean=a.reduce((s,n)=>s+n,0)/a.length;return {mean:Math.round(mean*10)/10,sd:Math.round(Math.sqrt(a.reduce((s,n)=>s+(n-mean)**2,0)/a.length)*10)/10};};
+    const coords=[];for(let y=0;y<700;y++)if(baseline.front.pixels[(y*720+360)*4+3]>245)coords.push(y);
+    const x=360,y=Math.round(coords[0]+(coords.at(-1)-coords[0])*.79),upper=Math.round(coords[0]+(coords.at(-1)-coords[0])*.17);
+    const stats={};
+    for(const color of ['#191919','#080808','#000000','#a99d88','#f0f0f0']){
+      await page.evaluate(color=>{const p=window.previewHarness;p.setEffectFlashlightPreview(false);p.setColor(color);},color);
+      const ordinary=await capture('front');
+      await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(true));
+      await page.mouse.move(x,upper);const away=await capture('front');
+      await page.mouse.move(x,y);const near=await capture('front');
+      const day=sample(ordinary,x,y),off=sample(away,x,y),on=sample(near,x,y);
+      stats[color]={day,off,on,delta:Math.round((on.mean-off.mean)*10)/10};
+      if(process.env.SCREEN_PREVIEW_CAPTURE_DIR){const dir=process.env.SCREEN_PREVIEW_CAPTURE_DIR;fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'cloth-'+color.slice(1)+'-beam.png'),near.bytes);fs.writeFileSync(path.join(dir,'cloth-'+color.slice(1)+'-away.png'),away.bytes);}
+      sameSilhouette(ordinary,near,'cloth '+color);
+      await page.evaluate(()=>window.previewHarness.setEffectFlashlightPreview(false));assert.deepEqual((await capture('front')).bytes,ordinary.bytes,'ordinary cloth '+color+' restored');
+    }
+    console.log('Flashlight textile brightness:',stats);
+    if(process.env.SCREEN_PREVIEW_TORCH_BASELINE!=='1'){
+      assert.ok(stats['#191919'].on.mean>=32&&stats['#191919'].delta>=22,'black cloth has a visible local beam');
+      assert.ok(stats['#080808'].on.mean>=15&&stats['#080808'].delta>=10,'very dark cloth still responds to light');
+      assert.ok(stats['#000000'].on.mean>=11&&stats['#000000'].delta>=9,'pure black textile has a visible reflected surface');
+      for(const color of ['#191919','#080808','#000000'])assert.ok(stats[color].off.mean<10&&stats[color].on.sd>stats[color].off.sd,'local texture, no gray wash '+color);
+      assert.ok(stats['#f0f0f0'].delta>=30&&stats['#f0f0f0'].off.mean<100,'light fabric brightens locally, no whole-garment wash');
+    }
+    await page.evaluate(({layers})=>{const p=window.previewHarness;p.setEffectFlashlightPreview(false);p.setColor('#191919');window.fixtureLayers=layers;p.setLayers(layers);},{layers:prior});
+    await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'original garment after torch cloth matrix');
+  }
+  if(process.env.SCREEN_PREVIEW_TORCH_CLOTH_ONLY==='1'){assert.equal(errors.length,0,errors.join('\n'));await page.evaluate(()=>window.previewHarness.dispose());console.log('Flashlight cloth regression passed.');}else{
   if(process.env.SCREEN_PREVIEW_PUFF_ONLY==='1'||![process.env.SCREEN_PREVIEW_NEON_ONLY,process.env.SCREEN_PREVIEW_GLOW_ONLY,process.env.SCREEN_PREVIEW_FAILURE_ONLY,process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY].includes('1')){
   // Raised print on real CLO surfaces: verify nonzero physical displacement
   // (not merely a shader color change) and original geometry restored.
@@ -420,6 +455,7 @@ try{
   assert.deepEqual(await page.evaluate(()=>({available:window.previewHarness.effectsPreviewAvailable,dark:window.previewHarness.effectDarkPreview,warning:!document.querySelector('.preview-effects-status').hidden,notice:window.fallbackNotice})),{available:false,dark:false,warning:true,notice:1});
   assert.ok(warnings.some(w=>w.includes('Спецэффекты 3D недоступны')),'driver failure reported');
   await page.evaluate(()=>window.previewHarness.dispose());console.log('Custom shader failure recovery: full silhouette, original artwork, warning and dark-preview reset passed.');
+  }
   }
   }
 }finally{await browser?.close();await server.close();}

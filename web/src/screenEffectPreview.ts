@@ -252,6 +252,7 @@ uniform vec2 cmlEffectSize;
 uniform bool cmlEffectActive;
 uniform bool cmlEffectRelief;
 uniform bool cmlEffectDark;
+uniform float cmlEffectTorchInverseGain;
 uniform bool cmlEffectBloomMask;
 vec3 cmlNormalize(vec3 v,vec3 fallback){float len2=dot(v,v);return len2>1.e-12?v*inversesqrt(len2):fallback;}
 float cmlRandom(vec2 p) { return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -345,7 +346,7 @@ if(cmlAccent.a>0.){
     if(beam.visible){
       float aligned=pow(saturate(dot(cmlView,beam.direction)),18.);
       float incident=saturate(dot(normal,beam.direction));
-      cmlReturn=max(cmlReturn,beam.color*aligned*(.1+.9*incident));
+      cmlReturn=max(cmlReturn,beam.color*cmlEffectTorchInverseGain*aligned*(.1+.9*incident));
     }
   }
   #endif
@@ -421,7 +422,7 @@ export class EffectMaterial {
   private hasRetro=false;
   private readonly previousCompile:THREE.Material['onBeforeCompile'];
   private readonly previousKey:THREE.Material['customProgramCacheKey'];
-  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectFluorescent:{value:null as THREE.Texture|null},cmlEffectFluorescentActive:{value:false},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false},cmlEffectBloomMask:{value:false}};
+  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectFluorescent:{value:null as THREE.Texture|null},cmlEffectFluorescentActive:{value:false},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false},cmlEffectTorchInverseGain:{value:1},cmlEffectBloomMask:{value:false}};
   constructor(private readonly mat:THREE.MeshPhysicalMaterial){
     this.previousCompile=mat.onBeforeCompile;this.previousKey=mat.customProgramCacheKey;
   }
@@ -440,12 +441,16 @@ export class EffectMaterial {
           .replace('#include <map_pars_fragment>','#include <map_pars_fragment>\n'+shaderPars)
           .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n'+sampleEffects)
           .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+normalEffects)
-          .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects);
+          .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects)
+          .replace('#include <lights_fragment_begin>',THREE.ShaderChunk.lights_fragment_begin.replace(
+            'getSpotLightInfo( spotLight, geometryPosition, directLight );',
+            'getSpotLightInfo( spotLight, geometryPosition, directLight );\nif(cmlEffectActive && cmlEffectDark) directLight.color*=mix(1.,cmlEffectTorchInverseGain,smoothstep(.005,.09,cmlAccent.a));'
+          ));
       };
-      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v5';this.mat.needsUpdate=true;
+      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v6';this.mat.needsUpdate=true;
     }
   }
-  setDark(dark:boolean){this.uniforms.cmlEffectDark.value=dark;}
+  setDark(dark:boolean,torchGain=1){this.uniforms.cmlEffectDark.value=dark;this.uniforms.cmlEffectTorchInverseGain.value=1/Math.max(1,torchGain);}
   get reflectiveBloomSource(){return this.hasRetro&&this.uniforms.cmlEffectActive.value;}
   setBloomMask(active:boolean){this.uniforms.cmlEffectBloomMask.value=active;}
   deactivate(){
