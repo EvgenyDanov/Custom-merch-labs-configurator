@@ -8,6 +8,9 @@ import { isApparel, sizeMode, supportsScreenPrinting } from './productMode';
 import { isPrintable, isPrintPlaced, layerExtent, outsideContourRatio, sizeScale } from './prints';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from './printSafeZone';
 import { pointInPolygon } from './geometry';
+import { DTF_NAME } from './dtf';
+import { calcPrice } from './pricing';
+import { layerApplication, isScreenLayer, printApplicationConflict, screenTechnologyAllowed, MIXED_APPLICATION_OVERLAP } from './printApplications';
 
 export interface ScreenGroupPlan extends DtfGroupPlan {
   quantity:number;
@@ -33,7 +36,11 @@ export interface ScreenGroupPlan extends DtfGroupPlan {
   minimumAdjustmentRub?:number;
 }
 export interface ScreenGroupPlanning {groups:ScreenGroupPlan[];warnings:string[];problems:string[]}
-export interface ScreenOrderInput { id:string; product:Product; project:Project; planning:ScreenGroupPlanning }
+export interface ScreenOrderInput {
+  id:string; product:Product; project:Project; planning:ScreenGroupPlanning;
+  /** Pre-calculated current DTF plan shared across screen grouping alternatives. */
+  dtf?:PriceResponse|null;
+}
 
 const EPS=1e-6;
 const UNIT=1000;
@@ -111,8 +118,24 @@ function overlappingAtoms(items:Footprint[]):Atom[] {
  * разных размеров рассчитан отдельно; общий тираж возникает после точного
  * сравнения отрисованных композиций сервером.
  */
+/** Different production passes cannot safely preserve overprinted layers.
+ * Test the rotated, clipped printable footprint rather than the enclosing box;
+ * transparency is not a production mask, so potentially overprinted artwork
+ * still requires the customer to move it or choose the same application. */
+export { MIXED_APPLICATION_OVERLAP } from './printApplications';
+
+function applicationKey(application:ReturnType<typeof layerApplication>) {
+  return application.technique==='dtf'?'dtf':JSON.stringify([application.technology,[...new Set(application.effects)].sort()]);
+}
 export function planScreenGroups(product:Product,project:Project,settings:ScreenPrintingSettings,options:{mergeNearby?:boolean}={}):ScreenGroupPlanning {
   const result:ScreenGroupPlanning={groups:[],warnings:[],problems:[]};
+  const conflict=printApplicationConflict(project);
+  if(conflict)result.problems.push(conflict);
+  const wantsScreen=project.layers.some(l=>l.visible&&isScreenLayer(project,l));
+  const wantsDtf=project.layers.some(l=>l.visible&&!isScreenLayer(project,l));
+  // A remembered but hidden screen choice cannot burden a large active DTF-only
+  // layout with a second geometry pass or require a working book.
+  if(!wantsScreen&&wantsDtf)return result;
   for(const row of variants(product,project)){
     if(!row.count)continue;
     const scale=sizeScale(row.product,row.project.size);
@@ -121,48 +144,75 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
     const margin=(row.project.safeMarginMm??(forceClip?row.product.printMarginMm:0)??0)/scale;
     const before=result.groups.length;
     for(const piece of row.product.pieces){
-      const items:Footprint[]=[];
+      const buckets=new Map<string,{technology:ScreenTechnology;effects:string[];items:Footprint[]}>();
+      const footprints:{key:string;item:Footprint}[]=[];
       let zone:PrintSafeZone|undefined,inner:ClipperLib.Paths|undefined,ordinal=0;
-      const config=project.screenPrinting?.pieces?.[piece.id];
-      const technology=config?.technology??'plastisol';
-      const effects=[...new Set(config?.effects??[])].sort();
       for(const [index,layer] of row.project.layers.entries()){
         if(!layer.visible||layer.pieceId!==piece.id)continue;
-        if(!isPrintable(piece)){result.warnings.push(prefix+`На детали «${piece.name}» печать отключена.`);continue;}
-        if(!forceClip&&!isPrintPlaced(piece,layer)){result.warnings.push(prefix+`Принт на детали «${piece.name}» находится за пределами детали.`);continue;}
-        const raw=layerExtent(layer);
-        if(!screenFitsEquipment(settings,width(raw)*scale,height(raw)*scale)){
-          result.problems.push(prefix+`Принт на детали «${piece.name}» превышает габариты оборудования ${settings.equipment.widthMm/10} × ${settings.equipment.heightMm/10} см.`);
+        const application=layerApplication(row.project,layer),screen=application.technique==='screen';
+        if(!isPrintable(piece)){
+          if(screen)result.warnings.push(prefix+`На детали «${piece.name}» печать отключена.`);
+          continue;
+        }
+        if(!forceClip&&!isPrintPlaced(piece,layer)){
+          if(screen)result.warnings.push(prefix+`Принт на детали «${piece.name}» находится за пределами детали.`);
+          continue;
+        }
+        if(screen){
+          const raw=layerExtent(layer);
+          if(!screenFitsEquipment(settings,width(raw)*scale,height(raw)*scale))
+            result.problems.push(prefix+`Принт на детали «${piece.name}» превышает габариты оборудования ${settings.equipment.widthMm/10} × ${settings.equipment.heightMm/10} см.`);
         }
         if((forceClip||margin>0)&&!zone){zone=printSafeZone(piece.contour,margin);inner=zone.inner.map(intPath);}
         const item=footprint(layer,index,'Принт '+(++ordinal),scale,zone,inner,forceClip);
-        if(item){
-          items.push(item);
-          const outside=outsideContourRatio(piece,layer);
-          if(outside>.05)result.warnings.push(prefix+`Принт на детали «${piece.name}» частично выходит за контур (${Math.round(outside*100)}%).`);
-        }else result.warnings.push(prefix+`Принт на детали «${piece.name}» полностью скрыт безопасной зоной.`);
-      }
-      if(!items.length)continue;
-      const atoms=overlappingAtoms(items);
-      const fit=(b:Bounds)=>screenFormat(settings,width(b)*scale,height(b)*scale);
-      // Ограниченный детерминированный поиск: сливаем пару с минимальной площадью
-      // общего формата и наименьшим добавочным пустым пространством. Формы не
-      // раскладываются произвольно, относительные положения принтов сохраняем.
-      while(options.mergeNearby!==false&&atoms.length>1){
-        let best:{i:number;j:number;group:Atom;formatArea:number;extra:number}|undefined;
-        for(let i=0;i<atoms.length;i++)for(let j=i+1;j<atoms.length;j++){
-          const box=unite(atoms[i],atoms[j]),f=fit(box);
-          if(!f)continue;
-          const formatArea=f.widthMm*f.heightMm,extra=area(box)-area(atoms[i])-area(atoms[j]);
-          if(!best||formatArea<best.formatArea||(formatArea===best.formatArea&&extra<best.extra))best={i,j,group:merge(atoms[i],atoms[j]),formatArea,extra};
+        if(!item){
+          if(screen)result.warnings.push(prefix+`Принт на детали «${piece.name}» полностью скрыт безопасной зоной.`);
+          continue;
         }
-        if(!best)break;
-        atoms.splice(best.j,1);atoms.splice(best.i,1,best.group);
+        const key=applicationKey(application);
+        footprints.push({key,item});
+        if(!screen)continue;
+        const effects=[...new Set(application.effects)].sort();
+        let bucket=buckets.get(key);
+        if(!bucket){bucket={technology:application.technology,effects,items:[]};buckets.set(key,bucket);}
+        bucket.items.push(item);
+        const outside=outsideContourRatio(piece,layer);
+        if(outside>.05)result.warnings.push(prefix+`Принт на детали «${piece.name}» частично выходит за контур (${Math.round(outside*100)}%).`);
       }
-      atoms.sort(position);
-      for(const [i,g] of atoms.entries()){
+      // Only real intersecting rotated rectangles (after the same safe-zone
+      // clipping used for pricing/exports), not overlapping group envelopes.
+      // Bounding boxes cannot establish absence of material overlap in alpha
+      // images, so we never automatically approve a potentially overprinted
+      // second pass even when it may be transparent in some pixels.
+      let incompatibleOverlap=false;
+      for(let i=0;i<footprints.length&&!incompatibleOverlap;i++)for(let j=i+1;j<footprints.length;j++){
+        const a=footprints[i],b=footprints[j];
+        if(a.key!==b.key&&overlaps(a.item,b.item)&&hasArea(intersection(a.item.paths,b.item.paths))){incompatibleOverlap=true;break;}
+      }
+      if(incompatibleOverlap)result.problems.push(prefix+`«${piece.name}»: ${MIXED_APPLICATION_OVERLAP}`);
+      const built:{group:Atom;technology:ScreenTechnology;effects:string[]}[]=[];
+      const fit=(b:Bounds)=>screenFormat(settings,width(b)*scale,height(b)*scale);
+      for(const {technology,effects,items} of buckets.values()){
+        const atoms=overlappingAtoms(items);
+        // Same physical technology + effect selection only; independent
+        // bucket composition never merges across production passes.
+        while(options.mergeNearby!==false&&atoms.length>1){
+          let best:{i:number;j:number;group:Atom;formatArea:number;extra:number}|undefined;
+          for(let i=0;i<atoms.length;i++)for(let j=i+1;j<atoms.length;j++){
+            const box=unite(atoms[i],atoms[j]),f=fit(box);
+            if(!f)continue;
+            const formatArea=f.widthMm*f.heightMm,extra=area(box)-area(atoms[i])-area(atoms[j]);
+            if(!best||formatArea<best.formatArea||(formatArea===best.formatArea&&extra<best.extra))best={i,j,group:merge(atoms[i],atoms[j]),formatArea,extra};
+          }
+          if(!best)break;
+          atoms.splice(best.j,1);atoms.splice(best.i,1,best.group);
+        }
+        built.push(...atoms.map(group=>({group,technology,effects})));
+      }
+      built.sort((a,b)=>position(a.group,b.group));
+      for(const [i,{group:g,technology,effects}] of built.entries()){
         const members=g.members.sort((a,b)=>a.index-b.index),format=fit(g);
-        const label=atoms.length>1?`${piece.name}, принт ${i+1}`:piece.name;
+        const label=built.length>1?`${piece.name}, принт ${i+1}`:piece.name;
         if(!format)result.problems.push(prefix+`Нанесение «${label}» не помещается в доступные форматы шелкографии.`);
         result.groups.push({size:row.project.size,pieceId:piece.id,label,quantity:row.count,technology,effects:effects.slice(),
           technologyName:settings.technologies.find(t=>t.id===technology)?.name??technology,
@@ -172,9 +222,19 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
           ...(format?{format:format.name,formatId:format.id}:{})});
       }
     }
-    if(result.groups.length===before)result.problems.push(prefix+'В макете нет принтов внутри зоны печати.');
+    if(result.groups.length===before&&(wantsScreen||!wantsDtf))result.problems.push(prefix+'В макете нет принтов внутри зоны печати.');
   }
   return result;
+}
+
+/** Reuse the unchanged DTF engine, then restore ORIGINAL indices after
+ * filtering. This makes production export independent of IDs (legacy imports
+ * may have duplicate IDs), and preserves the same ordered-size tariff. */
+export function mixedDtfPrice(product:Product,project:Project,pricing:Pricing):PriceResponse|undefined {
+  const indices=project.layers.flatMap((layer,i)=>isScreenLayer(project,layer)?[]:[i]);
+  if(!indices.some(i=>project.layers[i].visible))return undefined;
+  const response=calcPrice({product,pricing,project:{...project,technique:DTF_NAME,screenPrinting:undefined,layers:indices.map(i=>project.layers[i])}});
+  return {...response,dtfGroups:response.dtfGroups?.map(group=>({...group,layerIndices:group.layerIndices.map(i=>indices[i])}))};
 }
 
 interface TariffInput {widthMm:number;heightMm:number;quantity:number;forms:number;technology:ScreenTechnology;effects?:string[];hoodie?:boolean}
@@ -237,24 +297,36 @@ function allocate(total:number,weights:readonly number[]):number[]{
   }
   return out;
 }
-interface ItemWork { input:ScreenOrderInput; response:PriceResponse; lines:PriceLine[]; printCents:number;notes:string[] }
+interface ItemWork { input:ScreenOrderInput; response:PriceResponse; dtf?:PriceResponse; lines:PriceLine[]; printCents:number;notes:string[] }
 interface GroupWork { item:ItemWork; group:ScreenGroupPlan; index:number; multiplier:number;forms:number }
 
 /** Один расчёт смешанного заказа. Суммы тиражей складываются только при общей точной форме. */
 export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricing,settings:ScreenPrintingSettings):Map<string,PriceResponse> {
-  const work:ItemWork[]=items.map(input=>({input,response:{price:null,problems:[...input.planning.problems],warnings:[...input.planning.warnings],
-    screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
-      ...(g.analysis?{analysis:{...g.analysis,inks:g.analysis.inks.map(c=>({...c}))}}:{})}))},lines:[],printCents:0,notes:[]}));
+  const work:ItemWork[]=items.map(input=>{
+    const dtf=input.dtf===undefined?mixedDtfPrice(input.product,input.project,pricing):input.dtf??undefined;
+    return {input,dtf,response:{price:null,problems:[...input.planning.problems,...dtf?.problems??[]],warnings:[...input.planning.warnings,...dtf?.warnings??[]],
+      ...(dtf?{dtfGroups:dtf.dtfGroups??[]}:{}),
+      screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
+        ...(g.analysis?{analysis:{...g.analysis,inks:g.analysis.inks.map(c=>({...c}))}}:{})}))},lines:[],printCents:0,notes:[]};
+  });
   const runs=new Map<string,GroupWork[]>();
   for(const item of work){
     const {project,product}=item.input;
     if(!project.quantity)continue;
-    if(!supportsScreenPrinting(product))item.response.problems.push('Шелкография недоступна для этого изделия.');
-    if(!settings.book.length)item.response.problems.push('Книга красок не настроена: стоимость уточнит менеджер.');
     const groups=item.response.screenGroups!;
-    if(!groups.length&&!item.response.problems.length)item.response.problems.push('В макете нет принтов внутри зоны печати.');
+    const expectsScreen=groups.length>0||project.layers.some(l=>l.visible&&isScreenLayer(project,l))||!item.dtf;
+    const conflict=printApplicationConflict(project);
+    if(conflict&&!item.response.problems.includes(conflict))item.response.problems.push(conflict);
+    // A hidden screen layer is still preserved in the saved design; it does
+    // not require a separate visible artwork proof or Pantone book.
+    if(expectsScreen&&!supportsScreenPrinting(product))item.response.problems.push('Шелкография недоступна для этого изделия.');
+    if(expectsScreen&&!settings.book.length)item.response.problems.push('Книга красок не настроена: стоимость уточнит менеджер.');
+    if(expectsScreen&&!groups.length&&!item.response.problems.length)item.response.problems.push('В макете нет принтов внутри зоны печати.');
     for(const [index,g] of groups.entries()){
       const label=(sizeMode(product)==='fixed'?'':g.size+' · ')+g.label;
+      if(!screenTechnologyAllowed(g.technology,project.color)){
+        item.response.problems.push(`${label}: выбранный тип краски недоступен для цвета ткани.`);continue;
+      }
       if(g.hasVisibleArtwork===false||g.analysis?.status==='empty'){
         item.response.problems.push(`${label}: нет видимых печатных красок.`);continue;
       }
@@ -318,15 +390,21 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
   }
   for(const item of work){
     const {project,product}=item.input,qty=project.quantity;
-    if(!qty||item.response.problems.length||!item.lines.length)continue;
-    // Суммируем изделие отдельно, по собственному тиражу позиции, как и для ДТФ.
+    if(!qty||item.response.problems.length||(!item.lines.length&&!item.dtf?.price)||(item.dtf&&!item.dtf.price))continue;
+    // Independent decoration totals; blank garment charged exactly once.
+    // Unknown garment cost stays null even for mixed designs.
     const garment=garmentPrice(product,project,qty,pricing);
     const garmentTotal=garment===null?null:rub(cents(garment*qty));
-    const totalCents=item.printCents+cents(garmentTotal??0);
+    const printCents=item.printCents+cents(item.dtf?.price?.printTotal??0);
+    const totalCents=printCents+cents(garmentTotal??0);
     if(!Number.isSafeInteger(totalCents)){item.response.problems.push('Сумма превышает допустимый диапазон расчёта.');continue;}
     const total=rub(totalCents);
     item.lines.sort((a,b)=>a.screenGroup!.groupIndex-b.screenGroup!.groupIndex);
-    item.response.price={qty,total,perItem:rub(cents(total/qty)),printTotal:rub(item.printCents),garmentTotal,lines:item.lines,notes:item.notes};
+    const mixed=!!item.dtf?.dtfGroups?.length&&item.lines.length>0;
+    const dtfLines=(item.dtf?.price?.lines??[]).map(line=>mixed?{...line,label:'ДТФ · '+line.label}:line);
+    const screenLines=item.lines.map(line=>mixed?{...line,label:'Шелкография · '+line.label}:line);
+    item.response.price={qty,total,perItem:rub(cents(total/qty)),printTotal:rub(printCents),garmentTotal,
+      lines:[...dtfLines,...screenLines],notes:[...item.dtf?.price?.notes??[],...item.notes]};
   }
   return new Map(work.map(item=>[item.input.id,item.response]));
 }

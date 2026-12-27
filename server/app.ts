@@ -22,7 +22,8 @@ import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
-import { SCREEN_NAME } from '../shared/screenSettings';
+import { SCREEN_NAME, getScreenEffectVisual } from '../shared/screenSettings';
+import { layerApplication, printApplicationConflict } from '../shared/printApplications';
 import { seedScreenBooks } from './lib/screenBookSeed';
 import { getScreenSettings, saveScreenSettings, screenEnabledFor, ScreenQuoteEngine, screenProjectTechnique, normalizeScreenProject, screenPrintsPresent, isScreenProject, screenWorkBudget, verifyScreenSources } from './lib/screenQuote';
 import { FIXED_SIZE, effectiveSafeMargin, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../shared/productMode';
@@ -44,7 +45,7 @@ import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './
 import { pageHtml, saveSeo, seoSettings } from './lib/seo';
 import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
-import { contentKey, HEX, nowIso, num, publishProblems, productModeProblem, sanitizeBindings, sanitizeColors, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
+import { contentKey, HEX, nowIso, num, publishProblems, productModeProblem, sanitizeBindings, sanitizeColors, sanitizeLayerApplication, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { HttpError };
@@ -112,6 +113,7 @@ export function createApp(opts: AppOptions) {
   function buildProject(body: any, product: Product, existing?: Project): Project {
     const layersRaw = Array.isArray(body?.layers) ? body.layers : [];
     if (layersRaw.length > 50) throw new HttpError(400, 'Слишком много слоёв (максимум 50).');
+    const oldLayers=new Map(existing?.layers.map(layer=>[layer.id,layer]));
     const layers: Layer[] = layersRaw.map((l: any) => {
       const piece = product.pieces.find((p) => p.id === l?.pieceId);
       if (!piece) throw new HttpError(409, 'Изделие обновилось: перезагрузите страницу.');
@@ -127,6 +129,14 @@ export function createApp(opts: AppOptions) {
         rotation: num(l?.rotation, -360, 360, 0),
         visible: l?.visible !== false,
       };
+      const previousLayer=oldLayers.get(layer.id);
+      const previousApplication=previousLayer?.application;
+      const application=l?.application===undefined?previousApplication:l.application;
+      if(application!==undefined) {
+        if(printPricingMode(product)!=='dtf')throw new HttpError(400,'Выбор технологии нанесения недоступен для этого изделия.');
+        const prior=previousApplication??(previousLayer&&existing&&printPricingMode(product)==='dtf'?layerApplication(existing,previousLayer):undefined);
+        layer.application=sanitizeLayerApplication(application,getScreenSettings(db),prior);
+      }
       if (type === 'image') {
         const file = str(l?.file, 80);
         const up = uploadPath(db.uploadsDir, file) && db.getUpload(file);
@@ -174,11 +184,35 @@ export function createApp(opts: AppOptions) {
       quantity=n;
       sizeQuantities=Object.fromEntries(product.sizes.map(row=>[row.name,row.name===size?quantity:0]));
     }
-    const technique=screenProjectTechnique(body,product,existing,db);
-    const screenPrinting=technique===SCREEN_NAME&&printPricingMode(product)==='dtf'?normalizeScreenProject(body,product,existing,getScreenSettings(db)):undefined;
+    const individual=layers.some(layer=>layer.application!==undefined);
+    if(individual&&new Set(layers.map(l=>l.id)).size!==layers.length)
+      throw new HttpError(400,'Идентификаторы принтов не должны повторяться.');
+    // The global technique in the payload is a legacy default for layers that
+    // do not have a per-print selection. Derive the marker from actual layers.
+    let technique=(!individual||layers.some(l=>!l.application))?screenProjectTechnique(body,product,existing,db):printTechniqueName(product);
+    let screenPrinting=technique===SCREEN_NAME&&printPricingMode(product)==='dtf'?normalizeScreenProject(body,product,existing,getScreenSettings(db)):undefined;
+    if(individual) {
+      // Freeze every application before changing the project marker. Otherwise a
+      // DTF layer without an explicit assignment would become screen on reload.
+      const fallback={technique,screenPrinting};
+      for(const layer of layers)if(!layer.application) {
+        const resolved=layerApplication(fallback,layer);
+        const previous=oldLayers.get(layer.id);
+        layer.application=sanitizeLayerApplication(resolved,getScreenSettings(db),existing&&previous?layerApplication(existing,previous):undefined);
+      }
+      const hasScreen=layers.some(l=>l.application?.technique==='screen');
+      if(hasScreen) {
+        const settings=getScreenSettings(db);
+        if(!screenEnabledFor(product,settings)&&layers.some(l=>l.application?.technique==='screen'&&
+          !(existing&&oldLayers.has(l.id)&&layerApplication(existing,oldLayers.get(l.id)!).technique==='screen')))
+          throw new HttpError(400,'Шелкография недоступна для этого изделия.');
+      }
+      technique=hasScreen?SCREEN_NAME:printTechniqueName(product);
+      screenPrinting=hasScreen?{}:undefined;
+    }
     if(screenPrinting)screenWorkBudget({layers,quantity,sizeQuantities});
     const t = nowIso();
-    return {
+    const project:Project={
       id: existing?.id ?? uuid(),
       productId: product.id,
       productVersion: product.version,
@@ -193,6 +227,27 @@ export function createApp(opts: AppOptions) {
       updatedAt: t,
       orderedAt: existing?.orderedAt,
     };
+    if(screenPrinting) {
+      const settings=getScreenSettings(db);
+      for(const layer of project.layers) {
+        const selected=layerApplication(project,layer);
+        if(selected.technique!=='screen'||settings.technologies.some(t=>t.enabled&&t.id===selected.technology))continue;
+        const previous=oldLayers.get(layer.id);
+        const previousChoice=previous&&existing?layerApplication(existing,previous):undefined;
+        if(previousChoice?.technique!=='screen'||previousChoice.technology!==selected.technology)
+          throw new HttpError(400,'Краска для этого принта недоступна.');
+      }
+      const conflict=printApplicationConflict(project);
+      // Old drafts can still be opened and corrected in-place. New/changed
+      // invalid choices cannot be saved, and checkout revalidates unconditionally.
+      if(conflict) {
+        const activeChoices=(pr:Project)=>JSON.stringify(pr.layers.filter(l=>l.visible).map(l=>({id:l.id,application:layerApplication(pr,l)}))
+          .filter(l=>l.application.technique==='screen').sort((a,b)=>a.id.localeCompare(b.id)));
+        const unchanged=!!existing&&project.color===existing.color&&printApplicationConflict(existing)===conflict&&activeChoices(project)===activeChoices(existing);
+        if(!unchanged)throw new HttpError(422,conflict);
+      }
+    }
+    return project;
   }
   const latestProduct = (id: unknown): Product => {
     const p = db.getPublished(String(id ?? ''));
@@ -364,7 +419,7 @@ export function createApp(opts: AppOptions) {
     const s=getScreenSettings(db);
     res.json({enabled:s.technologies.some(t=>t.enabled),equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,minQty:s.minQty,
       technologies:s.technologies.map(({id,name,enabled})=>({id,label:name,name,enabled})),
-      effects:s.effects.map(({id,name,description,enabled,technologies,incompatibleWith})=>({id,label:name,name,description,enabled,technologies,incompatibleWith}))});
+      effects:s.effects.map(effect=>{const {id,name,description,enabled,technologies,incompatibleWith}=effect;return {id,label:name,name,description,enabled,technologies,incompatibleWith,visual:getScreenEffectVisual(effect)};})});
   });
   // Recommendation is a separate, bounded request. Ordinary DTF price polling
   // never invokes the color engine. Resolve pinned saved versions when provided.
@@ -387,10 +442,22 @@ export function createApp(opts: AppOptions) {
       throw new HttpError(409,'Изделие изменилось. Обновите макет.');
     if(!screenEnabledFor(product,settings)||!settings.technologies.some(t=>t.id==='plastisol'&&t.enabled&&t.autoQuote))return res.json(none);
     const project={...buildProject(body,product,source),safeMarginMm:effectiveSafeMargin(product,getBranding(db).safeMarginMm)};
-    if(project.technique!==DTF_NAME||project.quantity<=settings.recommendAboveQty||!project.layers.some(l=>l.visible))return res.json(none);
-    const pricing=db.getPricing(),dtf=calcPrice({project,product,pricing});
+    if(project.quantity<=settings.recommendAboveQty||!project.layers.some(l=>l.visible))return res.json(none);
+    const target=body.targetLayerId;
+    if(target!==undefined&&(typeof target!=='string'||!target||target.length>64))throw new HttpError(400,'Проверьте принт для рекомендации.');
+    const matches=target===undefined?[]:project.layers.filter(l=>l.id===target);
+    const selected=matches.length===1&&matches[0].visible&&layerApplication(project,matches[0]).technique==='dtf'?matches[0]:undefined;
+    if(target!==undefined&&!selected)return res.json(none);
+    // Old clients requested a whole-project switch. Only offer that when the
+    // project is still entirely DTF. The new UI can target just one print.
+    if(target===undefined&&project.technique!==DTF_NAME)return res.json(none);
+    const pricing=db.getPricing(),dtf=await screenQuotes.price(product,project,pricing,settings);
     if(!dtf.price||dtf.price.printTotal===undefined)return res.json(none);
-    const suggested={...project,technique:SCREEN_NAME,screenPrinting:{}};
+    const individual=!!selected||project.layers.some(l=>l.application!==undefined);
+    const suggested:Project={...project,technique:SCREEN_NAME,screenPrinting:{},
+      ...(individual?{layers:project.layers.map(l=>({...l,application:(selected?l.id===selected.id:l.visible)
+        ?{technique:'screen',technology:'plastisol'}:layerApplication(project,l)}))}:{})};
+    if(printApplicationConflict(suggested))return res.json(none);
     const screen=await screenQuotes.price(product,suggested,pricing,settings);
     // Weak Pantone matches are sufficient for a preliminary price, not
     // sufficient to proactively recommend another technology to a customer.
@@ -475,8 +542,8 @@ export function createApp(opts: AppOptions) {
     const common={registerCustomFont,pdfLogo:logo ? Buffer.from(logo,'base64') : undefined,pricing:db.getPricing(),uploadsDir:db.uploadsDir,
       order:{id:order.id,date:order.createdAt,comment:order.customer.comment}};
     if(isMultiOrderSnapshot(snap))return {kind:'multi' as const,options:{snapshot:snap,...common}};
-    const planned=!isApparel(snap.product)||printPricingMode(snap.product)==='quote';
-    if (planned ? !snap.price.dtfGroups?.length : !variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length))
+    const planned=!isApparel(snap.product)||printPricingMode(snap.product)==='quote'||snap.price.screenGroups!==undefined||snap.price.dtfGroups!==undefined;
+    if (planned ? !(snap.price.dtfGroups?.length||snap.price.screenGroups?.length) : !variants(snap.product,snap.project).some(row=>groupPrints(row.product,row.project).prints.length))
       throw new HttpError(422, 'В заявке нет принтов.');
     return {kind:'legacy' as const,options:{...snap,...common}};
   }
@@ -537,6 +604,7 @@ export function createApp(opts: AppOptions) {
     const screenSettings=isScreenProject(product,project)?getScreenSettings(db):undefined;
     const price=await screenQuotes.price(product,project,pricing,screenSettings);
     if(isScreenProject(product,project)) {
+      const conflict=printApplicationConflict(project);if(conflict)throw new HttpError(422,conflict);
       screenPrintsPresent(product,project,price,screenSettings!);
       verifyScreenSources(db,project,id=>fonts.ensureRegistered(id));
       if(screenSettings!==getScreenSettings(db)||JSON.stringify(pricing)!==JSON.stringify(db.getPricing())||

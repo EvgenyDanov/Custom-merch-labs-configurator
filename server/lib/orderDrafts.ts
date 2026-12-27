@@ -4,6 +4,7 @@ import { ScreenQuoteEngine, getScreenSettings, isScreenProject, screenPrintsPres
 import { effectiveSafeMargin, isApparel, printPricingMode, printTechniqueName, sizeMode } from '../../shared/productMode';
 import { variants } from '../../shared/sizing';
 import { groupPrints } from '../../shared/prints';
+import { printApplicationConflict } from '../../shared/printApplications';
 import type { Db } from './db';
 import { getBranding } from './branding';
 import { HttpError } from './guards';
@@ -203,7 +204,10 @@ export class OrderDrafts {
     const items:MultiOrderLine[]=prepared.map(({id,project,product,rows},i)=>{
       try {
         const price=prices.get(id)!;
-        if(isScreenProject(product,project)){screenPrintsPresent(product,project,price,screenSettings!);verifyScreenSources(this.db,project,this.ensureFont);}
+        if(isScreenProject(product,project)){
+          const conflict=printApplicationConflict(project);if(conflict)throw new HttpError(422,conflict);
+          screenPrintsPresent(product,project,price,screenSettings!);verifyScreenSources(this.db,project,this.ensureFont);
+        }
         else if(price.dtfGroups||!isApparel(product)||printPricingMode(product)==='quote')for(const row of rows)
           if(!price.dtfGroups?.some(group=>group.size===row.project.size))
             throw new HttpError(422,'Нет видимых принтов внутри безопасной зоны нанесения.'+

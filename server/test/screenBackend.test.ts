@@ -7,11 +7,12 @@ import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import type {AddressInfo} from 'node:net';
 import {createCanvas} from '@napi-rs/canvas';
+import JSZip from 'jszip';
 import {createApp} from '../app';
 import {defaultScreenSettings, SCREEN_NAME} from '../../shared/screenSettings';
 import {DTF_NAME} from '../../shared/dtf';
 import {FIXED_SIZE} from '../../shared/productMode';
-import type {MultiOrderDraftResponse, PriceResponse, Product, Project} from '../../shared/types';
+import type {Layer, MultiOrderDraftResponse, PriceResponse, Product, Project} from '../../shared/types';
 
 const adminToken='screen-test-admin-token';
 const settingsPath='/api/admin/screen-printing';
@@ -44,7 +45,7 @@ async function instance(t:import('node:test').TestContext) {
     return (await json<{file:string}>(await req('/api/uploads',{method:'POST',body:form}))).file;
   }
   const design=(p:Product,file:string,q=51,technique=SCREEN_NAME)=>({productId:p.id,productVersion:p.version,size:FIXED_SIZE,quantity:q,
-    color:'#ffffff',technique,layers:[{id:randomUUID(),type:'image',file,pieceId:p.pieces[0].id,cx:70,cy:100,width:50,height:50,rotation:0,visible:true,
+    color:'#ffffff',technique,layers:[{id:randomUUID(),type:'image' as const,file,pieceId:p.pieces[0].id,cx:70,cy:100,width:50,height:50,rotation:0,visible:true,
       palette:['#00ff00'],srcWidthPx:99999,srcHeightPx:99999}]});
   return {...ctx,req,send,json,setting,product,upload,design,save:async(patch:Partial<ReturnType<typeof defaultScreenSettings>>={})=>
     json(await send(settingsPath,{settings:setting(patch)},'PUT',true))};
@@ -258,4 +259,126 @@ test('Шелкография: предварительная цена по чи�
   assert.match(direct.screenGroups?.[0].analysis?.reason??'',/Стоимость предварительная/);
   const recommendation=await a.json(await a.send('/api/screen-printing/recommendation',a.design(p,file,51,DTF_NAME)));
   assert.equal(recommendation.eligible,false);
+});
+
+test('Индивидуальные нанесения: смешанный макет, цена без двойного учёта изделия, сохранение и снимок заявки',async t=>{
+  const a=await instance(t);await a.save();
+  const p=a.product({width:400}),file=await a.upload('#ff0000');
+  const original=a.design(p,file,51,DTF_NAME);
+  const first:Layer={...original.layers[0],application:{technique:'screen',technology:'plastisol'}};
+  const second:Layer={...original.layers[0],id:randomUUID(),cx:300,application:{technique:'dtf'}};
+  const body={...original,layers:[first,second]};
+  const pureScreen=await a.json<PriceResponse>(await a.send('/api/price',{...body,layers:[first]}));
+  const pureDtf=await a.json<PriceResponse>(await a.send('/api/price',{...body,layers:[second]}));
+  // The legacy global DTF marker must not silently override an explicit screen choice.
+  const mixed=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',body),201);
+  assert.equal(mixed.project.technique,SCREEN_NAME);assert.ok(mixed.project.screenPrinting);
+  assert.deepEqual(mixed.project.layers.map(l=>l.application),[first.application,second.application]);
+  assert.ok(mixed.price&&pureScreen.price&&pureDtf.price,JSON.stringify(mixed));
+  assert.equal(mixed.price.printTotal,pureScreen.price.printTotal!+pureDtf.price.printTotal!);
+  assert.equal(mixed.price.garmentTotal,pureDtf.price.garmentTotal);
+  assert.equal(mixed.price.total,mixed.price.printTotal!+mixed.price.garmentTotal!);
+  assert.deepEqual(mixed.screenGroups?.flatMap(g=>g.layerIndices),[0]);
+  assert.deepEqual(mixed.dtfGroups?.flatMap(g=>g.layerIndices),[1]);
+  const loaded=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${mixed.project.id}`));
+  assert.deepEqual(loaded.project.layers.map(l=>l.application),[first.application,second.application]);
+  assert.equal(loaded.price?.total,mixed.price.total);
+  const omitted=await a.json<{project:Project}&PriceResponse>(await a.send(`/api/projects/${mixed.project.id}`,{...body,layers:body.layers.map(({application:_,...layer})=>layer)},'PUT'));
+  assert.deepEqual(omitted.project.layers.map(l=>l.application),[first.application,second.application],'старый клиент не удаляет индивидуальные настройки');
+  const line=randomUUID();
+  const copy=await a.json<MultiOrderDraftResponse>(await a.send('/api/order-drafts',{items:[{id:line,sourceProjectId:mixed.project.id,project:{productId:p.id,quantity:52}}]}),201);
+  assert.deepEqual(copy.items[0].project.layers.map(l=>l.application),[first.application,second.application]);
+  assert.ok(copy.items[0].price.dtfGroups?.length&&copy.items[0].price.screenGroups?.length);
+  const reopened=await a.json<MultiOrderDraftResponse>(await a.req(`/api/order-drafts/${copy.id}`));
+  assert.deepEqual(reopened.items[0].project.layers.map(l=>l.application),[first.application,second.application]);
+  const order=await a.json(await a.send(`/api/order-drafts/${copy.id}/order`,{...customer,revision:copy.revision,safeMargins:{[line]:5}}),201);
+  const snapshot=a.db.getStoredOrderSnapshot(order.orderId);
+  assert.ok(snapshot&&'kind' in snapshot);
+  assert.deepEqual(snapshot.items[0].project.layers.map(l=>l.application),[first.application,second.application]);
+  assert.deepEqual(snapshot.items[0].price.dtfGroups?.flatMap(g=>g.layerIndices),[1]);
+  const exportUrl=`/api/admin/orders/${order.orderId}/export`,headers={'x-admin-token':adminToken};
+  const archive=await a.req(exportUrl,{headers});assert.equal(archive.status,200);
+  const zip=await JSZip.loadAsync(await archive.arrayBuffer());
+  assert.equal(zip.file(/\/prints\/.+\.png$/).length,2);
+  const manifests=zip.file(/\/applications\.json$/);assert.equal(manifests.length,1);
+  const applications=JSON.parse(await manifests[0].async('string')).groups;
+  assert.deepEqual(applications.map((g:{technique:string})=>g.technique).sort(),['dtf','screen']);
+  const pdf=await a.req(exportUrl+'?format=pdf',{headers});assert.equal(pdf.status,200);
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+  // Explicit DTF on every layer supersedes a stale legacy screen marker.
+  const switched=await a.json<{project:Project}&PriceResponse>(await a.send(`/api/projects/${mixed.project.id}`,{...body,technique:SCREEN_NAME,layers:[{...first,application:{technique:'dtf'}},second]},'PUT'));
+  assert.equal(switched.project.technique,DTF_NAME);assert.equal(switched.project.screenPrinting,undefined);assert.equal(switched.screenGroups,undefined);
+});
+
+test('Индивидуальные нанесения: строгая проверка данных, цвета тканей и несовместимой химии',async t=>{
+  const a=await instance(t),p=a.product({width:400}),file=await a.upload('#ff0000');await a.save();
+  const original=a.design(p,file,51,DTF_NAME);
+  const first=original.layers[0];
+  const app=(application:unknown,color='#ffffff')=>({...original,color,layers:[{...first,application}]});
+  const bad=[null,[],true,{}, {technique:'screen'},{technique:'screen',technology:'magic'},
+    {technique:'dtf',effects:['puff']},{technique:'screen',technology:'plastisol',effects:['puff','puff']},
+    {technique:'screen',technology:'plastisol',effects:['unknown']},{technique:'screen',technology:'plastisol',price:1},
+    {technique:'screen',technology:'plastisol',effects:null}];
+  for(const application of bad) assert.equal((await a.send('/api/price',app(application))).status,400,JSON.stringify(application));
+  const water={technique:'screen',technology:'water'} as const, discharge={technique:'screen',technology:'discharge'} as const,plastisol={technique:'screen',technology:'plastisol'} as const;
+  assert.equal((await a.send('/api/price',app(water,'#000000'))).status,422);
+  assert.equal((await a.send('/api/price',app(discharge,'#ffffff'))).status,422);
+  assert.equal((await a.send('/api/price',app(water,'#888888'))).status,422);
+  assert.equal((await a.send('/api/price',app(discharge,'#888888'))).status,422);
+  assert.equal((await a.send('/api/price',app(water,'#dddddd'))).status,200);
+  assert.equal((await a.send('/api/price',app(discharge,'#222222'))).status,200);
+  const whiteWater=await a.json<PriceResponse>(await a.send('/api/price',app(water)));
+  const blackDischarge=await a.json<PriceResponse>(await a.send('/api/price',app(discharge,'#000000')));
+  assert.equal(whiteWater.screenGroups?.[0].technology,'water');assert.equal(blackDischarge.screenGroups?.[0].technology,'discharge');
+  const combined={...original,layers:[{...first,application:water},{...first,id:randomUUID(),cx:300,application:plastisol}]};
+  assert.equal((await a.send('/api/price',combined)).status,422);
+  const darkCombined={...combined,color:'#000000',layers:[{...combined.layers[0],application:discharge},combined.layers[1]]};
+  assert.equal((await a.send('/api/price',darkCombined)).status,422);
+  const hidden={...combined,layers:[combined.layers[0],{...combined.layers[1],visible:false}]};
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',hidden),201);
+  assert.equal(saved.project.layers[1].application?.technique,'screen');
+  assert.equal((await a.send(`/api/projects/${saved.project.id}`,combined,'PUT')).status,422);
+  assert.deepEqual(a.db.getProject(saved.project.id)?.layers,saved.project.layers,'отклонённое изменение не повредило сохранённый макет');
+  const unsupported=a.product({enabled:false});
+  assert.equal((await a.send('/api/price',{...a.design(unsupported,file,51,DTF_NAME),layers:[{...first,pieceId:unsupported.pieces[0].id,application:plastisol}]})).status,400);
+  await a.save({effects:a.setting().effects.map(e=>e.id==='foil'?{...e,incompatibleWith:['puff']}:e)});
+  assert.equal((await a.send('/api/price',app({...plastisol,effects:['puff','foil']}))).status,422);
+  await a.save({technologies:a.setting().technologies.map(tech=>tech.id==='plastisol'?{...tech,enabled:false}:tech)});
+  assert.equal((await a.send('/api/price',app(plastisol))).status,400);
+  const loaded=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${saved.project.id}`));
+  assert.equal(loaded.project.layers[1].application?.technique,'screen','скрытый исторический выбор сохранён');
+});
+
+test('Индивидуальные нанесения: рекомендация рассчитывает экономию только выбранного принта, остальные сохраняют технику',async t=>{
+  const a=await instance(t);await a.save();
+  const p0=a.product(),file=await a.upload('#ff0000');
+  const p=a.db.publishProduct({...p0,pieces:[p0.pieces[0],{...p0.pieces[0],id:randomUUID(),name:'Спинка',side:'back'}]},new Date().toISOString());
+  const source=a.design(p,file,51,DTF_NAME);
+  const first:Layer={...source.layers[0],application:{technique:'dtf'}};
+  const second:Layer={...first,id:randomUUID(),pieceId:p.pieces[1].id};
+  const body={...source,layers:[first,second]};
+  const ordinary=await a.json<PriceResponse>(await a.send('/api/price',body));
+  const selected=await a.json(await a.send('/api/screen-printing/recommendation',{...body,targetLayerId:second.id}));
+  assert.equal(selected.eligible,true,JSON.stringify(selected));
+  assert.deepEqual(selected.price.dtfGroups.flatMap((g:any)=>g.layerIds),[first.id]);
+  assert.deepEqual(selected.price.screenGroups.flatMap((g:any)=>g.layerIds),[second.id]);
+  assert.equal(selected.savingsRub,ordinary.price!.printTotal!-selected.price.price.printTotal);
+  assert.equal((await a.json(await a.send('/api/screen-printing/recommendation',{...body,targetLayerId:'missing'}))).eligible,false);
+});
+
+test('Индивидуальные нанесения: миграция старого макета не меняет остальные принты, опасное перекрытие не оформляется',async t=>{
+  const a=await instance(t);await a.save();
+  const p=a.product({width:400}),file=await a.upload('#ff0000');
+  const original=a.design(p,file,51,SCREEN_NAME),first=original.layers[0],second={...first,id:randomUUID(),cx:300};
+  const legacy={...original,layers:[first,second],screenPrinting:{pieces:{[first.pieceId]:{technology:'plastisol',effects:['puff']}}}};
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',legacy),201);
+  assert.equal(saved.project.layers[0].application,undefined);
+  assert.deepEqual(saved.project.screenPrinting?.pieces?.[first.pieceId]?.effects,['puff']);
+  const migrated=await a.json<{project:Project}&PriceResponse>(await a.send(`/api/projects/${saved.project.id}`,{...legacy,layers:[{...first,application:{technique:'dtf'}},second]},'PUT'));
+  assert.deepEqual(migrated.project.layers.map(l=>l.application),[{technique:'dtf'},{technique:'screen',technology:'plastisol',effects:['puff']}]);
+  assert.deepEqual(migrated.project.screenPrinting,{});
+  const overlap={...migrated.project,layers:[migrated.project.layers[0],{...migrated.project.layers[1],cx:first.cx}]};
+  const unsafe=await a.json<{project:Project}&PriceResponse>(await a.send(`/api/projects/${saved.project.id}`,overlap,'PUT'));
+  assert.equal(unsafe.price,null);assert.ok(unsafe.problems.length,JSON.stringify(unsafe));
+  assert.equal((await a.send(`/api/projects/${saved.project.id}/order`,{...customer,safeMarginMm:5})).status,422);
 });

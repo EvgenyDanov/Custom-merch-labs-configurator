@@ -79,8 +79,9 @@ export class Editor2D {
   private zoom = 1;
   private garmentScale = 1;
   private printSizeLimit:ScreenEquipment|null=null;
+  private printSizeLimited:(layer:Layer)=>boolean=()=>true;
   onPrintSizeLimit:()=>void=()=>{};
-  setPrintSizeLimit(limit:ScreenEquipment|null){this.printSizeLimit=limit;}
+  setPrintSizeLimit(limit:ScreenEquipment|null,appliesTo:(layer:Layer)=>boolean=()=>true){this.printSizeLimit=limit;this.printSizeLimited=appliesTo;}
   private safeSettings = {...DEFAULT_PRINT_SAFE_ZONE_SETTINGS};
   private seamPulses = new Map<string,SafeZonePulse>();
   private seamNotice: HTMLDivElement;
@@ -535,7 +536,7 @@ export class Editor2D {
       // детали (не угол раскладки лекал на холсте), прежде чем менять проект.
       const next={width:Math.max(1,node.width()*Math.abs(node.scaleX())),
         height:Math.max(1,node.height()*Math.abs(node.scaleY())),rotation:node.rotation()};
-      if(this.printSizeLimit&&!screenResizeAllowed(l,next,this.printSizeLimit)) {
+      if(this.printSizeLimit&&this.printSizeLimited(l)&&!screenResizeAllowed(l,next,this.printSizeLimit)) {
         node.setAttrs({scaleX:l.width/node.width(),scaleY:l.height/node.height(),rotation:l.rotation,x:l.cx,y:l.cy});
         this.tr.forceUpdate();this.controls.batchDraw();this.layer.batchDraw();
         this.onPrintSizeLimit();return;

@@ -8,6 +8,9 @@ import { isApparel, productMode, sizeMode } from '../../shared/productMode';
 import { hexToRgb } from '../../shared/colors';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
+import {snapshotTechniqueLabel,screenGroupTechniqueLabel,hasMixedPrintPlans} from '../../shared/printPlanLabels';
+import {DTF_NAME} from '../../shared/dtf';
+import {SCREEN_NAME} from '../../shared/screenSettings';
 import { arrange, box } from '../../shared/layout';
 import { placement } from './placement';
 import type { PrintFile } from './export';
@@ -84,6 +87,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     pg.drawRectangle({ x, y: H-top-height, width, height, color });
   async function render(data:Card, sizes:Card[]) {
     const { product, project, warnings, priceResp, scale, textures, views, order } = data;
+    const techniqueLabel=snapshotTechniqueLabel(project,priceResp);
+    const mixed=hasMixedPrintPlans(priceResp);
+    const individual=project.layers.some(layer=>layer.application!==undefined);
+    const fileTechnique=(p:PrintFile)=>p.screen&&(mixed||individual)?screenGroupTechniqueLabel(p.screen):p.mixedPlan?DTF_NAME:techniqueLabel;
     const apparel=isApparel(product), fixed=sizeMode(product)==='fixed';
     const dimensionMode=sizeMode(product)==='dimensions';
     const ref = order ? 'Заявка №' + order.id : 'Проект ' + project.id.slice(0,8);
@@ -139,7 +146,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval,productMode:productMode(product)}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
-    const description = wrap(notes || product.name+' · '+project.technique, W-2*M-16, 10.5);
+    const description = wrap(notes || product.name+' · '+techniqueLabel, W-2*M-16, 10.5);
     const photos=await Promise.all(views.map(buffer=>pdf.embedPng(buffer)));
     const sidePhotos=new Map<Buffer,PDFImage>();
     {
@@ -151,7 +158,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         ['Тираж', project.quantity + ' шт.', 110],
         ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 225],
         [project.optionId ? 'Вариант' : apparel?'Ткань':'Материал', selectedOption(product,project.optionId)?.name ?? (apparel?product.fabric:'—'), 240],
-        ['Техника нанесения', project.technique, 207],
+        ['Техника нанесения', techniqueLabel, 207],
       ] as const;
       rect(first,M,113,W-2*M,55);
       let edge = M;
@@ -283,7 +290,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         drawPiece(pg,piece,ox,oy,k);
         rule(pg,cx,oy-25,cx,oy+height*k,gapColor,true);
         rect(pg,428,73,384,26,ink);
-        text(pg,project.technique,438,90,11,white,155);
+        text(pg,techniqueLabel,438,90,11,white,155);
         text(pg,'Вид снаружи'+(fixed?'':'   /   '+sample.name),620,90,10,white,181,true);
         if (photo) {
           const fit=photo.scaleToFit(165,200);
@@ -369,7 +376,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           dimension(pg,oy,topY,ox-17,true,-1,'Y',gapColor);
           text(pg,'Зона: '+dimensions(width,height),M,346,10,muted,420,true);
           rect(pg,508,75,304,33,ink);
-          text(pg,project.technique,519,96,12,rgb(1,1,1),280);
+          text(pg,fileTechnique(p),519,96,12,rgb(1,1,1),280);
           rect(pg,508,117,304,142,fabric);
           const fit=thumb.scaleToFit(280,124);
           pg.drawImage(thumb,{...fit,x:660-fit.width/2,y:H-188-fit.height/2});
@@ -471,7 +478,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         text(pg,'Схема'+(fixed?'':' · '+sample.name)+'   /   '+(uncertain?'Проверьте низ рукава':rotation?'Файл повёрнут на '+rotation+'° по часовой стрелке':'Вид снаружи'),M,363,10,muted,435,true);
 
         rect(pg,508,75,304,33,ink);
-        text(pg,project.technique,518,96,12,rgb(1,1,1),144);
+        text(pg,fileTechnique(p),518,96,12,rgb(1,1,1),144);
         text(pg,'На изделии   '+dimensions(pw,ph),660,96,11,rgb(1,1,1),143,true);
         const photo=sample.name===project.size && view;
         if (photo) {
@@ -523,7 +530,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     // Краски и формы шелкографии берём исключительно из снимка заявки.
     // Отдельные листы не вытесняют разметку и размеры нанесений. Старые ТЗ,
     // в которых этого плана нет, остаются в прежнем виде.
-    if(priceResp.screenGroups!==undefined) {
+    if(priceResp.screenGroups?.length) {
       const byDesign=new Map<string,Array<{file:PrintFile;group:NonNullable<PrintFile['screen']>}>>();
       for(const size of sizes) for(const file of size.prints) if(file.screen) {
         const g=file.screen;
@@ -629,9 +636,9 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         paragraph(`${rub(price.total)} за тираж · ${rub(price.perItem)}/шт.`);
         const rates=new Map<string,string[]>();
         for (const l of price.lines) {
-          const rate=(l.format ?? (l.colors ? l.colors+' цв.' : 'полноцвет'))+' · '+rub(l.perItemRub)+'/шт.'+(l.setupRub?' · формы '+rub(l.setupRub):'');
+          const rate=(mixed?(l.screenGroup?SCREEN_NAME:DTF_NAME)+' · ':'')+(l.format ?? (l.colors ? l.colors+' цв.' : 'полноцвет'))+' · '+rub(l.perItemRub)+'/шт.'+(l.setupRub?' · формы '+rub(l.setupRub):'');
           const names=rates.get(rate) ?? [];
-          names.push(l.label);
+          names.push(mixed?l.label.replace(/^(?:ДТФ(?:-печать)?|Шелкография) · /,''):l.label);
           rates.set(rate,names);
         }
         for (const [rate,names] of rates) paragraph(rate+' — '+names.join(', '),false,muted);

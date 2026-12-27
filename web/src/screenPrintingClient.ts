@@ -1,12 +1,15 @@
-import type { Layer, PriceResponse } from '../../shared/types';
+import type { Layer, PriceResponse, PrintApplication, Project } from '../../shared/types';
 import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { h } from './api';
+import { layerApplication, hasScreenLayers } from '../../shared/printApplications';
+import type { ScreenEffectVisual } from '../../shared/screenSettings';
+import { DTF_NAME } from '../../shared/dtf';
 import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 
 // Only the public, deliberately small part of the server settings is sent here.
 export type ScreenTechnologyId='plastisol'|'water'|'discharge';
 export interface ScreenEquipment {widthMm:number;heightMm:number}
-export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];}
+export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];visual?:ScreenEffectVisual;}
 export interface ScreenPublicSettings {
   enabled:boolean;
   equipment:ScreenEquipment;
@@ -20,6 +23,31 @@ export interface ScreenRecommendation {price:PriceResponse|null;savingsRub:numbe
 export const SCREEN_TECHNIQUE='Шелкография';
 export const DEFAULT_SCREEN_EQUIPMENT:ScreenEquipment={widthMm:380,heightMm:480};
 export const SCREEN_TECHNOLOGY_LABELS:Record<ScreenTechnologyId,string>={plastisol:'Пластизоль',water:'Водные краски',discharge:'Вытравка'};
+
+type ApplicationState=Pick<Project,'technique'|'screenPrinting'|'layers'>;
+/** Turn a legacy per-detail selection into explicit per-print choices before
+ * changing the project marker. Never change placement, visibility or artwork. */
+export function materializePrintApplications(state:ApplicationState):void {
+  const resolved=state.layers.map(layer=>layerApplication(state,layer));
+  state.layers.forEach((layer,index)=>{layer.application=resolved[index];});
+  updatePrintApplicationMarker(state);
+}
+export function updatePrintApplicationMarker(state:ApplicationState):void {
+  // Call only after all missing choices have been resolved against legacy state.
+  const anyScreen=hasScreenLayers(state);
+  state.technique=anyScreen?SCREEN_TECHNIQUE:DTF_NAME;
+  state.screenPrinting=anyScreen?{}:undefined;
+}
+/** Apply explicit choices only to the caller's targeted indices, preserving
+ * legacy choices on every other layer. Index distinguishes old duplicate IDs. */
+export function assignPrintApplications(state:ApplicationState,changes:ReadonlyMap<number,PrintApplication>):void {
+  materializePrintApplications(state);
+  state.layers.forEach((layer,index)=>{
+    const choice=changes.get(index);
+    if(choice)layer.application=structuredClone(choice);
+  });
+  updatePrintApplicationMarker(state);
+}
 
 type Shape=Pick<Layer,'width'|'height'|'rotation'>;
 /** The press does not rotate. A price format may rotate; the actual equipment axes may not. */
@@ -42,8 +70,8 @@ export function screenInitialFit(shape:Shape,equipment:ScreenEquipment):number|n
   if(!Number.isFinite(minFactor)||minFactor>maxFactor+1e-10)return null;
   return Math.max(Math.min(1,maxFactor),minFactor);
 }
-export function screenGroupsReady(groups:readonly ScreenGroupPlan[]|undefined,sizes:readonly string[]):boolean {
-  return !!groups?.length&&groups.every(g=>g.hasVisibleArtwork!==undefined&&!!g.formatId)&&
+export function screenGroupsReady(groups:readonly ScreenGroupPlan[]|undefined,sizes:readonly string[],strict=false):boolean {
+  return !!groups?.length&&groups.every(g=>g.hasVisibleArtwork!==undefined&&!!g.formatId&&(!strict||(g.hasVisibleArtwork===true&&g.analysis?.status!=='empty')))&&
     sizes.every(size=>groups.some(g=>g.size===size&&g.hasVisibleArtwork===true&&g.analysis?.status!=='empty'));
 }
 /** Small order guidance: identical forms can share an actual production run across items. */

@@ -9,6 +9,8 @@ import {PDFArray,PDFDict,PDFDocument,PDFName,PDFRawStream,decodePDFRawStream} fr
 import {buildExport,buildPdf,renderScreenProxy,screenGroupCrop} from '../lib/export';
 import {buildMultiOrderExport} from '../lib/multiOrderExport';
 import {DEFAULT_PRICING} from '../lib/defaultPricing';
+import {Db} from '../lib/db';
+import {orderCaption} from '../lib/telegram';
 import {aggregateMultiOrder} from '../../shared/multiOrder';
 import {SCREEN_NAME} from '../../shared/screenSettings';
 import type {ScreenGroupPlan} from '../../shared/screenPricing';
@@ -270,4 +272,128 @@ test('same composition across sizes keeps one grouped PNG with separate per-size
   assert.match(text,/M · 30 шт\., L · 25 шт\./);
   assert.match(text,/Общий тираж форм: 55 шт\./);
   assert.match(text,/На позицию: 55 шт\./);
+});
+
+test('mixed production snapshot exports each technique, correct source pixels, price and per-print labels',async t=>{
+  const {opts,group,sources}=fixture(t);
+  const piece=opts.product.pieces[0];
+  Object.assign(piece,{width:200,height:200,centerlineX:100,contour:[[0,0],[200,0],[200,200],[0,200]]});
+  opts.product.sizes=[{name:'M',widthCm:20,lengthCm:20,scale:1}];
+  const [redLayer,greenLayer]=opts.project.layers;
+  Object.assign(redLayer,{cx:30,cy:40,width:20,height:30,application:{technique:'dtf'}});
+  Object.assign(greenLayer,{cx:160,cy:40,width:30,height:30,application:{technique:'screen',technology:'plastisol',effects:['foil-gold']}});
+  const dtf:DtfGroupPlan={size:'M',pieceId:'front',label:'Слева',format:'A6',layerIds:['red'],layerIndices:[0],x0:20,x1:40,y0:25,y1:55};
+  const screen:ScreenGroupPlan={...group,label:'Справа',format:'А4',layerIds:['green'],layerIndices:[1],
+    x0:145,x1:175,y0:25,y1:55,widthMm:30,heightMm:30,technologyName:'Пластизоль',
+    effects:['foil-gold'],effectNames:['Фольга · золото'],members:[{label:'Зелёный',widthMm:30,heightMm:30}],
+    forms:2,setupRub:1500,printRub:7000,
+    analysis:{status:'ok',inks:group.analysis!.inks.filter(ink=>ink.sourceHex!=='#ff0000')}};
+  opts.price={price:{qty:55,perItem:305,total:16775,garmentTotal:4000,printTotal:12775,
+    lines:[{label:'Слева',format:'A6',areaMm2:600,colors:0,perItemRub:105,setupRub:0},
+      {label:'Справа',format:'А4',areaMm2:900,colors:2,perItemRub:100,setupRub:1500,screenGroup:{groupIndex:0,runQty:55,forms:2,setupRub:1500}}],
+    notes:[]},problems:[],warnings:[],dtfGroups:[dtf],screenGroups:[screen]};
+  const result=await buildExport({...opts,includePreview:true,order:{id:123,date:'2026-01-01',comment:''}});
+  assert.equal(result.prints.length,2);
+  assert.match(result.prints[0].name,/_dtf_/);
+  assert.match(result.prints[1].name,/_screen_/);
+  assert.deepEqual(await pngPixels(result.prints[0].png,[[.5,.5]]),[[255,0,0,255]]);
+  assert.deepEqual(await pngPixels(result.prints[1].png,[[.5,.5]]),[[0,255,0,255]]);
+  // Both colors appear in the Telegram preview, not just the screen layer.
+  assert.ok(result.preview);
+  const image=await loadImage(result.preview!);
+  const c=createCanvas(image.width,image.height),ctx=c.getContext('2d');ctx.drawImage(image,0,0);
+  const pixels=ctx.getImageData(0,0,image.width,image.height).data;
+  let nr=0,ng=0;
+  for(let i=0;i<pixels.length;i+=4){
+    if(pixels[i]>200&&pixels[i+1]<65&&pixels[i+2]<65)nr++;
+    if(pixels[i+1]>200&&pixels[i]<65&&pixels[i+2]<65)ng++;
+  }
+  assert.ok(nr>500&&ng>500,JSON.stringify({nr,ng}));
+  const zip=await JSZip.loadAsync(result.zip);
+  assert.equal(zip.file(/^prints\/.+\.png$/).length,2);
+  const originals=JSON.parse(await zip.file('originals/manifest.json')!.async('string'));
+  assert.deepEqual(originals.groups,[dtf,screen]);
+  assert.deepEqual(originals.dtfGroups,[dtf]);assert.deepEqual(originals.screenGroups,[screen]);
+  assert.deepEqual(originals.layers.map((l:{layer:Layer})=>l.layer.application),opts.project.layers.map(l=>l.application));
+  const mixed=JSON.parse(await zip.file('applications.json')!.async('string'));
+  assert.deepEqual(mixed.groups,[{technique:'dtf',file:'prints/'+result.prints[0].name,group:dtf},
+    {technique:'screen',file:'prints/'+result.prints[1].name,group:screen}]);
+  const screens=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
+  assert.deepEqual(screens.groups,[{file:'prints/'+result.prints[1].name,group:screen}]);
+  for(const [file,source] of sources)
+    assert.deepEqual(await zip.file('originals/uploads/'+file)!.async('nodebuffer'),source);
+  const text=await allText(result.pdf);
+  for(const phrase of ['ДТФ-печать + Шелкография','Шелкография · Пластизоль','Фольга · золото','TEST GREEN 002','ДТФ-печать · A6','Шелкография · А4'])
+    assert.ok(text.includes(phrase),phrase+' not found in PDF');
+  assert.doesNotMatch(text,/TEST RED 001/);
+  const doc=await PDFDocument.load(result.pdf);
+  const pages=doc.getPages().map((_,i)=>pdfText(doc,i));
+  const dtfPage=pages.find(page=>page.includes('Нанесение 01'));
+  const screenPage=pages.find(page=>page.includes('Нанесение 02'));
+  assert.ok(dtfPage?.includes('ДТФ-печать')&&!dtfPage?.includes('Шелкография · Пластизоль'));
+  assert.ok(screenPage?.includes('Шелкография · Пластизоль'));
+  // Production bytes stay the same as when the two applications are exported
+  // separately; preview labels/effects never recolor files for manufacturing.
+  const onlyDtf=await buildExport({...opts,price:{price:null,problems:[],warnings:[],dtfGroups:[dtf]}});
+  const onlyScreen=await buildExport({...opts,price:{price:null,problems:[],warnings:[],screenGroups:[screen]}});
+  assert.deepEqual(result.prints[0].png,onlyDtf.prints[0].png);
+  assert.deepEqual(result.prints[1].png,onlyScreen.prints[0].png);
+  const pureZip=await JSZip.loadAsync(onlyScreen.zip);
+  assert.equal(pureZip.file('applications.json'),null);
+  // A damaged snapshot may not print a layer twice across techniques.
+  await assert.rejects(buildPdf({...opts,price:{...opts.price,dtfGroups:[{...dtf,layerIds:['green'],layerIndices:[1]}]}}),/состав нанесения/);
+  const line:MultiOrderLine={product:opts.product,project:opts.project,price:opts.price,id:'mix'};
+  const items=[line],snapshot:MultiOrderSnapshot={kind:'multi',draftId:'mix',items,totals:aggregateMultiOrder(items)};
+  assert.equal(snapshot.totals.quantity,55);
+  assert.equal(snapshot.totals.total,16775);
+  const db=new Db(path.join(opts.uploadsDir,'test-db'));
+  try {
+    const customer={name:'Тест',phone:'+79000000000',email:'test@example.test',comment:''};
+    const singleId=db.insertOrder(opts.project.id,customer,{product:opts.product,project:opts.project,price:opts.price},'2026-01-01');
+    const order=db.getOrder(singleId)!;
+    assert.equal(order.technique,'ДТФ-печать + Шелкография');
+    assert.match(orderCaption(order),/Печать · ДТФ-печать \+ Шелкография/);
+    assert.deepEqual(db.getOrderSnapshot(singleId)?.project.layers,opts.project.layers);
+    assert.equal(db.getOrderSnapshot(singleId)?.project.technique,SCREEN_NAME);
+    const cartId=db.insertOrder('mix',customer,snapshot,'2026-01-01');
+    const cartOrder=db.getOrder(cartId)!;
+    assert.equal(cartOrder.items?.[0].technique,'ДТФ-печать + Шелкография');
+    assert.match(orderCaption(cartOrder),/Нанесение · ДТФ-печать \+ Шелкография/);
+  } finally {db.close();}
+  const cart=await buildMultiOrderExport({snapshot,pricing:opts.pricing,uploadsDir:opts.uploadsDir,
+    includePreview:true,order:{id:123,date:'2026-01-01',comment:''}});
+  assert.ok(cart.preview);
+  const cartZip=await JSZip.loadAsync(cart.zip);
+  const cartManifest=JSON.parse(await cartZip.file('manifest.json')!.async('string'));
+  assert.equal(cartManifest.items[0].technique,'ДТФ-печать + Шелкография');
+  assert.equal(cartZip.file(/\/prints\/.+\.png$/).length,2);
+  assert.equal(cartZip.file(/\/applications\.json$/).length,1);
+  assert.match(await allText(cart.pdf),/ДТФ-печать \+ Шелкография/);
+});
+
+test('mixed size range reuses stable DTF/screen files but retains each size plan and quantity',async t=>{
+  const {opts,group}=fixture(t);
+  const piece=opts.product.pieces[0];
+  Object.assign(piece,{width:200,height:200,centerlineX:100,contour:[[0,0],[200,0],[200,200],[0,200]]});
+  opts.product.sizes=[{name:'M',widthCm:20,lengthCm:20,scale:1},{name:'L',widthCm:30,lengthCm:30,scale:1.5}];
+  opts.project.sizeQuantities={M:30,L:25};opts.project.quantity=55;
+  Object.assign(opts.project.layers[0],{cx:30,cy:40,width:20,height:30,application:{technique:'dtf'}});
+  Object.assign(opts.project.layers[1],{cx:160,cy:40,width:30,height:30,application:{technique:'screen',technology:'plastisol',effects:[]}});
+  const dtf:DtfGroupPlan={size:'M',pieceId:'front',label:'Слева',format:'A6',layerIds:['red'],layerIndices:[0],x0:20,x1:40,y0:25,y1:55};
+  const screen:ScreenGroupPlan={...group,label:'Справа',format:'А4',layerIds:['green'],layerIndices:[1],
+    x0:145,x1:175,y0:25,y1:55,widthMm:30,heightMm:30,members:[{label:'Зелёный',widthMm:30,heightMm:30}],
+    quantity:30,setupRub:1227.27,printRub:5345.45};
+  const dtfL={...dtf,size:'L',x0:35,x1:55,y0:45,y1:75};
+  const screenL={...screen,size:'L',quantity:25,x0:225,x1:255,y0:45,y1:75,setupRub:1022.73,printRub:4494.55};
+  opts.price={...opts.price,dtfGroups:[dtf,dtfL],screenGroups:[screen,screenL]};
+  const result=await buildExport(opts),zip=await JSZip.loadAsync(result.zip);
+  assert.equal(zip.file(/^prints\/.+\.png$/).length,2);
+  const mixed=JSON.parse(await zip.file('applications.json')!.async('string')).groups;
+  assert.equal(mixed.length,4);
+  assert.deepEqual(mixed.map((g:{technique:string;group:DtfGroupPlan})=>[g.technique,g.group.size]),[['dtf','M'],['screen','M'],['dtf','L'],['screen','L']]);
+  assert.equal(mixed[0].file,mixed[2].file);
+  assert.equal(mixed[1].file,mixed[3].file);
+  assert.deepEqual(mixed.filter((g:{technique:string})=>g.technique==='screen').map((g:{group:ScreenGroupPlan})=>g.group.quantity),[30,25]);
+  const screens=JSON.parse(await zip.file('screen-printing.json')!.async('string')).groups;
+  assert.deepEqual(screens.map((g:{group:ScreenGroupPlan})=>[g.group.size,g.group.quantity]),[['M',30],['L',25]]);
 });

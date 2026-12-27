@@ -175,3 +175,127 @@ test('Шелкография: совместимость эффектов с к�
   assert.deepEqual(parsed.settings.effects[0].technologies,['plastisol','water','discharge']);
   assert.deepEqual(parsed.settings.effects[0].incompatibleWith,[]);
 });
+
+test('Индивидуальные нанесения: независимые тарифы, оригинальные индексы и заготовка ровно один раз',()=>{
+  const p=product({garmentRates:[500,450,400,350]});
+  const pr=project([
+    layer('duplicate',700,700,100,150,{application:{technique:'dtf'}}),
+    layer('hidden',700,700,80,80,{visible:false,application:{technique:'screen',technology:'plastisol'}}),
+    layer('duplicate',180,250,200,300,{application:{technique:'screen',technology:'plastisol'}}),
+    layer('dtf-second',150,650,80,80,{application:{technique:'dtf'}})
+  ]);
+  const result=quote(input('mixed',50,'same',p,pr)).get('mixed')!;
+  assert.ok(result.price,JSON.stringify(result));
+  assert.deepEqual(result.screenGroups?.map(g=>g.layerIndices),[[2]]);
+  assert.deepEqual(result.dtfGroups?.map(g=>g.layerIndices),[[3],[0]]);
+  assert.equal(result.price.printTotal,4600+2*130*50);
+  assert.equal(result.price.garmentTotal,450*50);
+  assert.equal(result.price.total,4600+2*130*50+450*50);
+  assert.equal(result.price.lines.filter(l=>l.screenGroup).length,1);
+  assert.ok(result.price.lines.every(l=>l.label.startsWith(l.screenGroup?'Шелкография · ':'ДТФ · ')));
+});
+
+test('Индивидуальные нанесения: 420 мм ДТФ не проверяются по ширине оборудования шелкографии',()=>{
+  const pr=project([
+    layer('screen',160,200,200,300,{application:{technique:'screen',technology:'plastisol'}}),
+    layer('dtf',700,550,420,280,{application:{technique:'dtf'}})
+  ]);
+  const result=quote(input('mixed',50,'same',product(),pr)).get('mixed')!;
+  assert.ok(result.price,JSON.stringify(result));
+  assert.equal(result.dtfGroups?.[0].format,'A3');
+  assert.equal(result.screenGroups?.[0].formatId,'a4');
+  assert.equal(result.price.printTotal,4600+300*50);
+});
+
+test('Индивидуальные нанесения: раздельные эффекты не объединяются, пересечения разных проходов не получают автопрайс',()=>{
+  const plain=layer('plain',100,100,80,80,{application:{technique:'screen',technology:'plastisol'}});
+  const puff=layer('puff',190,100,80,80,{application:{technique:'screen',technology:'plastisol',effects:['puff']}});
+  const pr=project([plain,puff]);
+  const cfg=settings();cfg.effects[0].autoQuote=true;
+  const planned=planScreenGroups(product(),pr,cfg);
+  assert.deepEqual(planned.problems,[]);
+  assert.deepEqual(planned.groups.map(g=>g.layerIndices),[[0],[1]]);
+  assert.deepEqual(planned.groups.map(g=>g.effects),[[],['puff']]);
+  const item=input('separate',50,'same',product(),pr);
+  const out=calcScreenOrder([item],DEFAULT_PRICING,cfg).get('separate')!;
+  assert.ok(out.price,JSON.stringify(out));
+  assert.equal(out.price.printTotal,4600+(117*50+750));
+  assert.ok(out.screenGroups?.every(g=>g.sharedRunQty===50));
+  const effectOverlap=project([plain,{...puff,cx:130}]);
+  const mixedOverlap=project([plain,{...puff,cx:130,application:{technique:'dtf'}}]);
+  for(const candidate of [effectOverlap,mixedOverlap]){
+    const item=input('overlap',50,'same',product(),candidate);
+    assert.match(item.planning.problems.join(),/Нанесения разными технологиями или спецэффектами перекрываются/);
+    const out=calcScreenOrder([item],DEFAULT_PRICING,cfg).get('overlap')!;
+    assert.equal(out.price,null);
+  }
+  // Axis-aligned envelopes intersect, but the rotated rectangles are separate.
+  const rotated=project([
+    layer('screen',200,200,160,20,{rotation:45,application:{technique:'screen',technology:'plastisol'}}),
+    layer('dtf',230,170,160,20,{rotation:45,application:{technique:'dtf'}})
+  ]);
+  assert.deepEqual(planScreenGroups(product(),rotated,cfg).problems,[]);
+});
+
+test('Индивидуальные нанесения: разные размеры, общая подготовка только для шелкографии',()=>{
+  const p=product({sizes:[{name:'M',scale:1,widthCm:100,lengthCm:90},{name:'L',scale:1,widthCm:110,lengthCm:100}],garmentRates:[500,450,400,350]});
+  const pr=project([
+    layer('s',280,250,200,300,{application:{technique:'screen',technology:'plastisol'}}),
+    layer('d',800,700,100,150,{application:{technique:'dtf'}})
+  ],{quantity:55,sizeQuantities:{M:30,L:25}});
+  const result=quote(input('mixed',55,'same',p,pr)).get('mixed')!;
+  assert.ok(result.price,JSON.stringify(result));
+  assert.equal(result.price.printTotal,77*55+750+110*55);
+  assert.equal(result.price.garmentTotal,450*55);
+  assert.equal(result.price.total,77*55+750+110*55+450*55);
+  assert.deepEqual(result.screenGroups?.map(g=>[g.size,g.layerIndices,g.sharedRunQty]),[['M',[0],55],['L',[0],55]]);
+  assert.deepEqual(result.dtfGroups?.map(g=>[g.size,g.layerIndices]),[['M',[1]],['L',[1]]]);
+});
+
+test('Индивидуальные нанесения: скрытая шелкография не блокирует ДТФ и не требует книги',()=>{
+  const p=product({garmentRates:[500,450,400,350]});
+  const pr=project([
+    layer('screen',100,100,200,300,{visible:false,application:{technique:'screen',technology:'water'}}),
+    layer('dtf',700,700,100,150,{application:{technique:'dtf'}})
+  ],{color:'#000000'});
+  const cfg=settings();cfg.book=[];
+  const item=input('mixed',50,'same',p,pr);
+  const out=calcScreenOrder([item],DEFAULT_PRICING,cfg).get('mixed')!;
+  assert.ok(out.price,JSON.stringify(out));
+  assert.equal(out.price.printTotal,130*50);
+  assert.deepEqual(out.screenGroups,[]);
+  assert.deepEqual(out.dtfGroups?.map(g=>g.layerIndices),[[1]]);
+});
+
+test('Индивидуальные нанесения: конфликт ткани и химии влияет на весь экземпляр, но не на другие изделия',()=>{
+  const cfg=settings();cfg.technologies.find(t=>t.id==='water')!.autoQuote=true;cfg.technologies.find(t=>t.id==='discharge')!.autoQuote=true;
+  const water=layer('water',100,100,80,80,{application:{technique:'screen',technology:'water'}});
+  const plastisol=layer('plastic',800,800,80,80,{application:{technique:'screen',technology:'plastisol'}});
+  const discharge=layer('discharge',100,100,80,80,{application:{technique:'screen',technology:'discharge'}});
+  const dark='#151515',light='#e8e3d7';
+  assert.match(planScreenGroups(product(),project([water],{color:dark}),cfg).problems.join(),/только на белых и светлых/);
+  assert.match(planScreenGroups(product(),project([discharge],{color:light}),cfg).problems.join(),/только на тёмных/);
+  assert.match(planScreenGroups(product(),project([water,plastisol],{color:light}),cfg).problems.join(),/нельзя смешивать/);
+  const goodW=input('water',50,'same',product(),project([water],{color:light}));
+  const goodD=input('discharge',50,'same',product(),project([discharge],{color:dark}));
+  const result=calcScreenOrder([goodW,goodD],DEFAULT_PRICING,cfg);
+  assert.ok(result.get('water')?.price);
+  assert.ok(result.get('discharge')?.price);
+  assert.equal(result.get('water')?.screenGroups?.[0].sharedRunQty,50);
+  assert.equal(result.get('discharge')?.screenGroups?.[0].sharedRunQty,50);
+});
+
+test('Индивидуальные нанесения: невалидный ДТФ в смешанном заказе не даёт скидку на формы другой позиции',()=>{
+  const p=product();
+  const valid=input('valid',30,'same',p);
+  const invalid=input('invalid',25,'same',p,project([
+    layer('screen',180,250,200,300,{application:{technique:'screen',technology:'plastisol'}}),
+    layer('dtf',700,600,600,600,{application:{technique:'dtf'}})
+  ],{quantity:25}));
+  const result=quote(valid,invalid);
+  assert.equal(result.get('invalid')?.price,null);
+  assert.equal(result.get('invalid')?.dtfGroups?.length,1);
+  assert.equal(result.get('invalid')?.screenGroups?.length,1);
+  assert.equal(result.get('valid')?.screenGroups?.[0].sharedRunQty,30);
+  assert.equal(result.get('valid')?.price?.printTotal,11550);
+});

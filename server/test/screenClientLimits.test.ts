@@ -75,3 +75,61 @@ test('Подсказка ДТФ для малого тиража: 0/49/50, за�
   assert.equal(screenSmallRunWarning(30,50,[{quantity:30,sharedRunQty:60},{quantity:30,sharedRunQty:30}]),true);
   assert.equal(screenSmallRunWarning(30,50,[{quantity:30}]),true);
 });
+
+test('Per-print editor materializes legacy detail settings without changing other prints',async()=>{
+  const {assignPrintApplications,materializePrintApplications,updatePrintApplicationMarker}=await import('../../web/src/screenPrintingClient');
+  const {layerApplication}=await import('../../shared/printApplications');
+  type Layer=import('../../shared/types').Layer;
+  type Project=import('../../shared/types').Project;
+  const layer=(id:string,pieceId:string):Layer=>({id,pieceId,type:'text',text:id,cx:110,cy:90,width:40,height:30,rotation:10,visible:true,color:'#aa0000'});
+  const state:Pick<Project,'technique'|'screenPrinting'|'layers'>={technique:'Шелкография',screenPrinting:{pieces:{front:{technology:'plastisol',effects:['foil']},back:{technology:'water'}}},layers:[layer('a','front'),layer('b','front'),layer('c','back')]};
+  const geometry=structuredClone(state.layers);
+  // Only print A moves to DTF. Neither the neighboring print nor geometry moves.
+  assignPrintApplications(state,new Map([[0,{technique:'dtf'}]]));
+  assert.deepEqual(layerApplication(state,state.layers[0]),{technique:'dtf'});
+  assert.deepEqual(layerApplication(state,state.layers[1]),{technique:'screen',technology:'plastisol',effects:['foil']});
+  assert.deepEqual(layerApplication(state,state.layers[2]),{technique:'screen',technology:'water',effects:[]});
+  assert.equal(state.technique,'Шелкография');
+  assert.deepEqual(state.screenPrinting,{});
+  assert.deepEqual(state.layers.map(({application,...l})=>l),geometry);
+  // New uploads are independently DTF, even on a previously screen-only project.
+  materializePrintApplications(state);
+  state.layers.push({...layer('new','front'),application:{technique:'dtf'}});
+  updatePrintApplicationMarker(state);
+  assert.deepEqual(layerApplication(state,state.layers[3]),{technique:'dtf'});
+  assignPrintApplications(state,new Map([[1,{technique:'dtf'}],[2,{technique:'dtf'}]]));
+  assert.equal(state.screenPrinting,undefined);
+  assert.notEqual(state.technique,'Шелкография');
+  assert.ok(state.layers.every(l=>l.application?.technique==='dtf'));
+});
+
+test('Mixed per-print selections survive multi-order state and hard overlap disables checkout',async()=>{
+  const {MultiOrderSession,lineFromResponse,lineProblem}=await import('../../web/src/multiOrderState');
+  const {MIXED_APPLICATION_OVERLAP}=await import('../../shared/printApplications');
+  type Product=import('../../shared/types').Product;
+  type Project=import('../../shared/types').Project;
+  const p={id:'shirt',name:'Shirt',status:'published',version:1,patternId:'',pieces:[],colors:[],sizes:[{name:'M',scale:1}],techniques:['ДТФ-печать'],fabric:'',createdAt:'',updatedAt:'',screenPrinting:{enabled:true}} as Product;
+  const layer=(id:string,application:import('../../shared/types').PrintApplication):import('../../shared/types').Layer=>({id,pieceId:'front',type:'text',text:'red',cx:10,cy:10,width:20,height:30,rotation:0,visible:true,application});
+  const pr={id:'test',productId:p.id,productVersion:1,color:'#ffffff',size:'M',technique:'Шелкография',quantity:55,createdAt:'',updatedAt:'',screenPrinting:{},layers:[layer('a',{technique:'screen',technology:'plastisol',effects:['foil']}),layer('b',{technique:'dtf'})]} as Project;
+  const group:import('../../shared/screenPricing').ScreenGroupPlan={size:'M',pieceId:'front',label:'front',layerIds:['a'],layerIndices:[0],quantity:55,x0:10,y0:10,x1:30,y1:40,members:[],widthMm:20,heightMm:30,formatId:'a4',technology:'plastisol',effects:[],hasVisibleArtwork:true,analysis:{status:'ok',inks:[]}};
+  const dtf={size:'M',pieceId:'front',label:'front',layerIds:['b'],layerIndices:[1],x0:10,y0:10,x1:30,y1:40};
+  const price={price:null,problems:[],warnings:[],screenGroups:[group],dtfGroups:[dtf]} as import('../../shared/types').PriceResponse;
+  const line=lineFromResponse({id:'a',product:p,project:pr,price});
+  assert.equal(lineProblem(line),undefined);
+  const old=structuredClone(line.state.layers);
+  const session=new MultiOrderSession([line],line.id,()=>{});
+  await session.flush(async(_id,request)=>{
+    assert.deepEqual(request.items[0].project.layers,old);
+    return {id:'draft',revision:1,items:[{id:line.id,product:p,project:{...pr,...request.items[0].project},price}],totals:{quantity:55,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:1}};
+  });
+  assert.deepEqual(line.state.layers,old);
+  line.price={...price,dtfGroups:[]};
+  assert.match(lineProblem(line)!,/ДТФ/);
+  line.price={...price,screenGroups:[group,{...group,layerIds:['absent'],hasVisibleArtwork:false}]};
+  assert.match(lineProblem(line)!,/Дождитесь проверки/);
+  line.price={...price,problems:['M · '+MIXED_APPLICATION_OVERLAP]};
+  assert.match(lineProblem(line)!,/перекрываются/);
+  line.state.layers[0].visible=false;
+  line.price={...price,problems:[],screenGroups:[]};
+  assert.equal(lineProblem(line),undefined); // a hidden screen print must not block visible DTF.
+});

@@ -11,6 +11,7 @@ import { MAX_ORDER_DRAFT_ITEMS } from '../../shared/multiOrder';
 import { optionLabel } from '../../shared/productOptions';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { variants } from '../../shared/sizing';
+import { combinedPrintPlans,hasMixedPrintPlans,snapshotTechniqueLabel } from '../../shared/printPlanLabels';
 import { groupPrints, layerExtent, sizeScale } from '../../shared/prints';
 import { isApparel, printPricingMode } from '../../shared/productMode';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
@@ -64,7 +65,7 @@ function itemCost(line:MultiOrderLine) {
 function itemDetail(line:MultiOrderLine) {
   const {product,project}=line;
   const color=project.supplierColor?supplierColorLabel(project.supplierColor):project.color.toUpperCase();
-  return [optionLabel(product,project.optionId),color,project.technique].filter(Boolean).join(' · ');
+  return [optionLabel(product,project.optionId),color,snapshotTechniqueLabel(project,line.price)].filter(Boolean).join(' · ');
 }
 
 const W=842,H=595, M=30, ROWS=7;
@@ -174,7 +175,8 @@ async function createPreview(opts:MultiOrderExportOptions) {
     ctx.fillStyle='#19212e';ctx.font='bold 23px "DejaVu Sans"';
     ctx.fillText(number(index+1)+' · '+line.product.name,x+13,y+30,tileW-26);
     ctx.fillStyle='#526071';ctx.font='19px "DejaVu Sans"';
-    ctx.fillText(line.project.quantity+' шт. · '+itemCost(line).main,x+13,y+57,tileW-26);
+    ctx.fillText(line.project.quantity+' шт. · '+itemCost(line).main+
+      (hasMixedPrintPlans(line.price)?' · '+snapshotTechniqueLabel(line.project,line.price):''),x+13,y+57,tileW-26);
     if(preview) {
       try {
         const img=await loadImage(preview);
@@ -199,18 +201,18 @@ function plannedRasterWork(line:MultiOrderLine) {
   let pixels=0;
   for(const {product,project} of variants(line.product,line.project)) {
     const scale=sizeScale(product,project.size);
-    const forceClip=!isApparel(product), bounded=forceClip||printPricingMode(product)==='quote'||line.price.screenGroups!==undefined;
+    const forceClip=!isApparel(product), bounded=forceClip||printPricingMode(product)==='quote';
     const margin=project.safeMarginMm??(forceClip?product.printMarginMm:0);
     const marginMm=typeof margin==='number'&&Number.isFinite(margin)&&margin>0?margin:0;
     const zones=new Map<string,PrintSafeZone>();
-    const plans=line.price.screenGroups??line.price.dtfGroups;
+    const plans=combinedPrintPlans(line.price);
     const groups=plans===undefined
-      ? groupPrints(product,project).prints.map(g=>({...g,indices:g.layers.map(l=>project.layers.indexOf(l)),planned:false}))
+      ? groupPrints(product,project).prints.map(g=>({...g,indices:g.layers.map(l=>project.layers.indexOf(l)),planned:false,screen:false}))
       : plans.filter(g=>g.size===project.size).map(g=>{
         const piece=product.pieces.find(p=>p.id===g.pieceId);
         const layers=g.layerIndices.map(i=>project.layers[i]);
         if(!piece||layers.some(l=>!l)||!layers.length)throw new HttpError(422,'В снимке позиции повреждён план печати.');
-        return {...g,piece,layers,indices:g.layerIndices,planned:true};
+        return {...g,piece,layers,indices:g.layerIndices,planned:true,screen:line.price.screenGroups?.some(s=>s===g)??false};
       });
     const mm=(v:number)=>Math.round(v*scale*1e6);
     for(const g of groups) {
@@ -229,7 +231,7 @@ function plannedRasterWork(line:MultiOrderLine) {
       if(keys.has(key))continue;
       keys.add(key);
       // Та же ограниченная плотность крупных универсальных развёрток, что в renderPrint.
-      const dpi=bounded?Math.min(300,Math.max(1,Math.floor(25.4*Math.min(
+      const dpi=bounded||g.screen?Math.min(300,Math.max(1,Math.floor(25.4*Math.min(
         (MAX_RASTER_SIDE-1)/Math.max(w,h),Math.sqrt((MAX_ORIGINAL_PIXELS-100000)/(w*h)))))):300;
       const wp=Math.max(1,Math.round(w*dpi/25.4)),hp=Math.max(1,Math.round(h*dpi/25.4));
       if(wp>MAX_RASTER_SIDE||hp>MAX_RASTER_SIDE)throw rasterLimit();
@@ -324,7 +326,7 @@ async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
     manifestItems.push({position:index+1,id:line.id,folder,productId:line.product.id,productVersion:line.project.productVersion,
       productName:line.product.name,projectId:line.project.id,quantity:line.project.quantity,
       size:line.project.size,sizeQuantities:line.project.sizeQuantities,color:line.project.color,
-      supplierColor:line.project.supplierColor,optionId:line.project.optionId,technique:line.project.technique,
+      supplierColor:line.project.supplierColor,optionId:line.project.optionId,technique:snapshotTechniqueLabel(line.project,line.price),
       price:line.price,techcard:folder+'/techcard.pdf',pages:{from:startPage,to:endPage}});
   }
   const pdf=Buffer.from(await document.save());

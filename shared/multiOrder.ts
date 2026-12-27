@@ -2,6 +2,7 @@ import type { MultiOrderItemSummary, MultiOrderLine, MultiOrderSnapshot, MultiOr
 import { optionLabel, sewing } from './productOptions';
 import { productMode, sizeMode } from './productMode';
 import { supplierColorLabel } from './supplierPalettes';
+import { snapshotTechniqueLabel } from './printPlanLabels';
 
 /** Keep the multi-item envelope bounded without changing existing per-project limits. */
 export const MAX_ORDER_DRAFT_ITEMS=10;
@@ -32,7 +33,7 @@ export function summarizeMultiOrderLine(line: MultiOrderLine): MultiOrderItemSum
     optionLabel:optionLabel(product,project.optionId),madeToOrder:!info.stock,
     sewingMinimum:info.minimum,needsApproval:info.needsApproval,size:project.size,
     color:project.color,colorName:project.supplierColor?supplierColorLabel(project.supplierColor):info.stock?.name,
-    ...(project.supplierColor?{supplierColor:project.supplierColor}:{}),technique:project.technique,
+    ...(project.supplierColor?{supplierColor:project.supplierColor}:{}),technique:snapshotTechniqueLabel(project,price),
     quantity:project.quantity,sizeQuantities:project.sizeQuantities,price};
 }
 

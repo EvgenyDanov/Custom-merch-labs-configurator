@@ -121,10 +121,14 @@ export interface Pattern {
   createdAt: string;
 }
 
+/** Per-print choice. Absent in older designs: use project-level legacy settings. */
+export type PrintApplication = { technique: 'dtf' } | { technique: 'screen'; technology: import('./screenSettings').ScreenTechnology; effects?: string[] };
+
 export interface Layer {
   id: string;
   pieceId: string;
   type: 'image' | 'text';
+  application?: PrintApplication;
   /** Имя загруженного файла (только имя, без пути). */
   file?: string;
   text?: string;
@@ -155,7 +159,7 @@ export interface Project {
   supplierColor?: SupplierColorSelection;
   size: string;
   technique: string;
-  /** Ink type/effects are chosen for the whole physical detail, not per layer. */
+  /** Legacy per-detail ink/effects; new designs use individual Layer.application. */
   screenPrinting?: { pieces?: Record<string, { technology: import('./screenSettings').ScreenTechnology; effects?: string[] }> };
   quantity: number;
   sizeQuantities?: Record<string, number>;

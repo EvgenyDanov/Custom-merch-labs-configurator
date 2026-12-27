@@ -12,7 +12,8 @@ import { sizeScale, layerExtent, isPrintable } from '../../shared/prints';
 import { screenGroupCrop } from './export';
 import { CUSTOM_FONT_ID } from '../../shared/textTypography';
 import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
-import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat } from '../../shared/screenPricing';
+import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat, MIXED_APPLICATION_OVERLAP, mixedDtfPrice } from '../../shared/screenPricing';
+import { hasScreenLayers, isScreenLayer, layerApplication, printApplicationConflict } from '../../shared/printApplications';
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
 import { HttpError } from './guards';
 
@@ -39,10 +40,14 @@ export function saveScreenSettings(db:Db,raw:unknown):ScreenPrintingSettings {
 }
 
 const record=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&!Array.isArray(o);
-/** Legacy products can have an arbitrary label "Шелкография" in quote mode.
- * Only a canonical project carrying the new screenPrinting marker uses this engine. */
+/** Quote-only products may have a legacy arbitrary technique label.
+ * Recognize explicit per-layer applications and the historical pure-screen
+ * project marker, never the label alone on an old quote product. Hidden
+ * screen layers keep their routing so an unhidden layer is revalidated. */
 export const isScreenProject=(product:Product,project:Project)=>
-  project.technique===SCREEN_NAME && project.screenPrinting!==undefined && printPricingMode(product)==='dtf';
+  printPricingMode(product)==='dtf'&&
+  (project.layers.some(l=>l.application!==undefined)?hasScreenLayers(project):
+    project.technique===SCREEN_NAME&&project.screenPrinting!==undefined);
 
 export function screenProjectTechnique(body:any,product:Product,existing:Project|undefined,db:Db) {
   const historical=existing!==undefined&&isScreenProject(product,existing);
@@ -77,22 +82,47 @@ export function normalizeScreenProject(body:any,product:Product,existing:Project
 }
 
 export function screenWorkBudget(project:Pick<Project,'layers'|'quantity'|'sizeQuantities'>) {
+  // Explicit choices canonicalize every layer. If every visible layer is DTF,
+  // no screen worker or cross-production overlap pass will run.
+  if(project.layers.some(l=>l.application!==undefined)&&!project.layers.some(l=>l.visible&&l.application?.technique!=='dtf'))return;
   const active=project.sizeQuantities?Object.values(project.sizeQuantities).filter(n=>n>0).length:project.quantity>0?1:0;
   if(active*project.layers.length>maxWork)throw new HttpError(422,'Слишком много размеров и нанесений для шелкографии. Разделите заказ.');
 }
 
 export function screenPrintsPresent(product:Product,project:Project,price:PriceResponse,settings:ScreenPrintingSettings) {
-  if(!screenEnabledFor(product,settings))throw new HttpError(422,'Шелкография временно отключена. Выберите ДТФ или обратитесь к менеджеру.');
+  const wantsScreen=project.layers.some(l=>l.visible&&isScreenLayer(project,l));
+  const wantsDtf=project.layers.some(l=>l.visible&&!isScreenLayer(project,l));
+  const conflict=printApplicationConflict(project);
+  if(conflict)throw new HttpError(422,conflict);
+  const overlap=price.problems.find(problem=>problem.includes(MIXED_APPLICATION_OVERLAP));
+  if(overlap)throw new HttpError(422,overlap);
+  if(wantsScreen&&!screenEnabledFor(product,settings))throw new HttpError(422,'Шелкография временно отключена. Выберите ДТФ или обратитесь к менеджеру.');
+  for(const layer of project.layers){
+    if(!layer.visible)continue;
+    const application=layerApplication(project,layer);
+    if(application.technique!=='screen')continue;
+    if(!settings.technologies.some(t=>t.enabled&&t.id===application.technology))throw new HttpError(422,'Выбранный тип краски временно недоступен. Выберите другой.');
+    const incompatible=effectCompatibility(settings,application.technology,application.effects);
+    if(incompatible)throw new HttpError(422,incompatible);
+  }
   for(const row of variants(product,project).filter(r=>r.count>0)) {
     const groups=price.screenGroups?.filter(g=>g.size===row.project.size)??[];
+    const sizeLabel=sizeMode(product)==='fixed'?'':' Размер '+row.project.size+'.';
+    if(wantsDtf&&!price.dtfGroups?.some(group=>group.size===row.project.size))
+      throw new HttpError(422,'Нет видимых принтов ДТФ в безопасной зоне.'+sizeLabel+' Переместите принты внутрь зоны.');
+    if(!wantsScreen&&wantsDtf)continue;
     if(!groups.some(g=>g.hasVisibleArtwork===true&&g.analysis?.status!=='empty'))
-      throw new HttpError(422,'Не удалось подтвердить видимый принт для шелкографии. Переместите принт внутрь зоны или выберите ДТФ.'+(sizeMode(product)==='fixed'?'':' Размер '+row.project.size+'.'));
+      throw new HttpError(422,'Не удалось подтвердить видимый принт для шелкографии. Переместите принт внутрь зоны или выберите ДТФ.'+sizeLabel);
     if(groups.some(g=>g.hasVisibleArtwork===undefined))
       throw new HttpError(422,'Не удалось проверить все нанесения. Упростите макет или повторите расчёт.');
+    // New individual choices cannot quietly omit an entirely blank screen
+    // group while accepting a different visible DTF/spot group.
+    if(project.layers.some(l=>l.application!==undefined)&&groups.some(g=>!g.hasVisibleArtwork||g.analysis?.status==='empty'))
+      throw new HttpError(422,'Одно из нанесений шелкографией не содержит видимых печатных красок.'+sizeLabel);
     const scale=sizeScale(row.product,row.project.size);
-    // Raw rotated layer bounds must fit the fixed axes, even if clipping could
-    // otherwise hide oversized artwork. The production group must fit a tariff.
-    if(row.project.layers.some(l=>l.visible&&row.product.pieces.some(p=>p.id===l.pieceId&&isPrintable(p))&&(()=>{
+    // Raw rotated screen-layer bounds must fit fixed axes. DTF retains its
+    // existing physical tariff and quote-only policy; no screen axis leak.
+    if(row.project.layers.some(l=>l.visible&&isScreenLayer(row.project,l)&&row.product.pieces.some(p=>p.id===l.pieceId&&isPrintable(p))&&(()=>{
       const b=layerExtent(l);return !screenFitsEquipment(settings,(b.x1-b.x0)*scale,(b.y1-b.y0)*scale);
     })())||groups.some(g=>!screenFormat(settings,g.widthMm,g.heightMm)))
       throw new HttpError(422,`Принт превышает доступный формат шелкографии ${settings.equipment.widthMm/10} × ${settings.equipment.heightMm/10} см. Уменьшите принт или выберите ДТФ.`);
@@ -274,17 +304,17 @@ export class ScreenQuoteEngine {
   async prices(items:QuoteItem[],pricing:Pricing,settings?:ScreenPrintingSettings):Promise<Map<string,PriceResponse>> {
     const output=new Map<string,PriceResponse>();
     const screen=items.filter(item=>isScreenProject(item.product,item.project));
-    for(const item of items)if(!isScreenProject(item.product,item.project))output.set(item.id,calcPrice({...item,pricing}));
+    for(const item of items)if(!isScreenProject(item.product,item.project))output.set(item.id,calcPrice({...item,pricing,project:item.project.layers.some(l=>l.application!==undefined)?{...item.project,technique:printTechniqueName(item.product)}:item.project}));
     if(!screen.length)return output;
     settings??=getScreenSettings(this.db);
-    const prepared:{id:string;product:Product;project:Project;planning:ScreenGroupPlanning;rows:ReturnType<typeof variants>}[]=[];
+    const prepared:{id:string;product:Product;project:Project;planning:ScreenGroupPlanning;rows:ReturnType<typeof variants>;dtf:PriceResponse|null}[]=[];
     let groupCount=0;
     for(const item of screen) {
       const rows=variants(item.product,item.project).filter(r=>r.count>0);
       screenWorkBudget(item.project);
       const planning=planScreenGroups(item.product,item.project,settings);
       groupCount+=planning.groups.length;
-      prepared.push({...item,planning,rows});
+      prepared.push({...item,planning,rows,dtf:mixedDtfPrice(item.product,item.project,pricing)??null});
     }
     const bookKey=checksum(JSON.stringify([settings.book,settings.maxForms]));
     const deadline=Date.now()+10_000;
@@ -326,7 +356,7 @@ export class ScreenQuoteEngine {
     return output;
   }
   async price(product:Product,project:Project,pricing:Pricing,settings?:ScreenPrintingSettings) {
-    if(!isScreenProject(product,project))return calcPrice({product,project,pricing});
+    if(!isScreenProject(product,project))return calcPrice({product,project:project.layers.some(l=>l.application!==undefined)?{...project,technique:printTechniqueName(product)}:project,pricing});
     return (await this.prices([{id:project.id,product,project}],pricing,settings)).get(project.id)!;
   }
 }

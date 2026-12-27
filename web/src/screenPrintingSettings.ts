@@ -1,6 +1,6 @@
 import type {ScreenInkSample} from "../../shared/screenAnalysis";
 import { api, h, uuid } from './api';
-import { parseScreenSettings, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS, type ScreenStoredBook, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
+import { parseScreenSettings, defaultScreenEffectVisual, getScreenEffectVisual, SCREEN_EFFECT_VISUAL_KINDS, type ScreenEffectVisual, type ScreenEffectVisualKind, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS, type ScreenStoredBook, type ScreenPrintingSettings, type ScreenTechnology, type ScreenTechnologySetting, type ScreenEffectSetting } from '../../shared/screenSettings';
 import { screenTariff } from '../../shared/screenPricing';
 import { parseScreenBook, MAX_SCREEN_BOOK_BYTES, MAX_SCREEN_BOOK_COLORS } from './screenBookImport';
 import {parseAcbBook} from './screenAcbImport';
@@ -12,6 +12,23 @@ const URL='/api/admin/screen-printing';
 const MAX_BOOK=MAX_SCREEN_BOOK_COLORS;
 const MAX_FILE=MAX_SCREEN_BOOK_BYTES;
 const PAGE_SIZE=24;
+const VISUAL_LABELS:Record<ScreenEffectVisualKind,string>={
+  matte:'Без спецэффекта',foil:'Фольга',puff:'Пафф',glitter:'Глиттер',glow:'Люминофор',
+  fluorescent:'Флуоресцентные краски',metallic:'Металлик','high-density':'Объёмная печать',gel:'Гель',reflective:'Светоотражение',
+};
+const priceStatus=(e:ScreenEffectSetting)=>!e.enabled?'Отключён':e.autoQuote?'Расчёт по тарифу':'Цена по запросу';
+function updateEffectSample(sample:HTMLElement,visual:ScreenEffectVisual) {
+  sample.dataset.kind=visual.intensity<=0?'matte':visual.kind;
+  sample.style.setProperty('--effect-tint',visual.intensity>0&&visual.kind!=='matte'?visual.color??'#d0d5df':'#d0d5df');
+  sample.style.setProperty('--effect-intensity',String(visual.intensity));
+  sample.style.setProperty('--effect-shine',String(visual.intensity*(1-visual.roughness)));
+  sample.style.setProperty('--effect-depth',`${Math.round(visual.intensity*visual.relief*5)}px`);
+  sample.style.setProperty('--effect-glow',`${Math.round(visual.intensity*14)}px`);
+}
+function effectSample(e:ScreenEffectSetting,large=false) {
+  const sample=h('span',{class:'screen-effect-sample'+(large?' screen-effect-sample-large':''),'aria-hidden':'true'},h('span',{},'Aa'));
+  updateEffectSample(sample,getScreenEffectVisual(e));return sample;
+}
 const rub=(v:number)=>v.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
 const message=(e:unknown)=>e instanceof Error?e.message:'Не удалось обработать файл.';
 const field=(label:string,input:HTMLElement,hint?:string)=>h('label',{class:'f'},h('span',{},label),input,hint?h('small',{class:'muted'},hint):null);
@@ -262,7 +279,8 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       field('Название краски',str(t.name,'Название краски '+t.id,80,v=>{t.name=v;refreshPreviewOptions();refreshOpenCompatibility();})),
       h('div',{class:'screen-inline-checks'},edit('Доступна',t.enabled,'enabled'),edit('Автоматический расчёт',t.autoQuote,'autoQuote')),
       field('Доп. тарифных цветов',num(t.tariffExtraColors,0,12,1,t.name+' надбавка в цветах',v=>t.tariffExtraColors=v)),
-      t.id==='water'||t.id==='discharge'?h('p',{class:'muted small-t'},'Включайте автоматический расчёт только после проверки материалов и совместимости.') : null);
+      h('p',{class:'muted small-t'},t.id==='water'?'Только белые и светлые ткани.':t.id==='discharge'?'Только тёмные ткани; не на белых.':'Подходит для светлых и тёмных тканей.'),
+      t.id==='water'||t.id==='discharge'?h('p',{class:'muted small-t'},'Включайте автоматический расчёт только после испытаний ваших материалов.') : null);
   }
   function redrawTechnologies(){techList.replaceChildren(...draft.technologies.map(technologyEditor));}
   /** Compatibility editor is lazy: a large effects catalogue need not mount an O(n²) checkbox grid. */
@@ -309,15 +327,68 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       if(e&&body)renderEffectCompatibility(e,body);
     });
   }
-  function effectEditor(e:ScreenEffectSetting,open=false){
+  function effectVisualEditor(e:ScreenEffectSetting,summarySample:HTMLElement,onVisualChange:()=>void) {
+    const initial=getScreenEffectVisual(e);
+    const sample=effectSample(e,true);
+    const panel=h('div',{class:'screen-effect-visual-controls'});
+    const editor=h('section',{class:'screen-effect-visual-editor'},
+      h('div',{class:'screen-effect-visual-preview'},sample,h('small',{class:'muted'},'Условный образец материала')),panel);
+    function saveVisual(next:ScreenEffectVisual){
+      e.visual=next;
+      updateEffectSample(sample,next);updateEffectSample(summarySample,next);onVisualChange();touched();
+    }
+    function drawVisual(visual:ScreenEffectVisual){
+      const kind=h('select',{'aria-label':'Тип 3D-эффекта '+e.name},...SCREEN_EFFECT_VISUAL_KINDS.map(k=>h('option',{value:k},VISUAL_LABELS[k])));
+      kind.value=visual.kind;
+      kind.onchange=()=>{
+        // Choosing a profile offers sensible visual defaults, not a change to the tariff.
+        const next=defaultScreenEffectVisual(kind.value);saveVisual(next);drawVisual(next);
+      };
+      const tint=h('input',{type:'color',value:visual.color??'#d0d5df',disabled:!visual.color,'aria-label':'Цвет 3D-эффекта '+e.name});
+      const tintCheck=check('Задать цвет эффекта',!!visual.color,enabled=>{
+        tint.disabled=!enabled;
+        const next=getScreenEffectVisual(e);if(enabled)next.color=tint.value;else delete next.color;
+        saveVisual(next);
+      });
+      tint.oninput=()=>saveVisual({...getScreenEffectVisual(e),color:tint.value});
+      const slider=(key:'intensity'|'roughness'|'relief',name:string,hint:string)=>{
+        const output=h('output',{class:'screen-slider-value'},Math.round(visual[key]*100)+'%');
+        const el=h('input',{type:'range',min:0,max:1,step:.01,value:visual[key],'aria-label':name+' '+e.name});
+        el.oninput=()=>{
+          output.textContent=Math.round(el.valueAsNumber*100)+'%';
+          saveVisual({...getScreenEffectVisual(e),[key]:el.valueAsNumber});
+        };
+        return h('label',{class:'screen-effect-slider'},h('span',{class:'screen-slider-label'},name,output),el,h('small',{class:'muted'},hint));
+      };
+      panel.replaceChildren(field('Вид в 3D',kind),h('div',{class:'screen-effect-color-control'},tintCheck,tint),
+        slider('intensity','Выраженность','Сила визуального эффекта. 0% отключает отображение.'),
+        slider('roughness','Шероховатость','0% — зеркальный блеск, 100% — матовая поверхность.'),
+        slider('relief','Рельеф','Имитация объёма за счёт освещения, не физическая толщина.'),
+        h('button',{type:'button',class:'small ghost',onclick:()=>{
+          const profile=getScreenEffectVisual(e).kind,original=defaultScreenEffectVisual(e.id);
+          const next=original.kind===profile?original:defaultScreenEffectVisual(profile);saveVisual(next);drawVisual(next);
+        }},'Сбросить вид в 3D'));
+    }
+    drawVisual(initial);
+    return editor;
+  }
+  function effectEditor(e:ScreenEffectSetting,open=false,compatOpen=false){
     const label='Эффект '+e.name;
     const compatible=h('div',{class:'screen-compatibility-body'});
-    const details=h('details',{class:'screen-compatibility',open,'data-effect-id':e.id},
-      h('summary',{},'Совместимость'),compatible);
+    const details=h('details',{class:'screen-compatibility',open:compatOpen,'data-effect-id':e.id},
+      h('summary',{},'Совместимость красок и эффектов'),compatible);
     details.ontoggle=()=>{if(details.open)renderEffectCompatibility(e,compatible);else compatible.replaceChildren();};
-    if(open)renderEffectCompatibility(e,compatible);
-    return h('article',{class:'screen-option-card'},
-      h('div',{class:'row'},field('Название эффекта',str(e.name,label+' название',80,v=>{e.name=v;refreshPreviewOptions();refreshOpenCompatibility();})),
+    if(compatOpen)renderEffectCompatibility(e,compatible);
+    const name=h('strong',{class:'screen-effect-title'},e.name);
+    const subtitle=h('small',{class:'muted'},e.description||VISUAL_LABELS[getScreenEffectVisual(e).kind]);
+    const badge=h('span',{class:'screen-effect-badge'+(!e.enabled?' is-off':e.autoQuote?' is-auto':'')},priceStatus(e));
+    const swatch=effectSample(e);
+    function refreshSummary(){
+      name.textContent=e.name||'Новый эффект';subtitle.textContent=e.description||VISUAL_LABELS[getScreenEffectVisual(e).kind];
+      badge.textContent=priceStatus(e);badge.className='screen-effect-badge'+(!e.enabled?' is-off':e.autoQuote?' is-auto':'');
+    }
+    const body=h('div',{class:'screen-effect-body'},
+      h('div',{class:'row'},field('Название эффекта',str(e.name,label+' название',80,v=>{e.name=v;refreshSummary();refreshPreviewOptions();refreshOpenCompatibility();})),
         h('button',{type:'button',class:'small danger','aria-label':'Удалить эффект '+e.name,onclick:()=>{
           if(!confirm('Удалить эффект «'+e.name+'» из настроек? Он станет недоступен в новых расчётах.'))return;
           draft.effects=draft.effects.filter(x=>x!==e);
@@ -325,20 +396,28 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
           redrawEffects();refreshPreviewOptions();touched();
         }},'Удалить')),
       field('Описание для клиента',h('textarea',{rows:2,maxLength:300,value:e.description,'aria-label':label+' описание',oninput:(event:Event)=>{
-        e.description=(event.target as HTMLTextAreaElement).value;touched();
+        e.description=(event.target as HTMLTextAreaElement).value;refreshSummary();touched();
       }})),
       h('div',{class:'screen-inline-checks'},
-        check('Доступен',e.enabled,v=>{e.enabled=v;touched();refreshPreviewOptions();refreshOpenCompatibility();}),
-        check('Автоматический расчёт',e.autoQuote,v=>{e.autoQuote=v;touched();})),
-      grid(field('Доп. тарифных цветов',num(e.tariffExtraColors,0,12,1,label+' доп. тарифных цветов',v=>e.tariffExtraColors=v)),
-        field('Доп. физических форм',num(e.extraForms,0,12,1,label+' доп. форм',v=>e.extraForms=v)),
-        field('Надбавка за одно нанесение, ₽',num(e.perPrintRub,0,1000000,.01,label+' наценка руб.',v=>e.perPrintRub=v)),
-        field('Наценка, %',num(e.percent,0,1000,.01,label+' наценка %',v=>e.percent=v))),
+        check('Показывать клиенту',e.enabled,v=>{e.enabled=v;refreshSummary();touched();refreshPreviewOptions();refreshOpenCompatibility();}),
+        check('Автоматический расчёт',e.autoQuote,v=>{e.autoQuote=v;refreshSummary();touched();})),
+      h('h3',{},'Внешний вид'),
+      effectVisualEditor(e,swatch,refreshSummary),
+      h('p',{class:'screen-hint small-t'},'Вид в 3D приблизительный: он зависит от освещения, экрана и цвета ткани. Это не меняет цвет исходника, формы, цену или ТЗ.'),
+      h('details',{class:'screen-compatibility screen-effect-pricing'},h('summary',{},'Стоимость и подготовка'),
+        grid(field('Доп. тарифных цветов',num(e.tariffExtraColors,0,12,1,label+' доп. тарифных цветов',v=>e.tariffExtraColors=v)),
+          field('Доп. физических форм',num(e.extraForms,0,12,1,label+' доп. форм',v=>e.extraForms=v)),
+          field('Надбавка за одно нанесение, ₽',num(e.perPrintRub,0,1000000,.01,label+' наценка руб.',v=>e.perPrintRub=v)),
+          field('Наценка, %',num(e.percent,0,1000,.01,label+' наценка %',v=>e.percent=v)))),
       details);
+    return h('details',{class:'screen-option-card screen-effect-card',open,'data-effect-card':e.id},
+      h('summary',{class:'screen-effect-header'},swatch,h('span',{class:'screen-effect-heading'},name,subtitle),badge),body);
   }
-  function redrawEffects(){
-    const open=new Set([...effectsList.querySelectorAll<HTMLDetailsElement>('details[data-effect-id][open]')].map(d=>d.dataset.effectId));
-    effectsList.replaceChildren(...draft.effects.map(e=>effectEditor(e,open.has(e.id))));
+  function redrawEffects(openId?:string){
+    const open=new Set([...effectsList.querySelectorAll<HTMLDetailsElement>('details[data-effect-card][open]')].map(d=>d.dataset.effectCard));
+    const compat=new Set([...effectsList.querySelectorAll<HTMLDetailsElement>('details[data-effect-id][open]')].map(d=>d.dataset.effectId));
+    if(openId)open.add(openId);
+    effectsList.replaceChildren(...draft.effects.map(e=>effectEditor(e,open.has(e.id),compat.has(e.id))));
   }
   function draw(){
     refreshAvailability();redrawTiers();redrawRates();redrawTechnologies();redrawEffects();refreshPreviewOptions();
@@ -356,13 +435,14 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
           field('Граница малого тиража, шт.',num(draft.minQty,1,100000,1,'Граница малого тиража',v=>draft.minQty=v)),
           field('Минимальная стоимость, ₽',num(draft.minOrderRub,0,1000000,.01,'Минимальная стоимость',v=>draft.minOrderRub=v)),
           field('Множитель шт. для минимальной ставки',num(draft.minRateMultiplier,0,100000,.01,'Множитель минимальной ставки',v=>draft.minRateMultiplier=v),'Например 150 × базовая ставка.'))),
-      card('Краски и совместимость','Водные и вытравные краски не смешиваются с пластизольными на одной детали. На разных деталях можно выбрать отдельные технологии; подготовка рассчитывается отдельно.',techList),
-      card('Спецэффекты','Выберите доступные специальные эффекты и наценки. Незнакомые технологические сочетания лучше оставить на согласование.',
+      card('Краски и совместимость','Водная краска только на светлой ткани (светлота L* от 70), вытравка только на тёмной (L* ниже 50); на ткани среднего тона доступна пластизоль. Шкала L*: 0 — чёрный, 100 — белый. Разные типы красок шелкографии не смешиваются на одном изделии, даже на разных деталях.',techList),
+      card('Спецэффекты','Выберите эффекты, которые можно назначать отдельным принтам. Откройте карточку, чтобы настроить внешний вид, цены и совместимость.',
         h('p',{class:'screen-hint'},'Дополнительные тарифные цвета эффектов не суммируются между собой (берётся максимальная надбавка); дополнительные физические формы и денежные надбавки учитываются отдельно. В каждом эффекте можно указать допустимые краски и несовместимые эффекты.'),
         effectsList,h('button',{type:'button',onclick:()=>{
           if(draft.effects.length>=40){report(status,'Допускается до 40 эффектов.',true);return;}
-          draft.effects.push({id:'custom-'+uuid().replace(/-/g,'').slice(0,12),name:'Новый эффект',description:'',enabled:true,autoQuote:false,tariffExtraColors:0,extraForms:0,perPrintRub:0,percent:0,technologies:draft.technologies.map(t=>t.id),incompatibleWith:[]});
-          redrawEffects();refreshPreviewOptions();touched();
+          const id='custom-'+uuid().replace(/-/g,'').slice(0,12);
+          draft.effects.push({id,name:'Новый эффект',description:'',enabled:true,autoQuote:false,tariffExtraColors:0,extraForms:0,perPrintRub:0,percent:0,technologies:draft.technologies.map(t=>t.id),incompatibleWith:[],visual:defaultScreenEffectVisual(id)});
+          redrawEffects(id);refreshPreviewOptions();touched();
         }},'＋ Добавить спецэффект')),
       bookCard(),
       card('Рекомендация шелкографии','Подсказка появляется для подходящего ДТФ-макета, только если тираж выше порога, автоматический расчёт возможен и есть экономия.',
@@ -373,6 +453,10 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
           h('label',{class:'screen-check'},previewHoodie,h('span',{},'Толстовка'))),
         h('div',{},h('h3',{},'Дополнительные эффекты'),previewEffectList),result),
       h('div',{class:'card screen-save'},h('div',{class:'row'},save,cancel),status));
+    const sections=[...controls.querySelectorAll<HTMLElement>('.screen-settings-card')].slice(1);
+    const shortcuts=['Оборудование и прайс','Наценки','Краски','Спецэффекты','Книга красок','Рекомендации','Тест тарифа'];
+    const nav=h('nav',{class:'screen-settings-nav','aria-label':'Разделы настроек шелкографии'},...sections.map((section,i)=>h('button',{type:'button',class:'small ghost',onclick:()=>section.scrollIntoView({block:'start',behavior:'smooth'})},shortcuts[i]??section.querySelector('h2')?.textContent??'Настройки')));
+    controls.firstElementChild?.append(nav);
     updateButtons();preview();
   }
   cancel.onclick=()=>{
@@ -384,7 +468,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     expandRates();
     const invalid=Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('.screen-settings-card input:invalid,.screen-settings-card select:invalid,.screen-settings-card textarea:invalid')).find(el=>![previewW,previewH,previewQty,previewForms,previewTech].some(input=>input===el));
     if(invalid){
-      const details=invalid.closest('details');if(details)details.open=true;invalid.focus();invalid.reportValidity();
+      for(let element:HTMLElement|null=invalid.parentElement;element;element=element.parentElement)if(element instanceof HTMLDetailsElement)element.open=true;invalid.focus();invalid.reportValidity();
       report(status,'Проверьте заполнение настроек.',true);return;
     }
     // Shared parser is the authoritative schema used by the server.

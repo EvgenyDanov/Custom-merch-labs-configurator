@@ -1,4 +1,4 @@
-import type { Layer, PriceResponse, Product, Project, MultiOrderDraftResponse, MultiOrderTotals } from '../../shared/types';
+import type { Layer, PriceResponse, PrintApplication, Product, Project, MultiOrderDraftResponse, MultiOrderTotals } from '../../shared/types';
 import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
@@ -27,7 +27,8 @@ import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from
 import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenInitialFit, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import './screenPrintingClient.css';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
@@ -92,6 +93,7 @@ function toast(msg: string, bad = false) {
 const scale = () => (product ? sizeScale(product, state.size) : 1);
 const fmt = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
 const rub = (n: number) => `${fmt(n)} ₽`;
+const noun=(n:number,forms:readonly[string,string,string])=>forms[n%100>=11&&n%100<=14?2:n%10===1?0:n%10>=2&&n%10<=4?1:2];
 
 function saveDraft() {
   if (!product || projectId || multi) return;
@@ -210,13 +212,15 @@ function startMulti(first:LocalOrderLine,next:LocalOrderLine) {
 }
 function queueMultiSave(delay=350) {
   clearTimeout(priceTimer);
-  if(!multi||multi.conflict||multi.staleSelection)return;
+  if(!multi||multi.conflict||multi.staleSelection||multi.items.some(line=>activeApplicationProblem(line.state,line.product)))return;
   priceTimer=window.setTimeout(()=>void refreshMulti(),delay);
 }
 async function refreshMulti(requireSave=false):Promise<MultiOrderDraftResponse|undefined> {
   const session=multi;
   if(!session)return;
   captureActive();
+  const problem=session.items.map(line=>activeApplicationProblem(line.state,line.product)).find(Boolean);
+  if(problem){if(requireSave)throw new ApiError(problem);return undefined;}
   try {
     return await session.flush((id,payload)=>api<MultiOrderDraftResponse>(id?'/api/order-drafts/'+encodeURIComponent(id):'/api/order-drafts',
       {method:id?'PUT':'POST',json:payload}));
@@ -377,9 +381,14 @@ function renderMultiPanel() {
   }
 }
 function multiCheckoutDisabled() {
-  return !multi||multi.dirty||!!multi.saving||!!multi.error||multi.items.some(line=>!!lineProblem(line)||
-    (line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)&&
-     (!screenConfig?.enabled||line.state.layers.some(l=>l.visible&&line.product.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment())))));
+  return !multi||multi.dirty||!!multi.saving||!!multi.error||multi.items.some(line=>!!activeApplicationProblem(line.state,line.product)||!!lineProblem(line)||
+    (modernApplicationProduct(line.product,line.state)&&line.state.layers.some(l=>l.visible&&isScreenLayer(line.state,l))&&
+     (!screenConfig?.enabled||!supportsScreenPrinting(line.product)||line.state.layers.some(l=>{
+       if(!l.visible)return false;
+       const app=layerApplication(line.state,l);if(app.technique!=='screen')return false;
+       return !screenConfig!.technologies.some(t=>t.enabled&&t.id===app.technology)||app.effects.some(id=>screenEffectProblem(screenConfig?.effects??[],id,app.technology,app.effects))||
+         (line.product.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment()));
+     }))));
 }
 function multiCheckoutSummary() {
   const session=multi!;
@@ -402,121 +411,219 @@ let recommendationAbort:AbortController|null=null;
 let recommendationKey='';
 let recommendationResult:ScreenRecommendation|null=null;
 const declinedRecommendations=new Map<string,string>();
-const isScreen=()=>state.technique===SCREEN_TECHNIQUE&&!!product&&(supportsScreenPrinting(product)||!!state.screenPrinting);
+const modernApplicationProduct=(p:Product|null,s:State=state)=>!!p&&(supportsScreenPrinting(p)||!!s.screenPrinting||s.layers.some(l=>l.application?.technique==='screen'))&&printPricingMode(p)==='dtf';
+const isScreen=()=>modernApplicationProduct(product)&&hasScreenLayers(state);
+const visibleScreen=()=>isScreen()&&state.layers.some(l=>l.visible&&isScreenLayer(state,l));
+const printUsesScreen=(layer:Layer)=>modernApplicationProduct(product)&&isScreenLayer(state,layer);
 const equipment=():ScreenEquipment=>screenConfig?.equipment??DEFAULT_SCREEN_EQUIPMENT;
 function reportScreenLimit(){
   const now=Date.now();if(now-lastScreenLimitNotice<2200)return;
   lastScreenLimitNotice=now;toast(screenLimitText(equipment()),true);
 }
-function updateEditorScreenLimit(){editor?.setPrintSizeLimit(isScreen()?equipment():null);}
+function updateEditorScreenLimit(){editor?.setPrintSizeLimit(modernApplicationProduct(product)?equipment():null,printUsesScreen);}
+let effectDarkPreview=false;
+function updatePreviewEffects(){
+  const hasGlow=modernApplicationProduct(product)&&state.layers.some(l=>l.visible&&screenApplication(l)?.effects.some(id=>{
+    const effect=screenConfig?.effects?.find(e=>e.id===id);
+    return effect?.visual?.kind==='glow'||(!effect?.visual&&id==='glow');
+  }));
+  const toggle=document.getElementById('effect-dark-mode') as HTMLButtonElement|null;
+  if(toggle){toggle.hidden=!hasGlow;toggle.setAttribute('aria-pressed',String(effectDarkPreview&&hasGlow));toggle.textContent=effectDarkPreview&&hasGlow?'Свет':'Темнота';}
+  if(!hasGlow&&effectDarkPreview){effectDarkPreview=false;preview?.setEffectDarkPreview(false);}
+  preview?.setPrintEffects(screenConfig?.effects??[],modernApplicationProduct(product)?{technique:state.technique,screenPrinting:state.screenPrinting}:undefined);
+}
 function loadScreenConfig(force=false){
-  if(!(product&&supportsScreenPrinting(product))&&!isScreen()&&!multi?.items.some(line=>line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)))return;
+  if(!(product&&supportsScreenPrinting(product))&&!isScreen()&&!multi?.items.some(line=>modernApplicationProduct(line.product,line.state)&&hasScreenLayers(line.state)))return;
   if(screenSettingsRequest||(!force&&screenConfig))return;
   screenSettingsRequest=api<ScreenPublicSettings>('/api/screen-printing',{cache:'no-store'}).then(config=>{
     const changed=!!screenConfig&&JSON.stringify(screenConfig)!==JSON.stringify(config);
     screenConfig=config;
     if(changed)clearRecommendation();
-    updateEditorScreenLimit();renderTechnique();renderActions();
+    updateEditorScreenLimit();updatePreviewEffects();renderTechnique();renderLayers();renderProps();renderActions();
     if(changed&&isScreen())schedulePrice();else updateRecommendation();
   }).catch(()=>{/* Optional feature: do not prevent DTF use if its settings are unavailable. */})
     .finally(()=>{screenSettingsRequest=null;});
 }
-function screenLayoutFits(){return !product||!state.layers.some(l=>l.visible&&product!.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment()));}
-function screenAvailable(){return !!product&&supportsScreenPrinting(product)&&!!screenConfig?.enabled&&screenConfig.technologies.some(t=>t.enabled);}
+function screenLayoutFits(){return !product||!state.layers.some(l=>l.visible&&printUsesScreen(l)&&product!.pieces.some(p=>p.id===l.pieceId&&p.printable!==false)&&!screenFits(l,equipment()));}
+function screenAvailable(){return !!product&&supportsScreenPrinting(product)&&!!screenConfig?.enabled&&screenConfig.technologies.some(t=>t.enabled&&screenTechnologyAllowed(t.id,state.color));}
+function availableInks(){return screenConfig?.technologies.filter(t=>t.enabled&&screenTechnologyAllowed(t.id,state.color))??[];}
+function activeApplicationProblem(s:State=state,p:Product|null=product){return modernApplicationProduct(p,s)?printApplicationConflict(s):undefined;}
 function currentScreenReady(){
   const sizes=Object.entries(state.sizeQuantities??{[state.size]:state.quantity}).filter(([,n])=>n>0).map(([name])=>name);
-  return !!screenConfig?.enabled&&!!product&&supportsScreenPrinting(product)&&screenLayoutFits()&&screenGroupsReady(priceResp?.screenGroups,sizes);
+  const wantsDtf=state.layers.some(l=>l.visible&&!printUsesScreen(l));
+  if(wantsDtf&&!sizes.every(size=>priceResp?.dtfGroups?.some(g=>g.size===size)))return false;
+  if(!visibleScreen())return true;
+  const compatible=state.layers.filter(l=>l.visible&&printUsesScreen(l)).every(l=>{
+    const app=screenApplication(l)!;
+    return !!screenConfig?.technologies.some(t=>t.enabled&&t.id===app.technology)&&
+      !app.effects.some(id=>screenEffectProblem(screenConfig?.effects??[],id,app.technology,app.effects));
+  });
+  return !!screenConfig?.enabled&&!!product&&supportsScreenPrinting(product)&&compatible&&!activeApplicationProblem()&&screenLayoutFits()&&!priceResp?.problems.some(p=>p.includes(MIXED_APPLICATION_OVERLAP))&&screenGroupsReady(priceResp?.screenGroups,sizes,state.layers.some(l=>!!l.application));
 }
-function chooseTechnique(technique:string,recommended=false){
-  if(!product||busy||interacting||technique===state.technique)return;
-  if(technique===SCREEN_TECHNIQUE){
-    if(!screenAvailable())return;
-    if(!screenLayoutFits()){
-      reportScreenLimit();renderTechnique();return;
-    }
-  }else if(technique!==printTechniqueName(product))return;
-  if(technique===SCREEN_TECHNIQUE){
-    const techs=screenConfig!.technologies.filter(t=>t.enabled);
-    const fallback=techs.find(t=>t.id==='plastisol')?.id??techs[0].id;
-    const prior=state.screenPrinting?.pieces??{};
-    const invalid=Object.entries(prior).some(([id,choice])=>!product!.pieces.some(p=>p.id===id)||!techs.some(t=>t.id===choice.technology)||
-      (choice.effects??[]).some(effect=>screenEffectProblem(screenConfig?.effects??[],effect,choice.technology,choice.effects??[])));
-    if(invalid&&!recommended&&!confirm('Некоторые ранее выбранные краски или спецэффекты теперь недоступны. Сбросить только настройки нанесения?')){renderTechnique();return;}
-    // Recommendation is evaluated using default plastisol, not old effect choices.
-    // An ordinary manual toggle retains previously selected compatible choices.
-    const reset=recommended||invalid;
-    state.screenPrinting={pieces:Object.fromEntries(product.pieces.filter(p=>p.printable!==false).map(p=>[p.id,
-      !reset&&prior[p.id]?prior[p.id]:{technology:fallback}]))};
+function screenApplication(layer:Layer):Extract<ResolvedPrintApplication,{technique:'screen'}>|undefined {
+  const app=layerApplication(state,layer);return app.technique==='screen'?app:undefined;
+}
+/** Use the other visible screen prints' ink by default. Hidden prints do not
+ * constrain the new print, and can be reconfigured before revealing. */
+function defaultInk(layer:Layer) {
+  const other=state.layers.find(l=>l!==layer&&l.visible&&printUsesScreen(l));
+  const preferred=other&&screenApplication(other)?.technology;
+  const inks=availableInks();
+  return (preferred?inks.find(t=>t.id===preferred):undefined)?.id??inks.find(t=>t.id==='plastisol')?.id??inks[0]?.id;
+}
+function proposeApplications(changes:ReadonlyMap<number,PrintApplication>):string|undefined {
+  const candidate=structuredClone(state);
+  assignPrintApplications(candidate,changes);
+  return activeApplicationProblem(candidate);
+}
+function applyPrintChanges(changes:ReadonlyMap<number,PrintApplication>,allowConflictReduction=false){
+  const conflict=proposeApplications(changes);
+  if(conflict&&!allowConflictReduction){toast(conflict,true);return false;}
+  assignPrintApplications(state,changes);
+  updateEditorScreenLimit();
+  sync();
+  return true;
+}
+function choosePrintTechnique(layer:Layer,technique:'dtf'|'screen'){
+  if(!product||busy||interacting||!state.layers.includes(layer)||!modernApplicationProduct(product))return;
+  if(layerApplication(state,layer).technique===technique)return;
+  if(technique==='dtf'){
+    applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'dtf'}]]),true);
+    return;
   }
-  state.technique=technique;
-  // Keep the original layers, quantity and fabric.
-  updateEditorScreenLimit();rememberDesign();renderTechnique();sync();
+  if(!screenAvailable())return;
+  if(!screenFits(layer,equipment())){reportScreenLimit();return;}
+  const technology=defaultInk(layer);
+  if(!technology){toast('Для этой ткани нет доступных шелкографических красок.',true);return;}
+  applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology,effects:[]}]]));
 }
+function changePrintInk(layer:Layer,technology:ScreenTechnologyId){
+  if(!availableInks().some(t=>t.id===technology))return;
+  const current=screenApplication(layer);if(!current||current.technology===technology)return;
+  const targets=state.layers.filter(l=>l===layer||(layer.visible&&l.visible&&printUsesScreen(l)));
+  const others=targets.filter(l=>l!==layer&&screenApplication(l)?.technology!==technology);
+  const changes=new Map<number,PrintApplication>();
+  let removedEffects=0;
+  for(const l of targets){
+    const old=screenApplication(l)!;
+    const retained=old.effects.filter(id=>!screenEffectProblem(screenConfig?.effects??[],id,technology,old.effects));
+    removedEffects+=old.effects.length-retained.length;
+    changes.set(state.layers.indexOf(l),{technique:'screen',technology,effects:retained});
+  }
+  if((others.length||removedEffects)&&!confirm([
+    others.length?'Выбранная краска должна использоваться на всех видимых принтах шелкографии этого изделия. Изменить также '+others.length+' '+noun(others.length,['другой принт','других принта','других принтов'])+'?':'Изменить тип краски?',
+    removedEffects?'Несовместимые спецэффекты будут сняты. Изображения и размещение сохранятся.':''
+  ].filter(Boolean).join(' '))){renderProps();return;}
+  applyPrintChanges(changes);
+}
+function repairApplicationColors(){
+  const technology=availableInks().find(t=>t.id==='plastisol')?.id??availableInks()[0]?.id;
+  if(!technology){toast('Нет совместимой краски для выбранной ткани. Выберите ДТФ для принтов.',true);return;}
+  const screen=state.layers.filter(l=>l.visible&&printUsesScreen(l));
+  const layer=screen.find(l=>screenApplication(l)?.technology!==technology);
+  if(!layer)return;
+  changePrintInk(layer,technology);
+}
+function goToPrint(layer?:Layer){
+  const target=layer??state.layers.find(l=>l.visible)??state.layers[0];
+  showPanel('design');
+  if(target){editor.setActivePiece(target.pieceId);editor.select(target.id);renderProps();requestAnimationFrame(()=>document.querySelector('.print-application-panel')?.scrollIntoView({block:'nearest'}));}
+}
+function applicationBadge(layer:Layer){
+  const screen=screenApplication(layer);
+  return h('button',{type:'button',class:'print-method-badge print-method-badge-button '+(screen?'print-method-badge--screen':''),
+    'aria-label':'Настроить нанесение: '+layerTitle(layer),title:'Настроить нанесение · '+(screen?SCREEN_TECHNOLOGY_LABELS[screen.technology]:'ДТФ'),onclick:(e:Event)=>{e.stopPropagation();goToPrint(layer);}},screen?'Шелкография ›':'ДТФ ›');
+}
+/** Order-side overview directs the customer to the correct editor; no global
+ * technique dropdown that could silently change every print in the order. */
 function techniqueBlock():HTMLElement {
   const p=product!;
-  // The disabled default renders precisely the original compact technique row.
-  if(!screenAvailable()&&!isScreen())return h('div',{id:'screen-technique',class:'row small-t'},
+  if(!modernApplicationProduct(p))return h('div',{id:'screen-technique',class:'row small-t'},
     h('span',{class:'muted grow'},isApparel(p)?'Техника печати':'Техника нанесения'),h('strong',{},state.technique));
-  const defaultTechnique=printTechniqueName(p);
-  const select=h('select',{'aria-label':'Техника печати','data-print-technique':'1',onchange:(e:Event)=>{
-    chooseTechnique((e.target as HTMLSelectElement).value);(e.target as HTMLSelectElement).value=state.technique;
-  }}, h('option',{value:defaultTechnique,selected:!isScreen()},defaultTechnique),
-    h('option',{value:SCREEN_TECHNIQUE,selected:isScreen(),disabled:!screenAvailable()&&!isScreen()},SCREEN_TECHNIQUE));
-  const block=h('div',{id:'screen-technique',class:'screen-technique sec'},h('label',{class:'f'},h('span',{},'Техника печати'),select));
-  if(!isScreen())return block;
-  block.append(h('div',{class:'muted small-t'},screenLimitText(equipment())));
-  if(!screenAvailable())block.append(h('div',{class:'warn small-t'},'Шелкография сейчас недоступна. Можно сохранить ссылку на макет, обратиться к менеджеру или вернуться к ДТФ.'));
-  const available=screenConfig?.technologies.filter(t=>t.enabled)??[];
-  if(!available.length)return block;
-  const pieces=p.pieces.filter(piece=>piece.printable!==false&&state.layers.some(l=>l.pieceId===piece.id&&l.visible));
-  if(!pieces.length)return block;
-  const rows=h('div',{class:'screen-piece-inks'},h('div',{class:'muted small-t'},'Краски по деталям. Для одной детали выбирается одна технология.'));
-  for(const piece of pieces){
-    const selected=state.screenPrinting?.pieces?.[piece.id]?.technology??'plastisol';
-    const technology=h('select',{'aria-label':'Краски: '+piece.name,'data-screen-piece':piece.id,onchange:()=>{
-      const next=technology.value as ScreenTechnologyId;
-      if(!available.some(t=>t.id===next))return;
-      const chosen=state.screenPrinting?.pieces?.[piece.id]?.effects??[];
-      if(chosen.some(id=>screenEffectProblem(screenConfig?.effects??[],id,next,chosen))){
-        technology.value=state.screenPrinting?.pieces?.[piece.id]?.technology??selected;
-        toast('Снимите несовместимые спецэффекты перед сменой типа красок.',true);return;
-      }
-      state.screenPrinting={...state.screenPrinting,pieces:{...state.screenPrinting?.pieces,[piece.id]:{technology:next,effects:state.screenPrinting?.pieces?.[piece.id]?.effects??[]}}};
-      rememberDesign();renderTechnique();schedulePrice();renderActions();
-    }},...available.map(t=>h('option',{value:t.id,selected:selected===t.id},t.label??SCREEN_TECHNOLOGY_LABELS[t.id])));
-    if(!available.some(t=>t.id===selected))technology.prepend(h('option',{value:selected,selected:true,disabled:true},(SCREEN_TECHNOLOGY_LABELS[selected]??selected)+' (недоступно)'));
-    const pieceBox=h('div',{class:'screen-piece-option'},h('label',{class:'small-t'},h('span',{},piece.name),technology));
-    const selectedEffects=state.screenPrinting?.pieces?.[piece.id]?.effects??[];
-    const effects=(screenConfig?.effects??[]).filter(effect=>effect.enabled||selectedEffects.includes(effect.id));
-    for(const id of selectedEffects)if(!effects.some(e=>e.id===id))effects.push({id,label:id,enabled:false});
-    if(effects.length){
-      const details=h('details',{class:'screen-effects','data-screen-effects':piece.id,open:!!selectedEffects.length},h('summary',{},'Спецэффекты'+(selectedEffects.length?' · '+selectedEffects.length:'')),
-        h('div',{class:'muted small-t'},'В предварительном просмотре спецэффекты пока не отображаются.'));
-      for(const effect of effects){
-        const reason=screenEffectProblem(effects,effect.id,selected,selectedEffects);
-        const check=h('input',{type:'checkbox',checked:selectedEffects.includes(effect.id),disabled:!!reason&&!selectedEffects.includes(effect.id),'aria-label':`${piece.name}: ${effect.label}`});
-        check.onchange=()=>{
-          const prior=state.screenPrinting?.pieces?.[piece.id];
-          const ids=new Set(prior?.effects??[]);
-          if(check.checked){const problem=screenEffectProblem(effects,effect.id,prior?.technology??selected,[...ids]);if(problem||ids.size>=16){check.checked=false;toast(problem??'Можно выбрать не более 16 доступных спецэффектов.',true);return;}ids.add(effect.id);}
-          else ids.delete(effect.id);
-          state.screenPrinting={...state.screenPrinting,pieces:{...state.screenPrinting?.pieces,[piece.id]:{technology:prior?.technology??selected,effects:[...ids].sort()}}};
-          rememberDesign();renderTechnique();renderActions();schedulePrice();
-        };
-        details.append(h('label',{class:'screen-effect-choice'},check,h('span',{},effect.label+(!effect.enabled?' (недоступно)':''),effect.description?h('span',{class:'muted small-t'},effect.description):null,reason?h('span',{class:'warn small-t'},reason):null)));
-      }
-      pieceBox.append(details);
-    }
-    rows.append(pieceBox);
+  const shown=state.layers.filter(l=>l.visible);
+  const screens=shown.filter(l=>printUsesScreen(l)).length;
+  const dtf=shown.length-screens;
+  const conflict=activeApplicationProblem();
+  const block=h('div',{id:'screen-technique',class:'screen-application-overview sec'},
+    h('div',{class:'row'},h('h3',{class:'grow'},'Нанесения'),
+      shown.length?h('span',{class:'muted small-t'},shown.length+' '+noun(shown.length,['принт','принта','принтов'])):null),
+    !shown.length?h('p',{class:'muted small-t'},'Добавьте принты и выберите способ печати для каждого.'):
+      h('div',{class:'print-method-tally'},
+        dtf?h('span',{class:'print-method-badge'},'ДТФ · '+dtf):null,
+        screens?h('span',{class:'print-method-badge print-method-badge--screen'},'Шелкография · '+screens):null),
+    !shown.length?null:h('p',{class:'muted small-t'},'Технология и эффекты настраиваются отдельно у каждого принта.'),
+    conflict?h('div',{class:'application-warning',role:'status'},h('strong',{},'Проверьте краски'),h('span',{},conflict),
+      availableInks().length?h('button',{type:'button',class:'small',onclick:repairApplicationColors},'Выбрать совместимую краску'):null):null,
+    visibleScreen()&&!screenAvailable()?h('div',{class:'warn small-t'},'Шелкография сейчас недоступна для выбранного изделия или ткани.'):null,
+    h('button',{type:'button',class:'application-edit-button',onclick:()=>goToPrint()},shown.length?'Настроить принты →':'Перейти к дизайну →'));
+  return block;
+}
+const effectDisclosure=new Map<string,boolean>();
+function effectPreviewSwatch(effect:NonNullable<ScreenPublicSettings['effects']>[number]){
+  const visual=effect.visual;
+  if(!visual)return null;
+  const style=visual.color?{backgroundColor:visual.color}:undefined;
+  return h('span',{class:'application-effect-swatch','data-effect-kind':visual.kind,style,'aria-hidden':'true'});
+}
+function printApplicationPanel(layer:Layer):HTMLElement|false{
+  if(!modernApplicationProduct(product))return false;
+  const current=layerApplication(state,layer);
+  const screen=current.technique==='screen'?current:undefined;
+  const inks=availableInks(),registered=screenConfig?.technologies.filter(t=>t.enabled)??[];
+  const panel=h('div',{class:'print-application-panel','data-print-application':layer.id},
+    h('div',{class:'print-application-heading'},h('b',{},'Способ нанесения'),h('span',{class:'muted small-t'},'Только для этого принта')),
+    h('div',{class:'print-method-switch',role:'group','aria-label':'Способ нанесения для принта'},
+      h('button',{type:'button','data-application-method':'dtf','aria-pressed':String(!screen),onclick:()=>choosePrintTechnique(layer,'dtf')},h('strong',{},'ДТФ'),h('span',{},'Любые цвета и тираж')),
+      h('button',{type:'button','data-application-method':'screen','aria-pressed':String(!!screen),disabled:!screenAvailable()&&!screen,onclick:()=>choosePrintTechnique(layer,'screen')},h('strong',{},'Шелкография'),h('span',{},'Смесевые краски и эффекты'))));
+  if(!screen){
+    if(screenAvailable()&&!screenFits(layer,equipment()))panel.append(h('div',{class:'muted small-t'},'Для шелкографии уменьшите этот принт. '+screenLimitText(equipment())));
+    return panel;
   }
-  block.append(rows);return block;
+  panel.append(h('div',{class:'muted small-t'},screenLimitText(equipment())));
+  if(!screenAvailable())panel.append(h('div',{class:'application-warning'},'Шелкография сейчас недоступна. Можно оставить макет или выбрать ДТФ.'));
+  const technology=h('select',{'aria-label':'Краска для выбранного принта','data-print-ink':layer.id,onchange:()=>{
+    changePrintInk(layer,technology.value as ScreenTechnologyId);
+    if(technology.isConnected)technology.value=screenApplication(layer)?.technology??screen.technology;
+  }},...registered.map(t=>h('option',{value:t.id,selected:screen.technology===t.id,disabled:!screenTechnologyAllowed(t.id,state.color)},t.label??SCREEN_TECHNOLOGY_LABELS[t.id])));
+  if(!registered.some(t=>t.id===screen.technology))technology.prepend(h('option',{value:screen.technology,selected:true,disabled:true},SCREEN_TECHNOLOGY_LABELS[screen.technology]+' (недоступно)'));
+  const fabricTone=screenFabricTone(state.color);
+  panel.append(h('label',{class:'f'},h('span',{},'Тип краски'),technology),
+    h('p',{class:'muted small-t'},fabricTone==='light'?'На светлой ткани доступны водные краски и пластизоль.':fabricTone==='dark'?'На тёмной ткани доступны вытравка и пластизоль.':'Для ткани среднего тона доступна пластизоль.'),
+    h('p',{class:'muted small-t'},'Все принты шелкографии одного изделия должны использовать совместимый тип краски.'));
+  const conflict=activeApplicationProblem();
+  if(conflict)panel.append(h('div',{class:'application-warning',role:'status'},conflict));
+  const chosen=screen.effects;
+  const effects=(screenConfig?.effects??[]).filter(effect=>effect.enabled||chosen.includes(effect.id)).slice();
+  for(const id of chosen)if(!effects.some(e=>e.id===id))effects.push({id,label:id,enabled:false});
+  if(effects.length){
+    const key=activeLineId()+':'+layer.id;
+    const details=h('details',{class:'application-effects','data-print-effects':layer.id,open:effectDisclosure.get(key)??!!chosen.length},
+      h('summary',{onclick:()=>{if(effectDisclosure.size>=128)effectDisclosure.clear();effectDisclosure.set(key,!details.open);}},h('span',{},'Спецэффекты'),h('span',{class:'effect-count'},chosen.length?String(chosen.length):'＋')),
+      h('p',{class:'muted small-t'},'Выберите фактуру. В 3D появится приблизительное отображение эффекта.'));
+    for(const effect of effects){
+      const reason=screenEffectProblem(effects,effect.id,screen.technology,chosen);
+      const selected=chosen.includes(effect.id);
+      const check=h('input',{type:'checkbox',checked:selected,disabled:!!reason&&!selected,'aria-label':effect.label});
+      check.onchange=()=>{
+        const prior=screenApplication(layer);if(!prior)return;
+        const ids=new Set(prior.effects);
+        if(check.checked){const problem=screenEffectProblem(effects,effect.id,prior.technology,[...ids]);if(problem||ids.size>=16){check.checked=false;toast(problem??'Можно выбрать не более 16 спецэффектов.',true);return;}ids.add(effect.id);}
+        else ids.delete(effect.id);
+        effectDisclosure.set(key,true);
+        const ok=applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects:[...ids].sort()}]]),!check.checked);
+        if(!ok)check.checked=selected;
+      };
+      details.append(h('label',{class:'application-effect-card'+(selected?' selected':'')+(reason&&!selected?' unavailable':'')},
+        check,effectPreviewSwatch(effect),h('span',{class:'application-effect-copy'},h('strong',{},effect.label),
+          effect.description?h('span',{class:'muted small-t'},effect.description):null,reason?h('span',{class:'warn small-t'},reason):null)));
+    }
+    panel.append(details);
+  }
+  return panel;
 }
 function renderTechnique(){
   const old=document.getElementById('screen-technique');if(!old||!product)return;
-  const open=new Set([...old.querySelectorAll<HTMLDetailsElement>('details[data-screen-effects][open]')].map(e=>e.dataset.screenEffects));
-  const next=techniqueBlock();
-  for(const detail of next.querySelectorAll<HTMLDetailsElement>('details[data-screen-effects]'))if(open.has(detail.dataset.screenEffects))detail.open=true;
-  old.replaceWith(next);
+  old.replaceWith(techniqueBlock());
 }
 function clearRecommendation(){
   if(!recommendationKey&&!recommendationAbort&&!recommendationTimer&&!recommendationResult)return;
@@ -524,37 +631,51 @@ function clearRecommendation(){
   recommendationKey='';recommendationResult=null;document.getElementById('screen-recommendation')?.remove();
 }
 function smallRunMinimum(){return screenConfig?.minQty??50;}
-function needsSmallRunRecommendation(){
-  return !!product&&screenAvailable()&&isScreen()&&printTechniqueName(product)===DTF_NAME&&
-    screenSmallRunWarning(state.quantity,smallRunMinimum(),priceResp?.screenGroups);
+function recommendationTarget(){
+  if(!product||!screenAvailable()||activeApplicationProblem())return undefined;
+  const visible=state.layers.filter(l=>l.visible);
+  const selected=visible.find(l=>l.id===editor?.selectedId);
+  // Do not change another layer because the customer selected the current one.
+  return selected??(visible.length===1?visible[0]:undefined);
+}
+function needsSmallRunRecommendation(target=recommendationTarget()){
+  if(!target||!printUsesScreen(target)||!screenAvailable()||!product||printTechniqueName(product)!==DTF_NAME)return false;
+  const groups=priceResp?.screenGroups?.filter(g=>g.layerIds.includes(target.id));
+  return screenSmallRunWarning(state.quantity,smallRunMinimum(),groups);
+}
+function recommendationScope(target:Layer){
+  return activeLineId()+':'+target.id+':'+(printUsesScreen(target)?'dtf':'screen');
 }
 function currentRecommendationKey(){
-  if(needsSmallRunRecommendation()&&!(multi&&(multi.dirty||multi.saving)))
-    return JSON.stringify(['small-run',activeLineId(),product!.id,product!.version,smallRunMinimum(),state.quantity]);
-  if(!product||!screenAvailable()||state.technique!==DTF_NAME||state.quantity<=(screenConfig?.recommendAboveQty??50)||
-    !priceResp?.price||!state.layers.some(l=>l.visible)||!screenLayoutFits()||
-    (multi&&(multi.dirty||multi.saving)))return '';
-  return JSON.stringify([activeLineId(),product.id,product.version,currentMargin(),state]);
+  const target=recommendationTarget();
+  if(!target||!product||(multi&&(multi.dirty||multi.saving)))return '';
+  if(needsSmallRunRecommendation(target))
+    return JSON.stringify(['small-run',activeLineId(),product.id,product.version,target.id,smallRunMinimum(),state.quantity]);
+  if(printUsesScreen(target)||state.quantity<=(screenConfig?.recommendAboveQty??50)||
+    !priceResp?.price||!screenFits(target,equipment())||defaultInk(target)!=='plastisol')return '';
+  return JSON.stringify([activeLineId(),product.id,product.version,target.id,currentMargin(),state]);
 }
 function paintRecommendation(){
   const existing=document.getElementById('screen-recommendation');
   if(existing)existing.remove();
-  const r=recommendationResult, key=currentRecommendationKey();
-  if(!key||key!==recommendationKey||declinedRecommendations.get(activeLineId())===key)return;
-  const pos=activeLineId();
+  const r=recommendationResult, key=currentRecommendationKey(), target=recommendationTarget();
+  if(!target||!key||key!==recommendationKey)return;
+  const scope=recommendationScope(target);
+  if(declinedRecommendations.get(scope)===key)return;
   const decline=()=>{
     if(currentRecommendationKey()!==key)return;
     if(declinedRecommendations.size>=32)declinedRecommendations.clear();
-    declinedRecommendations.set(pos,key);document.getElementById('screen-recommendation')?.remove();
+    declinedRecommendations.set(scope,key);document.getElementById('screen-recommendation')?.remove();
   };
-  if(needsSmallRunRecommendation()){
+  if(needsSmallRunRecommendation(target)){
     const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':'Рекомендация ДТФ для малого тиража'},
       h('div',{class:'screen-recommend-heading'},
         h('strong',{},'Малый тираж для шелкографии'),
+        h('span',{class:'screen-recommend-target'},layerTitle(target)),
         h('span',{class:'screen-small-run-threshold'},'От '+fmt(smallRunMinimum())+' шт.')),
-      h('span',{class:'muted screen-recommend-note'},'При меньшем тираже подготовка форм увеличивает цену за штуку. Рекомендуем ДТФ.'),
+      h('span',{class:'muted screen-recommend-note'},'Подготовка форм увеличивает цену за штуку. Рекомендуем ДТФ для этого принта.'),
       h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на ДТФ',onclick:()=>{
-        if(currentRecommendationKey()===key)chooseTechnique(DTF_NAME,true);
+        if(currentRecommendationKey()===key)choosePrintTechnique(target,'dtf');
       }},'Перейти на ДТФ'),h('button',{type:'button',onclick:decline},'Остаться')));
     $('pane2d').append(offer);return;
   }
@@ -562,37 +683,38 @@ function paintRecommendation(){
   const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation ym-hide-content',role:'region','aria-label':'Предложение шелкографии'},
     h('div',{class:'screen-recommend-heading'},
       h('strong',{},'Шелкография выгоднее'),
+      h('span',{class:'screen-recommend-target'},layerTitle(target)),
       h('span',{class:'screen-savings'},'−'+rub(r.savingsRub))),
     h('dl',{class:'screen-recommend-prices'},
-      h('dt',{},'ДТФ'),h('dd',{},rub(priceResp!.price!.printTotal??priceResp!.price!.total)),
-      h('dt',{},'Шелкография'),h('dd',{},rub(r.price.price.printTotal??r.price.price.total))),
-    h('span',{class:'muted screen-recommend-note'},'Печать за тираж. Смесевые краски; цена предварительная.'),
+      h('dt',{},'Сейчас'),h('dd',{},rub(priceResp!.price!.printTotal??priceResp!.price!.total)),
+      h('dt',{},'После замены'),h('dd',{},rub(r.price.price.printTotal??r.price.price.total))),
+    h('span',{class:'muted screen-recommend-note'},'Печать за тираж. Меняется только указанный принт. Цена предварительная.'),
     h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на шелкографию',onclick:()=>{
       if(currentRecommendationKey()!==key)return;
-      chooseTechnique(SCREEN_TECHNIQUE,true);
+      choosePrintTechnique(target,'screen');
     }},'Перейти'),h('button',{type:'button',onclick:decline},'Оставить ДТФ')));
   $('pane2d').append(offer);
 }
 function updateRecommendation(){
-  const key=currentRecommendationKey();
-  if(!key||interacting){if(recommendationKey)clearRecommendation();return;}
-  if(declinedRecommendations.get(activeLineId())===key)return;
+  const key=currentRecommendationKey(),target=recommendationTarget();
+  if(!key||!target||interacting){if(recommendationKey)clearRecommendation();return;}
+  if(declinedRecommendations.get(recommendationScope(target))===key){if(recommendationKey!==key)clearRecommendation();return;}
   if(key===recommendationKey)return;
   clearRecommendation();recommendationKey=key;
-  if(needsSmallRunRecommendation()){paintRecommendation();return;}
-  const seq=recommendationSeq;
+  if(needsSmallRunRecommendation(target)){paintRecommendation();return;}
+  const seq=recommendationSeq,targetLayerId=target.id;
   // Heavy colour analysis is not on the pointer-move/price request path. Only run
-  // after a valid DTF quote has settled, and never show stale async results.
+  // after a valid quote settles; never show stale async results for another print.
   recommendationTimer=window.setTimeout(async()=>{
     recommendationTimer=0;
     if(seq!==recommendationSeq||currentRecommendationKey()!==key)return;
     const controller=new AbortController();recommendationAbort=controller;
     try{
       const r=await api<ScreenRecommendation>('/api/screen-printing/recommendation',{method:'POST',signal:controller.signal,
-        json:{...body(),productVersion:product!.version,...(projectId?{projectId}:{}),...(multi?.id?{orderDraftId:multi.id,orderLineId:multi.activeId}:{})}});
+        json:{...body(),targetLayerId,productVersion:product!.version,...(projectId?{projectId}:{}),...(multi?.id?{orderDraftId:multi.id,orderLineId:multi.activeId}:{})}});
       if(seq!==recommendationSeq||currentRecommendationKey()!==key||interacting)return;
       recommendationResult=r;paintRecommendation();
-    }catch{/* Recommendation is optional; current DTF price stays intact. */}
+    }catch{/* Recommendation is optional; current price stays intact. */}
     finally{if(recommendationAbort===controller)recommendationAbort=null;}
   },500);
 }
@@ -622,8 +744,9 @@ function schedulePrice() {
     priceResp = null;
     priceError = '';
     renderPrice();
-    if(isScreen())renderActions();
+    renderActions();
   }
+  if(activeApplicationProblem()){renderPrice();renderActions();return;}
   priceTimer = window.setTimeout(refreshPrice, 350);
   if(orderPanelExpanded)renderMultiPanel();
 }
@@ -631,6 +754,8 @@ function schedulePrice() {
 async function refreshPrice(requireSave = false) {
   if(multi){await refreshMulti(requireSave);return;}
   if (!product) return;
+  const conflict=activeApplicationProblem();
+  if(conflict){if(requireSave)throw new ApiError(conflict);renderPrice();renderActions();return;}
   const seq = ++priceSeq;
   try {
     // Сохранённый проект автосохраняется и считается по своей версии изделия; несохранённый — просто считается.
@@ -647,7 +772,7 @@ async function refreshPrice(requireSave = false) {
     priceError = e instanceof ApiError ? e.message : 'Не удалось посчитать цену.';
   }
   renderPrice();
-  if(product && (!isApparel(product)||isScreen())) renderActions();
+  if(product) renderActions();
   if(orderPanelExpanded)renderMultiPanel();
   updateRecommendation();
 }
@@ -689,13 +814,14 @@ function stepDesign(direction: -1|1) {
 
 let propsRaf = 0;
 function sync(final = true) {
+  updatePreviewEffects();
   preview.setLayers(state.layers);
   if (final) {
     rememberDesign();
     renderLayers();
     renderProps();
     renderActions();
-    if(isScreen())renderTechnique();
+    renderTechnique();
   } else if (!propsRaf) {
     // при перетаскивании панель обновляется не чаще одного раза за кадр
     propsRaf = requestAnimationFrame(() => {
@@ -713,12 +839,14 @@ function addLayer(l: Omit<Layer, 'id' | 'visible' | 'rotation'> & Partial<Layer>
   const piece = product?.pieces.find(p => p.id === l.pieceId);
   const angle = piece ? piece.layout?.rotation ?? defaultRotation(piece,!product||isApparel(product)) : 0;
   const layer: Layer = { id: uuid(), visible: true, rotation: angle === 270 ? 90 : -angle, ...l } as Layer;
-  if(isScreen()){
-    const fit=screenInitialFit(layer,equipment());
-    if(fit===null){toast('Пропорции принта не помещаются на станке. Уменьшите длинную сторону исходника.',true);return;}
-    if(fit!==1){layer.width*=fit;layer.height*=fit;reportScreenLimit();}
+  if(modernApplicationProduct(product)){
+    materializePrintApplications(state);
+    // New artwork defaults to DTF independently of older prints.
+    layer.application={technique:'dtf'};
   }
   state.layers.push(layer);
+  if(modernApplicationProduct(product))updatePrintApplicationMarker(state);
+  updateEditorScreenLimit();
   editor.setLayers(state.layers);
   editor.select(layer.id);
   showPanel('design');
@@ -792,7 +920,11 @@ function addText(text: string, color: string) {
 }
 
 function removeLayer(id: string) {
+  const modern=modernApplicationProduct(product);
+  if(modern)materializePrintApplications(state);
   state.layers = state.layers.filter((l) => l.id !== id);
+  if(modern)updatePrintApplicationMarker(state);
+  updateEditorScreenLimit();
   editor.setLayers(state.layers);
   sync();
 }
@@ -826,6 +958,7 @@ async function verifyVisibleTextFonts() {
 }
 
 async function ensureSaved(): Promise<string> {
+  const conflict=activeApplicationProblem();if(conflict)throw new ApiError(conflict);
   await verifyVisibleTextFonts();
   if (projectId) {
     clearTimeout(priceTimer);
@@ -1204,7 +1337,7 @@ function renderSide() {
     section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
         h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
-      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderActions(); schedulePrice(); } })),
+      h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderTechnique();renderProps();renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
       productMode(p)!=='volume' && h('button',{type:'button',class:'small supplier-palette-button',onclick:()=>{
         const productId=p.id, optionId=state.optionId, itemId=activeLineId();
@@ -1253,6 +1386,7 @@ function layersSection() {
     h('button', { type:'button', class: 'primary print-image-upload', onclick: () => file.click() }, '＋ Загрузить изображение'), file,
     h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Выберите зону нанесения или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
     h('div', { class: 'new-text-print' }, h('label',{class:'f new-text-print-field'},h('span',{},'Надпись'),textIn), h('div', { class: 'row' }, colorIn, addTextButton)),
+    modernApplicationProduct(product)?h('p',{class:'application-layer-hint muted small-t'},'У каждого принта свой способ печати. Нажмите на метку ДТФ или Шелкография, чтобы изменить нанесение.'):null,
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
 }
 
@@ -1282,8 +1416,8 @@ function renderLayers() {
   for (const l of [...state.layers].reverse()) {
     const piece = product.pieces.find((p) => p.id === l.pieceId);
     box.append(h('div', { class: 'layer', role: 'option', tabIndex: 0, 'aria-selected': String(editor.selectedId === l.id), onclick: () => { editor.setActivePiece(l.pieceId); editor.select(l.id); }, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') editor.select(l.id); } },
-      h('div', { class: 'name ym-hide-content' }, layerTitle(l), h('div', { class: 'piece' }, piece?.name ?? '')),
-      h('button', { title: l.visible ? 'Скрыть' : 'Показать', 'aria-label': 'Показать или скрыть', onclick: (e: Event) => { e.stopPropagation(); if(!l.visible&&isScreen()&&!screenFits(l,equipment())){reportScreenLimit();return;} l.visible = !l.visible; editor.setLayers(state.layers); sync(); } }, l.visible ? '👁' : '🚫'),
+      h('div', { class: 'name ym-hide-content' }, layerTitle(l), h('div', { class: 'piece' }, piece?.name ?? ''),modernApplicationProduct(product)?applicationBadge(l):null),
+      h('button', { title: l.visible ? 'Скрыть' : 'Показать', 'aria-label': 'Показать или скрыть', onclick: (e: Event) => { e.stopPropagation(); if(!l.visible&&printUsesScreen(l)){if(!screenFits(l,equipment())){reportScreenLimit();return;} const check=structuredClone(state);check.layers[state.layers.indexOf(l)].visible=true;const conflict=activeApplicationProblem(check);if(conflict){toast(conflict,true);return;}} l.visible = !l.visible; editor.setLayers(state.layers); sync(); } }, l.visible ? '👁' : '🚫'),
       h('button', { title: 'Выше', 'aria-label': 'Выше', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, 1); } }, '↑'),
       h('button', { title: 'Ниже', 'aria-label': 'Ниже', onclick: (e: Event) => { e.stopPropagation(); moveLayer(l.id, -1); } }, '↓'),
       h('button', { title: 'Удалить', 'aria-label': 'Удалить слой', class: 'danger', onclick: (e: Event) => { e.stopPropagation(); removeLayer(l.id); } }, '✕')));
@@ -1437,14 +1571,14 @@ function renderProps() {
   const ratio = l.height / l.width;
   const num = (key: 'w' | 'h' | 'rot' | 'x' | 'y', label: string, on: (v: number) => void) => {
     const input = h('input', { type: 'number', step: key === 'rot' ? 1 : displayUnit === 'mm' ? 0.5 : 0.05, 'aria-label': label, oninput: () => { const v = Number(input.value); if (Number.isFinite(v)) on(key === 'rot' ? v : v * unitFactor()); } });
-    if(isScreen()&&(key==='w'||key==='h'||key==='rot'))input.onblur=()=>input.value=String(Number((key==='rot'?l.rotation:(key==='w'?l.width:l.height)*k/unitFactor()).toFixed(unitDigits())));
+    if(printUsesScreen(l)&&(key==='w'||key==='h'||key==='rot'))input.onblur=()=>input.value=String(Number((key==='rot'?l.rotation:(key==='w'?l.width:l.height)*k/unitFactor()).toFixed(unitDigits())));
     propInputs[key] = input;
     return h('label', { class: 'f' }, h('span', {}, label), input);
   };
   const apply = () => { editor.refresh(); sync(false); };
   const applyDimensions=(patch:Partial<Pick<Layer,'width'|'height'|'rotation'>>)=>{
     const next={...l,...patch};
-    if(isScreen()&&!screenResizeAllowed(l,next,equipment())){reportScreenLimit();return;}
+    if(printUsesScreen(l)&&!screenResizeAllowed(l,next,equipment())){reportScreenLimit();return;}
     Object.assign(l,patch);apply();
   };
   const unitSelect = h('select', { 'aria-label': 'Единицы измерения', 'data-unit': '1', onchange: (e: Event) => setDisplayUnit((e.target as HTMLSelectElement).value as typeof displayUnit) },
@@ -1452,6 +1586,7 @@ function renderProps() {
   const title = h('b',{class:'grow layer-title ym-hide-content'},layerTitle(l));
   box.append(h('div', { class: 'props', onchange: rememberDesign },
     h('div', { class: 'row' }, title, dpiBadge = h('span', { class: 'badge' })),
+    printApplicationPanel(l),
     l.file?.endsWith('.png') ? h('button',{class:'small',type:'button',
       onclick:(event:Event)=>trimLayer(l,event.currentTarget as HTMLButtonElement)},'Обрезать прозрачные поля') : null,
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
@@ -1544,7 +1679,9 @@ function renderPrice() {
   box.replaceChildren();
   const r = priceResp;
   const card = h('div', { class: 'price', 'aria-live': 'polite' });
-  if (!state.quantity) card.append(h('div',{class:'muted'},product && sizeMode(product)==='fixed'?'Укажите количество для расчёта цены.':'Укажите тираж по размерам для расчёта цены.'));
+  const applicationProblem=activeApplicationProblem();
+  if(applicationProblem)card.append(h('div',{class:'application-warning',role:'status'},h('strong',{},'Выберите совместимую краску'),applicationProblem));
+  else if (!state.quantity) card.append(h('div',{class:'muted'},product && sizeMode(product)==='fixed'?'Укажите количество для расчёта цены.':'Укажите тираж по размерам для расчёта цены.'));
   else if (priceError) card.append(h('div', { class: 'err' }, priceError));
   else if (!r) card.append(h('div', { class: 'muted' }, 'Считаем…'));
   else if (r.price) {
@@ -1556,13 +1693,14 @@ function renderPrice() {
       h('div', { class: 'muted small-t' }, `В среднем ${rub(p.perItem)}/шт. · ${p.qty} шт.`),
       h('table', {class:'breakdown'}, h('tbody',{},
         h('tr',{},h('td',{},'Изделия'),h('td',{},printOnly ? 'по запросу' : rub(p.garmentTotal!))),
-        h('tr',{},h('td',{},state.technique),h('td',{},rub(p.printTotal ?? p.total))),
+        h('tr',{},h('td',{},r.screenGroups?.length&&r.dtfGroups?.length?'Нанесения':r.dtfGroups?.length&&!r.screenGroups?.length?DTF_NAME:state.technique),h('td',{},rub(p.printTotal ?? p.total))),
         ...p.lines.flatMap(l=>{
           const dims=fmt(l.widthMm!/10)+' × '+fmt(l.heightMm!/10)+' см';
           if(l.screenGroup){
             const group=r.screenGroups?.[l.screenGroup.groupIndex];
             const count=l.count??p.qty;
             return [h('tr',{class:'price-print-group'},h('td',{},h('b',{},l.label+(l.format?' · '+l.format:'')),
+
               h('div',{class:'muted price-group-dims'},dims+' · '+count+' шт.'),
               h('div',{class:'muted'},`${l.screenGroup.forms} форм · тариф по тиражу ${l.screenGroup.runQty} шт.`)),
               h('td',{},rub(l.perItemRub)+'/шт.',h('div',{class:'muted small-t'},'Подготовка '+rub(l.setupRub)))),
@@ -1589,11 +1727,12 @@ function renderPrice() {
       ...p.notes.map((n) => h('div', { class: 'muted small-t' }, n)),
       h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
-    if(isScreen()){
-      card.append(h('strong',{},'Стоимость шелкографии по запросу'),h('div',{class:'muted small-t'},currentScreenReady()?
+    if(visibleScreen()){
+      card.append(h('strong',{},r.dtfGroups?.length?'Стоимость нанесений по запросу':'Стоимость шелкографии по запросу'),h('div',{class:'muted small-t'},currentScreenReady()?
         'Отправьте макет для проверки технологом.':'Проверьте габариты и положение принтов. Если расчёт недоступен, сохраните ссылку на макет и обратитесь к менеджеру.'));
       const unit=product&&garmentPrice(product,state,state.quantity);
       if(unit!=null)card.append(h('div',{class:'muted small-t'},'Изделия без печати: '+rub(unit*state.quantity)));
+      if(r.dtfGroups?.length)card.append(h('div',{class:'muted small-t'},'ДТФ · '+r.dtfGroups.length+' '+noun(r.dtfGroups.length,['группа нанесений','группы нанесений','групп нанесений'])));
       for(const group of r.screenGroups??[])card.append(h('div',{class:'screen-quote-group'},h('b',{},group.label),
         h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),screenInkDetails(group)));
     } else if (product && printPricingMode(product)==='quote' && !r.problems.length) {
@@ -1617,11 +1756,10 @@ function renderActions() {
   if (!box) return;
   const approval=multi?multi.items.some(line=>sewing(line.product,line.state).needsApproval||line.state.technique===SCREEN_TECHNIQUE&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting)&&!line.price?.price):product && (sewing(product,state).needsApproval||isScreen()&&!priceResp?.price);
   const hasPrints = state.layers.some((l) => l.visible) &&
-    (!isScreen() ? (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0) :
-      currentScreenReady());
+    (!isScreen() ? (!product || isApparel(product) || !priceResp?.dtfGroups || priceResp.dtfGroups.length>0) : currentScreenReady());
   box.replaceChildren(
-    h('button', { class: 'primary', disabled: busy || (multi?multiCheckoutDisabled():!hasPrints || !state.quantity), onclick: orderDialog }, approval ? 'Отправить на согласование' : multi?'Оставить заявку на весь заказ':'Оставить заявку'),
-    h('button', { disabled: busy, onclick: () => guard(copyLink) }, multi?'Скопировать ссылку на заказ':'Скопировать ссылку'),
+    h('button', { class: 'primary', disabled: busy || (multi?multiCheckoutDisabled():!hasPrints || !state.quantity||!!activeApplicationProblem()), onclick: orderDialog }, approval ? 'Отправить на согласование' : multi?'Оставить заявку на весь заказ':'Оставить заявку'),
+    h('button', { disabled: busy||!!activeApplicationProblem()||!!multi?.items.some(line=>activeApplicationProblem(line.state,line.product)), onclick: () => guard(copyLink) }, multi?'Скопировать ссылку на заказ':'Скопировать ссылку'),
   );
 }
 
@@ -1638,6 +1776,7 @@ async function switchProduct(id: string) {
 
 function setProduct(p: Product, s: State, save=true) {
   clearRecommendation();
+  if(effectDarkPreview){effectDarkPreview=false;preview?.setEffectDarkPreview(false);}
   product = p;
   state = s;
   if (state.layers.some(l=>l.type==='text'&&l.visible&&normalizeTypography(l.typography)&&!getTextFontEntry(normalizeTypography(l.typography)!.font))) {
@@ -1651,7 +1790,8 @@ function setProduct(p: Product, s: State, save=true) {
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
   if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
-  if(!isScreen())state.technique=printTechniqueName(p);
+  if(modernApplicationProduct(p)&&state.layers.some(l=>l.application))materializePrintApplications(state);
+  else if(!isScreen())state.technique=printTechniqueName(p);
   updateEditorScreenLimit();
   state.sizeQuantities=Object.fromEntries(p.sizes.map(s=>[s.name,state.sizeQuantities?.[s.name] ?? (sizeMode(p)==='fixed'?state.quantity:0)]));
   state.quantity=Object.values(state.sizeQuantities).reduce((a,b)=>a+b,0);
@@ -1674,6 +1814,7 @@ function setProduct(p: Product, s: State, save=true) {
   const mobile2d=$('tabs-m').querySelector('button');
   if(mobile2d) mobile2d.textContent=apparel?'Выкройка':'Зоны';
   preview.setColor(state.color);
+  updatePreviewEffects();
   preview.setLayers(state.layers);
   priceResp = null;
   priceError = '';
@@ -1788,7 +1929,7 @@ async function boot() {
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
     if(!active&&multi)renderMultiPanel();
   };
-  editor.onSelect = () => { renderLayers(); renderProps(); };
+  editor.onSelect = () => { renderLayers(); renderProps(); updateRecommendation(); };
   editor.onPiece = () => { renderZonePicker(); renderProps(); };
   preview.enableMeshSelection(key=>{
     if(!product || isApparel(product))return;
@@ -1808,7 +1949,12 @@ async function boot() {
   $('face-back').onclick = () => preview.face('back');
   $('face-back').after(
     h('button',{class:'small',type:'button',hidden:true,id:'face-left',onclick:()=>preview.face('left')},'Слева'),
-    h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'));
+    h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'),
+    h('button',{class:'small chip',type:'button',hidden:true,id:'effect-dark-mode','aria-pressed':'false',title:'Предпросмотр люминофора в темноте',onclick:(e:Event)=>{
+      effectDarkPreview=!effectDarkPreview;preview.setEffectDarkPreview(effectDarkPreview);
+      (e.currentTarget as HTMLButtonElement).setAttribute('aria-pressed',String(effectDarkPreview));
+      (e.currentTarget as HTMLButtonElement).textContent=effectDarkPreview?'Свет':'Темнота';
+    }},'Темнота'));
 
   // переключатель 2D/3D на телефоне
   const tabs = $('tabs-m');
@@ -1818,7 +1964,7 @@ async function boot() {
       p.classList.toggle('on',p===pane);
       viewButtons[index].setAttribute('aria-pressed',String(i===index));
     });
-    if (i===1) preview.setLayers(state.layers);
+    if (i===1){updatePreviewEffects();preview.setLayers(state.layers);}
   }},name));
   tabs.append(...viewButtons);
 

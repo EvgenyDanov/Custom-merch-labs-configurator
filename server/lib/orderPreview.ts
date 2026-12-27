@@ -29,7 +29,7 @@ export async function drawPreviewBrand(ctx:SKRSContext2D,right:number,centerY:nu
 }
 
 /** Собираем одну фотографию из тех же ракурсов и текстур, которые попали в ТЗ. */
-export async function orderPreview(id: number, product: Product, color: string, textures: Map<string, Canvas>, views: Buffer[], pdfLogo?:Buffer) {
+export async function orderPreview(id: number, product: Product, color: string, textures: Map<string, Canvas>, views: Buffer[], pdfLogo?:Buffer, techniqueLabel?:string) {
   const width = 1440, height = 880;
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -44,6 +44,10 @@ export async function orderPreview(id: number, product: Product, color: string, 
   ctx.font = 'bold 36px "DejaVu Sans"';
   ctx.fillText('Заявка №' + id, 72, 68);
   await drawPreviewBrand(ctx,width-46,54,65,pdfLogo);
+  if(techniqueLabel){
+    ctx.textAlign='left';ctx.fillStyle='#526071';ctx.font='20px "DejaVu Sans"';
+    ctx.fillText(techniqueLabel,72,97,width-600);ctx.fillStyle='#19212e';
+  }
   ctx.textAlign = 'center';
   ctx.imageSmoothingQuality = 'high';
   ctx.font = '28px "DejaVu Sans"';

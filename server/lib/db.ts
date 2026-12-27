@@ -8,6 +8,7 @@ import { DEFAULT_PRICING } from './defaultPricing';
 import { optionLabel, sewing } from '../../shared/productOptions';
 import { productMode, sizeMode } from '../../shared/productMode';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
+import { snapshotTechniqueLabel } from '../../shared/printPlanLabels';
 import { DTF_NAME, initialRates } from '../../shared/dtf';
 import type { Notice } from '../../shared/notice';
 
@@ -364,7 +365,7 @@ export class Db {
       color: s.project.color,
       colorName: s.project.supplierColor ? supplierColorLabel(s.project.supplierColor) : info.stock?.name,
       ...(s.project.supplierColor ? {supplierColor:s.project.supplierColor} : {}),
-      technique: s.project.technique,
+      technique: snapshotTechniqueLabel(s.project,s.price),
       quantity: s.project.quantity,
       price: s.price.price,
       problems: s.price.problems,

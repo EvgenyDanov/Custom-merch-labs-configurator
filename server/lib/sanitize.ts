@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import type { ColorOption, GlbBinding, MeshRole, Piece, Pricing, Product, SizeOption } from '../../shared/types';
+import type { ColorOption, GlbBinding, Layer, MeshRole, Piece, Pricing, Product, SizeOption } from '../../shared/types';
 import { gridProblem, sizedProduct } from '../../shared/sizing';
 import { printSafeZone } from '../../shared/printSafeZone';
 import { isDarkColor } from '../../shared/colors';
 import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
+import { effectCompatibility, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { HttpError } from './guards';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
 export const num = (v: unknown, min: number, max: number, def: number): number => {
@@ -13,6 +15,33 @@ export const num = (v: unknown, min: number, max: number, def: number): number =
 export const str = (v: unknown, max: number, def = ''): string => (typeof v === 'string' ? v.trim().slice(0, max) : def);
 export const uuid = () => crypto.randomUUID();
 export const nowIso = () => new Date().toISOString();
+
+/** Strict application settings. Never accept client-side prices or inferred inks. */
+export function sanitizeLayerApplication(raw: unknown, settings:ScreenPrintingSettings,
+  previous?: Layer['application']):NonNullable<Layer['application']> {
+  const invalid=()=>new HttpError(400,'Проверьте технологию нанесения принта.');
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw invalid();
+  const value=raw as Record<string,unknown>;
+  if(value.technique==='dtf') {
+    if(Object.keys(value).some(k=>k!=='technique'))throw invalid();
+    return {technique:'dtf'};
+  }
+  if(value.technique!=='screen'||Object.keys(value).some(k=>!['technique','technology','effects'].includes(k)))throw invalid();
+  const technology=value.technology as ScreenTechnology;
+  const old=previous?.technique==='screen'?previous:undefined;
+  if(!['plastisol','water','discharge'].includes(technology)||
+    (!settings.technologies.some(t=>t.enabled&&t.id===technology)&&old?.technology!==technology))
+    throw new HttpError(400,'Краска для этого принта недоступна.');
+  const effects=value.effects===undefined?[]:value.effects;
+  if(!Array.isArray(effects)||effects.length>16||new Set(effects).size!==effects.length||effects.some(e=>
+    typeof e!=='string'||e.length>64||(!settings.effects.some(x=>x.enabled&&x.id===e)&&!old?.effects?.includes(e))))
+    throw new HttpError(400,'Проверьте спецэффекты принта.');
+  const sorted=(effects as string[]).slice().sort();
+  const conflict=effectCompatibility(settings,technology,sorted);
+  const unchanged=old?.technology===technology&&JSON.stringify([...(old.effects??[])].sort())===JSON.stringify(sorted);
+  if(conflict&&!unchanged)throw new HttpError(422,conflict);
+  return {technique:'screen',technology,...(sorted.length?{effects:sorted}:{})};
+}
 
 export function sanitizeColors(raw: unknown): ColorOption[] {
   if (!Array.isArray(raw)) return [];

@@ -13,6 +13,7 @@ import type { DtfGroupPlan, Layer, PriceResponse, Pricing, Product, Project, Pt 
 import { pointInPolygon } from '../../shared/geometry';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from '../../shared/printSafeZone';
 import { calcPrice } from '../../shared/pricing';
+import { combinedPrintPlans, hasMixedPrintPlans, snapshotTechniqueLabel } from '../../shared/printPlanLabels';
 import { effectiveDpi, groupPrints, isPrintable, isPrintPlaced, layerExtent, sizeScale, type PrintGroup } from '../../shared/prints';
 import { printPalette } from '../../shared/colors';
 import { CUSTOM_FONT_ID, drawStyledText, TYPOGRAPHY_FONTS, type TypographyFontId } from '../../shared/textTypography';
@@ -131,6 +132,8 @@ export interface PrintFile {
   format?: string;
   /** Информация о красках из зафиксированного расчёта шелкографии. */
   screen?: NonNullable<PriceResponse['screenGroups']>[number];
+  /** План конкретного размера в смешанном заказе, для списка файлов по технологиям. */
+  mixedPlan?: DtfGroupPlan;
   /** Only supplied if a very large non-apparel layout is rasterized below 300 dpi. */
   rasterDpi?: number;
 }
@@ -429,7 +432,10 @@ async function prepare(opts: ExportOptions, pdfOnly: boolean,budget?:ArchiveBudg
   await card.render({...source,warnings:unique},sizes);
   const screenFiles=price.screenGroups!==undefined?sizes.flatMap(size=>size.prints.flatMap(p=>p.screen?
     [{file:'prints/'+p.name,group:p.screen}]:[])):undefined;
-  return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique,...(screenFiles!==undefined?{screenFiles}:{})};
+  const mixedFiles=hasMixedPrintPlans(price)?sizes.flatMap(size=>size.prints.flatMap(p=>p.mixedPlan?
+    [{file:'prints/'+p.name,technique:p.screen?'screen' as const:'dtf' as const,group:p.mixedPlan}]:[])):undefined;
+  return {prints:[...files.values()],pdf:await card.save(),preview:source.preview,warnings:unique,
+    ...(screenFiles!==undefined?{screenFiles}:{}),...(mixedFiles!==undefined?{mixedFiles}:{})};
 }
 
 // В пределах проекта индексы однозначно задают исходные слои. При градации может
@@ -451,7 +457,8 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   const imgCache = new Map<string, Image>();
 
   const textures = new Map<string, Canvas>();
-  const productionPlans=priceResp.screenGroups??priceResp.dtfGroups;
+  const productionPlans=combinedPrintPlans(priceResp);
+  const mixed=hasMixedPrintPlans(priceResp);
   const entries: {group:PrintGroup;plan?:DtfGroupPlan}[] = productionPlans===undefined
     ? groupPrints(product, project).prints.map(group=>({group}))
     : plannedGroups(product,project,productionPlans);
@@ -480,7 +487,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     const key=printKey(g,layerKey,scale,crop);
     const shared=files.get(key);
     if (shared && !texture) {
-      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{}),...(screen?{screen,palette:screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[]}: {})});
+      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{}),...(mixed&&plan?{mixedPlan:plan}:{}),...(screen?{screen,palette:screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[]}: {})});
       if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
@@ -489,7 +496,8 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
       pf.screen=screen;
       pf.palette=screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[];
     }
-    pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+pf.name;
+    if(mixed&&plan)pf.mixedPlan=plan;
+    pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+(mixed?(screen?'screen_':'dtf_'):'')+pf.name;
     if (!shared) {
       reserveArchive(budget,pf.png.length+(pf.originalPng?.length??0));
       files.set(key,pf);
@@ -527,7 +535,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   let preview: Buffer | undefined;
   if (opts.includePreview && opts.order) {
     try {
-      preview = await orderPreview(opts.order.id, product, project.color, textures, views,opts.pdfLogo);
+      preview = await orderPreview(opts.order.id, product, project.color, textures, views,opts.pdfLogo,mixed?snapshotTechniqueLabel(project,priceResp):undefined);
     } catch {
       console.warn('Не удалось собрать фото заявки №', opts.order.id);
     }
@@ -574,7 +582,8 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
         originalUpload:l.file && uploadPath(opts.uploadsDir,l.file)?'originals/uploads/'+path.basename(l.file):null});
     }
   }
-  const manifest=JSON.stringify({version:1,layers,groups:opts.price?.screenGroups??opts.price?.dtfGroups,
+  const manifest=JSON.stringify({version:1,layers,groups:opts.price?combinedPrintPlans(opts.price):undefined,
+    ...(opts.price&&hasMixedPrintPlans(opts.price)?{dtfGroups:opts.price.dtfGroups,screenGroups:opts.price.screenGroups}:{}),
     ...(opts.price?.screenGroups!==undefined?{screenPrinting:{note:'Краски и Pantone определены ориентировочно; маски форм не сформированы. Сверить оттенки с образцами и согласовать с дизайнером.'}}:{})},null,2);
   reserveArchive(archiveBudget,Buffer.byteLength(manifest));
   zip.file('originals/manifest.json',manifest);
@@ -585,7 +594,7 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
   opts={...opts,price};
   if(opts.maxArchiveBytes!==undefined&&(!Number.isSafeInteger(opts.maxArchiveBytes)||opts.maxArchiveBytes<=0))throw archiveBudgetExceeded();
   const budget=opts.maxArchiveBytes===undefined?undefined:{max:opts.maxArchiveBytes,used:0};
-  const { prints, pdf, warnings, preview, screenFiles } = await prepare(opts, false,budget);
+  const { prints, pdf, warnings, preview, screenFiles, mixedFiles } = await prepare(opts, false,budget);
   const zip = new JSZip();
   const sources=new Set<string>();
   for (const p of prints) {
@@ -607,6 +616,13 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
       groups:screenFiles},null,2);
     reserveArchive(budget,Buffer.byteLength(manifest));
     zip.file('screen-printing.json',manifest);
+  }
+  if(mixedFiles!==undefined) {
+    const manifest=JSON.stringify({version:1,
+      note:'Отдельные производственные нанесения ДТФ и шелкографии. В prints — цветные макеты; маски форм шелкографии не сформированы.',
+      groups:mixedFiles},null,2);
+    reserveArchive(budget,Buffer.byteLength(manifest));
+    zip.file('applications.json',manifest);
   }
   for(const f of sources) {
     const source=uploadPath(opts.uploadsDir,f);

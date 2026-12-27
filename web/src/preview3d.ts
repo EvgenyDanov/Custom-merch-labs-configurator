@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { GlbBinding, Layer, MeshRole, Product } from '../../shared/types';
+import type { GlbBinding, Layer, MeshRole, Product, Project } from '../../shared/types';
 import { aspectMismatch, glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
 import { drawLayerMm, onImageLoaded, textFontEpoch } from './api';
 import { TextileMap } from './textileMap';
@@ -13,6 +13,7 @@ import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
 import { StudioLighting } from './studioLighting';
+import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
 
 interface PrintZone {
   key: string;
@@ -26,6 +27,9 @@ interface PrintZone {
   lowTex: THREE.CanvasTexture;
   fullSig?: string;
   lowSig?: string;
+  effectMaterial?: EffectMaterial;
+  fullEffects?: EffectMaps;
+  lowEffects?: EffectMaps;
 }
 
 /** Описание меша загруженной модели: админка строит по нему таблицу привязки. */
@@ -68,6 +72,14 @@ export class Preview3D {
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
   private layers: Layer[] = [];
+  private effectCatalog:EffectCatalog=[];
+  private effectLegacy:Pick<Project,'technique'|'screenPrinting'>={technique:''};
+  private effectKey='';
+  private effectDarkPreview=false;
+  private readonly darkPreviewBackground=new THREE.Color(0x090d18);
+  private effectPainter=new EffectPainter();
+  private effectFullLimit=768;
+  private effectLowLimit=256;
   private safeMarginMm = 0;
   private raf = 0;
   private dirty = true;
@@ -164,9 +176,25 @@ export class Preview3D {
     this.dirty=true;
   }
 
-  private renderFrame() {
+  /** A preview-only dark studio illustrates luminescence. Snapshots always use the
+   * configured regular lighting, and the lighting settings themselves stay untouched. */
+  setEffectDarkPreview(dark:boolean){
+    if(this.effectDarkPreview===dark)return;
+    this.effectDarkPreview=dark;this.dirty=true;
+  }
+  private renderFrame(dark=this.effectDarkPreview) {
     this.lighting.syncCamera(this.camera);
-    this.renderer.render(this.scene,this.camera);
+    for(const zone of this.printZones)zone.effectMaterial?.setDark(dark);
+    if(!dark){this.renderer.render(this.scene,this.camera);return;}
+    const lamps=[this.lighting.key,this.lighting.fill,this.lighting.rim,this.lighting.oppositeKey,this.lighting.oppositeFill,this.lighting.oppositeRim,this.lighting.hemisphere];
+    const intensities=lamps.map(l=>l.intensity),environment=this.scene.environmentIntensity,background=this.scene.background;
+    try{
+      lamps.forEach(l=>{l.intensity*=.045;});this.scene.environmentIntensity*=.05;
+      this.scene.background=this.darkPreviewBackground;
+      this.renderer.render(this.scene,this.camera);
+    }finally{
+      lamps.forEach((l,i)=>{l.intensity=intensities[i];});this.scene.environmentIntensity=environment;this.scene.background=background;
+    }
   }
 
   // Метод resize теперь явно определён
@@ -474,10 +502,12 @@ export class Preview3D {
       this.garmentModel = null;
     }
     for (const zone of this.printZones) {
+      this.releaseZoneEffects(zone);
       zone.tex.dispose();
       zone.lowTex.dispose();
     }
     this.printZones = [];
+    this.effectPainter.clear();
     this.fabricMats = [];
     this.garmentMats = [];
     this.genericSurfaces.clear();
@@ -553,6 +583,22 @@ export class Preview3D {
     this.redrawTextures();
   }
 
+  /** Visual settings only. Historical projects keep per-piece effect choices. */
+  setPrintEffects(effects:EffectCatalog,legacy:Pick<Project,'technique'|'screenPrinting'>={technique:''}) {
+    const key=JSON.stringify([effects.map(e=>[e.id,e.visual]),legacy.technique,legacy.screenPrinting]);
+    if(this.effectKey===key)return;
+    this.effectKey=key;
+    this.effectCatalog=effects;
+    this.effectLegacy=legacy;
+    this.redrawTextures();
+  }
+
+  private releaseZoneEffects(zone:PrintZone) {
+    zone.effectMaterial?.dispose();zone.effectMaterial=undefined;
+    zone.fullEffects?.dispose();zone.fullEffects=undefined;
+    zone.lowEffects?.dispose();zone.lowEffects=undefined;
+  }
+
   setLayers(layers: Layer[]) {
     this.layers = layers;
     this.redrawTextures();
@@ -571,7 +617,16 @@ export class Preview3D {
     this.pending = true;
     requestAnimationFrame(() => {
       this.pending = false;
-      if (this.garmentModel) for (const zone of this.printZones) this.updateZone(zone);
+      if (this.garmentModel) {
+        // Bound total texture memory even if imported models use hundreds of print
+        // surfaces. Single/small designs retain maximum detail. No effect means zero
+        // extra textures; two packed RGBA maps per active surface only.
+        const pieces=new Set(this.layers.filter(l=>l.visible&&hasPrintEffect(effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog))).map(l=>l.pieceId));
+        const active=Math.max(1,this.printZones.filter(z=>pieces.has(z.pieceId)).length);
+        this.effectFullLimit=Math.max(32,Math.min(768,Math.floor(Math.sqrt(2_000_000/active))));
+        this.effectLowLimit=Math.max(32,Math.min(256,Math.floor(Math.sqrt(320_000/active))));
+        for (const zone of this.printZones) this.updateZone(zone);
+      }
       this.dirty = true;
     });
   }
@@ -580,9 +635,11 @@ export class Preview3D {
   private zoneSignature(zone: PrintZone): string {
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     const layers = this.layers.filter((l) => l.pieceId === zone.pieceId && l.visible);
-    const ls = layers.map((l) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography]);
+    const recipes=layers.map(l=>effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog));
+    const ls = layers.map((l,i) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography, recipes[i]]);
+    const effectLimits=recipes.some(hasPrintEffect)?[this.effectFullLimit,this.effectLowLimit]:undefined;
     const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product)) : undefined;
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, effectLimits, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -594,6 +651,7 @@ export class Preview3D {
         zone.fullSig = undefined;
       }
       zone.mat.map = zone.lowTex;
+      this.applyZoneEffects(zone,zone.lowEffects);
     } else {
       if (zone.fullSig !== sig) {
         this.drawPrintZone(zone, zone.canvas, zone.tex);
@@ -601,7 +659,16 @@ export class Preview3D {
         zone.lowSig = undefined;
       }
       zone.mat.map = zone.tex;
+      this.applyZoneEffects(zone,zone.fullEffects);
     }
+  }
+
+  private applyZoneEffects(zone:PrintZone,maps:EffectMaps|undefined) {
+    const piece=this.product?.pieces.find(p=>p.id===zone.pieceId);
+    if(maps&&piece){
+      zone.effectMaterial??=new EffectMaterial(zone.mat);
+      zone.effectMaterial.apply(maps,piece);
+    }else if(zone.effectMaterial){zone.effectMaterial.dispose();zone.effectMaterial=undefined;}
   }
 
   private drawPrintZone(zone: PrintZone, canvas: HTMLCanvasElement, tex: THREE.CanvasTexture) {
@@ -613,6 +680,7 @@ export class Preview3D {
 
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
     if (!piece) {
+      this.releaseZoneEffects(zone);
       tex.needsUpdate = true;
       return;
     }
@@ -622,16 +690,33 @@ export class Preview3D {
     ctx.scale(sx, sy);
     const textile=this.product&&forMesh(this.product,zone.key);
     if (textile && !this.calibration) this.textileMaps.get(zone.key)?.draw(ctx,textile,piece.width,piece.height);
-    if (this.calibration) this.drawCalibration(ctx, piece);
+    if (this.calibration) {this.releaseZoneEffects(zone);this.drawCalibration(ctx, piece);}
     else {
       const layers=this.layers.filter(l=>l.pieceId===zone.pieceId && l.visible);
       if (layers.length) {
         const mask=getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product));
+        const recipes=layers.filter(l=>!mask||(this.product&&!isApparel(this.product))||isPrintPlaced(piece,l))
+          .map(layer=>({layer,recipe:effectRecipeForLayer(layer,this.effectLegacy,this.effectCatalog)}));
         ctx.save();
         if (mask) ctx.clip(mask.inner,'evenodd');
-        for (const l of layers) if (!mask || (this.product&&!isApparel(this.product)) || isPrintPlaced(piece,l)) drawLayerMm(ctx,l);
+        for (const {layer,recipe} of recipes) {
+          if(recipe.fluorescent){ctx.save();ctx.filter=`saturate(${1+recipe.fluorescent*.65}) brightness(${1+recipe.fluorescent*.22})`}
+          if(recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
+          else drawLayerMm(ctx,layer);
+          if(recipe.fluorescent)ctx.restore();
+        }
         ctx.restore();
-      }
+        if(recipes.some(x=>hasPrintEffect(x.recipe))) {
+          // Auxiliary maps are at most 768px; while dragging at most 256px.
+          // They follow the same piece mask, UV mapping, layer order, and image readiness.
+          const slot=canvas===zone.lowCanvas?'lowEffects':'fullEffects';
+          const limit=slot==='lowEffects'?this.effectLowLimit:this.effectFullLimit;
+          const k=limit/Math.max(piece.width,piece.height);
+          if(zone[slot]&&(zone[slot]!.width!==Math.max(16,Math.round(piece.width*k))||zone[slot]!.height!==Math.max(16,Math.round(piece.height*k)))){zone[slot]!.dispose();zone[slot]=undefined;}
+          const maps=zone[slot]??=new EffectMaps(piece,limit,slot==='fullEffects');
+          maps.draw(this.effectPainter,piece,recipes,drawLayerMm,mask?.inner);
+        }else this.releaseZoneEffects(zone);
+      }else this.releaseZoneEffects(zone);
     }
     ctx.restore();
     tex.needsUpdate = true;
@@ -714,7 +799,7 @@ export class Preview3D {
       this.renderer.setSize(resolution, resolution, false);
       this.camera.aspect = 1;
       this.camera.updateProjectionMatrix();
-      this.renderFrame();
+      this.renderFrame(false);
       return this.renderer.domElement.toDataURL('image/png', 1.0);
     } finally {
       this.renderer.setPixelRatio(oldPixelRatio);
@@ -727,7 +812,7 @@ export class Preview3D {
 
   snapshot(): string {
     return this.withBackdrop(() => {
-      this.renderFrame();
+      this.renderFrame(false);
       return this.renderer.domElement.toDataURL('image/png');
     });
   }

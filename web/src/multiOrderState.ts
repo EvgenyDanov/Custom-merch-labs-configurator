@@ -1,3 +1,4 @@
+import { MIXED_APPLICATION_OVERLAP, isScreenLayer, printApplicationConflict } from '../../shared/printApplications';
 import { supportsScreenPrinting } from '../../shared/productMode';
 import { screenGroupsReady } from './screenPrintingClient';
 import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderTotals, PriceResponse, Product, Project } from '../../shared/types';
@@ -28,7 +29,7 @@ export interface DraftLineRequest {
   sourceProjectId?:string;
   sourceLineId?:string;
 }
-const screenLine=(line:LocalOrderLine)=>line.state.technique==='Шелкография'&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting);
+const screenLine=(line:LocalOrderLine)=>(line.state.technique==='Шелкография'||line.state.layers.some(l=>l.application?.technique==='screen'))&&(supportsScreenPrinting(line.product)||!!line.state.screenPrinting);
 export interface DraftRequest { items:DraftLineRequest[]; revision?:number }
 export type DraftTransport=(id:string|undefined,request:DraftRequest)=>Promise<MultiOrderDraftResponse>;
 
@@ -43,12 +44,18 @@ export function lineFromResponse(line:MultiOrderLine):LocalOrderLine {
 export function lineProblem(line:LocalOrderLine):string|undefined {
   if(line.state.quantity<=0)return 'Укажите количество изделий.';
   if(!line.state.layers.some(layer=>layer.visible))return 'Добавьте видимый принт.';
-  if(screenLine(line)){
+  if(screenLine(line)&&(!line.state.layers.length||line.state.layers.some(l=>l.visible&&isScreenLayer(line.state,l)))){
+    const conflict=printApplicationConflict(line.state);if(conflict)return conflict;
     const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
-    if(!screenGroupsReady(line.price?.screenGroups,sizes))return 'Дождитесь проверки видимых нанесений для шелкографии или скорректируйте макет.';
+    if(!screenGroupsReady(line.price?.screenGroups,sizes,line.state.layers.some(l=>!!l.application)))return 'Дождитесь проверки видимых нанесений для шелкографии или скорректируйте макет.';
   }
+  if(screenLine(line)&&line.state.layers.some(l=>l.visible&&!isScreenLayer(line.state,l))){
+    const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
+    if(!sizes.every(size=>line.price?.dtfGroups?.some(g=>g.size===size)))return 'Нет видимых принтов ДТФ для некоторых размеров. Переместите принты в зону нанесения.';
+  }
+  const overlap=line.price?.problems.find(p=>p.includes(MIXED_APPLICATION_OVERLAP));if(overlap)return overlap;
   if(line.price?.screenGroups || line.price?.dtfGroups) {
-    const groups=line.price.screenGroups??line.price.dtfGroups!;
+    const groups=[...(line.price.screenGroups??[]),...(line.price.dtfGroups??[])];
     const sizes=line.state.sizeQuantities?Object.entries(line.state.sizeQuantities).filter(([,n])=>n>0).map(([name])=>name):[line.state.size];
     if(!groups.length)return 'Нет принта, попадающего в область нанесения.';
     const missing=sizes.find(size=>!groups.some(group=>group.size===size));

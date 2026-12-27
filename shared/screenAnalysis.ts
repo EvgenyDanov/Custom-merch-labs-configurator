@@ -1,4 +1,5 @@
 import {prepareTonalContext,type TonalContextSpot} from './screenTonalContext';
+import {screenTechnologyAllowed} from './printApplications';
 /** Предварительное определение смесевых красок. Это не готовое цветоделение:
  *  не сокращаем картинку до заранее заданного количества цветов и не строим маски.
  *  Для RGB-книг сравнение в Lab D65, для ACB Lab — в общей системе D50; это не физические выкраски.
@@ -828,14 +829,15 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   const reviewCodes:NonNullable<ScreenAnalysis['reviewCodes']>=[];
   const issue=(code:NonNullable<ScreenAnalysis['reviewCodes']>[number],text:string)=>{reviewCodes.push(code);issues.push(text);};
   const warnings:string[]=[];
-  if(tonal)warnings.push('Растр: оттенки передаются полутонами. '+(tonal.lightHighlights?(white?'Светлые участки используют фон белой ткани. ':'Светлые участки могут использовать белую подложку. '):'')+'Число форм и краски уточнит технолог.');
+  if(tonal)warnings.push('Растр: оттенки передаются полутонами. '+(tonal.lightHighlights?(white?'Светлые участки используют фон белой ткани. ':options.technology==='plastisol'?'Светлые участки могут использовать белую подложку. ':'Светлые участки зависят от краски и ткани. '):'')+'Число форм и краски уточнит технолог.');
   if(evidence?.opaqueDarkMatte)warnings.push('Непрозрачный тёмный фон учтён как печатная краска. Возможность исключить фон уточнит технолог.');
   if(complex)issue('complex','Промежуточные оттенки требуют проверки цветоделения.');
   if(context?.overflow)issue('form-limit',`Выделено более ${MAX_DETECTED} самостоятельных плашечных оттенков; необходима ручная проверка.`);
   else if(independentOverLimit)issue('form-limit','Число самостоятельных плашечных оттенков превышает лимит форм.');
   if(clusters.length>1&&bins.length>8&&bins.every(b=>b.maxAlpha<=64))issue('alpha','Весь рисунок сильно полупрозрачный; число красок требует проверки цветоделения.');
   if(!clusters.length)return manual('Не удалось уверенно выделить видимую краску.');
-  if(options.technology!=='plastisol'&&!white)issue('technology','Водные или вытравные краски на цветной ткани требуют проверки образца.');
+  if(!screenTechnologyAllowed(options.technology,fabric))issue('technology',options.technology==='water'?'Водные краски доступны только на белых и светлых тканях; нужна проверка образца.':'Вытравка доступна только на тёмных тканях; нужна проверка образца.');
+  else if(options.technology==='discharge')warnings.push('Результат вытравки зависит от красителя ткани; оттенки ориентировочные, нужен производственный образец.');
   const book=Array.isArray(options.book)&&options.book.length<=MAX_SCREEN_INK_BOOK?options.book:[];
   // Invalid, duplicated names are not accepted ambiguously. Missing book never invents Pantone codes.
   const names=new Set<string>();
