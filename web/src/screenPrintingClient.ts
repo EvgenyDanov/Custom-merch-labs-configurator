@@ -9,7 +9,7 @@ import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 // Only the public, deliberately small part of the server settings is sent here.
 export type ScreenTechnologyId='plastisol'|'water'|'discharge';
 export interface ScreenEquipment {widthMm:number;heightMm:number}
-export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];visual?:ScreenEffectVisual;}
+export interface ScreenPublicEffect {id:string;label:string;description?:string;enabled:boolean;technologies?:ScreenTechnologyId[];incompatibleWith?:string[];visual?:ScreenEffectVisual;familyId?:string;familyName?:string;variantName?:string;}
 export interface ScreenPublicSettings {
   enabled:boolean;
   equipment:ScreenEquipment;
@@ -82,11 +82,55 @@ export function screenSmallRunWarning(quantity:number, minimum:number, groups:re
 export function screenLimitText(equipment:ScreenEquipment):string {
   return `Максимум для шелкографии: ${equipment.widthMm/10} × ${equipment.heightMm/10} см (ширина × высота с учётом поворота).`;
 }
+/**
+ * A variant remains an independently priced/stored effect ID. Its family is
+ * only the customer's grouping. Legacy foil IDs work before config loads,
+ * and custom colors are grouped through the server's family metadata.
+ */
+export function screenEffectFamilyId(effects:readonly ScreenPublicEffect[],id:string):string|undefined {
+  return effects.find(effect=>effect.id===id)?.familyId??(id==='foil'||id==='foil-silver'?'foil':undefined);
+}
+function displayEffect(effect:ScreenPublicEffect):ScreenPublicEffect {
+  if(effect.familyId||!(effect.id==='foil'||effect.id==='foil-silver'))return effect;
+  return {...effect,familyId:'foil',familyName:'Фольга',variantName:effect.id==='foil'?'Золото':'Серебро'};
+}
+export type ScreenEffectDisplayGroup={kind:'single';effect:ScreenPublicEffect}|{kind:'family';id:string;name:string;variants:ScreenPublicEffect[]};
+/** Preserve server order and any selected historical ID, including disabled
+ * variants; do not silently substitute another color after a catalog change. */
+export function screenEffectDisplayGroups(catalog:readonly ScreenPublicEffect[],chosen:readonly string[]):ScreenEffectDisplayGroup[] {
+  const effects=catalog.filter(effect=>effect.enabled||chosen.includes(effect.id)).map(displayEffect);
+  for(const id of chosen)if(!effects.some(e=>e.id===id))effects.push(displayEffect({id,label:id,enabled:false}));
+  const groups:ScreenEffectDisplayGroup[]=[];
+  const families=new Map<string,Extract<ScreenEffectDisplayGroup,{kind:'family'}>>();
+  for(const effect of effects){
+    if(!effect.familyId){groups.push({kind:'single',effect});continue;}
+    const current=families.get(effect.familyId);
+    if(current){current.variants.push(effect);continue;}
+    const family={kind:'family' as const,id:effect.familyId,name:effect.familyName??effect.label,variants:[effect]};
+    groups.push(family);families.set(family.id,family);
+  }
+  return groups;
+}
+/** Remove a family's old variant(s) before checking a replacement. This
+ * preserves independently selected other effects, while ensuring only one
+ * variant counts as a physical/priced effect. */
+export function chooseScreenEffectVariant(catalog:readonly ScreenPublicEffect[],chosen:readonly string[],technology:ScreenTechnologyId,family:string,id?:string):
+  {ok:true;effects:string[]}|{ok:false;reason:string} {
+  const rest=[...new Set(chosen)].filter(other=>screenEffectFamilyId(catalog,other)!==family);
+  if(id===undefined)return {ok:true,effects:rest.sort()};
+  if(screenEffectFamilyId(catalog,id)!==family)return {ok:false,reason:'Этот вариант не относится к выбранному спецэффекту.'};
+  const reason=screenEffectProblem(catalog,id,technology,rest);
+  if(reason)return {ok:false,reason};
+  if(rest.length>=16)return {ok:false,reason:'Можно выбрать не более 16 спецэффектов.'};
+  return {ok:true,effects:[...rest,id].sort()};
+}
 /** Check both directions: the admin may mark an incompatibility on either effect. */
 export function screenEffectProblem(effects:readonly ScreenPublicEffect[],id:string,technology:ScreenTechnologyId,chosen:readonly string[]):string|null {
   const effect=effects.find(e=>e.id===id);
   if(!effect?.enabled)return 'Эффект недоступен.';
   if(effect.technologies&&!effect.technologies.includes(technology))return 'Несовместим с выбранной краской.';
+  const family=screenEffectFamilyId(effects,id);
+  if(family&&chosen.some(other=>other!==id&&screenEffectFamilyId(effects,other)===family))return 'Выберите только один цвет или вариант этого спецэффекта.';
   const conflict=chosen.find(other=>other!==id&&(effect.incompatibleWith?.includes(other)||effects.find(e=>e.id===other)?.incompatibleWith?.includes(id)));
   return conflict?'Несовместим с эффектом «'+(effects.find(e=>e.id===conflict)?.label??conflict)+'».':null;
 }

@@ -122,6 +122,7 @@ export interface Pattern {
 }
 
 /** Per-print choice. Absent in older designs: use project-level legacy settings. */
+/** Effect IDs identify effective choices, including the stable IDs of color variants. */
 export type PrintApplication = { technique: 'dtf' } | { technique: 'screen'; technology: import('./screenSettings').ScreenTechnology; effects?: string[] };
 
 export interface Layer {

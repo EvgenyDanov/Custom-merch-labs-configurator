@@ -133,3 +133,47 @@ test('Mixed per-print selections survive multi-order state and hard overlap disa
   line.price={...price,problems:[],screenGroups:[]};
   assert.equal(lineProblem(line),undefined); // a hidden screen print must not block visible DTF.
 });
+
+test('foil is one effect UI family; switching colors replaces only the selected variant ID',async()=>{
+  const {screenEffectDisplayGroups,chooseScreenEffectVariant,screenEffectProblem}=await import('../../web/src/screenPrintingClient');
+  type Effect=import('../../web/src/screenPrintingClient').ScreenPublicEffect;
+  const effects:Effect[]=[
+    {id:'puff',label:'Пафф',enabled:true},
+    {id:'foil',label:'Фольга · Золото',familyId:'foil',familyName:'Фольга',variantName:'Золото',enabled:true},
+    {id:'foil-silver',label:'Фольга · Серебро',familyId:'foil',familyName:'Фольга',variantName:'Серебро',enabled:true,technologies:['plastisol']},
+    {id:'glow',label:'Люминофор',enabled:true},
+    {id:'foil-bronze',label:'Фольга · Бронза',familyId:'foil',familyName:'Фольга',variantName:'Бронза',enabled:true,incompatibleWith:['puff']},
+    {id:'foil-disabled',label:'Старая фольга',familyId:'foil',familyName:'Фольга',variantName:'Старая',enabled:false}
+  ];
+  const grouped=screenEffectDisplayGroups(effects,['foil']);
+  assert.deepEqual(grouped.map(g=>g.kind==='family'?g.id:g.effect.id),['puff','foil','glow']);
+  const family=grouped.find(g=>g.kind==='family');
+  assert.ok(family&&family.kind==='family');
+  assert.deepEqual(family.variants.map(v=>v.id),['foil','foil-silver','foil-bronze']);
+  const original=['foil','puff'];
+  assert.deepEqual(chooseScreenEffectVariant(effects,original,'plastisol','foil','foil-silver'),{ok:true,effects:['foil-silver','puff']});
+  assert.deepEqual(original,['foil','puff']);
+  assert.deepEqual(chooseScreenEffectVariant(effects,original,'plastisol','foil','foil'),{ok:true,effects:['foil','puff']});
+  const badInk=chooseScreenEffectVariant(effects,original,'water','foil','foil-silver');
+  assert.equal(badInk.ok,false);
+  const conflict=chooseScreenEffectVariant(effects,original,'plastisol','foil','foil-bronze');
+  assert.equal(conflict.ok,false);
+  assert.match(screenEffectProblem(effects,'foil','plastisol',['foil','foil-silver'])!,/один/);
+  assert.deepEqual(chooseScreenEffectVariant(effects,['puff','foil','foil-silver'],'plastisol','foil','foil-silver'),{ok:true,effects:['foil-silver','puff']});
+  assert.deepEqual(chooseScreenEffectVariant(effects,['puff','foil','foil-silver'],'plastisol','foil'),{ok:true,effects:['puff']});
+  const historic=screenEffectDisplayGroups(effects,['foil-disabled']).find(g=>g.kind==='family');
+  assert.ok(historic&&historic.kind==='family'&&historic.variants.some(v=>v.id==='foil-disabled'&&!v.enabled));
+});
+
+test('legacy foil IDs are grouped even without public family metadata',async()=>{
+  const {screenEffectDisplayGroups,chooseScreenEffectVariant}=await import('../../web/src/screenPrintingClient');
+  const effects=[{id:'foil',label:'Фольга · золото',enabled:true},{id:'foil-silver',label:'Фольга · серебро',enabled:true}];
+  const grouped=screenEffectDisplayGroups(effects,['foil-silver']);
+  assert.equal(grouped.length,1);
+  assert.equal(grouped[0].kind,'family');
+  assert.deepEqual(chooseScreenEffectVariant(effects,['foil-silver','glow'],'plastisol','foil','foil'),{ok:true,effects:['foil','glow']});
+  // The missing catalog must not discard a historical selection.
+  const unknown=screenEffectDisplayGroups([],['foil-silver']);
+  assert.equal(unknown[0].kind,'family');
+  assert.deepEqual(chooseScreenEffectVariant([],['foil-silver','glow'],'plastisol','foil'),{ok:true,effects:['glow']});
+});

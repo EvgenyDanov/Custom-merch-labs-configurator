@@ -121,7 +121,7 @@
 .screen-settings .screen-effect-sample:is([data-kind=puff],[data-kind=high-density])>span {
   text-shadow:0 var(--effect-depth) var(--effect-depth) #000b,0 -1px 1px #fff9,1px 0 1px #1119;
 }
-.screen-settings .screen-effect-sample[data-kind=glow]>span {color:color-mix(in srgb,var(--effect-tint),#7aff8d 40%);text-shadow:0 0 var(--effect-glow) currentColor;}
+.screen-settings .screen-effect-sample[data-kind=glow]>span {color:color-mix(in srgb,#00c997 calc(var(--effect-intensity) * 100%),#243a34);text-shadow:0 0 var(--effect-glow) currentColor;}
 .screen-settings .screen-effect-sample[data-kind=fluorescent]>span {color:color-mix(in srgb,var(--effect-tint),#c2ff48 50%);text-shadow:0 0 calc(var(--effect-glow) * .3) currentColor;}
 .screen-settings .screen-effect-pricing[open]>.screen-fields-grid {padding-top:12px;}
 @media(max-width:620px){
@@ -134,3 +134,16 @@
 }
 .screen-settings .screen-effect-heading small {overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
 @media(prefers-reduced-motion:reduce){.screen-settings .screen-effect-header::after {transition:none;}}
+.screen-settings .screen-effect-variants {display:grid;min-width:0;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;}
+.screen-settings .screen-effect-variant-list {display:grid;min-width:0;gap:8px;}
+.screen-settings .screen-effect-variant-card {background:var(--canvas-bg);border-radius:9px;border:1px solid var(--line);min-width:0;}
+.screen-settings .screen-effect-variant-summary {display:flex;align-items:center;gap:9px;padding:8px;cursor:pointer;list-style:none;}
+.screen-settings .screen-effect-variant-summary::-webkit-details-marker {display:none;}
+.screen-settings .screen-effect-variant-summary::after {content:'›';font-size:20px;align-self:center;color:var(--muted);}
+.screen-settings .screen-effect-variant-card[open]>.screen-effect-variant-summary::after {transform:rotate(90deg);}
+.screen-settings .screen-effect-variant-summary .screen-effect-sample {width:38px;height:38px;}
+.screen-settings .screen-effect-variant-summary .screen-effect-sample>span {font-size:17px;}
+.screen-settings .screen-effect-variant-body {display:grid;gap:12px;padding:12px;border-top:1px solid var(--line);min-width:0;}
+.screen-settings .screen-effect-variant-fields,.screen-settings .screen-effect-variant-pricing {display:grid;gap:10px;min-width:0;padding-top:10px;}
+.screen-settings .screen-effect-variant-fields+.screen-effect-variant-fields {border-top:1px solid var(--line);}
+.screen-settings .screen-effect-variant-summary .screen-effect-badge[hidden] {display:none;}

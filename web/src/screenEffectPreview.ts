@@ -10,6 +10,17 @@ const NOTHING: EffectRecipe = {surface:[0,0,0,0],accent:[0,0,0,0]};
 const unit=(n:number)=>Math.min(1,Math.max(0,Number.isFinite(n)?n:0));
 const q=(n:number)=>Math.round(unit(n)*255);
 
+/** Phosphor emission is fixed turquoise, not the source RGB. Input is linear
+ * RGB (CanvasTexture has SRGBColorSpace). Perceptual L* weights grayscale tones;
+ * the chroma penalty makes saturated colors emit less than near-white areas. */
+export const PHOSPHOR_HEX='#00c997';
+export function phosphorEmissionWeight(rgb:readonly [number,number,number]):number {
+  const color=rgb.map(unit),y=.2126*color[0]+.7152*color[1]+.0722*color[2];
+  const light=unit(y>.008856?1.16*Math.cbrt(y)-.16:9.033*y);
+  const high=Math.max(...color),chroma=high-Math.min(...color);
+  return Math.pow(light,1.3)*(1-.42*unit(chroma/(high+.08)));
+}
+
 /** Packed non-color data, intentionally independent of production colors or tariffs.
  * Surface = premultiplied roughness, metalness, print strength, foam; accent = relief,
  * emission, glitter, retroreflection. Zero everywhere outside the visible artwork. */
@@ -19,7 +30,7 @@ export function combinePrintEffects(visuals: readonly ScreenEffectVisual[]): Eff
   const strength=Math.max(...active.map(v=>unit(v.intensity)));
   const rough=Math.min(...active.map(v=>unit(v.roughness)));
   const max=(f:(v:ScreenEffectVisual)=>number)=>Math.max(0,...active.map(v=>unit(f(v))*unit(v.intensity)));
-  const tint=active.filter(v=>v.color&&/^#[a-f\d]{6}$/i.test(v.color)).sort((a,b)=>b.intensity-a.intensity)[0];
+  const tint=active.filter(v=>v.kind!=='glow'&&v.color&&/^#[a-f\d]{6}$/i.test(v.color)).sort((a,b)=>b.intensity-a.intensity)[0];
   return {
     surface:[q(rough*strength),q(max(v=>v.kind==='foil'?1:v.kind==='metallic'?.83:v.kind==='glitter'?.48:0)),q(strength),q(max(v=>v.kind==='puff'?v.relief:0))],
     accent:[q(max(v=>v.relief)),q(max(v=>v.kind==='glow'?1:0)),q(max(v=>v.kind==='glitter'?1:0)),q(max(v=>v.kind==='reflective'?1:0))],
@@ -71,8 +82,7 @@ export class EffectPainter {
     const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,box.w,box.h);
     ctx.save();ctx.translate(-box.x,-box.y);ctx.scale(w/piece.width,h/piece.height);
-    if(clip)ctx.clip(clip,'evenodd');
-    draw(ctx,layer);ctx.restore();
+    try{if(clip)ctx.clip(clip,'evenodd');draw(ctx,layer);}finally{ctx.restore();}
     return {box,canvas,ctx};
   }
   tint(ctx:CanvasRenderingContext2D,layer:Layer,piece:PieceSize,w:number,h:number,draw:Draw,tint:NonNullable<EffectRecipe['tint']>) {
@@ -159,8 +169,10 @@ uniform sampler2D cmlEffectSurface;
 uniform sampler2D cmlEffectAccent;
 uniform vec2 cmlEffectTexel;
 uniform vec2 cmlEffectSize;
+uniform bool cmlEffectActive;
 uniform bool cmlEffectRelief;
 uniform bool cmlEffectDark;
+vec3 cmlNormalize(vec3 v,vec3 fallback){float len2=dot(v,v);return len2>1.e-12?v*inversesqrt(len2):fallback;}
 float cmlRandom(vec2 p) { return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 float cmlHeight(vec2 p) {
   vec2 d=cmlEffectTexel*2.65;
@@ -172,24 +184,34 @@ vec3 cmlReliefNormal(vec3 pos,vec3 n,float h,float faceDir) {
   float det=dot(dx,r1)*faceDir;
   vec2 slope=vec2(dFdx(h),dFdy(h));
   if(abs(det)<1e-8)return n;
-  return normalize(abs(det)*n-sign(det)*(slope.x*r1+slope.y*r2));
+  return cmlNormalize(abs(det)*n-sign(det)*(slope.x*r1+slope.y*r2),n);
 }
 `;
 const sampleEffects=`
-vec4 cmlSurface=texture2D(cmlEffectSurface,vMapUv);
-vec4 cmlAccent=texture2D(cmlEffectAccent,vMapUv);
-float cmlStrength=cmlSurface.b;
-vec2 cmlCell=floor(vMapUv*cmlEffectSize*1.35);
-float cmlFlake=cmlRandom(cmlCell);
-float cmlGlint=cmlAccent.b*smoothstep(.72,.93,cmlFlake);
+vec3 cmlSourceColor=diffuseColor.rgb;
+vec4 cmlSurface=vec4(0.);
+vec4 cmlAccent=vec4(0.);
+float cmlStrength=0.;
+vec2 cmlCell=vec2(0.);
+float cmlGlint=0.;
+if(cmlEffectActive){
+cmlSurface=texture2D(cmlEffectSurface,vMapUv);
+cmlAccent=texture2D(cmlEffectAccent,vMapUv);
+cmlStrength=cmlSurface.b;
+cmlCell=floor(vMapUv*cmlEffectSize*1.35);
+cmlGlint=cmlAccent.b*smoothstep(.72,.93,cmlRandom(cmlCell));
+if(cmlStrength>0.){
 roughnessFactor=clamp(roughnessFactor*(1.-cmlStrength)+cmlSurface.r,0.045,1.);
 roughnessFactor=mix(roughnessFactor,.065,cmlGlint);
 metalnessFactor=clamp(metalnessFactor*(1.-cmlStrength)+cmlSurface.g,0.,1.);
 metalnessFactor=max(metalnessFactor,cmlGlint*.96);
+}
+}
 `;
 const normalEffects=`
 // Coating smooths textile weave, while leaving large model folds intact.
-normal=normalize(mix(normal,nonPerturbedNormal,cmlStrength*(.78-.38*cmlSurface.a)));
+if(cmlEffectActive){
+if(cmlStrength>0.)normal=cmlNormalize(mix(normal,nonPerturbedNormal,cmlStrength*(.78-.38*cmlSurface.a)),normal);
 if(cmlEffectRelief){
   vec2 mm=vMapUv*cmlEffectSize;
   float foam=sin(mm.x*2.8+2.*sin(mm.y*1.7+sin(mm.x*.9)))*sin(mm.y*3.1+2.*sin(mm.x*1.3));
@@ -197,44 +219,80 @@ if(cmlEffectRelief){
   float height=(cmlAccent.r*.75+softHeight*.25)*.68+cmlSurface.a*foam*.012;
   // Inner contact shadow reads as a curved edge even at overview resolution.
   float foamEdge=cmlSurface.a*(1.-saturate(cmlAccent.r/max(cmlSurface.a,.001)));
-  diffuseColor.rgb*=1.-.22*foamEdge-.14*saturate((cmlAccent.r-softHeight)*4.);
+  if(cmlStrength>0.)diffuseColor.rgb*=1.-.22*foamEdge-.14*saturate((cmlAccent.r-softHeight)*4.);
   vec3 raised=cmlReliefNormal(-vViewPosition,normal,height,faceDirection);
-  normal=normalize(mix(normal,raised,smoothstep(0.,.20,cmlStrength)));
+  if(cmlStrength>0.)normal=cmlNormalize(mix(normal,raised,smoothstep(0.,.20,cmlStrength)),normal);
+}
 }
 `;
 const lightEffects=`
+if(cmlEffectActive && cmlStrength>0.){
 #ifdef USE_SPECULAR
 float cmlPolish=cmlStrength*(.38+.62*(1.-roughnessFactor));
 material.specularColor=mix(material.specularColor,vec3(.055),cmlPolish);
 material.specularF90=mix(material.specularF90,1.,cmlPolish);
 material.specularColorBlended=mix(material.specularColor,diffuseColor.rgb,metalnessFactor);
 #endif
-#ifdef USE_RETROREFLECTION
-material.retroreflectivity=cmlAccent.a;
+// Microspheres return incident light toward its source. Use the actual studio
+// directions (not a globally shiny/retroreflective fabric, not self-emission).
+// Native USE_RETROREFLECTION would change the shader program for the entire mesh.
+#if NUM_DIR_LIGHTS > 0
+if(cmlAccent.a>0.){
+  vec3 cmlView=cmlNormalize(vViewPosition,normal);
+  vec3 cmlReturn=vec3(0.);
+  for(int cmlLamp=0;cmlLamp<NUM_DIR_LIGHTS;cmlLamp++){
+    vec3 dir=directionalLights[cmlLamp].direction;
+    float aligned=pow(saturate(dot(cmlView,dir)),8.);
+    float incident=saturate(dot(normal,dir));
+    cmlReturn=max(cmlReturn,directionalLights[cmlLamp].color*aligned*(.15+.85*incident));
+  }
+  totalEmissiveRadiance+=mix(vec3(.74),diffuseColor.rgb,.28)*cmlReturn*cmlAccent.a*1.7;
+}
 #endif
-// Approximate photoluminescence/fluorescence, not a measured physical luminance.
-totalEmissiveRadiance+=diffuseColor.rgb*cmlAccent.g*.85;
+// Source color encodes phosphor coverage, not the emission hue. A white
+// mark emits most, gray less, saturated colors are weighted by lightness and
+// chroma, and black does not emit. The model uses the same fixed turquoise
+// emission as the sample photo; in daylight original ink hue is preserved.
+if(cmlAccent.g>0.){
+  vec3 src=clamp(cmlSourceColor,0.,1.);
+  float y=dot(src,vec3(.2126,.7152,.0722));
+  float light=clamp(y>.008856?1.16*pow(y,1./3.)-.16:9.033*y,0.,1.);
+  float peak=max(src.r,max(src.g,src.b));
+  float chroma=peak-min(src.r,min(src.g,src.b));
+  float weight=pow(light,1.3)*(1.-.42*clamp(chroma/(peak+.08),0.,1.));
+  // #00c997 converted to linear RGB. Intensity remains the admin's recipe value.
+  totalEmissiveRadiance+=vec3(0.,.584,.309)*weight*cmlAccent.g*(cmlEffectDark?1.85:.025);
+}
 // Tiny stationary glitter flecks catch the light; no animated noise or extra frame loop.
-float cmlAngle=saturate(dot(normal,normalize(vViewPosition)));
+float cmlAngle=saturate(dot(normal,cmlNormalize(vViewPosition,normal)));
 float cmlSparkle=pow(saturate(1.-abs(cmlAngle-cmlRandom(cmlCell+vec2(7.,13.)))*5.),5.);
 if(!cmlEffectDark)totalEmissiveRadiance+=vec3(.42)*cmlGlint*cmlSparkle;
+}
 `;
 
+/** One controller per physical print-zone material for the lifetime of that
+ * material. Three r187 caches programs per Material and keeps the last uniforms
+ * dictionary when returning to an older variant. Removing/reinstalling a hook
+ * (or toggling the native retroreflectivity define) can therefore leave a cached
+ * shader pointing to stale/null samplers. All variants must share the same live
+ * uniform objects. Disable via a uniform instead, dropping the maps immediately. */
 export class EffectMaterial {
-  private enabled=false;
-  private previousCompile:THREE.Material['onBeforeCompile'];
-  private previousKey:THREE.Material['customProgramCacheKey'];
-  private previousRetro:number;
-  private uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectRelief:{value:false},cmlEffectDark:{value:false}};
-  constructor(private mat:THREE.MeshPhysicalMaterial){
-    this.previousCompile=mat.onBeforeCompile;this.previousKey=mat.customProgramCacheKey;this.previousRetro=mat.retroreflectivity;
+  private installed=false;
+  private readonly previousCompile:THREE.Material['onBeforeCompile'];
+  private readonly previousKey:THREE.Material['customProgramCacheKey'];
+  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false}};
+  constructor(private readonly mat:THREE.MeshPhysicalMaterial){
+    this.previousCompile=mat.onBeforeCompile;this.previousKey=mat.customProgramCacheKey;
   }
   apply(maps:EffectMaps,piece:PieceSize){
     const u=this.uniforms;u.cmlEffectSurface.value=maps.surface;u.cmlEffectAccent.value=maps.accent;
-    u.cmlEffectTexel.value.set(1/maps.width,1/maps.height);u.cmlEffectSize.value.set(piece.width,piece.height);u.cmlEffectRelief.value=maps.hasRelief;
-    if(!this.enabled){
-      this.enabled=true;
+    u.cmlEffectTexel.value.set(1/maps.width,1/maps.height);u.cmlEffectSize.value.set(piece.width,piece.height);u.cmlEffectRelief.value=maps.hasRelief;u.cmlEffectActive.value=true;
+    if(!this.installed){
+      this.installed=true;
       const old=this.previousCompile,key=this.previousKey.call(this.mat);
+      // Invalidate pre-effect program variants exactly once. Disposing a Three
+      // material releases renderer cache entries, not the mesh or its textures.
+      this.mat.dispose();
       this.mat.onBeforeCompile=(shader,renderer)=>{
         old.call(this.mat,shader,renderer);Object.assign(shader.uniforms,u);
         shader.fragmentShader=shader.fragmentShader
@@ -243,15 +301,19 @@ export class EffectMaterial {
           .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+normalEffects)
           .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects);
       };
-      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v1';this.mat.needsUpdate=true;
+      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v2';this.mat.needsUpdate=true;
     }
-    this.mat.retroreflectivity=maps.hasRetro?1:this.previousRetro;
   }
   setDark(dark:boolean){this.uniforms.cmlEffectDark.value=dark;}
-  dispose(){
-    if(!this.enabled)return;
-    this.enabled=false;
-    this.mat.onBeforeCompile=this.previousCompile;this.mat.customProgramCacheKey=this.previousKey;this.mat.retroreflectivity=this.previousRetro;this.mat.needsUpdate=true;
+  deactivate(){
+    this.uniforms.cmlEffectActive.value=false;this.uniforms.cmlEffectRelief.value=false;
     this.uniforms.cmlEffectSurface.value=this.uniforms.cmlEffectAccent.value=null;
+  }
+  dispose(){
+    this.deactivate();
+    if(!this.installed)return;
+    this.installed=false;
+    this.mat.onBeforeCompile=this.previousCompile;this.mat.customProgramCacheKey=this.previousKey;
+    this.mat.dispose();this.mat.needsUpdate=true;
   }
 }

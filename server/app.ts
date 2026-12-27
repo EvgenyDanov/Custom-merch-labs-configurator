@@ -22,7 +22,7 @@ import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
 import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
-import { SCREEN_NAME, getScreenEffectVisual } from '../shared/screenSettings';
+import { SCREEN_NAME, getScreenEffectVisual, screenEffectChoices } from '../shared/screenSettings';
 import { layerApplication, printApplicationConflict } from '../shared/printApplications';
 import { seedScreenBooks } from './lib/screenBookSeed';
 import { getScreenSettings, saveScreenSettings, screenEnabledFor, ScreenQuoteEngine, screenProjectTechnique, normalizeScreenProject, screenPrintsPresent, isScreenProject, screenWorkBudget, verifyScreenSources } from './lib/screenQuote';
@@ -419,7 +419,7 @@ export function createApp(opts: AppOptions) {
     const s=getScreenSettings(db);
     res.json({enabled:s.technologies.some(t=>t.enabled),equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,minQty:s.minQty,
       technologies:s.technologies.map(({id,name,enabled})=>({id,label:name,name,enabled})),
-      effects:s.effects.map(effect=>{const {id,name,description,enabled,technologies,incompatibleWith}=effect;return {id,label:name,name,description,enabled,technologies,incompatibleWith,visual:getScreenEffectVisual(effect)};})});
+      effects:screenEffectChoices(s).map(effect=>{const {id,name,description,enabled,technologies,incompatibleWith,familyId,familyName,variantName}=effect;return {id,label:name,name,description,enabled,technologies,incompatibleWith,familyId,familyName,variantName,visual:getScreenEffectVisual(effect)};})});
   });
   // Recommendation is a separate, bounded request. Ordinary DTF price polling
   // never invokes the color engine. Resolve pinned saved versions when provided.

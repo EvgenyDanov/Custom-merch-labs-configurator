@@ -1,7 +1,7 @@
 import ClipperLib from 'clipper-lib';
 import type { DtfGroupPlan, Layer, PriceLine, PriceResponse, Pricing, Product, Project, Pt } from './types';
 import type { ScreenAnalysis } from './screenAnalysis';
-import { effectCompatibility, type ScreenFormat, type ScreenPrintingSettings, type ScreenTechnology } from './screenSettings';
+import { effectCompatibility, screenEffectChoice, type ScreenFormat, type ScreenPrintingSettings, type ScreenTechnology } from './screenSettings';
 import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
 import { isApparel, sizeMode, supportsScreenPrinting } from './productMode';
@@ -216,7 +216,7 @@ export function planScreenGroups(product:Product,project:Project,settings:Screen
         if(!format)result.problems.push(prefix+`Нанесение «${label}» не помещается в доступные форматы шелкографии.`);
         result.groups.push({size:row.project.size,pieceId:piece.id,label,quantity:row.count,technology,effects:effects.slice(),
           technologyName:settings.technologies.find(t=>t.id===technology)?.name??technology,
-          effectNames:effects.map(id=>settings.effects.find(e=>e.id===id)?.name??id),
+          effectNames:effects.map(id=>screenEffectChoice(settings,id)?.name??id),
           layerIds:members.map(m=>m.layer.id),layerIndices:members.map(m=>m.index),members:members.map(m=>m.member),
           x0:g.x0,y0:g.y0,x1:g.x1,y1:g.y1,widthMm:width(g)*scale,heightMm:height(g)*scale,
           ...(format?{format:format.name,formatId:format.id}:{})});
@@ -248,8 +248,8 @@ function tariffParts(settings:ScreenPrintingSettings,input:TariffInput):({ok:tru
   const effectIds=[...new Set(input.effects??[])];
   const incompatible=effectCompatibility(settings,input.technology,effectIds);
   if(incompatible)return {ok:false,reason:incompatible};
-  const effects=effectIds.map(id=>settings.effects.find(e=>e.id===id&&e.enabled));
-  if(effects.some(e=>!e?.autoQuote))return {ok:false,reason:'Стоимость выбранного спецэффекта уточнит менеджер.'};
+  const effects=effectIds.map(id=>screenEffectChoice(settings,id));
+  if(effects.some(e=>!e?.enabled||!e.autoQuote))return {ok:false,reason:'Стоимость выбранного спецэффекта уточнит менеджер.'};
   const selected=effects.filter((e):e is NonNullable<typeof e>=>!!e);
   const physicalForms=input.forms+selected.reduce((sum,e)=>sum+e.extraForms,0);
   if(!Number.isInteger(input.forms)||input.forms<1||physicalForms>settings.maxForms)return {ok:false,reason:`Нужно ${physicalForms} форм, оборудование допускает не более ${settings.maxForms}.`};

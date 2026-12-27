@@ -43,7 +43,7 @@ export function defaultScreenEffectVisual(id:string):ScreenEffectVisual {
     case 'foil-silver':return {kind:'foil',color:'#d0d5df',intensity:.90,roughness:.16,relief:0};
     case 'puff':return {kind:'puff',intensity:.85,roughness:.65,relief:.78};
     case 'glitter':return {kind:'glitter',intensity:.85,roughness:.34,relief:.15};
-    case 'glow':return {kind:'glow',intensity:.70,roughness:.55,relief:0};
+    case 'glow':return {kind:'glow',color:'#b7ef86',intensity:.70,roughness:.55,relief:0};
     case 'fluorescent':return {kind:'fluorescent',intensity:.70,roughness:.5,relief:0};
     case 'metallic':return {kind:'metallic',intensity:.78,roughness:.3,relief:0};
     case 'high-density':return {kind:'high-density',intensity:.82,roughness:.45,relief:.9};
@@ -54,6 +54,22 @@ export function defaultScreenEffectVisual(id:string):ScreenEffectVisual {
 }
 export function getScreenEffectVisual(effect:Pick<ScreenEffectSetting,'id'|'visual'>):ScreenEffectVisual {
   return {...(effect.visual??defaultScreenEffectVisual(effect.id))};
+}
+/** A choice within one effect. IDs are stable selection IDs used by existing projects. */
+export type ScreenEffectVariantVisual=Omit<Partial<ScreenEffectVisual>,'color'> & {color?:string|null};
+export interface ScreenEffectVariant {
+  id:string;
+  name:string;
+  description?:string;
+  enabled?:boolean;
+  autoQuote?:boolean;
+  tariffExtraColors?:number;
+  extraForms?:number;
+  perPrintRub?:number;
+  percent?:number;
+  technologies?:ScreenTechnology[];
+  incompatibleWith?:string[];
+  visual?:ScreenEffectVariantVisual;
 }
 export interface ScreenEffectSetting {
   id: string;
@@ -75,6 +91,8 @@ export interface ScreenEffectSetting {
   technologies?: ScreenTechnology[];
   /** Конфликтующие эффекты: запрет симметричен, независимо от стороны записи. */
   incompatibleWith?: string[];
+  /** Цветовые варианты одного спецэффекта; цены по умолчанию наследуются. */
+  variants?:ScreenEffectVariant[];
 }
 export interface ScreenPrintingSettings {
   /** @deprecated Legacy field retained in saved settings; availability is per product. */
@@ -96,6 +114,27 @@ export interface ScreenPrintingSettings {
   recommendMinSavingsRub: number;
   technologies: ScreenTechnologySetting[];
   effects: ScreenEffectSetting[];
+}
+
+export type ScreenEffectChoice=Omit<ScreenEffectSetting,'variants'> & {familyId?:string;familyName?:string;variantName?:string};
+export function screenEffectChoices(settings:Pick<ScreenPrintingSettings,'effects'>):ScreenEffectChoice[] {
+  return settings.effects.flatMap(effect=>{
+    const {variants,...base}=effect;
+    if(!variants?.length)return [base];
+    return variants.map(variant=>{
+      const {id,name,description,visual,enabled,...overrides}=variant;
+      const {color,...visualOverrides}=visual??{};
+      const effectiveVisual={...getScreenEffectVisual(base),...visualOverrides};
+      if(color===null)delete effectiveVisual.color;
+      else if(color!==undefined)effectiveVisual.color=color;
+      return {...base,...overrides,id,name:`${base.name} · ${name}`,description:description??base.description,
+        enabled:base.enabled&&enabled!==false,visual:effectiveVisual,
+        familyId:base.id,familyName:base.name,variantName:name};
+    });
+  });
+}
+export function screenEffectChoice(settings:Pick<ScreenPrintingSettings,'effects'>,id:string):ScreenEffectChoice|undefined {
+  return screenEffectChoices(settings).find(effect=>effect.id===id);
 }
 
 /** Совместимость с проверенным действующим калькулятором Custom Merch. */
@@ -123,11 +162,11 @@ export function defaultScreenSettings(): ScreenPrintingSettings {
     // Не обещаем автоматическую цену до настройки и подтверждения администратором.
     effects:[
       ['puff','Пафф','Вспененный объёмный принт'], ['glitter','Глиттер','Мерцающие частицы'],
-      ['glow','Люминофор','Свечение в темноте'], ['foil','Фольга · золото','Золотистая отражающая поверхность'],
+      ['glow','Люминофор','Свечение в темноте'], ['foil','Фольга','Металлическая отражающая поверхность'],
       ['fluorescent','Флуоресцентные краски','Яркие неоновые оттенки'], ['metallic','Металлик','Металлический блеск'],
       ['high-density','Объёмная печать','Выраженный рельеф'], ['gel','Гель','Глянцевая поверхность'],
-      ['reflective','Светоотражение','Отражение направленного света'], ['foil-silver','Фольга · серебро','Серебристая отражающая поверхность'],
-    ].map(([id,name,description])=>({id,name,description,enabled:true,autoQuote:false,tariffExtraColors:1,extraForms:0,perPrintRub:0,percent:0,technologies:['plastisol','water','discharge'],incompatibleWith:id==='foil-silver'?['foil']:[],visual:defaultScreenEffectVisual(id)})),
+      ['reflective','Светоотражение','Отражение направленного света'],
+    ].map(([id,name,description])=>({id,name,description,enabled:true,autoQuote:false,tariffExtraColors:1,extraForms:0,perPrintRub:0,percent:0,technologies:['plastisol','water','discharge'],incompatibleWith:[],visual:defaultScreenEffectVisual(id),...(id==='foil'?{variants:[{id:'foil',name:'Золото'},{id:'foil-silver',name:'Серебро',visual:{color:'#d0d5df'}}]}:{})})),
   };
 }
 
@@ -218,43 +257,112 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
     return [{id,name,enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true)}];
   });
   const effectList=Array.isArray(o.effects)&&o.effects.length<=40?o.effects:(fail('Допускается до 40 эффектов.'),[]);
-  const effectIds=new Set<string>();
+  const parentIds=new Set<string>();
+  const variantIds=new Set<string>();
+  const effectId=(raw:unknown,name:string)=>typeof raw==='string'&&idPattern.test(raw)?raw:(fail(`${name}: неверный идентификатор.`),'');
+  const techChoice=(raw:unknown,name:string):ScreenTechnology[]=>Array.isArray(raw)&&raw.length>0&&raw.length<=techIds.length&&
+    raw.every(t=>techIds.includes(t as ScreenTechnology))&&new Set(raw).size===raw.length
+      ? techIds.filter(t=>raw.includes(t)) : (fail(`${name}: выберите хотя бы один допустимый тип краски без повторов.`),[]);
+  const conflictChoice=(raw:unknown,name:string,id:string):string[]=>Array.isArray(raw)&&raw.length<=79&&raw.every(t=>typeof t==='string'&&idPattern.test(t)&&t!==id)&&new Set(raw).size===raw.length
+      ? [...raw].sort() as string[] : (fail(`${name}: укажите уникальные идентификаторы несовместимых эффектов, исключая сам эффект.`),[]);
+  const visualChoice=(raw:unknown,name:string,partial:boolean):ScreenEffectVariantVisual=>{
+    if(!object(raw)||Object.keys(raw).some(k=>!['kind','color','intensity','roughness','relief'].includes(k))){fail(`${name}: неверные параметры 3D.`);return {};}
+    const v:ScreenEffectVariantVisual={};
+    if(raw.kind!==undefined||!partial)v.kind=SCREEN_EFFECT_VISUAL_KINDS.includes(raw.kind as ScreenEffectVisualKind)?raw.kind as ScreenEffectVisualKind:(fail(`${name}: неизвестный вид 3D-эффекта.`),'matte');
+    if(raw.color!==undefined){if(raw.color===null&&partial)v.color=null;else if(typeof raw.color==='string'&&HEX.test(raw.color))v.color=raw.color.toLowerCase();else fail(`${name}: цвет эффекта должен иметь вид #RRGGBB.`);}
+    if(raw.intensity!==undefined||!partial)v.intensity=number(raw.intensity,`${name}: интенсивность 3D`,0,1);
+    if(raw.roughness!==undefined||!partial)v.roughness=number(raw.roughness,`${name}: шероховатость 3D`,0,1);
+    if(raw.relief!==undefined||!partial)v.relief=number(raw.relief,`${name}: рельеф 3D`,0,1);
+    return v;
+  };
   const effects:ScreenEffectSetting[]=effectList.map((raw,i)=>{
     const v=object(raw)?raw:{};
-    const id=typeof v.id==='string'&&idPattern.test(v.id)?v.id:(fail(`Эффект ${i+1}: неверный идентификатор.`),'');
-    if(effectIds.has(id))fail(`Идентификатор эффекта повторяется: ${id}.`);
-    effectIds.add(id);
+    const id=effectId(v.id,`Эффект ${i+1}`);
+    if(parentIds.has(id))fail(`Идентификатор эффекта повторяется: ${id}.`);
+    parentIds.add(id);
     const name=label(v.name,`Эффект ${i+1}`,80);
-    const techRaw=v.technologies===undefined?techIds:v.technologies;
-    const allowedTech=Array.isArray(techRaw)&&techRaw.length>0&&techRaw.length<=techIds.length&&
-      techRaw.every(t=>techIds.includes(t as ScreenTechnology))&&new Set(techRaw).size===techRaw.length
-      ? techIds.filter(t=>techRaw.includes(t)) : (fail(`${name}: выберите хотя бы один допустимый тип краски без повторов.`),[]);
-    const conflictsRaw=v.incompatibleWith===undefined?[]:v.incompatibleWith;
-    const conflicts=Array.isArray(conflictsRaw)&&conflictsRaw.length<40&&conflictsRaw.every(t=>typeof t==='string'&&idPattern.test(t)&&t!==id)&&new Set(conflictsRaw).size===conflictsRaw.length
-      ? [...conflictsRaw].sort() as string[] : (fail(`${name}: укажите уникальные идентификаторы несовместимых эффектов, исключая сам эффект.`),[]);
-    let visual=defaultScreenEffectVisual(id);
-    if(v.visual!==undefined){
-      if(!object(v.visual)||Object.keys(v.visual).some(k=>!['kind','color','intensity','roughness','relief'].includes(k)))fail(`${name}: неверные параметры 3D.`);
-      else {
-        const vis=v.visual;
-        const kind=SCREEN_EFFECT_VISUAL_KINDS.includes(vis.kind as ScreenEffectVisualKind)?vis.kind as ScreenEffectVisualKind:(fail(`${name}: неизвестный вид 3D-эффекта.`),'matte');
-        const color=vis.color===undefined?undefined:typeof vis.color==='string'&&HEX.test(vis.color)?vis.color.toLowerCase():(fail(`${name}: цвет эффекта должен иметь вид #RRGGBB.`),undefined);
-        visual={kind,...(color?{color}:{}),intensity:number(vis.intensity,`${name}: интенсивность 3D`,0,1),roughness:number(vis.roughness,`${name}: шероховатость 3D`,0,1),relief:number(vis.relief,`${name}: рельеф 3D`,0,1)};
-      }
+    const allowedTech=techChoice(v.technologies===undefined?techIds:v.technologies,name);
+    const conflicts=conflictChoice(v.incompatibleWith===undefined?[]:v.incompatibleWith,name,id);
+    const visual=v.visual===undefined?defaultScreenEffectVisual(id):{...defaultScreenEffectVisual(id),...visualChoice(v.visual,name,false)} as ScreenEffectVisual;
+    // A color omitted from a complete visual recipe means use artwork color.
+    if(v.visual!==undefined&&object(v.visual)&&v.visual.color===undefined)delete visual.color;
+    const variants:ScreenEffectVariant[]|undefined=v.variants===undefined?undefined:
+      Array.isArray(v.variants)&&v.variants.length>0&&v.variants.length<=24?v.variants.map((raw,index)=>{
+        const vv=object(raw)?raw:{};
+        if(!object(raw)||Object.keys(vv).some(k=>!['id','name','description','enabled','autoQuote','tariffExtraColors','extraForms','perPrintRub','percent','technologies','incompatibleWith','visual'].includes(k)))fail(`${name}: неверный цветовой вариант ${index+1}.`);
+        const variantId=effectId(vv.id,`${name} вариант ${index+1}`);
+        if(variantIds.has(variantId))fail(`Идентификатор варианта повторяется: ${variantId}.`);variantIds.add(variantId);
+        const title=label(vv.name,`${name}: название варианта ${index+1}`,80);
+        return {id:variantId,name:title,...(vv.description===undefined?{}:{description:label(vv.description,`${title}: описание`,300,true)}),
+          ...(vv.enabled===undefined?{}:{enabled:flag(vv.enabled,`${title}: доступность`)}),
+          ...(vv.autoQuote===undefined?{}:{autoQuote:flag(vv.autoQuote,`${title}: авторасчёт`)}),
+          ...(vv.tariffExtraColors===undefined?{}:{tariffExtraColors:number(vv.tariffExtraColors,`${title}: условная надбавка`,0,12,true)}),
+          ...(vv.extraForms===undefined?{}:{extraForms:number(vv.extraForms,`${title}: дополнительные формы`,0,12,true)}),
+          ...(vv.perPrintRub===undefined?{}:{perPrintRub:rub(vv.perPrintRub,`${title}: доплата`)}),
+          ...(vv.percent===undefined?{}:{percent:number(vv.percent,`${title}: процент`,0,1000)}),
+          ...(vv.technologies===undefined?{}:{technologies:techChoice(vv.technologies,title)}),
+          ...(vv.incompatibleWith===undefined?{}:{incompatibleWith:conflictChoice(vv.incompatibleWith,title,variantId)}),
+          ...(vv.visual===undefined?{}:{visual:visualChoice(vv.visual,title,true)})};
+      }):(fail(`${name}: можно задать от 1 до 24 вариантов цвета.`),[]);
+    if(variants){
+      if(!variants.some(variant=>variant.id===id))fail(`${name}: сохраните обязательный основной вариант.`);
+      if(new Set(variants.map(variant=>variant.name.toLocaleLowerCase('ru'))).size!==variants.length)fail(`${name}: названия вариантов не должны повторяться.`);
     }
     return {id,name,visual,technologies:allowedTech,incompatibleWith:conflicts,description:label(v.description,`${name}: описание`,300,true),enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),
-      tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true),extraForms:number(v.extraForms,`${name}: дополнительные формы`,0,12,true),perPrintRub:rub(v.perPrintRub,`${name}: доплата`),percent:number(v.percent,`${name}: процент`,0,1000)};
+      tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true),extraForms:number(v.extraForms,`${name}: дополнительные формы`,0,12,true),perPrintRub:rub(v.perPrintRub,`${name}: доплата`),percent:number(v.percent,`${name}: процент`,0,1000),...(variants?{variants}:{})};
   });
-  // Migrate only pre-visual catalogs that still contained the original foil entry.
-  // Never recreate a deliberately removed option after this first migration.
-  const legacyFoil=effectList.find(raw=>object(raw)&&raw.id==='foil'&&raw.visual===undefined);
-  const foil=effects.find(e=>e.id==='foil');
-  if(legacyFoil&&foil&&!effectIds.has('foil-silver')&&effects.length<40){
-    effects.push({...foil,id:'foil-silver',name:'Фольга · серебро',description:'Серебристая отражающая поверхность',
-      autoQuote:false,visual:defaultScreenEffectVisual('foil-silver'),incompatibleWith:[...new Set([...(foil.incompatibleWith??[]),'foil'])].sort()});
-    effectIds.add('foil-silver');
+  // Consolidate former independent foil entries, preserving selection IDs, prices,
+  // enabled flags, technology compatibility and custom visual parameters.
+  let foil=effects.find(e=>e.id==='foil');
+  const silver=effects.find(e=>e.id==='foil-silver');
+  if(silver&&foil?.variants)fail('Фольга уже содержит цветовые варианты; повторный отдельный эффект «foil-silver» недопустим.');
+  if((foil&&!foil.variants)||(!foil&&silver)){
+    const original=foil;
+    if(!foil&&silver){
+      foil={...silver,id:'foil',name:'Фольга',visual:defaultScreenEffectVisual('foil'),enabled:silver.enabled,incompatibleWith:[]};
+      effects.splice(effects.indexOf(silver),0,foil);
+    }
+    if(foil){
+      const base=foil;
+      const defaultGold=!original||original.name==='Фольга'||original.name.toLocaleLowerCase('ru')==='фольга · золото';
+      const originalLabel=base.name;
+      base.name='Фольга';
+      base.description=original?.description==='Золотистая отражающая поверхность'?'Металлическая отражающая поверхность':base.description;
+      const familyIds=new Set(['foil','foil-silver']);
+      // Internal family exclusions are automatic; preserve only outside-family conflicts.
+      base.incompatibleWith=base.incompatibleWith?.filter(id=>!familyIds.has(id));
+      base.variants=[{id:'foil',name:defaultGold?'Золото':originalLabel,...(!original||!original.enabled?{enabled:false}:{})}];
+      if(silver){
+        if(silver.variants)fail('Устаревший отдельный эффект «foil-silver» не может содержать вложенные варианты.');
+        const different=<K extends 'autoQuote'|'tariffExtraColors'|'extraForms'|'perPrintRub'|'percent'|'technologies'|'incompatibleWith'>(key:K,value:ScreenEffectSetting[K])=>
+          JSON.stringify(value)!==JSON.stringify(base[key])?{[key]:value}:{};
+        const silverVisual=getScreenEffectVisual(silver),baseVisual=getScreenEffectVisual(base);
+        const visual:ScreenEffectVariantVisual={};
+        for(const key of ['kind','intensity','roughness','relief'] as const)if(silverVisual[key]!==baseVisual[key])Object.assign(visual,{[key]:silverVisual[key]});
+        if(silverVisual.color!==baseVisual.color)visual.color=silverVisual.color??null;
+        let title=silver.name.toLocaleLowerCase('ru')==='фольга · серебро'?'Серебро':silver.name;
+        if(title.toLocaleLowerCase('ru')===base.variants[0].name.toLocaleLowerCase('ru'))title=title.slice(0,68)+' · серебро';
+        base.variants.push({id:'foil-silver',name:title,description:silver.description,enabled:silver.enabled,
+          ...different('autoQuote',silver.autoQuote),...different('tariffExtraColors',silver.tariffExtraColors),...different('extraForms',silver.extraForms),
+          ...different('perPrintRub',silver.perPrintRub),...different('percent',silver.percent),...different('technologies',silver.technologies),
+          ...different('incompatibleWith',silver.incompatibleWith?.filter(id=>!familyIds.has(id))),visual});
+        base.enabled=base.enabled||silver.enabled;
+        effects.splice(effects.indexOf(silver),1);
+      }else if(effectList.some(raw=>object(raw)&&raw.id==='foil'&&raw.visual===undefined)){
+        base.variants.push({id:'foil-silver',name:'Серебро',autoQuote:false,visual:{color:'#d0d5df'}});
+      }
+    }
   }
-  for(const effect of effects)if(effect.incompatibleWith?.some(id=>!effectIds.has(id)))fail(`${effect.name}: указан неизвестный несовместимый эффект.`);
+  const choiceIds=new Set<string>();
+  for(const choice of screenEffectChoices({effects})){
+    if(choiceIds.has(choice.id))fail(`Идентификатор варианта/эффекта повторяется: ${choice.id}.`);
+    choiceIds.add(choice.id);
+  }
+  if(choiceIds.size>80)fail('Допускается до 80 вариантов спецэффектов.');
+  for(const effect of effects){
+    if(effect.incompatibleWith?.some(id=>!choiceIds.has(id)))fail(`${effect.name}: указан неизвестный несовместимый эффект.`);
+    for(const variant of effect.variants??[])if(variant.incompatibleWith?.some(id=>!choiceIds.has(id)))fail(`${variant.name}: указан неизвестный несовместимый эффект.`);
+  }
   const settings:ScreenPrintingSettings={enabled,book,...(bookName?{bookName}:{}),...(savedBooks.length?{savedBooks}:{}),maxForms,equipment,formats,quantityTiers,
     hoodieMultiplier:number(o.hoodieMultiplier,'Коэффициент толстовок',1,10),minQty:number(o.minQty,'Порог минимального тиража',1,100000,true),
     minOrderRub:rub(o.minOrderRub,'Минимальная стоимость'),minRateMultiplier:number(o.minRateMultiplier,'Коэффициент минимального тарифа',0,100000),
@@ -267,12 +375,13 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
  * конфликтов остаются в каталоге, чтобы корректно восстановить эффект позже.
  */
 export function effectCompatibility(settings:Pick<ScreenPrintingSettings,'effects'>,technology:ScreenTechnology,effectIds:readonly string[]):string|undefined {
-  const selected:ScreenEffectSetting[]=[];
+  const selected:ScreenEffectChoice[]=[];
+  const choices=screenEffectChoices(settings);
   for(const id of new Set(effectIds)){
-    const effect=settings.effects.find(e=>e.id===id);
+    const effect=choices.find(e=>e.id===id);
     if(!effect||!effect.enabled)return `Эффект «${effect?.name??id}» недоступен.`;
     if(effect.technologies&&!effect.technologies.includes(technology))return `Эффект «${effect.name}» несовместим с выбранным типом краски.`;
-    for(const other of selected)if(effect.incompatibleWith?.includes(other.id)||other.incompatibleWith?.includes(effect.id))return `Эффекты «${other.name}» и «${effect.name}» несовместимы.`;
+    for(const other of selected)if((effect.familyId!==undefined&&effect.familyId===other.familyId)||effect.incompatibleWith?.includes(other.id)||other.incompatibleWith?.includes(effect.id))return `Эффекты «${other.name}» и «${effect.name}» несовместимы.`;
     selected.push(effect);
   }
 }

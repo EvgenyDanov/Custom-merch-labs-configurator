@@ -4,7 +4,7 @@ import { gridProblem, sizedProduct } from '../../shared/sizing';
 import { printSafeZone } from '../../shared/printSafeZone';
 import { isDarkColor } from '../../shared/colors';
 import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
-import { effectCompatibility, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { effectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { HttpError } from './guards';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -34,7 +34,7 @@ export function sanitizeLayerApplication(raw: unknown, settings:ScreenPrintingSe
     throw new HttpError(400,'Краска для этого принта недоступна.');
   const effects=value.effects===undefined?[]:value.effects;
   if(!Array.isArray(effects)||effects.length>16||new Set(effects).size!==effects.length||effects.some(e=>
-    typeof e!=='string'||e.length>64||(!settings.effects.some(x=>x.enabled&&x.id===e)&&!old?.effects?.includes(e))))
+    typeof e!=='string'||e.length>64||(!screenEffectChoice(settings,e)?.enabled&&!old?.effects?.includes(e))))
     throw new HttpError(400,'Проверьте спецэффекты принта.');
   const sorted=(effects as string[]).slice().sort();
   const conflict=effectCompatibility(settings,technology,sorted);

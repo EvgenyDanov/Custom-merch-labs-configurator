@@ -11,7 +11,7 @@ import { variants } from '../../shared/sizing';
 import { sizeScale, layerExtent, isPrintable } from '../../shared/prints';
 import { screenGroupCrop } from './export';
 import { CUSTOM_FONT_ID } from '../../shared/textTypography';
-import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
+import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat, MIXED_APPLICATION_OVERLAP, mixedDtfPrice } from '../../shared/screenPricing';
 import { hasScreenLayers, isScreenLayer, layerApplication, printApplicationConflict } from '../../shared/printApplications';
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
@@ -70,7 +70,7 @@ export function normalizeScreenProject(body:any,product:Product,existing:Project
     if(!['plastisol','water','discharge'].includes(technology)||(!settings.technologies.some(t=>t.id===technology&&t.enabled)&&old?.[id]?.technology!==technology))
       throw new HttpError(400,'Краска для этой детали недоступна.');
     const effects=value.effects??[];
-    if(!Array.isArray(effects)||effects.length>16||new Set(effects).size!==effects.length||effects.some(e=>typeof e!=='string'||e.length>64||(!settings.effects.some(x=>x.id===e&&x.enabled)&&!old?.[id]?.effects?.includes(e))))
+    if(!Array.isArray(effects)||effects.length>16||new Set(effects).size!==effects.length||effects.some(e=>typeof e!=='string'||e.length>64||(!screenEffectChoice(settings,e)?.enabled&&!old?.[id]?.effects?.includes(e))))
       throw new HttpError(400,'Проверьте выбранные спецэффекты.');
     const sorted=[...effects].sort();
     const incompatibility=effectCompatibility(settings,technology,sorted);

@@ -1,8 +1,9 @@
 import test from 'node:test';
+import * as THREE from 'three';
 import assert from 'node:assert/strict';
 import type { Layer } from '../../shared/types';
 import { defaultScreenEffectVisual } from '../../shared/screenSettings';
-import { blendEffectMask, combinePrintEffects, effectRecipeForLayer, hasPrintEffect, roundReliefHeight } from '../../web/src/screenEffectPreview';
+import { blendEffectMask, combinePrintEffects, effectRecipeForLayer, hasPrintEffect, roundReliefHeight, phosphorEmissionWeight, EffectMaps, EffectMaterial } from '../../web/src/screenEffectPreview';
 
 const layer:Layer={id:'a',pieceId:'front',type:'text',text:'Hi',color:'#ffffff',cx:30,cy:40,width:20,height:10,rotation:0,visible:true};
 test('visual recipes distinguish actual finishes; DTF and zero strength produce no effect',()=>{
@@ -43,4 +44,27 @@ test('rounded relief remains inside the source alpha and thick areas have a gent
   const at=(x:number,y:number)=>accent[(y*width+x)*4];
   assert.equal(at(0,10),0);assert.ok(at(1,10)<at(3,10)&&at(3,10)<at(5,10));assert.equal(at(10,10),200);
   assert.equal(at(1,10),at(19,10));assert.equal(at(10,1),at(10,19));
+});
+
+test('phosphorescence uses source lightness and chroma, not the daylight hue',()=>{
+  const white=phosphorEmissionWeight([1,1,1]), gray=phosphorEmissionWeight([.216,.216,.216]);
+  assert.ok(Math.abs(white-1)<1e-10);assert.ok(gray>.35&&gray<.6);assert.equal(phosphorEmissionWeight([0,0,0]),0);
+  assert.ok(phosphorEmissionWeight([1,0,0])<gray);assert.ok(phosphorEmissionWeight([0,0,1])<phosphorEmissionWeight([1,0,0]));
+  assert.ok(phosphorEmissionWeight([0,1,0])<white);
+  const glow=combinePrintEffects([{...defaultScreenEffectVisual('glow'),color:'#ff0000'}]);
+  assert.equal(glow.tint,undefined);assert.ok(glow.accent[1]>0);
+});
+
+test('one material retains live effect uniform identity across disable/re-enable and shader variants',()=>{
+  const mat=new THREE.MeshPhysicalMaterial();const controller=new EffectMaterial(mat),piece={width:400,height:500};
+  const first=new EffectMaps(piece,256,false),next=new EffectMaps(piece,256,false);next.hasRetro=true;
+  const compile=()=>{const shader={uniforms:{} as Record<string,{value:unknown}>,fragmentShader:'#include <map_pars_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>'};mat.onBeforeCompile(shader as never,{} as never);return shader;};
+  controller.apply(first,piece);const cacheKey=mat.customProgramCacheKey(),version=mat.version;
+  const cached=compile();assert.equal(cached.uniforms.cmlEffectSurface.value,first.surface);assert.equal(cached.uniforms.cmlEffectActive.value,true);
+  controller.deactivate();assert.equal(cached.uniforms.cmlEffectSurface.value,null);assert.equal(cached.uniforms.cmlEffectActive.value,false);
+  assert.equal(mat.customProgramCacheKey(),cacheKey);assert.equal(mat.version,version);
+  controller.apply(next,piece);assert.equal(cached.uniforms.cmlEffectSurface.value,next.surface);assert.equal(cached.uniforms.cmlEffectActive.value,true);
+  assert.equal(mat.retroreflectivity,0);assert.equal(mat.version,version,'retroreflection must not change the shader define');
+  const variant=compile();assert.equal(variant.uniforms.cmlEffectSurface,cached.uniforms.cmlEffectSurface);assert.equal(variant.uniforms.cmlEffectActive,cached.uniforms.cmlEffectActive);
+  controller.dispose();first.dispose();next.dispose();assert.equal(cached.uniforms.cmlEffectActive.value,false);
 });

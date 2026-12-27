@@ -28,7 +28,7 @@ import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenEffectFamilyId, chooseScreenEffectVariant, type ScreenEffectDisplayGroup, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import './screenPrintingClient.css';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
@@ -422,14 +422,18 @@ function reportScreenLimit(){
 }
 function updateEditorScreenLimit(){editor?.setPrintSizeLimit(modernApplicationProduct(product)?equipment():null,printUsesScreen);}
 let effectDarkPreview=false;
-function updatePreviewEffects(){
-  const hasGlow=modernApplicationProduct(product)&&state.layers.some(l=>l.visible&&screenApplication(l)?.effects.some(id=>{
+function updateEffectDarkControl(){
+  const hasGlow=preview?.effectsPreviewAvailable!==false&&modernApplicationProduct(product)&&state.layers.some(l=>l.visible&&screenApplication(l)?.effects.some(id=>{
     const effect=screenConfig?.effects?.find(e=>e.id===id);
     return effect?.visual?.kind==='glow'||(!effect?.visual&&id==='glow');
   }));
   const toggle=document.getElementById('effect-dark-mode') as HTMLButtonElement|null;
-  if(toggle){toggle.hidden=!hasGlow;toggle.setAttribute('aria-pressed',String(effectDarkPreview&&hasGlow));toggle.textContent=effectDarkPreview&&hasGlow?'Свет':'Темнота';}
+  if(toggle){toggle.hidden=!hasGlow;toggle.disabled=!hasGlow;toggle.setAttribute('aria-pressed',String(effectDarkPreview&&hasGlow));toggle.textContent=effectDarkPreview&&hasGlow?'Свет':'Темнота';}
   if(!hasGlow&&effectDarkPreview){effectDarkPreview=false;preview?.setEffectDarkPreview(false);}
+  return hasGlow;
+}
+function updatePreviewEffects(){
+  updateEffectDarkControl();
   preview?.setPrintEffects(screenConfig?.effects??[],modernApplicationProduct(product)?{technique:state.technique,screenPrinting:state.screenPrinting}:undefined);
 }
 function loadScreenConfig(force=false){
@@ -477,6 +481,7 @@ function proposeApplications(changes:ReadonlyMap<number,PrintApplication>):strin
   return activeApplicationProblem(candidate);
 }
 function applyPrintChanges(changes:ReadonlyMap<number,PrintApplication>,allowConflictReduction=false){
+  if(!changes.size||[...changes.keys()].some(i=>!Number.isInteger(i)||i<0||i>=state.layers.length))return false;
   const conflict=proposeApplications(changes);
   if(conflict&&!allowConflictReduction){toast(conflict,true);return false;}
   assignPrintApplications(state,changes);
@@ -498,6 +503,7 @@ function choosePrintTechnique(layer:Layer,technique:'dtf'|'screen'){
   applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology,effects:[]}]]));
 }
 function changePrintInk(layer:Layer,technology:ScreenTechnologyId){
+  if(!state.layers.includes(layer)||busy||interacting)return;
   if(!availableInks().some(t=>t.id===technology))return;
   const current=screenApplication(layer);if(!current||current.technology===technology)return;
   const targets=state.layers.filter(l=>l===layer||(layer.visible&&l.visible&&printUsesScreen(l)));
@@ -559,11 +565,86 @@ function techniqueBlock():HTMLElement {
   return block;
 }
 const effectDisclosure=new Map<string,boolean>();
-function effectPreviewSwatch(effect:NonNullable<ScreenPublicSettings['effects']>[number]){
+function effectPreviewSwatch(effect:ScreenPublicEffect){
   const visual=effect.visual;
   if(!visual)return null;
-  const style=visual.color?{backgroundColor:visual.color}:undefined;
+  const style=visual.color&&visual.kind!=='glow'?{backgroundColor:visual.color}:undefined;
   return h('span',{class:'application-effect-swatch','data-effect-kind':visual.kind,style,'aria-hidden':'true'});
+}
+/** Resolve the target against live state, not the snapshot held by a replaced
+ * control. A fast click from a detached panel must never modify another item. */
+function liveEffectApplication(layer:Layer,line:string){
+  return activeLineId()===line&&state.layers.includes(layer)&&!busy&&!interacting?screenApplication(layer):undefined;
+}
+function commitEffectSelection(layer:Layer,line:string,ids:string[],control:HTMLElement,allowConflictReduction=false){
+  if(!control.isConnected)return false;
+  const prior=liveEffectApplication(layer,line);if(!prior)return false;
+  const key=line+':'+layer.id;
+  const restore=document.activeElement===control;
+  if(effectDisclosure.size>=128)effectDisclosure.clear();effectDisclosure.set(key,true);
+  const ok=applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects:ids}]]),allowConflictReduction);
+  if(ok&&restore&&activeLineId()===line&&editor.selectedId===layer.id){
+    const focus=[...document.querySelectorAll<HTMLElement>('[data-effect-control]')].find(el=>el.dataset.effectControl===control.dataset.effectControl);
+    focus?.focus({preventScroll:true});
+  }
+  return ok;
+}
+function singleEffectCard(layer:Layer,line:string,effect:ScreenPublicEffect,screen:Extract<ResolvedPrintApplication,{technique:'screen'}>){
+  const catalog=screenConfig?.effects??[];
+  const reason=screenEffectProblem(catalog,effect.id,screen.technology,screen.effects);
+  const selected=screen.effects.includes(effect.id);
+  const check=h('input',{type:'checkbox',checked:selected,disabled:!!reason&&!selected,'aria-label':effect.label,'data-effect-control':'effect:'+effect.id});
+  check.onchange=()=>{
+    const prior=liveEffectApplication(layer,line);if(!prior)return;
+    const ids=new Set(prior.effects);
+    const checked=check.checked;
+    if(checked){
+      const problem=screenEffectProblem(screenConfig?.effects??[],effect.id,prior.technology,[...ids]);
+      if(problem||(!ids.has(effect.id)&&ids.size>=16)){check.checked=ids.has(effect.id);toast(problem??'Можно выбрать не более 16 спецэффектов.',true);return;}
+      ids.add(effect.id);
+    }else ids.delete(effect.id);
+    if(!commitEffectSelection(layer,line,[...ids].sort(),check,!checked))check.checked=prior.effects.includes(effect.id);
+  };
+  return h('label',{class:'application-effect-card'+(selected?' selected':'')+(reason&&!selected?' unavailable':'')},
+    check,effectPreviewSwatch(effect),h('span',{class:'application-effect-copy'},h('strong',{},effect.label),
+      effect.description?h('span',{class:'muted small-t'},effect.description):null,effect.visual?.kind==='glow'?h('span',{class:'muted small-t'},'Светлые участки светятся ярче.'):null,reason?h('span',{class:'warn small-t'},reason):null));
+}
+function familyEffectCard(layer:Layer,line:string,family:Extract<ScreenEffectDisplayGroup,{kind:'family'}>,screen:Extract<ResolvedPrintApplication,{technique:'screen'}>){
+  const catalog=screenConfig?.effects??[];
+  const chosen=screen.effects.filter(id=>screenEffectFamilyId(catalog,id)===family.id);
+  const selected=chosen.length>0;
+  const usable=family.variants.filter(variant=>chooseScreenEffectVariant(catalog,screen.effects,screen.technology,family.id,variant.id).ok);
+  const check=h('input',{type:'checkbox',checked:selected,disabled:!selected&&!usable.length,'aria-label':family.name,'data-effect-control':'family:'+family.id});
+  const update=(control:HTMLElement,id?:string)=>{
+    const prior=liveEffectApplication(layer,line);if(!prior)return false;
+    const result=chooseScreenEffectVariant(screenConfig?.effects??[],prior.effects,prior.technology,family.id,id);
+    if(!result.ok){toast(result.reason,true);return false;}
+    return commitEffectSelection(layer,line,result.effects,control,id===undefined);
+  };
+  check.onchange=()=>{
+    const prior=liveEffectApplication(layer,line);if(!prior)return;
+    const liveCatalog=screenConfig?.effects??[];
+    const first=family.variants.find(variant=>chooseScreenEffectVariant(liveCatalog,prior.effects,prior.technology,family.id,variant.id).ok);
+    if(check.checked&&!first){check.checked=false;toast('Доступных вариантов для выбранной краски нет.',true);return;}
+    if(!update(check,check.checked?first!.id:undefined))check.checked=prior.effects.some(id=>screenEffectFamilyId(liveCatalog,id)===family.id);
+  };
+  const displayName=(variant:ScreenPublicEffect)=>variant.variantName??variant.label;
+  const group=h('div',{class:'application-effect-card application-effect-family'+(selected?' selected':''),'data-effect-family':family.id},
+    h('label',{class:'application-family-heading'},check,effectPreviewSwatch(family.variants.find(v=>chosen.includes(v.id))??usable[0]??family.variants[0]),
+      h('span',{class:'application-effect-copy'},h('strong',{},family.name),h('span',{class:'muted small-t'},selected&&chosen.length===1?displayName(family.variants.find(v=>v.id===chosen[0])??family.variants[0]):'Выберите цвет'))),
+    h('div',{class:'application-family-variants',role:'group','aria-label':'Выбор цвета: '+family.name},...family.variants.map(variant=>{
+      const result=chooseScreenEffectVariant(catalog,screen.effects,screen.technology,family.id,variant.id);
+      const active=chosen.includes(variant.id);
+      const button=h('button',{type:'button',class:'application-family-variant','aria-pressed':String(active),'aria-label':family.name+' · '+displayName(variant),
+        disabled:!result.ok,'data-effect-control':'variant:'+variant.id,'data-effect-variant':variant.id,title:result.ok?displayName(variant):result.reason,
+        onclick:()=>{const prior=liveEffectApplication(layer,line);if(prior&&(!prior.effects.includes(variant.id)||prior.effects.filter(id=>screenEffectFamilyId(screenConfig?.effects??[],id)===family.id).length>1))update(button,variant.id);}},
+        effectPreviewSwatch(variant),h('span',{},displayName(variant)));
+      return button;
+    })),
+    chosen.length>1?h('div',{class:'warn small-t',role:'status'},'В сохранённом макете несколько цветов. Выберите один вариант.'):null,
+    chosen.length===1&&!usable.some(v=>v.id===chosen[0])?h('div',{class:'warn small-t',role:'status'},'Этот цвет сейчас недоступен. Выберите другой или отключите эффект.'):null,
+    !usable.length&&!selected?h('div',{class:'warn small-t'},'Нет доступных цветов для выбранной краски.'):null);
+  return group;
 }
 function printApplicationPanel(layer:Layer):HTMLElement|false{
   if(!modernApplicationProduct(product))return false;
@@ -582,6 +663,7 @@ function printApplicationPanel(layer:Layer):HTMLElement|false{
   panel.append(h('div',{class:'muted small-t'},screenLimitText(equipment())));
   if(!screenAvailable())panel.append(h('div',{class:'application-warning'},'Шелкография сейчас недоступна. Можно оставить макет или выбрать ДТФ.'));
   const technology=h('select',{'aria-label':'Краска для выбранного принта','data-print-ink':layer.id,onchange:()=>{
+    if(!technology.isConnected)return;
     changePrintInk(layer,technology.value as ScreenTechnologyId);
     if(technology.isConnected)technology.value=screenApplication(layer)?.technology??screen.technology;
   }},...registered.map(t=>h('option',{value:t.id,selected:screen.technology===t.id,disabled:!screenTechnologyAllowed(t.id,state.color)},t.label??SCREEN_TECHNOLOGY_LABELS[t.id])));
@@ -593,30 +675,13 @@ function printApplicationPanel(layer:Layer):HTMLElement|false{
   const conflict=activeApplicationProblem();
   if(conflict)panel.append(h('div',{class:'application-warning',role:'status'},conflict));
   const chosen=screen.effects;
-  const effects=(screenConfig?.effects??[]).filter(effect=>effect.enabled||chosen.includes(effect.id)).slice();
-  for(const id of chosen)if(!effects.some(e=>e.id===id))effects.push({id,label:id,enabled:false});
-  if(effects.length){
-    const key=activeLineId()+':'+layer.id;
+  const groups=screenEffectDisplayGroups(screenConfig?.effects??[],chosen);
+  if(groups.length){
+    const line=activeLineId(),key=line+':'+layer.id;
     const details=h('details',{class:'application-effects','data-print-effects':layer.id,open:effectDisclosure.get(key)??!!chosen.length},
       h('summary',{onclick:()=>{if(effectDisclosure.size>=128)effectDisclosure.clear();effectDisclosure.set(key,!details.open);}},h('span',{},'Спецэффекты'),h('span',{class:'effect-count'},chosen.length?String(chosen.length):'＋')),
       h('p',{class:'muted small-t'},'Выберите фактуру. В 3D появится приблизительное отображение эффекта.'));
-    for(const effect of effects){
-      const reason=screenEffectProblem(effects,effect.id,screen.technology,chosen);
-      const selected=chosen.includes(effect.id);
-      const check=h('input',{type:'checkbox',checked:selected,disabled:!!reason&&!selected,'aria-label':effect.label});
-      check.onchange=()=>{
-        const prior=screenApplication(layer);if(!prior)return;
-        const ids=new Set(prior.effects);
-        if(check.checked){const problem=screenEffectProblem(effects,effect.id,prior.technology,[...ids]);if(problem||ids.size>=16){check.checked=false;toast(problem??'Можно выбрать не более 16 спецэффектов.',true);return;}ids.add(effect.id);}
-        else ids.delete(effect.id);
-        effectDisclosure.set(key,true);
-        const ok=applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects:[...ids].sort()}]]),!check.checked);
-        if(!ok)check.checked=selected;
-      };
-      details.append(h('label',{class:'application-effect-card'+(selected?' selected':'')+(reason&&!selected?' unavailable':'')},
-        check,effectPreviewSwatch(effect),h('span',{class:'application-effect-copy'},h('strong',{},effect.label),
-          effect.description?h('span',{class:'muted small-t'},effect.description):null,reason?h('span',{class:'warn small-t'},reason):null)));
-    }
+    for(const group of groups)details.append(group.kind==='family'?familyEffectCard(layer,line,group,screen):singleEffectCard(layer,line,group.effect,screen));
     panel.append(details);
   }
   return panel;
@@ -1833,6 +1898,7 @@ async function boot() {
   }
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'), true);
+  preview.onEffectPreviewUnavailable=()=>{effectDarkPreview=false;updateEffectDarkControl();};
   preview.setLighting(lightingConfig);
   editor.setSafeZoneSettings(safeZoneConfig);
   preview.setSafeMargin(safeZoneConfig.safeMarginMm);
@@ -1951,6 +2017,7 @@ async function boot() {
     h('button',{class:'small',type:'button',hidden:true,id:'face-left',onclick:()=>preview.face('left')},'Слева'),
     h('button',{class:'small',type:'button',hidden:true,id:'face-right',onclick:()=>preview.face('right')},'Справа'),
     h('button',{class:'small chip',type:'button',hidden:true,id:'effect-dark-mode','aria-pressed':'false',title:'Предпросмотр люминофора в темноте',onclick:(e:Event)=>{
+      if(!updateEffectDarkControl())return;
       effectDarkPreview=!effectDarkPreview;preview.setEffectDarkPreview(effectDarkPreview);
       (e.currentTarget as HTMLButtonElement).setAttribute('aria-pressed',String(effectDarkPreview));
       (e.currentTarget as HTMLButtonElement).textContent=effectDarkPreview?'Свет':'Темнота';
