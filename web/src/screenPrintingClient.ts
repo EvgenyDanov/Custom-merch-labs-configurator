@@ -11,6 +11,7 @@ export interface ScreenPublicSettings {
   equipment:ScreenEquipment;
   maxForms:number;
   recommendAboveQty:number;
+  minQty?:number;
   technologies:{id:ScreenTechnologyId;label:string;enabled:boolean}[];
   effects?:ScreenPublicEffect[];
 }
@@ -43,6 +44,11 @@ export function screenInitialFit(shape:Shape,equipment:ScreenEquipment):number|n
 export function screenGroupsReady(groups:readonly ScreenGroupPlan[]|undefined,sizes:readonly string[]):boolean {
   return !!groups?.length&&groups.every(g=>g.hasVisibleArtwork!==undefined&&!!g.formatId)&&
     sizes.every(size=>groups.some(g=>g.size===size&&g.hasVisibleArtwork===true&&g.analysis?.status!=='empty'));
+}
+/** Small order guidance: identical forms can share an actual production run across items. */
+export function screenSmallRunWarning(quantity:number, minimum:number, groups:readonly Pick<ScreenGroupPlan,'sharedRunQty'|'quantity'>[]|undefined):boolean {
+  if(!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<=0||quantity>=minimum)return false;
+  return !groups?.length||groups.some(group=>(group.sharedRunQty??group.quantity)<minimum);
 }
 export function screenLimitText(equipment:ScreenEquipment):string {
   return `Максимум для шелкографии: ${equipment.widthMm/10} × ${equipment.heightMm/10} см (ширина × высота с учётом поворота).`;

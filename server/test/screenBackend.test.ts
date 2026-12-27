@@ -63,7 +63,7 @@ test('Шелкография: настройки защищены, ДТФ не �
   // Old global false is no longer an additional requirement for an opted-in item.
   await a.save({enabled:false});
   const pub=await a.json(await a.req('/api/screen-printing'));
-  assert.equal(pub.enabled,true);assert.equal(pub.maxForms,6);assert.equal('book' in pub,false);
+  assert.equal(pub.enabled,true);assert.equal(pub.maxForms,6);assert.equal(pub.minQty,50);assert.equal('book' in pub,false);
   const invalid=a.setting({maxForms:0});
   assert.equal((await a.send(settingsPath,{settings:invalid},'PUT',true)).status,422);
   const restoredSettings=await a.json(await a.req(settingsPath,{headers:{'x-admin-token':adminToken}}));

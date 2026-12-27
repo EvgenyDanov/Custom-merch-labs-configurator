@@ -27,7 +27,7 @@ import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from
 import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenInitialFit, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenInitialFit, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import './screenPrintingClient.css';
 
 // Не связываем критический код конструктора со сторонней аналитикой:
@@ -523,7 +523,14 @@ function clearRecommendation(){
   recommendationSeq++;clearTimeout(recommendationTimer);recommendationTimer=0;recommendationAbort?.abort();recommendationAbort=null;
   recommendationKey='';recommendationResult=null;document.getElementById('screen-recommendation')?.remove();
 }
+function smallRunMinimum(){return screenConfig?.minQty??50;}
+function needsSmallRunRecommendation(){
+  return !!product&&screenAvailable()&&isScreen()&&printTechniqueName(product)===DTF_NAME&&
+    screenSmallRunWarning(state.quantity,smallRunMinimum(),priceResp?.screenGroups);
+}
 function currentRecommendationKey(){
+  if(needsSmallRunRecommendation()&&!(multi&&(multi.dirty||multi.saving)))
+    return JSON.stringify(['small-run',activeLineId(),product!.id,product!.version,smallRunMinimum(),state.quantity]);
   if(!product||!screenAvailable()||state.technique!==DTF_NAME||state.quantity<=(screenConfig?.recommendAboveQty??50)||
     !priceResp?.price||!state.layers.some(l=>l.visible)||!screenLayoutFits()||
     (multi&&(multi.dirty||multi.saving)))return '';
@@ -533,14 +540,25 @@ function paintRecommendation(){
   const existing=document.getElementById('screen-recommendation');
   if(existing)existing.remove();
   const r=recommendationResult, key=currentRecommendationKey();
-  if(!key||key!==recommendationKey||declinedRecommendations.get(activeLineId())===key||!r?.eligible||!r.price?.price||
-    r.savingsRub==null||r.savingsRub<=0)return;
+  if(!key||key!==recommendationKey||declinedRecommendations.get(activeLineId())===key)return;
   const pos=activeLineId();
   const decline=()=>{
     if(currentRecommendationKey()!==key)return;
     if(declinedRecommendations.size>=32)declinedRecommendations.clear();
     declinedRecommendations.set(pos,key);document.getElementById('screen-recommendation')?.remove();
   };
+  if(needsSmallRunRecommendation()){
+    const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':'Рекомендация ДТФ для малого тиража'},
+      h('div',{class:'screen-recommend-heading'},
+        h('strong',{},'Малый тираж для шелкографии'),
+        h('span',{class:'screen-small-run-threshold'},'От '+fmt(smallRunMinimum())+' шт.')),
+      h('span',{class:'muted screen-recommend-note'},'При меньшем тираже подготовка форм увеличивает цену за штуку. Рекомендуем ДТФ.'),
+      h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на ДТФ',onclick:()=>{
+        if(currentRecommendationKey()===key)chooseTechnique(DTF_NAME,true);
+      }},'Перейти на ДТФ'),h('button',{type:'button',onclick:decline},'Остаться')));
+    $('pane2d').append(offer);return;
+  }
+  if(!r?.eligible||!r.price?.price||r.savingsRub==null||r.savingsRub<=0)return;
   const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation ym-hide-content',role:'region','aria-label':'Предложение шелкографии'},
     h('div',{class:'screen-recommend-heading'},
       h('strong',{},'Шелкография выгоднее'),
@@ -561,6 +579,7 @@ function updateRecommendation(){
   if(declinedRecommendations.get(activeLineId())===key)return;
   if(key===recommendationKey)return;
   clearRecommendation();recommendationKey=key;
+  if(needsSmallRunRecommendation()){paintRecommendation();return;}
   const seq=recommendationSeq;
   // Heavy colour analysis is not on the pointer-move/price request path. Only run
   // after a valid DTF quote has settled, and never show stale async results.

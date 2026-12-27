@@ -19,6 +19,8 @@
   max-height:calc(100% - 122px);overflow-y:auto;
 }
 .screen-recommend-heading { display:grid;gap:2px; }
+.screen-recommendation--small-run { border-color:color-mix(in srgb,var(--warn) 52%,var(--glass-border)); }
+.screen-small-run-threshold { color:var(--warn);font-weight:700;font-size:16px; }
 .screen-recommendation .screen-savings { font-size:17px;font-weight:700;color:var(--ok);font-variant-numeric:tabular-nums; }
 .screen-recommend-prices { display:grid;grid-template-columns:1fr auto;gap:2px 6px;margin:0;font-size:11px; }
 .screen-recommend-prices dt { color:var(--muted); }

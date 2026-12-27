@@ -362,7 +362,7 @@ export function createApp(opts: AppOptions) {
 
   app.get('/api/screen-printing',(_req,res)=>{
     const s=getScreenSettings(db);
-    res.json({enabled:s.technologies.some(t=>t.enabled),equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,
+    res.json({enabled:s.technologies.some(t=>t.enabled),equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,minQty:s.minQty,
       technologies:s.technologies.map(({id,name,enabled})=>({id,label:name,name,enabled})),
       effects:s.effects.map(({id,name,description,enabled,technologies,incompatibleWith})=>({id,label:name,name,description,enabled,technologies,incompatibleWith}))});
   });

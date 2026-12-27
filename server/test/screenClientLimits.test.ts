@@ -63,3 +63,15 @@ test('extreme aspect ratio cannot be made valid merely by clamping the short sid
   assert.ok(Math.abs(screenInitialFit({width:1000,height:500,rotation:0},press)!-.38)<1e-10);
   assert.equal(screenInitialFit({width:.8,height:2,rotation:0},press),1.25);
 });
+
+test('Подсказка ДТФ для малого тиража: 0/49/50, заданный порог и общий комплект форм',async()=>{
+  const {screenSmallRunWarning}=await import('../../web/src/screenPrintingClient');
+  assert.equal(screenSmallRunWarning(0,50,undefined),false);
+  assert.equal(screenSmallRunWarning(1,50,undefined),true);
+  assert.equal(screenSmallRunWarning(49,50,undefined),true);
+  assert.equal(screenSmallRunWarning(50,50,undefined),false);
+  assert.equal(screenSmallRunWarning(50,75,[]),true);
+  assert.equal(screenSmallRunWarning(30,50,[{quantity:30,sharedRunQty:60}]),false);
+  assert.equal(screenSmallRunWarning(30,50,[{quantity:30,sharedRunQty:60},{quantity:30,sharedRunQty:30}]),true);
+  assert.equal(screenSmallRunWarning(30,50,[{quantity:30}]),true);
+});
