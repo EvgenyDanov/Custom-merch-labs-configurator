@@ -146,16 +146,19 @@ export interface ExportResult {
 /** Общий рендер прозрачного композита, без кодирования PNG и без растра 300 dpi
  * при анализе. Путь отрисовки слоёв и маски один и тот же для оценки и ТЗ. */
 function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:number,uploadsDir:string,
-  imgCache:Map<string,Image>,warnings:string[],registerCustomFont?: (id:TypographyFontId)=>void,strict=false) {
+  imgCache:Map<string,Image>,warnings:string[],registerCustomFont?: (id:TypographyFontId)=>void,strict=false,imageSmoothingEnabled=true) {
   ensureFont();
   const canvas = createCanvas(wPx, hPx);
   const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingEnabled = imageSmoothingEnabled;
   ctx.imageSmoothingQuality = 'high';
   // Дальше рисуем в миллиметрах лекала; scale переводит их в размер выбранного изделия.
   const k = density * scale;
   let minDpi: number | null = null;
-  let cachePixels=0;
+  // Several optional proxies within one analysis job may share this cache.
+  // Count existing entries as well, so every pass obeys the same 4 MP cap.
+  let cachePixels=strict?[...imgCache.values()].reduce((sum,img)=>sum+img.width*img.height,0):0;
+  if(strict&&cachePixels>4_000_000)throw new Error('Слишком большой кэш изображений для анализа красок.');
 
   const draw = async (mask:Pt[][]|undefined, diagnostics:boolean) => {
     ctx.save();
@@ -183,10 +186,10 @@ function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:nu
           if (strict) throw new Error('Файл слоя для анализа цвета не найден.');
           if (diagnostics) warnings.push(`Файл слоя на детали «${g.piece.name}» не найден, слой пропущен.`);
         } else {
+          if(strict && ((l.srcWidthPx??0)*(l.srcHeightPx??0)>40_000_000 ||
+              fs.statSync(p).size>20*1024*1024)) throw new Error('Слишком большое изображение для автоматического анализа красок.');
           let img = imgCache.get(p);
           if (!img) {
-            if(strict && ((l.srcWidthPx??0)*(l.srcHeightPx??0)>40_000_000 ||
-                fs.statSync(p).size>20*1024*1024)) throw new Error('Слишком большое изображение для автоматического анализа красок.');
             img = await loadImage(p);
             if(strict && (img.width>MAX_SIDE_PX || img.height>MAX_SIDE_PX || img.width*img.height>40_000_000))
               throw new Error('Слишком большое изображение для автоматического анализа красок.');
@@ -196,6 +199,8 @@ function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:nu
               imgCache.set(p,img);
               cachePixels+=img.width*img.height;
             }
+          } else if(strict && (img.width>MAX_SIDE_PX || img.height>MAX_SIDE_PX || img.width*img.height>40_000_000)) {
+            throw new Error('Слишком большое изображение для автоматического анализа красок.');
           }
           ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
           if (diagnostics && l.srcWidthPx && !p.endsWith('.svg')) {
@@ -341,13 +346,21 @@ export function screenGroupCrop(product:Product,project:Project,plan:DtfGroupPla
   return groupCrop(product,project,entry.group,sizeScale(product,project.size),new Map());
 }
 
+export interface ScreenProxyOptions {
+  /** Nearest sampling is optional evidence, not the production raster. */
+  imageSmoothingEnabled?:boolean;
+  /** Empty cache created and reused only within a single worker job for these sources. */
+  imageCache?:Map<string,Image>;
+}
+
 /** Прозрачная уменьшенная копия именно производственной группы. product/project
- * должны относиться к выбранному размеру, как результат variants(). Максимум
- * 512×512, без промежуточного полноразмерного композита или кодирования PNG.
+ * должны относиться к выбранному размеру, как результат variants(). По умолчанию
+ * 512×512 со сглаживанием, дополнительный проход не более 1024×1024, без
+ * промежуточного полноразмерного композита или кодирования PNG.
  * Отсутствие исходника — ошибка анализа, а не повод молча пропускать цвет. */
 export async function renderScreenProxy(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,
-  registerCustomFont?: (id:TypographyFontId)=>void,maxSide=512):Promise<{rgba:Uint8ClampedArray;width:number;height:number}> {
-  if(!Number.isInteger(maxSide)||maxSide<1||maxSide>512) throw new Error('Некорректный размер копии для анализа красок.');
+  registerCustomFont?: (id:TypographyFontId)=>void,maxSide=512,options:ScreenProxyOptions={}):Promise<{rgba:Uint8ClampedArray;width:number;height:number}> {
+  if(!Number.isInteger(maxSide)||maxSide<1||maxSide>1024) throw new Error('Некорректный размер копии для анализа красок.');
   const entry=plannedGroups(product,project,[plan])[0];
   if(!entry)throw new Error('Размер группы для анализа не совпадает с проектом.');
   const g=entry.group, scale=sizeScale(product,project.size);
@@ -356,7 +369,7 @@ export async function renderScreenProxy(product:Product,project:Project,plan:Dtf
   const density=Math.min(PX_PER_MM,maxSide/Math.max(w,h));
   const width=Math.max(1,Math.round(w*density)),height=Math.max(1,Math.round(h*density));
   const crop=groupCrop(product,project,g,scale,new Map());
-  const painter=printPainter(g,scale,density,width,height,uploadsDir,new Map(),[],registerCustomFont,true);
+  const painter=printPainter(g,scale,density,width,height,uploadsDir,options.imageCache??new Map(),[],registerCustomFont,true,options.imageSmoothingEnabled??true);
   await painter.draw(crop?.inner,false);
   return {rgba:painter.ctx.getImageData(0,0,width,height).data,width,height};
 }

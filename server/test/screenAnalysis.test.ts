@@ -287,15 +287,17 @@ test('тональный полупрозрачный цветной растр 
   function rgbCss(c:readonly number[]){return '#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');}
 });
 
-test('тональный макет с большим непрозрачным фоном цвета ткани требует решения о печати фона',()=>{
+test('тональный макет сохраняет большой непрозрачный фон как печатную краску и предупреждает, а сплошной фон остаётся ручным',()=>{
   const a=run(256,192,(x,y)=>{
-    if(x<160)return [0,0,0,255];
+    if(x<80||x>=200||y<20||y>=172)return [0,0,0,255];
     const v=75+(x*19+y*41)%170;
     return [v,Math.round(v*.11),Math.round(v*.08),255];
   },{fabricHex:'#000000',book:[{name:'Black',hex:'#000000'},{name:'Red ink',hex:'#ed1511'},{name:'Red shadow',hex:'#86170e'}]});
-  assert.equal(a.status,'manual',JSON.stringify(a));
-  assert.ok(a.inks.some(i=>i.sourceHex==='#000000'&&i.role==='ink'&&!i.tonalRole));
-  assert.match(a.reason!,/совпадает с цветом ткани/);
+  assert.equal(a.status,'ok',JSON.stringify(a));
+  assert.ok(a.inks.some(i=>i.sourceHex==='#000000'&&i.role==='ink'));
+  assert.equal(a.evidence?.opaqueDarkMatte,true);assert.match(a.reason!,/фон учтён как печатная краска/);
+  const flat=run(32,32,()=>[0,0,0,255],{fabricHex:'#000000'});
+  assert.equal(flat.status,'manual');assert.match(flat.reason!,/совпадает с цветом ткани/);
 });
 
 test('тональный переход: единичный смешанный оттенок требует соседства обеих красок, изолированный такой же пиксель сохраняется',()=>{
@@ -315,4 +317,18 @@ test('тональный переход: единичный смешанный �
     const isolated=fixture(true);assert.equal(isolated.inks.length,forms+1,JSON.stringify(isolated));
     assert.ok(isolated.inks.some(i=>i.name==='Blend'&&i.role==='ink'&&!i.tonalRole));
   }
+});
+
+test('резерв независимых плашек сохраняется и при отклонённой тоновой модели',()=>{
+  const palette:Pixel[]=[[20,20,20,255],[62,119,155,255],[231,211,22,255],[190,48,57,255],[53,178,89,255],[160,48,176,255],[255,255,255,255],[117,117,117,255]];
+  const a=run(256,64,(x)=>palette[Math.floor(x/32)],{fabricHex:'#191919',maxForms:6,book:palette.map((p,i)=>({name:'source '+i,hex:'#'+p.slice(0,3).map(v=>v.toString(16).padStart(2,'0')).join('')}))});
+  assert.equal(a.status,'manual');assert.equal(a.mode,undefined);assert.equal(a.evidence?.modeledCoverage,0);assert.equal(a.evidence?.independentSpots.length,8);
+  assert.equal(a.inks.length,9);assert.equal(a.resampleEligible,false);
+});
+
+
+test('множество независимых плашек ограничивает объём анализа и не допускает повторного выбора меньшего числа форм',()=>{
+  const colors:Pixel[]=Array.from({length:64},(_,i)=>[(i%4)*64+24,(Math.floor(i/4)%4)*64+24,Math.floor(i/16)*64+24,255]);
+  const a=run(160,160,(x,y)=>colors[Math.floor(y/20)*8+Math.floor(x/20)],{fabricHex:'#191919',maxForms:6});
+  assert.equal(a.status,'manual');assert.equal(a.evidence?.independentSpots.length,32);assert.ok(a.inks.length<=33);assert.equal(a.resampleEligible,false);assert.match(a.reason!,/более 32 самостоятельных/);
 });

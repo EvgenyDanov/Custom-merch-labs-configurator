@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {createCanvas,loadImage,type Image} from '@napi-rs/canvas';
 import JSZip from 'jszip';
 import {PDFArray,PDFDict,PDFDocument,PDFName,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
 import {buildExport,buildPdf,renderScreenProxy,screenGroupCrop} from '../lib/export';
@@ -169,7 +169,17 @@ test('manual screen quote, missing analysis and multi-order snapshot retain orig
 test('screen proxy rejects missing or oversized sources and validates plan/limit',async t=>{
   const {opts,group}=fixture(t);
   const render=(plan:DtfGroupPlan=group,side:number=512)=>renderScreenProxy(opts.product,opts.project,plan,opts.uploadsDir,undefined,side);
-  await assert.rejects(render(group,513),/размер копии/);
+  const defaultProxy=await renderScreenProxy(opts.product,opts.project,group,opts.uploadsDir);
+  const explicitDefault=await renderScreenProxy(opts.product,opts.project,group,opts.uploadsDir,undefined,512,{imageSmoothingEnabled:true});
+  assert.deepEqual(defaultProxy,explicitDefault);
+  const high=await render(group,1024);
+  assert.ok(high.width>defaultProxy.width&&high.height>defaultProxy.height);
+  assert.ok(high.width<=1024&&high.height<=1024&&high.width*high.height<=1_048_576);
+  assert.deepEqual(pixel(high.rgba,high.width,high.height,.5,.87),[0,0,0,0]);
+  const maximum=await render({...group,x0:0,y0:0,x1:100,y1:100},1024);
+  assert.deepEqual([maximum.width,maximum.height],[1024,1024]);
+  assert.equal(maximum.rgba.length,1_048_576*4);
+  for(const size of [0,512.5,1025,Infinity])await assert.rejects(render(group,size),/размер копии/);
   await assert.rejects(render({...group,layerIds:['wrong','green']}),/состав нанесения/);
   await assert.rejects(render({...group,size:'L'}),/не совпадает/);
   opts.project.layers[0].srcWidthPx=12000;opts.project.layers[0].srcHeightPx=12000;
@@ -177,6 +187,59 @@ test('screen proxy rejects missing or oversized sources and validates plan/limit
   opts.project.layers[0].srcWidthPx=200;opts.project.layers[0].srcHeightPx=200;
   fs.rmSync(path.join(opts.uploadsDir,red));
   await assert.rejects(render(),/не найден/);
+});
+
+test('optional proxy sampling preserves crop and layering, but nearest retains source color detail',async t=>{
+  const {opts,group}=fixture(t);
+  const canvas=createCanvas(200,200),ctx=canvas.getContext('2d');
+  for(let x=0;x<200;x++){
+    ctx.fillStyle=x%2?'#ff0000':'#0000ff';ctx.fillRect(x,0,1,200);
+  }
+  fs.writeFileSync(path.join(opts.uploadsDir,red),canvas.toBuffer('image/png'));
+  const render=(imageSmoothingEnabled?:boolean)=>renderScreenProxy(opts.product,opts.project,group,opts.uploadsDir,undefined,64,
+    imageSmoothingEnabled===undefined?{}:{imageSmoothingEnabled});
+  const ordinary=await render(),smooth=await render(true),nearest=await render(false);
+  assert.deepEqual(ordinary,smooth);
+  assert.deepEqual([nearest.width,nearest.height],[smooth.width,smooth.height]);
+  assert.notDeepEqual(nearest.rgba,smooth.rgba);
+  // Sample an interior area of the first layer, away from overlap and clipped boundaries.
+  let mixed=0,exact=0;
+  for(let x=40;x<58;x++)for(let y=8;y<20;y++){
+    const i=(y*nearest.width+x)*4;
+    const a=nearest.rgba.subarray(i,i+4),b=smooth.rgba.subarray(i,i+4);
+    if(a[3]===255&&a[1]===0&&((a[0]===255&&a[2]===0)||(a[0]===0&&a[2]===255)))exact++;
+    if(b[3]===255&&b[0]>0&&b[2]>0)mixed++;
+  }
+  assert.equal(exact,18*12);
+  assert.ok(mixed>0);
+  for(const r of [smooth,nearest]){
+    assert.deepEqual(pixel(r.rgba,r.width,r.height,.19,.28),[0,255,0,255]);
+    assert.deepEqual(pixel(r.rgba,r.width,r.height,.5,.87),[0,0,0,0]);
+  }
+});
+
+test('optional per-job proxy image cache obeys the 4MP decoded budget across passes',async t=>{
+  const {opts,group}=fixture(t);
+  for(const [file,size,color] of [[red,1800,'#ff0000'],[green,1000,'#00ff00']] as const){
+    const canvas=createCanvas(size,size),ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,size,size);
+    fs.writeFileSync(path.join(opts.uploadsDir,file),canvas.toBuffer('image/png'));
+    const layer=opts.project.layers.find(l=>l.file===file)!;layer.srcWidthPx=size;layer.srcHeightPx=size;
+  }
+  const imageCache=new Map<string,Image>();
+  const render=(side:number,imageSmoothingEnabled:boolean)=>renderScreenProxy(opts.product,opts.project,group,opts.uploadsDir,undefined,side,
+    {imageCache,imageSmoothingEnabled});
+  await render(32,true);
+  assert.equal(imageCache.size,1);
+  const image=[...imageCache.values()][0];
+  assert.equal(image.width*image.height,3_240_000);
+  await render(64,false);
+  assert.deepEqual([...imageCache.values()],[image]);
+  // Reusing a decoded source never skips strict metadata and source-file checks.
+  opts.project.layers[0].srcWidthPx=12000;opts.project.layers[0].srcHeightPx=12000;
+  await assert.rejects(render(32,true),/Слишком большое/);
+  opts.project.layers[0].srcWidthPx=1800;opts.project.layers[0].srcHeightPx=1800;
+  fs.rmSync(path.join(opts.uploadsDir,red));
+  await assert.rejects(render(32,true),/не найден/);
 });
 
 test('same composition across sizes keeps one grouped PNG with separate per-size quantities and allocation',async t=>{
