@@ -181,3 +181,37 @@ test('lossy corner fringe does not count as a third ink, isolated same-color opa
   const plain=fixture(false);assert.equal(plain.status,'ok');assert.deepEqual(colors(plain),['#000000','#88ef00']);
   const accented=fixture(true);assert.equal(accented.status,'ok');assert.deepEqual(colors(accented),['#000000','#649428','#88ef00']);
 });
+
+test('general two-ink JPEG sweep: rounded corners, narrow wedges and holes across contrasting colors',async()=>{
+  const palette=['#000000','#ff0000','#00ff00','#0000ff','#ffff00','#ffffff','#ae319c','#156fe2','#d5d0ba','#122c52','#af3400','#00b9a2','#f2a0a4','#503266','#31b6ec','#88ef00','#5d6650'];
+  const book=palette.map((hex,n)=>({name:'Test ink '+n,hex}));
+  const rgb=(hex:string)=>[1,3,5].map(x=>parseInt(hex.slice(x,x+2),16)) as [number,number,number];
+  for(const quality of [90,65]){
+    let pairs=0,accepted=0;
+    for(let i=0;i<palette.length;i++)for(let j=i+1;j<palette.length;j+=5){
+      const a=palette[i],b=palette[j];
+      if(screenDeltaE2000(screenRgbToLab(rgb(a)),screenRgbToLab(rgb(b)))<15)continue;
+      // Independent synthetic art, no customer pixels. The rounded rectangle
+      // and rotated overlapping rectangle produce edge tips where JPEG luma
+      // and subsampled chroma may be filtered differently.
+      const src=createCanvas(1024,1024),c=src.getContext('2d');
+      c.fillStyle=a;c.fillRect(0,0,1024,1024);c.fillStyle=b;
+      c.beginPath();c.roundRect(120,185,550,630,65);c.fill();
+      c.save();c.translate(720,580);c.rotate(.33);c.fillRect(-97,-210,170,380);c.restore();
+      c.fillStyle=a;c.beginPath();c.arc(330,395,76,0,Math.PI*2);c.fill();
+      const decoded=await loadImage(src.toBuffer('image/jpeg',quality));
+      const proxy=createCanvas(512,512),p=proxy.getContext('2d');p.drawImage(decoded,0,0,512,512);
+      const result=analyzeScreenRgba(p.getImageData(0,0,512,512).data,512,512,{...opts,fabricHex:'#fdfdfd',book});
+      pairs++;
+      assert.notEqual(result.status,'empty',`${a}/${b} quality ${quality}`);
+      if(result.status==='ok'){
+        assert.equal(result.inks.length,3,`${a}/${b} quality ${quality}: ${JSON.stringify(result.inks)}`);
+        assert.equal(result.inks.filter(x=>x.role==='underbase').length,1);accepted++;
+      }
+    }
+    assert.equal(pairs,34);
+    // Low-quality encodings can be legitimately ambiguous. The acceptable
+    // fallback is review, never a confidently inflated number of print forms.
+    assert.ok(accepted>=(quality===90?34:30),`${quality}: ${accepted}/${pairs} supported`);
+  }
+});

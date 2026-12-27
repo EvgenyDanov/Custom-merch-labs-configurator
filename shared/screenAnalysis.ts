@@ -68,6 +68,19 @@ const chordDistance=(p:RGB,a:RGB,b:RGB)=>{
   const t=Math.max(0,Math.min(1,((p[0]-a[0])*x+(p[1]-a[1])*y+(p[2]-a[2])*z)/d));
   return Math.hypot(p[0]-a[0]-t*x,p[1]-a[1]-t*y,p[2]-a[2]-t*z);
 };
+// JPEG can filter chroma separately from luma: a pixel in a very narrow
+// antialiased edge may have a valid mixture of Cb/Cr but luma corresponding
+// to the nearer endpoint, far from the RGB chord. Do not treat this as an
+// unconstrained color similarity; it is only a candidate for contextual
+// validation against the two physical fills and neighbouring blend pixels.
+const jpegComponents=([r,g,b]:RGB):RGB=>[.299*r+.587*g+.114*b,-.168736*r-.331264*g+.5*b,.5*r-.418688*g-.081312*b];
+function jpegMixDistance(p:RGB,a:RGB,b:RGB) {
+  const [ly,cb,cr]=jpegComponents(p),[ay,ab,ar]=jpegComponents(a),[by,bb,br]=jpegComponents(b);
+  const x=bb-ab,y=br-ar,d=x*x+y*y;
+  const t=d?Math.max(0,Math.min(1,((cb-ab)*x+(cr-ar)*y)/d)):0;
+  const outsideLuma=Math.max(0,Math.min(ay,by)-ly,ly-Math.max(ay,by));
+  return Math.hypot(outsideLuma,cb-ab-t*x,cr-ar-t*y);
+}
 const roundCoverage=(w:number,total:number)=>Math.round(w/total*10000)/100;
 const exact=(d:Uint8Array|Uint8ClampedArray,i:number,j:number)=>d[j+3]!==0&&d[i]===d[j]&&d[i+1]===d[j+1]&&d[i+2]===d[j+2];
 /** Constant-size histogram with alpha weights; neighbor evidence distinguishes repeated
@@ -220,20 +233,24 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
   // accidentally lie between their RGB colors. JPEG introduces narrow chroma/ringing
   // bands off the exact linear segment. Recognize such bands only with evidence of
   // multiple intermediate colors; a single intentional narrow third stripe is retained.
-  const edges=new Map<number,{bin:Bin;a:number;b:number;near:number;corner:boolean}>();
+  const edges=new Map<number,{bin:Bin;a:number;b:number;near:number;context:number;corner:boolean}>();
   let edgeMass=0;
   for(const bin of residual){
     if(merge(bin,false))continue;
-    let pair:[number,number]|undefined,best=Infinity;
+    let pair:[number,number]|undefined,best=Infinity,jpegPair:[number,number]|undefined,bestJpeg=Infinity;
+    const rare=!exactMode&&bin.maxAlpha>=128&&bin.core===0&&bin.weight<=total*.0001;
     if(bin.core<bin.weight*.25)for(let i=0;i<clusters.length&&i<12;i++)for(let j=i+1;j<clusters.length&&j<12;j++){
       const distance=chordDistance(bin.rgb,clusters[i].rgb,clusters[j].rgb);
       if(distance<best){best=distance;pair=[i,j];}
+      if(rare){const jDist=jpegMixDistance(bin.rgb,clusters[i].rgb,clusters[j].rgb);if(jDist<bestJpeg){bestJpeg=jDist;jpegPair=[i,j];}}
     }
-    // JPEG ringing at a diagonal/corner can sit slightly outside the normal
-    // two-ink chord. Admit only tiny, non-core coarse-histogram candidates to
-    // extra spatial checks; never widen the threshold for exact or flat fills.
-    const corner=!!pair&&!exactMode&&bin.maxAlpha>=128&&bin.core===0&&bin.weight<=total*.0001&&best<=48;
-    if(pair&&(best<=42||corner)){edges.set(bin.id,{bin,a:pair[0],b:pair[1],near:0,corner});edgeMass+=bin.weight;}
+    // JPEG ringing at a diagonal/corner can leave the RGB chord because
+    // luma and chroma blend independently. Admit only tiny, non-core coarse
+    // histogram candidates to the extra spatial checks; exact/flat fills
+    // always retain the original criterion.
+    const corner=!!pair&&rare&&(best<=64||bestJpeg<=18);
+    if(corner&&best>64&&jpegPair)pair=jpegPair;
+    if(pair&&(best<=42||corner)){edges.set(bin.id,{bin,a:pair[0],b:pair[1],near:0,context:0,corner});edgeMass+=bin.weight;}
     else unassigned.push(bin);
   }
   let blended=0;
@@ -262,6 +279,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
         }
         if(found)break;
       }
+      let contextual=found;
       if(!found&&edge.corner&&d[k+3]>=128){
         // A genuine tiny accent situated in a flat color has no transition
         // neighbourhood. At a corner, unlike a straight edge, the two real
@@ -270,7 +288,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
         // directly adjacent blend. Limit this extra pass to rare noisy bins.
         let hitsA=0,hitsB=0,adjacentBlend=false;
         const tones=new Set<number>();
-        for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+        for(let dy=-10;dy<=10;dy++)for(let dx=-10;dx<=10;dx++){
           if((dx===0&&dy===0)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
           if(closeAt(x+dx,y+dy,a)){hitsA++;continue;}
           if(closeAt(x+dx,y+dy,bRgb)){hitsB++;continue;}
@@ -279,17 +297,26 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
           const key=(d[q]>>3)*1024+(d[q+1]>>3)*32+(d[q+2]>>3);
           if(key===edge.bin.id)continue;
           const rgb:RGB=[d[q],d[q+1],d[q+2]];
-          if(chordDistance(rgb,a,bRgb)<=42){tones.add(key);if(Math.abs(dx)<=1&&Math.abs(dy)<=1)adjacentBlend=true;}
+          if(chordDistance(rgb,a,bRgb)<=42||jpegMixDistance(rgb,a,bRgb)<=18){tones.add(key);if(Math.abs(dx)<=1&&Math.abs(dy)<=1)adjacentBlend=true;}
         }
-        found=hitsA>=2&&hitsB>=2&&tones.size>=2&&adjacentBlend;
+        contextual=hitsA>=2&&hitsB>=2&&tones.size>=2;
+        found=contextual&&adjacentBlend;
       }
+      if(contextual)edge.context+=alpha;
       if(found)edge.near+=alpha;
     }
     const shadeCounts=new Map<string,number>();
     for(const edge of edges.values())if(edge.near>=edge.bin.weight*.65){const key=`${edge.a}:${edge.b}`;shadeCounts.set(key,(shadeCounts.get(key)??0)+1);}
     for(const edge of edges.values()){
       if(edge.near>=edge.bin.weight*.65&&(shadeCounts.get(`${edge.a}:${edge.b}`)??0)>=2)blended+=edge.bin.weight;
-      else unassigned.push(edge.bin);
+      else {
+        // A rare noisy color that is consistently situated around genuine
+        // transitions, but lacks enough direct evidence to merge, is an
+        // ambiguous edge shade, not a confidently distinct form. Preserve
+        // its candidate in manual review rather than silently erase it.
+        if(edge.corner&&edge.context>=edge.bin.weight*.65)complex=true;
+        unassigned.push(edge.bin);
+      }
     }
   }else for(const edge of edges.values())unassigned.push(edge.bin);
   let unknown=0;
@@ -320,7 +347,7 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   const {clusters,complex}=ramp?{clusters:[ramp],complex:false}:selectClusters(bins,total,rgba,width,height,exactMode);
   const issues:string[]=[];
   const warnings:string[]=[];
-  if(complex)issues.push('Много промежуточных оттенков: требуется проверка цветоделения.');
+  if(complex)issues.push('Промежуточные оттенки требуют проверки цветоделения.');
   if(clusters.length>1&&bins.length>8&&bins.every(b=>b.maxAlpha<=64))issues.push('Весь рисунок сильно полупрозрачный; число красок требует проверки цветоделения.');
   if(!clusters.length)return manual('Не удалось уверенно выделить видимую краску.');
   if(options.technology!=='plastisol'&&!white)issues.push('Водные или вытравные краски на цветной ткани требуют проверки образца.');
