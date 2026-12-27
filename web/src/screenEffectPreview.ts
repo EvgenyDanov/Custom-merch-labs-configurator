@@ -4,6 +4,7 @@ import { layerApplication } from '../../shared/printApplications';
 import { getScreenEffectVisual, type ScreenEffectSetting, type ScreenEffectVisual } from '../../shared/screenSettings';
 import { layerExtent } from '../../shared/prints';
 import { enhanceFluorescentRaster, fluorescentWeight } from '../../shared/fluorescentPreview';
+import { puffHeightField, type PuffHeight } from './puffGeometry';
 
 export type EffectCatalog = readonly Pick<ScreenEffectSetting,'id'|'visual'|'enabled'>[];
 export type EffectRecipe = { surface: [number,number,number,number]; accent: [number,number,number,number]; tint?: {color:string; amount:number}; fluorescent?:number; fluorescentOnly?:boolean; reflectiveOnly?:boolean };
@@ -182,7 +183,7 @@ export function roundReliefHeight(surface:Uint8Array,accent:Uint8Array,width:num
     if(y+1<height){d=Math.min(d,dist[i+width]+3);if(x)d=Math.min(d,dist[i+width-1]+4);if(x+1<width)d=Math.min(d,dist[i+width+1]+4);}
     dist[i]=d;
     const a=i*4,foam=surface[a+3]/255;
-    const radius=Math.max(1.0,pixelsPerMm*(foam>.03?7.5:3.0));
+    const radius=Math.max(1.0,pixelsPerMm*(foam>.03?4.5:3.0));
     const t=unit((d/3-.55)/radius);
     accent[a]=Math.round(accent[a]*t*t*(3-2*t));
   }
@@ -197,6 +198,7 @@ export class EffectMaps {
   readonly height:number;
   hasRelief=false;
   hasRetro=false;
+  puffHeight?:PuffHeight;
   private reliefDistance?:Uint16Array;
   constructor(piece:PieceSize,limit:number,private readonly mip:boolean){
     const k=limit/Math.max(piece.width,piece.height);
@@ -227,6 +229,7 @@ export class EffectMaps {
     // Completely dark/hidden/covered reflective art must not allocate an optical
     // bloom pass. Inspect the final source-weighted channel, not the recipe alone.
     if(this.hasRetro){const data=this.accent.image.data as Uint8Array;this.hasRetro=false;for(let i=3;i<data.length;i+=4)if(data[i]>0){this.hasRetro=true;break;}}
+    this.puffHeight=this.mip&&layers.some(x=>x.recipe.surface[3]>0)?puffHeightField(this.surface.image.data as Uint8Array,this.width,this.height,Math.min(this.width/piece.width,this.height/piece.height)):undefined;
     if(this.hasRelief){
       this.reliefDistance??=new Uint16Array(this.width*this.height);
       roundReliefHeight(this.surface.image.data as Uint8Array,this.accent.image.data as Uint8Array,this.width,this.height,Math.min(this.width/piece.width,this.height/piece.height),this.reliefDistance);
@@ -294,15 +297,20 @@ metalnessFactor=max(metalnessFactor,cmlGlint*.96);
 const normalEffects=`
 // Coating smooths textile weave, while leaving large model folds intact.
 if(cmlEffectActive){
-if(cmlStrength>0.)normal=cmlNormalize(mix(normal,nonPerturbedNormal,cmlStrength*(.78-.38*cmlSurface.a)),normal);
+if(cmlStrength>0.)normal=cmlNormalize(mix(normal,nonPerturbedNormal,cmlStrength*(.78+.22*cmlSurface.a)),normal);
 if(cmlEffectRelief){
   vec2 mm=vMapUv*cmlEffectSize;
-  float foam=sin(mm.x*2.8+2.*sin(mm.y*1.7+sin(mm.x*.9)))*sin(mm.y*3.1+2.*sin(mm.x*1.3));
+  // Band-limit fine, irregular pores at normal viewing distance. The actual
+  // raised geometry supplies the thickness; micrograin should not look like
+  // jagged pixels or a repeated woven textile pattern.
+  float grainFade=1.-smoothstep(.45,1.4,max(fwidth(mm.x),fwidth(mm.y)));
+  vec2 grain=vec2(mm.x*.83-mm.y*.55,mm.x*.55+mm.y*.83);
+  float foam=grainFade*(.64*sin(grain.x*5.2+2.*sin(grain.y*3.7))*sin(grain.y*4.9+1.6*sin(grain.x*2.1))+.36*sin(grain.x*8.3+grain.y*6.1+sin(grain.y*4.1)));
   float softHeight=cmlHeight(vMapUv);
-  float height=(cmlAccent.r*.75+softHeight*.25)*.68+cmlSurface.a*foam*.012;
+  float height=(cmlAccent.r*.86+softHeight*.14)*(.68+.42*cmlSurface.a)+cmlSurface.a*foam*.018;
   // Inner contact shadow reads as a curved edge even at overview resolution.
   float foamEdge=cmlSurface.a*(1.-saturate(cmlAccent.r/max(cmlSurface.a,.001)));
-  if(cmlStrength>0.)diffuseColor.rgb*=1.-.22*foamEdge-.14*saturate((cmlAccent.r-softHeight)*4.);
+  if(cmlStrength>0.)diffuseColor.rgb*=1.-.35*foamEdge-(.14+.05*cmlSurface.a)*saturate((cmlAccent.r-softHeight)*4.)+cmlSurface.a*foam*.045;
   vec3 raised=cmlReliefNormal(-vViewPosition,normal,height,faceDirection);
   if(cmlStrength>0.)normal=cmlNormalize(mix(normal,raised,smoothstep(0.,.20,cmlStrength)),normal);
 }
@@ -434,7 +442,7 @@ export class EffectMaterial {
           .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+normalEffects)
           .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects);
       };
-      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v4';this.mat.needsUpdate=true;
+      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v5';this.mat.needsUpdate=true;
     }
   }
   setDark(dark:boolean){this.uniforms.cmlEffectDark.value=dark;}

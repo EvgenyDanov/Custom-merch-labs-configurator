@@ -76,22 +76,47 @@ try{
   },{product,sharedUrl:'/@fs/'+path.join(root,'shared').split(path.sep).join('/').replace(/^\//,'')});
   console.log('Fixture result',result);assert.deepEqual(result.missing,[]);assert.ok(result.images&&result.textile,'fixtures loaded');
   async function capture(side,dark=false){
-    const {png,mem,modelGeometries,bloom}=await page.evaluate(({side,dark})=>{const p=window.previewHarness;p.face(side);p.renderFrame(dark);const geoms=new Set();p.garmentModel?.traverse(o=>{if(o.isMesh)geoms.add(o.geometry);});return {png:p.renderer.domElement.toDataURL('image/png'),mem:{...p.renderer.info.memory},modelGeometries:geoms.size,bloom:!!p.reflectiveBloom};},{side,dark});
+    const {png,mem,modelGeometries,bloom,puffMeshes,puffTriangles}=await page.evaluate(({side,dark})=>{const p=window.previewHarness;p.face(side);p.renderFrame(dark);const geoms=new Set();p.garmentModel?.traverse(o=>{if(o.isMesh)geoms.add(o.geometry);});let puffMeshes=0,puffTriangles=0;for(const z of p.printZones)for(const [mesh,source] of z.puffMeshes??[]){puffMeshes++;puffTriangles+=(mesh.geometry.index?.count??mesh.geometry.getAttribute('position').count)/3-(source.index?.count??source.getAttribute('position').count)/3;}return {puffMeshes,puffTriangles,png:p.renderer.domElement.toDataURL('image/png'),mem:{...p.renderer.info.memory},modelGeometries:geoms.size,bloom:!!p.reflectiveBloom};},{side,dark});
     const bytes=Buffer.from(png.split(',')[1],'base64'),im=await loadImage(bytes),canvas=createCanvas(im.width,im.height),ctx=canvas.getContext('2d');ctx.drawImage(im,0,0);
-    return {bytes,pixels:ctx.getImageData(0,0,im.width,im.height).data,mem,modelGeometries,bloom};
+    return {bytes,pixels:ctx.getImageData(0,0,im.width,im.height).data,mem,modelGeometries,bloom,puffMeshes,puffTriangles};
   }
   function sameSilhouette(a,b,label){
     assert.equal(a.pixels.length,b.pixels.length,label);
     let diff=0;for(let i=3;i<a.pixels.length;i+=4)if(a.pixels[i]!==b.pixels[i])diff++;
-    assert.ok(diff<=2,`${label}: silhouette changed at ${diff} pixels`);
+    assert.ok(diff<=(a.puffMeshes||b.puffMeshes?1500:2),`${label}: silhouette changed at ${diff} pixels`);
+    assert.ok(b.puffTriangles<=220000,'puff triangle budget');
     assert.equal(b.modelGeometries,a.modelGeometries,`${label}: model geometry changed`);
-    assert.equal(b.mem.geometries-(b.bloom?1:0),a.mem.geometries-(a.bloom?1:0),`${label}: geometry resources changed beyond one optical fullscreen triangle`);
+    const expected=a.mem.geometries-(a.bloom?1:0)-(a.puffMeshes||0);
+    const actual=b.mem.geometries-(b.bloom?1:0);
+    assert.ok(actual>=expected&&actual<=expected+(b.puffMeshes||0),`${label}: unbounded geometry resources (${actual}, expected ${expected}.. ${expected+(b.puffMeshes||0)})`);
   }
   function visualDifference(a,b,label){let n=0;for(let i=0;i<a.pixels.length;i+=4)if(a.pixels[i+3]>0&&b.pixels[i+3]>0&&Math.max(...[0,1,2].map(j=>Math.abs(a.pixels[i+j]-b.pixels[i+j])))>12)n++;assert.ok(n>30,`${label}: effect absent (${n} pixels)`);return n;}
   const baseline={front:await capture('front'),back:await capture('back')};
   const darkBaseline={front:await capture('front',true),back:await capture('back',true)};
   const assign=effects=>page.evaluate(effects=>window.assignFixtureEffects(effects),effects);
   const mix=['reflective','glow','puff','foil'];
+  if(process.env.SCREEN_PREVIEW_PUFF_ONLY==='1'||![process.env.SCREEN_PREVIEW_NEON_ONLY,process.env.SCREEN_PREVIEW_GLOW_ONLY,process.env.SCREEN_PREVIEW_FAILURE_ONLY,process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY].includes('1')){
+  // Raised print on real CLO surfaces: verify nonzero physical displacement
+  // (not merely a shader color change) and original geometry restored.
+  const puffSetup=await page.evaluate(()=>{const p=window.previewHarness;return p.printZones.flatMap(z=>z.meshes.map(m=>m.geometry.uuid));});
+  await assign(['puff','puff','puff','puff']);
+  const puff=await capture('front');assert.ok(puff.puffMeshes>0&&puff.puffTriangles>0,'real geometry relief allocated');
+  const relief=await page.evaluate(()=>{const p=window.previewHarness;return p.printZones.flatMap(z=>[...(z.puffMeshes??[])].map(([m,source])=>{const a=m.geometry.getAttribute('position'),b=source.getAttribute('position');let moved=0;for(let i=b.count;i<a.count;i++){if(Number.isFinite(a.getZ(i)))moved++;}return {addedVertices:moved,source:source.uuid,raised:m.geometry.uuid,...m.geometry.userData.puffRelief};}));});
+  assert.ok(relief.some(x=>x.addedVertices>0&&x.source!==x.raised&&x.raisedVertices>0&&x.maxHeightMm>2&&x.maxHeightMm<=5.5));
+  console.log('Puff actual relief',puff.puffMeshes,'meshes,',puff.puffTriangles,'additional triangles; max raised height',Math.max(...relief.map(x=>x.maxHeightMm)),'mm (preview only)');
+  async function angledPuff(){return Buffer.from((await page.evaluate(()=>{const p=window.previewHarness,old=p.camera.position.clone();p.face('front');const t=p.controls.target,d=p.camera.position.distanceTo(t)*.48;p.camera.position.set(t.x+d*.71,t.y+d*.16,t.z+d*.71);p.controls.update();p.renderFrame(false);const png=p.renderer.domElement.toDataURL('image/png');p.camera.position.copy(old);p.controls.update();return png;})).split(',')[1],'base64');}
+  const raisedView=await angledPuff();
+  await assign(['metallic','metallic','metallic','metallic']);const afterMetal=await capture('front');
+  assert.deepEqual(await page.evaluate(()=>window.previewHarness.printZones.flatMap(z=>z.meshes.map(m=>m.geometry.uuid))),puffSetup,'source restored on metallic');
+  sameSilhouette(baseline.front,afterMetal,'puff to metallic');
+  await assign(null);const ordinaryView=await angledPuff();
+  assert.notDeepEqual(raisedView,ordinaryView,'raised angled image differs');
+  if(process.env.SCREEN_PREVIEW_CAPTURE_DIR){const dir=process.env.SCREEN_PREVIEW_CAPTURE_DIR;fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'puff-raised-angle.png'),raisedView);fs.writeFileSync(path.join(dir,'puff-flat-angle.png'),ordinaryView);}
+  assert.deepEqual(await page.evaluate(()=>window.previewHarness.printZones.flatMap(z=>z.meshes.map(m=>m.geometry.uuid))),puffSetup,'original mesh objects restored');
+  assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'exact flat rendering restored');
+
+  }
+  if(process.env.SCREEN_PREVIEW_PUFF_ONLY==='1'){assert.equal(errors.length,0,errors.join('\n'));await page.evaluate(()=>window.previewHarness.dispose());console.log('Puff geometry, angled rendering, switching and original restoration passed.');}else{
   if(process.env.SCREEN_PREVIEW_NEON_ONLY!=='1'&&process.env.SCREEN_PREVIEW_GLOW_ONLY!=='1'&&process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'){
   await assign(mix);const mixed={front:await capture('front'),back:await capture('back')};
   for(const side of ['front','back']){sameSilhouette(baseline[side],mixed[side],side+' first mixed');if(side==='front')visualDifference(baseline[side],mixed[side],side+' first mixed');}
@@ -112,6 +137,7 @@ try{
     console.log('Visible effect',effect,'front/back pixels changed >12 levels:',counts.join('/'));
   }
   await assign(null);assert.deepEqual((await capture('front')).bytes,baseline.front.bytes,'ordinary image restored after lighting variants');
+
   }
   if(process.env.SCREEN_PREVIEW_FAILURE_ONLY!=='1'&&process.env.SCREEN_PREVIEW_NEON_ONLY!=='1'&&process.env.SCREEN_PREVIEW_REFLECTIVE_ONLY!=='1'){
   // Dedicated opaque four-tone artwork: use daylight pixel colors to locate
@@ -394,5 +420,6 @@ try{
   assert.deepEqual(await page.evaluate(()=>({available:window.previewHarness.effectsPreviewAvailable,dark:window.previewHarness.effectDarkPreview,warning:!document.querySelector('.preview-effects-status').hidden,notice:window.fallbackNotice})),{available:false,dark:false,warning:true,notice:1});
   assert.ok(warnings.some(w=>w.includes('Спецэффекты 3D недоступны')),'driver failure reported');
   await page.evaluate(()=>window.previewHarness.dispose());console.log('Custom shader failure recovery: full silhouette, original artwork, warning and dark-preview reset passed.');
+  }
   }
 }finally{await browser?.close();await server.close();}

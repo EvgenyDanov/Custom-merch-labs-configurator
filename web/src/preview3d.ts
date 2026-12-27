@@ -17,6 +17,7 @@ import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPri
 import './screenEffectPreview.css';
 import { PreviewFlashlight } from './previewFlashlight';
 import { ReflectiveBloom } from './reflectiveBloom';
+import { makePuffGeometry, PUFF_EXTRA_TRIANGLES, type PuffHeight } from './puffGeometry';
 
 interface PrintZone {
   key: string;
@@ -34,6 +35,9 @@ interface PrintZone {
   effectMaterial?: EffectMaterial;
   fullEffects?: EffectMaps;
   lowEffects?: EffectMaps;
+  puffMeshes?: Map<THREE.Mesh,THREE.BufferGeometry>;
+  puffField?: PuffHeight;
+  puffBudget?:number;
 }
 
 /** Описание меша загруженной модели: админка строит по нему таблицу привязки. */
@@ -92,6 +96,7 @@ export class Preview3D {
   private effectPainter=new EffectPainter();
   private effectFullLimit=768;
   private effectLowLimit=256;
+  private puffTriangleBudget=PUFF_EXTRA_TRIANGLES;
   private safeMarginMm = 0;
   private raf = 0;
   private dirty = true;
@@ -678,6 +683,7 @@ export class Preview3D {
     // program variants. Only the model teardown destroys the shader hook.
     if(destroyController){zone.effectMaterial?.dispose();zone.effectMaterial=undefined;}
     else zone.effectMaterial?.deactivate();
+    this.releasePuffGeometry(zone);
     zone.fullEffects?.dispose();zone.fullEffects=undefined;
     zone.lowEffects?.dispose();zone.lowEffects=undefined;
   }
@@ -712,6 +718,9 @@ export class Preview3D {
       const active=Math.max(1,activeZones);
       this.effectFullLimit=Math.max(32,Math.min(768,Math.floor(Math.sqrt(2_000_000/active))));
       this.effectLowLimit=Math.max(32,Math.min(256,Math.floor(Math.sqrt(320_000/active))));
+      const puffPieces=new Set(this.layers.filter(l=>l.visible&&effectRecipeForLayer(l,this.effectLegacy,this.effectCatalog).surface[3]>0).map(l=>l.pieceId));
+      const puffMeshes=this.printZones.filter(z=>puffPieces.has(z.pieceId)).reduce((n,z)=>n+z.meshes.length,0);
+      this.puffTriangleBudget=Math.floor(PUFF_EXTRA_TRIANGLES/Math.max(1,puffMeshes));
       for(const zone of this.printZones)this.updateZone(zone);
       const hasRasterFailure=this.printZones.some(z=>z.effectFailed);
       const bloomWarning=this.flashlight.active&&this.effectShadersAvailable&&!this.bloomAvailable&&this.printZones.some(z=>z.effectMaterial?.reflectiveBloomSource);
@@ -730,7 +739,7 @@ export class Preview3D {
     const ls = layers.map((l,i) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography, recipes[i]]);
     const effectLimits=recipes.some(hasPrintEffect)?[this.effectFullLimit,this.effectLowLimit]:undefined;
     const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product)) : undefined;
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, effectLimits, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
+    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, effectLimits, recipes.some(r=>r.surface[3]>0)?this.puffTriangleBudget:undefined, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -759,7 +768,37 @@ export class Preview3D {
     if(maps&&piece){
       zone.effectMaterial??=new EffectMaterial(zone.mat);
       zone.effectMaterial.apply(maps,piece);
-    }else zone.effectMaterial?.deactivate();
+      // During print dragging the existing small optical map provides instant
+      // feedback. Build the actual raised surface once on release; camera
+      // rotations reuse the geometry, not a per-frame CPU operation.
+      if(!this.interacting&&maps.puffHeight)this.applyPuffGeometry(zone,maps.puffHeight,piece);
+      else this.releasePuffGeometry(zone);
+    }else{zone.effectMaterial?.deactivate();this.releasePuffGeometry(zone);}
+  }
+
+  private releasePuffGeometry(zone:PrintZone){
+    if(zone.puffMeshes)for(const [mesh,source] of zone.puffMeshes){
+      const raised=mesh.geometry;mesh.geometry=source;raised.dispose();
+    }
+    zone.puffMeshes=undefined;zone.puffField=undefined;zone.puffBudget=undefined;
+  }
+
+  private applyPuffGeometry(zone:PrintZone,field:PuffHeight,piece:{width:number;height:number}){
+    if(zone.puffField===field&&zone.puffBudget===this.puffTriangleBudget)return;
+    this.releasePuffGeometry(zone);
+    zone.puffField=field;zone.puffBudget=this.puffTriangleBudget;
+    zone.puffMeshes=new Map();
+    try{
+      for(const mesh of zone.meshes){
+        if(!mesh.visible||(mesh as THREE.SkinnedMesh).isSkinnedMesh)continue;
+        const source=mesh.geometry;
+        const raised=makePuffGeometry(source,field,piece,this.puffTriangleBudget);
+        if(raised){zone.puffMeshes.set(mesh,source);mesh.geometry=raised;}
+      }
+    }catch(error){
+      this.releasePuffGeometry(zone);zone.puffField=field;zone.puffBudget=this.puffTriangleBudget;
+      console.warn('Не удалось построить объём паффа; сохранён оптический рельеф.',error);
+    }
   }
 
   private drawPrintZone(zone:PrintZone,canvas:HTMLCanvasElement,tex:THREE.CanvasTexture){

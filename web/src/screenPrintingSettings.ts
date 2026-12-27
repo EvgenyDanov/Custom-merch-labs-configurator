@@ -502,7 +502,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
         ...(visual.kind==='fluorescent'?[h('p',{class:'screen-hint small-t'},'Усиливает исходные цветные оттенки, сохраняя белые, серые и чёрные элементы. Кислотный эффект проявляется при освещении, а не светится самостоятельно в темноте. Экран не передаёт точный цвет флуоресцентной краски.')]:[]),
         slider('intensity','Выраженность','Сила визуального эффекта. 0% отключает отображение.'),
         slider('roughness','Шероховатость','0% — зеркальный блеск, 100% — матовая поверхность.'),
-        slider('relief','Рельеф','Имитация объёма за счёт освещения, не физическая толщина.'),
+        slider('relief','Рельеф','Для паффа — высота округлого 3D-рельефа; для других эффектов — оптический объём. Это не производственная толщина.'),
         h('button',{type:'button',class:'small ghost',onclick:()=>{
           const profile=getScreenEffectVisual(e).kind,original=defaultScreenEffectVisual(e.id);
           const next=original.kind===profile?original:defaultScreenEffectVisual(profile);saveVisual(next);drawVisual(next);

@@ -34,7 +34,7 @@ export interface ScreenEffectVisual {
   color?: string;
   intensity: number;
   roughness: number;
-  /** Apparent relief in the preview, not thickness or manufactured geometry. */
+  /** Preview relief (geometric for puff), not a specified manufacturing thickness. */
   relief: number;
 }
 export function defaultScreenEffectVisual(id:string):ScreenEffectVisual {
