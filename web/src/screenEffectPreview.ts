@@ -224,6 +224,9 @@ export class EffectMaps {
     const first=layers.findIndex(x=>hasPrintEffect(x.recipe));
     this.hasRelief=layers.some(x=>x.recipe.accent[0]>0);this.hasRetro=layers.some(x=>x.recipe.accent[3]>0);
     if(first>=0)for(let i=first;i<layers.length;i++)painter.mask(layers[i].layer,piece,this,draw,layers[i].recipe,clip);
+    // Completely dark/hidden/covered reflective art must not allocate an optical
+    // bloom pass. Inspect the final source-weighted channel, not the recipe alone.
+    if(this.hasRetro){const data=this.accent.image.data as Uint8Array;this.hasRetro=false;for(let i=3;i<data.length;i+=4)if(data[i]>0){this.hasRetro=true;break;}}
     if(this.hasRelief){
       this.reliefDistance??=new Uint16Array(this.width*this.height);
       roundReliefHeight(this.surface.image.data as Uint8Array,this.accent.image.data as Uint8Array,this.width,this.height,Math.min(this.width/piece.width,this.height/piece.height),this.reliefDistance);
@@ -246,6 +249,7 @@ uniform vec2 cmlEffectSize;
 uniform bool cmlEffectActive;
 uniform bool cmlEffectRelief;
 uniform bool cmlEffectDark;
+uniform bool cmlEffectBloomMask;
 vec3 cmlNormalize(vec3 v,vec3 fallback){float len2=dot(v,v);return len2>1.e-12?v*inversesqrt(len2):fallback;}
 float cmlRandom(vec2 p) { return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 float cmlHeight(vec2 p) {
@@ -265,6 +269,7 @@ const sampleEffects=`
 vec3 cmlSourceColor=diffuseColor.rgb;
 vec4 cmlSurface=vec4(0.);
 vec4 cmlAccent=vec4(0.);
+vec3 cmlRetroRadiance=vec3(0.);
 float cmlStrength=0.;
 vec2 cmlCell=vec2(0.);
 float cmlGlint=0.;
@@ -336,7 +341,14 @@ if(cmlAccent.a>0.){
     }
   }
   #endif
-  totalEmissiveRadiance+=cmlReturn*cmlAccent.a*2.15;
+  // High-return light pixels are a hot core; retain dark/colored details.
+  // In ordinary lighting the ink is still a visible silver-gray reflector.
+  float hotCore=1.;
+  #if NUM_SPOT_LIGHTS > 0
+  hotCore+=.18*smoothstep(.55,.95,cmlAccent.a);
+  #endif
+  cmlRetroRadiance=cmlReturn*cmlAccent.a*(2.15*hotCore);
+  totalEmissiveRadiance+=cmlRetroRadiance;
 }
 // Source color encodes phosphor coverage, not the emission hue. A white
 // mark emits most, gray less, saturated colors are weighted by lightness and
@@ -378,6 +390,16 @@ float cmlAngle=saturate(dot(normal,cmlNormalize(vViewPosition,normal)));
 float cmlSparkle=pow(saturate(1.-abs(cmlAngle-cmlRandom(cmlCell+vec2(7.,13.)))*5.),5.);
 if(!cmlEffectDark)totalEmissiveRadiance+=vec3(.42)*cmlGlint*cmlSparkle;
 }
+// Optical mask: ONLY the actual returned reflective energy. No cloth color,
+// ordinary white art, glow/fluorescence, or ambient/world pixels. A threshold
+// rejects tiny ambient returns; hot whites seed a stronger optical spill.
+// Return before the costly ordinary lighting BRDF for this low-resolution pass.
+if(cmlEffectBloomMask){
+  float energy=max(cmlRetroRadiance.r,max(cmlRetroRadiance.g,cmlRetroRadiance.b));
+  float seed=smoothstep(.23,1.1,energy)*clamp(energy*.63,0.,1.);
+  gl_FragColor=vec4(vec3(seed),1.);
+  return;
+}
 `;
 
 /** One controller per physical print-zone material for the lifetime of that
@@ -388,15 +410,16 @@ if(!cmlEffectDark)totalEmissiveRadiance+=vec3(.42)*cmlGlint*cmlSparkle;
  * uniform objects. Disable via a uniform instead, dropping the maps immediately. */
 export class EffectMaterial {
   private installed=false;
+  private hasRetro=false;
   private readonly previousCompile:THREE.Material['onBeforeCompile'];
   private readonly previousKey:THREE.Material['customProgramCacheKey'];
-  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectFluorescent:{value:null as THREE.Texture|null},cmlEffectFluorescentActive:{value:false},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false}};
+  private readonly uniforms={cmlEffectSurface:{value:null as THREE.Texture|null},cmlEffectAccent:{value:null as THREE.Texture|null},cmlEffectFluorescent:{value:null as THREE.Texture|null},cmlEffectFluorescentActive:{value:false},cmlEffectTexel:{value:new THREE.Vector2()},cmlEffectSize:{value:new THREE.Vector2()},cmlEffectActive:{value:false},cmlEffectRelief:{value:false},cmlEffectDark:{value:false},cmlEffectBloomMask:{value:false}};
   constructor(private readonly mat:THREE.MeshPhysicalMaterial){
     this.previousCompile=mat.onBeforeCompile;this.previousKey=mat.customProgramCacheKey;
   }
   apply(maps:EffectMaps,piece:PieceSize){
     const u=this.uniforms;u.cmlEffectSurface.value=maps.surface;u.cmlEffectAccent.value=maps.accent;u.cmlEffectFluorescent.value=maps.fluorescent??null;u.cmlEffectFluorescentActive.value=!!maps.fluorescent;
-    u.cmlEffectTexel.value.set(1/maps.width,1/maps.height);u.cmlEffectSize.value.set(piece.width,piece.height);u.cmlEffectRelief.value=maps.hasRelief;u.cmlEffectActive.value=true;
+    u.cmlEffectTexel.value.set(1/maps.width,1/maps.height);u.cmlEffectSize.value.set(piece.width,piece.height);u.cmlEffectRelief.value=maps.hasRelief;u.cmlEffectActive.value=true;this.hasRetro=maps.hasRetro;
     if(!this.installed){
       this.installed=true;
       const old=this.previousCompile,key=this.previousKey.call(this.mat);
@@ -411,11 +434,14 @@ export class EffectMaterial {
           .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+normalEffects)
           .replace('#include <lights_physical_fragment>','#include <lights_physical_fragment>\n'+lightEffects);
       };
-      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v3';this.mat.needsUpdate=true;
+      this.mat.customProgramCacheKey=()=>key+'|cml-effects-v4';this.mat.needsUpdate=true;
     }
   }
   setDark(dark:boolean){this.uniforms.cmlEffectDark.value=dark;}
+  get reflectiveBloomSource(){return this.hasRetro&&this.uniforms.cmlEffectActive.value;}
+  setBloomMask(active:boolean){this.uniforms.cmlEffectBloomMask.value=active;}
   deactivate(){
+    this.hasRetro=false;this.uniforms.cmlEffectBloomMask.value=false;
     this.uniforms.cmlEffectActive.value=false;this.uniforms.cmlEffectRelief.value=false;
     this.uniforms.cmlEffectSurface.value=this.uniforms.cmlEffectAccent.value=this.uniforms.cmlEffectFluorescent.value=null;this.uniforms.cmlEffectFluorescentActive.value=false;
   }

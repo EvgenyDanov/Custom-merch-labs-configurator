@@ -3,8 +3,8 @@
  *
  * Fluorescent pigments absorb incident light and emit part of it in visible
  * wavelengths; the apparent color can lie beyond the sRGB output gamut.
- * We keep the original hue, bring chromatic areas toward bright display
- * gamut, leave neutrals and deep shadows alone, and separately represent
+ * We keep the original hue, bring chromatic areas, including dark and muted colors, toward bright display
+ * gamut; leave achromatic pixels and near-black detail alone, and separately represent
  * incident-light-driven fluorescence. These values are generated from RGB
  * mathematics, not Pantone measurements or a production ink formulation.
  */
@@ -15,9 +15,19 @@ const smooth=(a:number,b:number,x:number)=>{const t=unit((x-a)/(b-a));return t*t
  * achromatic pixels and near-black artwork do not become fluorescent. */
 function weightFromExtrema(peak:number,floor:number,strength:number):number {
   const high=peak/255,low=floor/255,chroma=high-low;
-  if(chroma<=.025||high<=.10)return 0;
+  // The previous gates required bright, highly saturated RGB. That left
+  // dark forest greens, deep blues, and subdued chromatic artwork virtually
+  // unchanged. Separate certainty that a hue is present from its luminance:
+  // a clear hue may be dark, and a light hue may have modest saturation.
+  // ≤6 levels of RGB variation are protected as achromatic noise; the
+  // tiny near-black toe preserves true dark linework and compression noise.
+  if(chroma<=.025||high<=.085)return 0;
   const saturation=chroma/high;
-  return strength*smooth(.025,.16,chroma)*smooth(.10,.52,saturation)*smooth(.10,.48,high);
+  const chromaticConfidence=smooth(.025,.075,chroma)*smooth(.035,.14,saturation);
+  // Strong chromatic shadows receive the same treatment sooner than weak
+  // near-gray shadows. Never apply an abrupt on/off threshold to the ramp.
+  const darkEnd=.19-.035*smooth(.20,.75,saturation);
+  return strength*chromaticConfidence*smooth(.085,darkEnd,high);
 }
 export function fluorescentWeight(r:number,g:number,b:number,strength=1):number {
   return weightFromExtrema(Math.max(r,g,b),Math.min(r,g,b),unit(strength));
@@ -34,7 +44,7 @@ function enhance(data:Uint8Array|Uint8ClampedArray,index:number,strength:number)
   if(!weight)return;
   const blueDominance=smooth(0,.85,(b-Math.max(r,g))/chroma);
   // Keep a nonzero tonal slope even at full intensity.
-  const targetHigh=158+.38*high;
+  const targetHigh=168+.34*high;
   const targetLow=targetHigh*(.025+.15*blueDominance);
   // Affine transform for a pixel's RGB: preserves hue, not a palette lookup.
   const nextHigh=high+(targetHigh-high)*weight;

@@ -1,6 +1,7 @@
 import test from 'node:test';
+import * as THREE from 'three';
 import assert from 'node:assert/strict';
-import { blendEffectMask, combinePrintEffects, reflectiveReturnWeight } from '../../web/src/screenEffectPreview';
+import { blendEffectMask, combinePrintEffects, reflectiveReturnWeight, EffectMaps, EffectMaterial, type EffectPainter } from '../../web/src/screenEffectPreview';
 import { defaultScreenEffectVisual } from '../../shared/screenSettings';
 
 test('retroreflective return is white-light coverage: white strongest, gray moderate, chromatic/near-black weaker',()=>{
@@ -26,4 +27,22 @@ test('reflective mask uses original source RGB and alpha, not any selected previ
   assert.ok(fluorescent[3]>0,'separate fluorescent coating is preserved');assert.ok(comboSurface[3*4+2]>surface[3*4+2],'other effect strength still present');
   blendEffectMask(comboSurface,comboAccent,6,new Uint8ClampedArray([255,255,255,255]),1,1,0,0,combinePrintEffects([]),fluorescent);
   assert.equal(comboAccent[3],0,'ordinary opaque print covers underlying reflective print');
+});
+
+test('bloom source follows final visible reflective coverage, not the selected effect flag',()=>{
+  const piece={width:100,height:100},maps=new EffectMaps(piece,32,false),reflective=combinePrintEffects([defaultScreenEffectVisual('reflective')]);
+  const ordinary=combinePrintEffects([]),mat=new THREE.MeshPhysicalMaterial(),controller=new EffectMaterial(mat);
+  const makeLayer=(id:string)=>({id,pieceId:'p',type:'text' as const,text:'x',cx:50,cy:50,width:20,height:20,rotation:0,visible:true});
+  const painter={mask(layer:ReturnType<typeof makeLayer>,_piece:unknown,target:EffectMaps,_draw:unknown,recipe:ReturnType<typeof combinePrintEffects>){
+    const shade=layer.id==='black'?0:255;const rgba=new Uint8ClampedArray([shade,shade,shade,255]);
+    blendEffectMask(target.surface.image.data as Uint8Array,target.accent.image.data as Uint8Array,target.width,rgba,1,1,0,0,recipe);
+  }} as unknown as EffectPainter;
+  try{
+    maps.draw(painter,piece,[{layer:makeLayer('black'),recipe:reflective}],()=>{});controller.apply(maps,piece);
+    assert.equal(maps.hasRetro,false);assert.equal(controller.reflectiveBloomSource,false,'black reflective art needs no optical targets');
+    maps.draw(painter,piece,[{layer:makeLayer('white'),recipe:reflective}],()=>{});controller.apply(maps,piece);
+    assert.equal(maps.hasRetro,true);assert.equal(controller.reflectiveBloomSource,true);
+    maps.draw(painter,piece,[{layer:makeLayer('white'),recipe:reflective},{layer:makeLayer('cover'),recipe:ordinary}],()=>{});controller.apply(maps,piece);
+    assert.equal(maps.hasRetro,false);assert.equal(controller.reflectiveBloomSource,false,'ordinary opaque overlay fully hides bloom source');
+  }finally{controller.dispose();maps.dispose();mat.dispose();}
 });

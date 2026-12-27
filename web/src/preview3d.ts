@@ -16,6 +16,7 @@ import { StudioLighting } from './studioLighting';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
 import './screenEffectPreview.css';
 import { PreviewFlashlight } from './previewFlashlight';
+import { ReflectiveBloom } from './reflectiveBloom';
 
 interface PrintZone {
   key: string;
@@ -80,6 +81,10 @@ export class Preview3D {
   private effectKey='';
   private effectDarkPreview=false;
   private flashlight:PreviewFlashlight;
+  private reflectiveBloom?:ReflectiveBloom;
+  private bloomAvailable=true;
+  private bloomRendering=false;
+  private bloomShaderFailed=false;
   private effectShadersAvailable=true;
   private effectShaderFailed=false;
   private disposed=false;
@@ -117,7 +122,9 @@ export class Preview3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
       const log=[gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment)].filter(Boolean).join('\n');
-      if(gl.getShaderSource(fragment)?.includes('cmlEffectActive')){
+      if(this.bloomRendering){
+        this.bloomShaderFailed=true;console.warn('Оптический ореол светоотражения недоступен на этом устройстве; сохраняем основное нанесение.',log);
+      }else if(gl.getShaderSource(fragment)?.includes('cmlEffectActive')){
         this.effectShaderFailed=true;
         console.warn('Спецэффекты 3D недоступны на этом устройстве; сохраняем обычный вид.',log);
       }else console.error('Ошибка шейдера 3D',log);
@@ -201,7 +208,7 @@ export class Preview3D {
    * configured regular lighting, and the lighting settings themselves stay untouched. */
   setEffectDarkPreview(dark:boolean){
     dark=dark&&this.effectShadersAvailable;
-    if(dark)this.flashlight.setActive(false);
+    if(dark){this.flashlight.setActive(false);this.releaseReflectiveBloom();if(this.effectShadersAvailable&&!this.bloomAvailable)this.effectWarning.hidden=true;}
     if(this.effectDarkPreview===dark)return;
     this.effectDarkPreview=dark;this.dirty=true;
   }
@@ -209,7 +216,7 @@ export class Preview3D {
   setEffectFlashlightPreview(active:boolean){
     active=active&&this.effectShadersAvailable;
     if(active)this.effectDarkPreview=false;
-    this.flashlight.setActive(active);this.dirty=true;
+    this.flashlight.setActive(active);if(!active){this.releaseReflectiveBloom();if(this.effectShadersAvailable&&!this.bloomAvailable)this.effectWarning.hidden=true;}this.dirty=true;
   }
   private renderFrame(dark=this.effectDarkPreview,flash=this.flashlight.active) {
     this.flushTextureUpdates();
@@ -225,7 +232,7 @@ export class Preview3D {
     try{
       lamps.forEach(l=>{l.intensity*=.045;});this.scene.environmentIntensity*=.05;
       this.scene.background=flash?null:this.darkPreviewBackground;
-      failed=this.renderScene();
+      failed=this.renderScene(flash);
     }finally{
       lamps.forEach((l,i)=>{l.intensity=intensities[i];});this.scene.environmentIntensity=environment;this.scene.background=background;
     }
@@ -235,14 +242,34 @@ export class Preview3D {
   /** Shader compilation failure is recoverable: the cloth and source artwork must
    * stay visible. A driver that rejects the custom shader falls back for this
    * viewer session (not the saved design or calculated effects). */
-  private renderScene(){
+  private releaseReflectiveBloom(){this.reflectiveBloom?.dispose();this.reflectiveBloom=undefined;}
+  private renderScene(flash=false){
     try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed)throw error;}
     if(this.effectShaderFailed){
-      this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);
+      this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);this.releaseReflectiveBloom();
       for(const zone of this.printZones){this.releaseZoneEffects(zone,true);zone.fullSig=zone.lowSig=undefined;}
       this.updateTextures();this.onEffectPreviewUnavailable();
       this.renderer.render(this.scene,this.camera);
       return true;
+    }
+    if(flash&&this.garmentModel&&this.bloomAvailable){
+      const sources=new Map<THREE.Material,EffectMaterial>();
+      for(const zone of this.printZones)if(zone.effectMaterial?.reflectiveBloomSource)sources.set(zone.mat,zone.effectMaterial);
+      if(sources.size){
+        this.bloomRendering=true;this.bloomShaderFailed=false;
+        try{
+          this.reflectiveBloom??=new ReflectiveBloom();
+          this.reflectiveBloom.render(this.renderer,this.scene,this.camera,this.garmentModel,sources);
+        }catch(error){this.bloomShaderFailed=true;console.warn('Не удалось показать оптический ореол светоотражения.',error);}
+        finally{this.bloomRendering=false;}
+        if(this.bloomShaderFailed){
+          this.bloomAvailable=false;this.releaseReflectiveBloom();
+          this.effectWarning.hidden=false;this.effectWarning.textContent='Оптический ореол 3D недоступен на этом устройстве; светоотражение сохранено.';
+          // Repaint the valid ordinary flashlight frame; no material or model
+          // change from a failed, optional optical post-process.
+          this.renderer.render(this.scene,this.camera);
+        }
+      }else this.releaseReflectiveBloom();
     }
     return false;
   }
@@ -540,6 +567,7 @@ export class Preview3D {
   }
 
   clearGarmentModel() {
+    this.releaseReflectiveBloom();
     for (const map of this.textileMaps.values()) map.dispose();
     this.textileMaps.clear();
     this.loadVersion++;
@@ -686,8 +714,9 @@ export class Preview3D {
       this.effectLowLimit=Math.max(32,Math.min(256,Math.floor(Math.sqrt(320_000/active))));
       for(const zone of this.printZones)this.updateZone(zone);
       const hasRasterFailure=this.printZones.some(z=>z.effectFailed);
-      this.effectWarning.hidden=(!activeZones||this.effectShadersAvailable)&&!hasRasterFailure;
-      this.effectWarning.textContent=hasRasterFailure&&this.effectShadersAvailable?'Часть спецэффектов не показана в 3D. На заказ и расчёт это не влияет.':'Спецэффекты 3D недоступны на этом устройстве. На заказ и расчёт это не влияет.';
+      const bloomWarning=this.flashlight.active&&this.effectShadersAvailable&&!this.bloomAvailable&&this.printZones.some(z=>z.effectMaterial?.reflectiveBloomSource);
+      this.effectWarning.hidden=(!activeZones||this.effectShadersAvailable)&&!hasRasterFailure&&!bloomWarning;
+      this.effectWarning.textContent=bloomWarning?'Оптический ореол 3D недоступен на этом устройстве; светоотражение сохранено.':hasRasterFailure&&this.effectShadersAvailable?'Часть спецэффектов не показана в 3D. На заказ и расчёт это не влияет.':'Спецэффекты 3D недоступны на этом устройстве. На заказ и расчёт это не влияет.';
       if(!activeZones||!this.effectShadersAvailable)this.effectPainter.clear();
     }
     this.dirty=true;

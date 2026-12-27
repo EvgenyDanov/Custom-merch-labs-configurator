@@ -31,6 +31,69 @@ test('Daylight fluorescent display: vivid distinct source hue families stay dist
   for(let i=1;i<ramp.length;i++)assert.ok(ramp[i]>ramp[i-1],String(ramp));
 });
 
+// A broad, generated color lattice is independent of customer artwork.
+// Hue, brightness and saturation vary separately across all hue families.
+const hsv=(h:number,s:number,v:number):RGB=>{
+  const c=s*v,x=c*(1-Math.abs(h/60%2-1)),m=v-c;
+  const rgb=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];
+  return rgb.map(n=>Math.round(n+m)) as RGB;
+};
+
+test('Dark and subdued chromatic artwork receives noticeable fluorescence at existing .70 intensity, across hue families',()=>{
+  let strong=0;
+  for(let h=0;h<360;h+=30)for(const saturation of [.18,.28,.45,.75,.95])for(const value of [42,56,78,105,143]){
+    const source=hsv(h,saturation,value),output=fluorescentRgb(source,.70);
+    const chroma=Math.max(...source)-Math.min(...source),gain=Math.max(...output)-Math.max(...source);
+    if(chroma>=18){
+      assert.ok(gain>=27,`Dark/muted hue ${h} sat=${saturation} V=${value}: ${source} → ${output}`);
+      assert.ok(fluorescentWeight(...source,.70)>.45);
+      strong++;
+    }
+    if(chroma>=11&&Math.max(...output)-Math.min(...output)>=12)
+      assert.ok(distance(hue(source),hue(output))<3.6,`Hue drift ${source} → ${output}`);
+  }
+  assert.ok(strong>170,'broad dark source coverage');
+  for(const sample of [[18,55,42],[23,75,55],[25,46,83],[40,14,24],[38,14,7],[77,95,80],[105,121,102]] as RGB[]){
+    const output=fluorescentRgb(sample,.70);assert.ok(Math.max(...output)>=Math.max(...sample)+55);
+  }
+  // Subtle but intentional chromatic pastels are not ignored. The response is
+  // gradual, not an all-or-nothing promotion of gray compression artifacts.
+  for(const sample of [[117,127,116],[179,194,181],[183,174,191],[190,179,174]] as RGB[]){
+    const output=fluorescentRgb(sample,.70);
+    assert.ok(Math.max(...output)-Math.min(...output)>Math.max(...sample)-Math.min(...sample)+5);
+  }
+});
+
+test('All gray levels with slight JPEG-like channel noise and near-black detail stay unchanged',()=>{
+  for(let gray=0;gray<=255;gray++)for(const r of [-3,0,3])for(const g of [-3,0,3])for(const b of [-3,0,3]){
+    const sample=[r,g,b].map(offset=>Math.max(0,Math.min(255,gray+offset))) as RGB;
+    assert.equal(fluorescentWeight(...sample,1),0);
+    assert.deepEqual(fluorescentRgb(sample,1),sample);
+  }
+  for(const hue of [0,45,90,135,180,225,270,315])for(const value of [0,8,15,21]){
+    const dark=hsv(hue,.95,value);assert.deepEqual(fluorescentRgb(dark,1),dark);
+  }
+});
+
+test('Comprehensive shade ramps stay monotonic and keep many tones; transparent gradient raster keeps alpha intact',()=>{
+  const width=224,height=12,source=new Uint8ClampedArray(width*height*4);
+  for(let h=0;h<360;h+=30)for(const s of [.12,.2,.35,.65,.95])for(const strength of [.70,1]){
+    let previous=-1;const unique=new Set<number>();
+    for(let value=22;value<=245;value++){
+      const output=fluorescentRgb(hsv(h,s,value),strength),peak=Math.max(...output);
+      assert.ok(peak>=previous,`Non-monotonic tint ramp h=${h} s=${s} strength=${strength} at ${value}`);
+      previous=peak;unique.add(peak);
+      if(s===.35&&strength===.70){const i=((h/30)*width+value-22)*4;source.set([...hsv(h,s,value),(value*17+h)%256],i);}
+    }
+    assert.ok(unique.size>75,`Shade detail lost: h=${h} s=${s} strength=${strength} tones=${unique.size}`);
+  }
+  const transformed=source.slice();enhanceFluorescentRaster(transformed,.70);
+  for(let i=0;i<source.length;i+=4){
+    assert.equal(transformed[i+3],source[i+3]);
+    if(source[i+3]===0)assert.deepEqual(transformed.slice(i,i+4),source.slice(i,i+4));
+  }
+});
+
 test('Fluorescent raster preserves alpha and fully transparent stored RGB; intensity zero is identity',()=>{
   const original=new Uint8ClampedArray([40,175,60,255,170,41,121,127,255,255,255,255,128,128,128,23,200,40,90,0]);
   const pixels=original.slice();enhanceFluorescentRaster(pixels,.85);
