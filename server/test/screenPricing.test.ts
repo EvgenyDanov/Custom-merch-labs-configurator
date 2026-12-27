@@ -299,3 +299,39 @@ test('Индивидуальные нанесения: невалидный ДТ
   assert.equal(result.get('valid')?.screenGroups?.[0].sharedRunQty,30);
   assert.equal(result.get('valid')?.price?.printTotal,11550);
 });
+
+test('Лимит физических форм выставляется даже без цены, независимо от тиража',()=>{
+  const colors=Array.from({length:6},(_,i)=>ink({name:'Test '+i}));
+  for(const qty of [1,49,50,51,1000]){
+    const item=input('limit',qty,'same',product(),project([layer()],{color:'#191919',quantity:qty}),
+      {status:'manual',inks:[base,...colors],reviewCodes:['form-limit'],reason:'Количество форм превышено'});
+    item.planning.groups[0].hasVisibleArtwork=true;
+    const r=quote(item).get('limit')!;
+    assert.equal(r.price,null);
+    assert.deepEqual(r.screenGroups?.[0].formLimit,{estimatedForms:7,maxForms:6,atLeast:false});
+    assert.equal(r.screenGroups?.[0].forms,undefined);
+    assert.equal(item.planning.groups[0].formLimit,undefined);
+  }
+  const item=input('boundary',100,'same',product(),project([layer()],{color:'#191919',quantity:100}),analysis(base,...colors.slice(0,5)));
+  item.planning.groups[0].hasVisibleArtwork=true;
+  const r=quote(item).get('boundary')!;
+  assert.ok(r.price);assert.equal(r.screenGroups?.[0].formLimit,undefined);
+  const cfg=settings();cfg.maxForms=5;
+  assert.deepEqual(calcScreenOrder([item],DEFAULT_PRICING,cfg).get('boundary')?.screenGroups?.[0].formLimit,{estimatedForms:6,maxForms:5,atLeast:false});
+  // Physical extra screens count, but price-only additions do not.
+  cfg.maxForms=6;cfg.effects[0].extraForms=1;cfg.effects[0].autoQuote=false;
+  item.planning.groups[0].effects=[cfg.effects[0].id];
+  assert.deepEqual(calcScreenOrder([item],DEFAULT_PRICING,cfg).get('boundary')?.screenGroups?.[0].formLimit,{estimatedForms:7,maxForms:6,atLeast:false});
+  cfg.effects[0].extraForms=0;cfg.effects[0].tariffExtraColors=2;
+  assert.equal(calcScreenOrder([item],DEFAULT_PRICING,cfg).get('boundary')?.screenGroups?.[0].formLimit,undefined);
+});
+
+test('Лимит форм не подменяет обычную неопределённость анализа или отсутствие видимого принта',()=>{
+  const item=input('manual',100,'same',product(),project([layer()],{quantity:100}),{status:'manual',inks:[ink()],reviewCodes:['book'],reason:'Нет книги'});
+  const g=item.planning.groups[0];g.hasVisibleArtwork=true;
+  assert.equal(quote(item).get('manual')?.screenGroups?.[0].formLimit,undefined);
+  g.analysis={status:'manual',inks:[ink()],reviewCodes:['complex','form-limit']};
+  assert.deepEqual(quote(item).get('manual')?.screenGroups?.[0].formLimit,{estimatedForms:7,maxForms:6,atLeast:true});
+  g.hasVisibleArtwork=false;
+  assert.equal(quote(item).get('manual')?.screenGroups?.[0].formLimit,undefined);
+});

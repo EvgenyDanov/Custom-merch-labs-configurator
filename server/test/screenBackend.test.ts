@@ -444,3 +444,22 @@ test('Единая фольга: миграция старого каталог�
   const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
   assert.deepEqual(manifest.groups.map((g:any)=>g.group.effectNames),[[gold.name],[silver.name]]);
 });
+
+test('API сообщает превышение лимита на реальном многоцветном растре и не предлагает шелкографию при ДТФ',async t=>{
+  const a=await instance(t),p=a.product();
+  const colors=['#ff0000','#00ff00','#0000ff','#ffff00','#ff00ff','#00ffff'];
+  await a.save({book:colors.map((hex,i)=>({name:'Test '+i,hex}))});
+  const canvas=createCanvas(180,120),c=canvas.getContext('2d');
+  colors.forEach((hex,i)=>{c.fillStyle=hex;c.fillRect(i*30,0,30,120);});
+  const form=new FormData();form.set('file',new Blob([new Uint8Array(canvas.toBuffer('image/png'))],{type:'image/png'}),'six-inks.png');
+  const {file}=await a.json<{file:string}>(await a.req('/api/uploads',{method:'POST',body:form}));
+  const pr={...a.design(p,file,100),color:'#191919'};
+  const r=await a.json<PriceResponse>(await a.send('/api/price',pr));
+  assert.equal(r.price,null);
+  assert.deepEqual(r.screenGroups?.[0].formLimit,{estimatedForms:7,maxForms:6,atLeast:false},JSON.stringify(r));
+  const white=await a.json<PriceResponse>(await a.send('/api/price',{...pr,color:'#ffffff'}));
+  assert.ok(white.price);assert.equal(white.screenGroups?.[0].formLimit,undefined);
+  const dtf={...pr,technique:DTF_NAME};
+  assert.ok((await a.json<PriceResponse>(await a.send('/api/price',dtf))).price);
+  assert.equal((await a.json(await a.send('/api/screen-printing/recommendation',dtf))).eligible,false);
+});

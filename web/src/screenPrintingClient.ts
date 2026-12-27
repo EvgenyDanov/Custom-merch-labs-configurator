@@ -79,6 +79,18 @@ export function screenSmallRunWarning(quantity:number, minimum:number, groups:re
   if(!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<=0||quantity>=minimum)return false;
   return !groups?.length||groups.some(group=>(group.sharedRunQty??group.quantity)<minimum);
 }
+/** Use only the server's final grouped quote and its physical press limit.
+ * A missing/stale quote, hidden print or unrelated manual reason is not an
+ * equipment warning. Prefer a selected affected print, then the worst group. */
+export function screenFormLimitGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):ScreenGroupPlan|undefined {
+  const valid=(groups??[]).filter(g=>g.hasVisibleArtwork===true&&g.quantity>0&&g.formLimit?.maxForms===maxForms&&
+    g.formLimit.estimatedForms>maxForms&&g.layerIndices.length>0&&g.layerIndices.every((i,k)=>{
+      const l=state.layers[i];
+      return !!l?.visible&&l.id===g.layerIds[k]&&layerApplication(state,l).technique==='screen';
+    }));
+  const affected=selectedId?valid.filter(g=>g.layerIds.includes(selectedId)):valid;
+  return (affected.length?affected:valid).sort((a,b)=>b.formLimit!.estimatedForms-a.formLimit!.estimatedForms)[0];
+}
 export function screenLimitText(equipment:ScreenEquipment):string {
   return `Максимум для шелкографии: ${equipment.widthMm/10} × ${equipment.heightMm/10} см (ширина × высота с учётом поворота).`;
 }

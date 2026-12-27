@@ -12,6 +12,7 @@ import { DTF_NAME } from './dtf';
 import { calcPrice } from './pricing';
 import { layerApplication, isScreenLayer, printApplicationConflict, screenTechnologyAllowed, MIXED_APPLICATION_OVERLAP } from './printApplications';
 
+export interface ScreenFormLimit {estimatedForms:number;maxForms:number;atLeast:boolean}
 export interface ScreenGroupPlan extends DtfGroupPlan {
   quantity:number;
   widthMm:number;
@@ -31,6 +32,8 @@ export interface ScreenGroupPlan extends DtfGroupPlan {
   /** Размер комплекта одинаковых форм и количество проходов, включая смежные позиции. */
   sharedRunQty?:number;
   forms?:number;
+  /** Предварительная оценка превышения физического лимита, даже без цены. */
+  formLimit?:ScreenFormLimit;
   setupRub?:number;
   printRub?:number;
   minimumAdjustmentRub?:number;
@@ -306,7 +309,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
     const dtf=input.dtf===undefined?mixedDtfPrice(input.product,input.project,pricing):input.dtf??undefined;
     return {input,dtf,response:{price:null,problems:[...input.planning.problems,...dtf?.problems??[]],warnings:[...input.planning.warnings,...dtf?.warnings??[]],
       ...(dtf?{dtfGroups:dtf.dtfGroups??[]}:{}),
-      screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
+      screenGroups:input.planning.groups.map(({sharedRunQty:_,forms:__,formLimit:_limit,setupRub:___,printRub:____,minimumAdjustmentRub:_____,...g})=>({...g,effects:g.effects.slice(),members:g.members.slice(),layerIds:g.layerIds.slice(),layerIndices:g.layerIndices.slice(),
         ...(g.analysis?{analysis:{...g.analysis,inks:g.analysis.inks.map(c=>({...c}))}}:{})}))},lines:[],printCents:0,notes:[]};
   });
   const runs=new Map<string,GroupWork[]>();
@@ -332,6 +335,19 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       }
       const inks=g.analysis?.inks??[];
       const forms=inks.length;
+      // Physical screens, not unique Pantone names or tariff-only surcharges.
+      // Report even when the quote is manual; consult only real analysis, not a
+      // generic failure or an empty raster. The underbase is already in inks.
+      const limitCode=g.analysis?.reviewCodes?.includes('form-limit')??false;
+      if(g.hasVisibleArtwork===true&&forms&&(g.analysis?.status==='ok'||limitCode)){
+        const extra=[...new Set(g.effects)].reduce((sum,id)=>{
+          const effect=screenEffectChoice(settings,id);
+          return sum+(effect?.enabled?effect.extraForms:0);
+        },0);
+        const estimate=Math.max(forms,limitCode?settings.maxForms+1:0)+extra;
+        if(estimate>settings.maxForms)g.formLimit={estimatedForms:estimate,maxForms:settings.maxForms,
+          atLeast:(limitCode&&forms<=settings.maxForms)||!!g.analysis?.reviewCodes?.includes('complex')};
+      }
       if(g.analysis?.status!=='ok'||!forms){
         item.response.problems.push(`${label}: ${g.analysis?.reason??'Не удалось подтвердить необходимое количество форм. Стоимость уточнит менеджер.'}`);continue;
       }

@@ -177,3 +177,26 @@ test('legacy foil IDs are grouped even without public family metadata',async()=>
   assert.equal(unknown[0].kind,'family');
   assert.deepEqual(chooseScreenEffectVariant([],['foil-silver','glow'],'plastisol','foil'),{ok:true,effects:['glow']});
 });
+
+test('Рекомендация ДТФ по лимиту использует только актуальную группу видимых принтов',async()=>{
+  const {screenFormLimitGroup}=await import('../../web/src/screenPrintingClient');
+  type Layer=import('../../shared/types').Layer;
+  type Group=import('../../shared/screenPricing').ScreenGroupPlan;
+  const layer=(id:string):Layer=>({id,pieceId:'front',type:'text',text:id,cx:110,cy:90,width:40,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}});
+  const state={technique:'Шелкография',layers:[layer('a'),layer('b'),layer('c')]};
+  const group=(i:number,forms:number):Group=>({size:'M',pieceId:'front',label:'Перед',layerIds:[state.layers[i].id],layerIndices:[i],quantity:100,x0:10,y0:10,x1:30,y1:40,members:[],widthMm:20,heightMm:30,technology:'plastisol',effects:[],hasVisibleArtwork:true,formLimit:{estimatedForms:forms,maxForms:6,atLeast:false}});
+  const a=group(0,7),b=group(1,9),c=group(2,6);
+  assert.equal(screenFormLimitGroup([a,b,c],state,6),b);
+  assert.equal(screenFormLimitGroup([a,b,c],state,6,'a'),a);
+  assert.equal(screenFormLimitGroup([a,b,c],state,6,'c'),b);
+  assert.equal(screenFormLimitGroup([c],state,6),undefined);
+  assert.equal(screenFormLimitGroup([a,b],state,5),undefined);
+  assert.equal(screenFormLimitGroup(undefined,state,6),undefined);
+  state.layers[1].visible=false;
+  assert.equal(screenFormLimitGroup([a,b],state,6),a);
+  state.layers[0].application={technique:'dtf'};
+  assert.equal(screenFormLimitGroup([a,b],state,6),undefined);
+  state.layers[0].application={technique:'screen',technology:'plastisol'};
+  state.layers[0].id='changed';
+  assert.equal(screenFormLimitGroup([a],state,6),undefined);
+});
