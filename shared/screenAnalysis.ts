@@ -220,7 +220,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
   // accidentally lie between their RGB colors. JPEG introduces narrow chroma/ringing
   // bands off the exact linear segment. Recognize such bands only with evidence of
   // multiple intermediate colors; a single intentional narrow third stripe is retained.
-  const edges=new Map<number,{bin:Bin;a:number;b:number;near:number}>();
+  const edges=new Map<number,{bin:Bin;a:number;b:number;near:number;corner:boolean}>();
   let edgeMass=0;
   for(const bin of residual){
     if(merge(bin,false))continue;
@@ -229,7 +229,11 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
       const distance=chordDistance(bin.rgb,clusters[i].rgb,clusters[j].rgb);
       if(distance<best){best=distance;pair=[i,j];}
     }
-    if(pair&&best<=42){edges.set(bin.id,{bin,a:pair[0],b:pair[1],near:0});edgeMass+=bin.weight;}
+    // JPEG ringing at a diagonal/corner can sit slightly outside the normal
+    // two-ink chord. Admit only tiny, non-core coarse-histogram candidates to
+    // extra spatial checks; never widen the threshold for exact or flat fills.
+    const corner=!!pair&&!exactMode&&bin.maxAlpha>=128&&bin.core===0&&bin.weight<=total*.0001&&best<=48;
+    if(pair&&(best<=42||corner)){edges.set(bin.id,{bin,a:pair[0],b:pair[1],near:0,corner});edgeMass+=bin.weight;}
     else unassigned.push(bin);
   }
   let blended=0;
@@ -257,6 +261,27 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
           if((ap&&bm)||(bp&&am)){found=true;break;}
         }
         if(found)break;
+      }
+      if(!found&&edge.corner&&d[k+3]>=128){
+        // A genuine tiny accent situated in a flat color has no transition
+        // neighbourhood. At a corner, unlike a straight edge, the two real
+        // colors may not lie on opposite straight rays. Require both real
+        // fills and multiple nearby intermediate edge colors, including a
+        // directly adjacent blend. Limit this extra pass to rare noisy bins.
+        let hitsA=0,hitsB=0,adjacentBlend=false;
+        const tones=new Set<number>();
+        for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+          if((dx===0&&dy===0)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+          if(closeAt(x+dx,y+dy,a)){hitsA++;continue;}
+          if(closeAt(x+dx,y+dy,bRgb)){hitsB++;continue;}
+          const q=((y+dy)*w+x+dx)*4;
+          if(d[q+3]<=64)continue;
+          const key=(d[q]>>3)*1024+(d[q+1]>>3)*32+(d[q+2]>>3);
+          if(key===edge.bin.id)continue;
+          const rgb:RGB=[d[q],d[q+1],d[q+2]];
+          if(chordDistance(rgb,a,bRgb)<=42){tones.add(key);if(Math.abs(dx)<=1&&Math.abs(dy)<=1)adjacentBlend=true;}
+        }
+        found=hitsA>=2&&hitsB>=2&&tones.size>=2&&adjacentBlend;
       }
       if(found)edge.near+=alpha;
     }

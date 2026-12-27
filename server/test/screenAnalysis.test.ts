@@ -158,3 +158,26 @@ test('strongly translucent gradient with insufficient separation evidence is man
   if(result.status==='ok')assert.equal(result.inks.length,1);
   else assert.match(result.reason!,/полупрозрачный/);
 });
+
+
+test('lossy corner fringe does not count as a third ink, isolated same-color opaque pixel still counts',()=>{
+  // Reproduce a coarse-histogram JPEG edge with two strong inks and one
+  // near-chord corner pixel. Force >512 exact RGB values via a dark noisy
+  // strip, as a real JPEG does, without storing customer artwork.
+  const w=512,h=512;
+  const corner:Pixel=[100,148,40,255];
+  const fixture=(accent:boolean)=>run(w,h,(x,y)=>{
+    if(accent&&x===30&&y===30)return corner;
+    if(y===0||y===1){const v=y*w+x;return [v%8,(v>>3)%8,(v>>6)%8,255];}
+    if(y===2&&x===0)return [8,0,0,255];
+    if(x===120&&y===194)return corner;
+    if(y===193&&x===119)return [12,22,1,255];
+    if(y===194&&x>120&&x<300)return [68,119,0,255];
+    if(x===119&&y>=100&&y<194)return [34,60,0,255];
+    if(x===120&&y>=100&&y<194)return [102,179,0,255];
+    if(x>=120&&x<300&&y>=100&&y<194)return [136,239,0,255];
+    return [0,0,0,255];
+  },{book:[{name:'near black',hex:'#1f2324'},{name:'near green',hex:'#91d600'},{name:'olive accent',hex:'#649428'}]});
+  const plain=fixture(false);assert.equal(plain.status,'ok');assert.deepEqual(colors(plain),['#000000','#88ef00']);
+  const accented=fixture(true);assert.equal(accented.status,'ok');assert.deepEqual(colors(accented),['#000000','#649428','#88ef00']);
+});
