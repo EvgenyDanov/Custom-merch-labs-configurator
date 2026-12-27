@@ -232,3 +232,23 @@ test('чисто хроматическая тоновая краска не п�
   assert.equal(a.status,'ok');assert.equal(a.mode,'tonal');assert.equal(a.inks[0].name,'Белая подложка');
   assert.ok(a.inks.some(i=>i.tonalRole==='main'));assert.ok(a.inks.some(i=>i.tonalRole==='shadow'));
 });
+
+test('тональный монохромный рисунок на тёмной ткани: две поддержанные серые краски при широком диапазоне без белых и чёрных пиков',()=>{
+  const pseudo=(x:number,y:number,n:number)=>{let v=Math.imul(x+19,0x85ebca6b)^Math.imul(y+71,0xc2b2ae35)^Math.imul(n+1,0x27d4eb2d);v=Math.imul(v^(v>>>16),0x7feb352d);return ((v^(v>>>15))>>>0)/4294967295;};
+  const texture=(x:number,y:number):Pixel=>{
+    const base=16+74*(pseudo(x,y,1)+pseudo(x,y,2))/2;
+    const v=Math.round(pseudo(x,y,3)<.14?95+77*pseudo(x,y,4):base);
+    return [v,v,v,255];
+  };
+  const customBook=[{name:'Dark gray',hex:'#303030'},{name:'Mid gray',hex:'#6e6e6e'},{name:'Neutral',hex:'#555555'}];
+  const dark=run(256,192,texture,{fabricHex:'#191919',book:customBook});
+  assert.equal(dark.status,'ok');assert.equal(dark.mode,'tonal');assert.equal(dark.inks.length,3,JSON.stringify(dark));
+  assert.equal(dark.inks[0].role,'underbase');assert.equal(dark.inks[0].name,'Белая подложка');
+  assert.equal(dark.inks.filter(x=>x.tonalRole==='neutral').length,2);
+  assert.ok(dark.inks.filter(x=>x.role==='ink').every(x=>x.coverage>=15));
+  const white=run(256,192,texture,{fabricHex:'#ffffff',book:customBook});
+  assert.equal(white.status,'ok');assert.equal(white.inks.length,1,JSON.stringify(white));
+  const subtle=run(256,192,(x,y)=>{const v=48+Math.round(40*pseudo(x,y,1));return [v,v,v,255];},{fabricHex:'#191919',book:customBook});
+  // Modest brightness variation cannot use the broad two-gray heuristic.
+  if(subtle.status==='ok')assert.notEqual(subtle.inks.filter(x=>x.tonalRole==='neutral').length,2);
+});

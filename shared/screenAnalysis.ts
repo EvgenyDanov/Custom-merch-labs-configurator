@@ -176,7 +176,7 @@ const makeTonal=(anchor:Bin,bins:readonly Bin[],role:NonNullable<ScreenInk['tona
   rgb:anchor.rgb,lab:anchor.lab,weight:weightOf(bins),core:bins.reduce((sum,b)=>sum+b.core,0),maxAlpha:anchor.maxAlpha,
   anchorWeight:anchor.weight,anchorCore:anchor.core,tonalRole:role,
 });
-function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
+function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,darkFabric:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
   if(bins.length<8||w<12||h<12)return;
   type Family={neutral:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number};
   const neutral:Bin[]=[],chromatic:Bin[]=[];
@@ -239,7 +239,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
     }
   }
   const modeled=new Set<number>(),out:Cluster[]=[];
-  let lightHighlights=false;
+  let lightHighlights=false,uncertainTone=false;
   for(const f of families){
     if(f.linked<Math.max(20,f.mass*.35)||f.linked<f.all*.68||f.texture<f.linked*.07)continue;
     let members=f.members.slice();
@@ -263,6 +263,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       const dark=members.filter(b=>brightness(b.rgb)<=24),light=members.filter(b=>brightness(b.rgb)>=205);
       const middle=members.filter(b=>brightness(b.rgb)>24&&brightness(b.rgb)<205);
       let anchors:Bin[],roles:NonNullable<ScreenInk['tonalRole']>[];
+      let perceptualSplit=false;
       if(dark.length&&middle.length&&weightOf(dark)>=mass*.08&&weightOf(middle)>=mass*.12&&weightOf(light)>=mass*.08){
         const black=strongest(dark),target=quantile(middle,.20,b=>brightness(b.rgb));
         const gray=strongest(middle.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
@@ -270,11 +271,29 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       }else{
         const target=quantile(members,.15,b=>brightness(b.rgb)),candidates=members.filter(b=>Math.abs(brightness(b.rgb)-target)<=12);
         anchors=[strongest(candidates)];roles=['neutral'];
+        // A broad monochrome textured portrait on dark cloth may contain
+        // substantial lighter/darker neutral tones without true black or
+        // white peaks. A neutral halftone over a white base is not restricted
+        // to one gray ink in this case. Use supported quantile neighborhoods
+        // as actual shade representatives, only if they are appreciably
+        // different and both cover a substantial tonal area. White cloth
+        // remains free to use a single-ink ramp against its own substrate.
+        if(darkFabric&&f.mass>=total*.8&&quantile(members,.95,b=>brightness(b.rgb))-quantile(members,.05,b=>brightness(b.rgb))>=80){
+          const qLow=quantile(members,.40,b=>brightness(b.rgb)),qHigh=quantile(members,.90,b=>brightness(b.rgb));
+          if(qHigh-qLow>=28){
+            const low=strongest(members.filter(b=>Math.abs(brightness(b.rgb)-qLow)<=6)),high=strongest(members.filter(b=>Math.abs(brightness(b.rgb)-qHigh)<=6));
+            if(screenDeltaE2000(low.lab,high.lab)>=8){
+              const lowMass=weightOf(members.filter(b=>screenDeltaE2000(b.lab,low.lab)<=screenDeltaE2000(b.lab,high.lab)));
+              if(lowMass>=mass*.15&&mass-lowMass>=mass*.15){anchors=[low,high];roles=['neutral','neutral'];perceptualSplit=true;}
+            }
+          }
+          if(!perceptualSplit)uncertainTone=true;
+        }
       }
       members=members.filter(b=>!stableIds.has(b.id)||anchors.some(a=>screenDeltaE2000(a.lab,b.lab)<=3));
       lightHighlights ||= weightOf(members.filter(b=>brightness(b.rgb)>=205))>=weightOf(members)*.08;
       const partitions=anchors.map(()=>[] as Bin[]);
-      for(const b of members)partitions[anchors.length===2&&brightness(b.rgb)>24?1:0].push(b);
+      for(const b of members)partitions[anchors.length===2&&(perceptualSplit?screenDeltaE2000(b.lab,anchors[1].lab)<screenDeltaE2000(b.lab,anchors[0].lab):brightness(b.rgb)>24)?1:0].push(b);
       for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
     }else{
       const main=strongest(members),bright=brightness(main.rgb);
@@ -304,7 +323,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   // their *total* contribution is negligible, as in the flat-color analyzer.
   const tiny=remaining.filter(b=>b.weight<1&&b.maxAlpha<255);
   const noise=weightOf(tiny),tinyIds=new Set(tiny.map(b=>b.id));
-  return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:noise>total*.002,lightHighlights};
+  return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:uncertainTone||noise>total*.002,lightHighlights};
 }
 function nearestCluster(bin:Bin,clusters:readonly Cluster[]):{index:number;distance:number} {
   let index=-1,distance=Infinity;
@@ -503,7 +522,7 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   if(!total)return {status:'empty',inks:[],reason:'Нет видимых пикселей.'};
   const fabric=options.fabricHex.toLowerCase(),white=fabric==='#ffffff';
   const ramp=white?whiteRamp(bins,total):undefined;
-  const tonal=!ramp?tonalPlan(bins,total,rgba,width,height,exactMode):undefined;
+  const tonal=!ramp?tonalPlan(bins,total,rgba,width,height,exactMode,screenRgbToLab(rgbFromHex(fabric))[0]<50):undefined;
   let clusters:Cluster[],complex:boolean;
   if(ramp){clusters=[ramp];complex=false;}
   else if(tonal){
