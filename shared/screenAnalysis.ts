@@ -59,8 +59,8 @@ export function screenDeltaE2000(a:Lab,b:Lab):number {
 /** An explicitly approximate UI score, not a standardized percentage of color accuracy. */
 export const screenMatchPercent=(deltaE:number):number=>Math.round(Math.max(0,100*Math.exp(-deltaE/25))*10)/10;
 
-type Bin={rgb:RGB;lab:Lab;weight:number;core:number;id:number};
-type Cluster={rgb:RGB;lab:Lab;weight:number;core:number};
+type Bin={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;id:number};
+type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number};
 const dist2=(a:RGB,b:RGB)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;
 const chordDistance=(p:RGB,a:RGB,b:RGB)=>{
   const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],d=x*x+y*y+z*z;
@@ -74,14 +74,16 @@ const exact=(d:Uint8Array|Uint8ClampedArray,i:number,j:number)=>d[j+3]!==0&&d[i]
  *  flat swatches from intermediate pixels on gradients/anti-aliased edges. */
 function collect(d:Uint8Array|Uint8ClampedArray,w:number,h:number):{bins:Bin[];total:number;exact:boolean} {
   const n=32768,weights=new Float64Array(n),flat=new Float64Array(n),rSum=new Float64Array(n),gSum=new Float64Array(n),bSum=new Float64Array(n);
+  const maxAlphas=new Uint8Array(n);
   let total=0;
   // Exact RGB for simple artwork; bounded fallback to 5-bit histogram for noisy photographs.
-  let exactColors:Map<number,{weight:number;core:number}>|undefined=new Map();
+  let exactColors:Map<number,{weight:number;core:number;maxAlpha:number}>|undefined=new Map();
   const stride=w*4;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*stride+x*4,alpha=d[i+3]/255;
     if(!alpha)continue;
     const r=d[i],g=d[i+1],b=d[i+2],id=(r>>3)*1024+(g>>3)*32+(b>>3);
+    maxAlphas[id]=Math.max(maxAlphas[id],d[i+3]);
     weights[id]+=alpha;rSum[id]+=r*alpha;gSum[id]+=g*alpha;bSum[id]+=b*alpha;total+=alpha;
     // A 5px interior rejects typical 1–4px mixed-color JPEG boundary bands.
     const xFlat=w===1||(x>1&&x<w-2&&exact(d,i,i-4)&&exact(d,i,i+4)&&exact(d,i,i-8)&&exact(d,i,i+8));
@@ -93,9 +95,9 @@ function collect(d:Uint8Array|Uint8ClampedArray,w:number,h:number):{bins:Bin[];t
       let item=exactColors.get(key);
       if(!item){
         if(exactColors.size>=512){exactColors=undefined;continue;}
-        item={weight:0,core:0};exactColors.set(key,item);
+        item={weight:0,core:0,maxAlpha:0};exactColors.set(key,item);
       }
-      item.weight+=alpha;if(isCore)item.core+=alpha;
+      item.weight+=alpha;item.maxAlpha=Math.max(item.maxAlpha,d[i+3]);if(isCore)item.core+=alpha;
     }
   }
   const bins:Bin[]=[];
@@ -108,7 +110,7 @@ function collect(d:Uint8Array|Uint8ClampedArray,w:number,h:number):{bins:Bin[];t
   }
   for(let id=0;id<n;id++)if(weights[id]){
     const rgb:RGB=[Math.round(rSum[id]/weights[id]),Math.round(gSum[id]/weights[id]),Math.round(bSum[id]/weights[id])];
-    bins.push({id,rgb,lab:screenRgbToLab(rgb),weight:weights[id],core:flat[id]});
+    bins.push({id,rgb,lab:screenRgbToLab(rgb),weight:weights[id],core:flat[id],maxAlpha:maxAlphas[id]});
   }
   return {bins,total,exact:false};
 }
@@ -130,7 +132,7 @@ function whiteRamp(bins:Bin[],total:number):Cluster|undefined {
   }
   // Repeated flat swatches, independently chosen accents and multihue blends are not ramps.
   if(far>total*.0009||core>total*.48||dominant>=2)return;
-  return {rgb:anchor.rgb,lab:anchor.lab,weight:total,core};
+  return {rgb:anchor.rgb,lab:anchor.lab,weight:total,core,maxAlpha:anchor.maxAlpha,anchorWeight:anchor.weight,anchorCore:anchor.core};
 }
 function nearestCluster(bin:Bin,clusters:readonly Cluster[]):{index:number;distance:number} {
   let index=-1,distance=Infinity;
@@ -147,15 +149,58 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
   if(!bins.length)return {clusters:[],complex:false,residual:0};
   const clusters:Cluster[]=[];
   // Coherent flat bins first, then high-mass bins. Do not select K by the equipment limit.
-  const sorted=bins.slice().sort((a,b)=>(b.core+b.weight*.25)-(a.core+a.weight*.25)||b.weight-a.weight||a.id-b.id);
+  // A source-over raster uses integer premultiplied RGBA internally; when
+  // unpremultiplying almost-transparent pixels, one unit can become tens of
+  // sRGB levels. Prefer sufficiently opaque evidence before selecting seeds.
+  const highestAlpha=bins.reduce((max,b)=>Math.max(max,b.maxAlpha),0);
+  const strongAlpha=Math.min(96,Math.ceil(highestAlpha*.75));
+  const sorted=bins.slice().sort((a,b)=>Number(b.maxAlpha>=strongAlpha)-Number(a.maxAlpha>=strongAlpha)||b.weight-a.weight||b.core-a.core||a.id-b.id);
   const residual:Bin[]=[];
   let complex=false;
-  const merge=(bin:Bin,seed:boolean)=>{
+  const merge=(bin:Bin,seed:boolean,allowTexture=false)=>{
+    // Alpha round-trip artifacts are not extra print forms. Only merge a
+    // weak-opacity bin into a more reliable anchor if all RGB channels could
+    // differ by one premultiplied 8-bit unit (with small conversion jitter).
+    // The absolute RGB cap prevents arbitrary/distant translucent inks from
+    // disappearing except at nearly invisible, sub-8-bit-alpha fringes. Opaque distinct fills never
+    // use this rule; it also works for the mixed-color coarse histogram.
+    if(bin.maxAlpha<=64){
+      let best:Cluster|undefined,bestDistance=Infinity;
+      const tolerance=Math.min(bin.maxAlpha<=8?255:35,1.15*255/bin.maxAlpha+2);
+      for(const c of clusters){
+        if(c.maxAlpha<strongAlpha||c.maxAlpha<1.5*bin.maxAlpha)continue;
+        // At tiny alpha there is effectively no source RGB precision. A
+        // weak fringe may be absorbed, but a significant translucent area
+        // or a predominantly translucent independent mark is not erased.
+        if(bin.maxAlpha<=8&&(bin.weight>c.anchorWeight*.15||bin.core>bin.weight*.65))continue;
+        if(!bin.rgb.every((v,i)=>Math.abs(v-c.rgb[i])<=tolerance))continue;
+        const distance=dist2(bin.rgb,c.rgb);
+        if(distance<bestDistance){best=c;bestDistance=distance;}
+      }
+      if(best){best.weight+=bin.weight;best.core+=bin.core;return true;}
+    }
+    // Texture/compression variation can produce several similar RGB values
+    // in the same ink. Use the best-supported actual shade as its anchor,
+    // not the mean of pixels or the closest Pantone. A subordinate noisy
+    // color is merged at ΔE00 <= 8 (similarity ~73%+) only if it lacks
+    // independent flat interior and its visible alpha-weighted area is at
+    // most 15% of the *original* anchor area. Aggregated mass must never
+    // enlarge the radius and swallow other colors through chaining.
+    if(allowTexture&&bin.core<bin.weight*.28){
+      let best:Cluster|undefined,bestDistance=Infinity;
+      for(const c of clusters){
+        if(bin.weight>c.anchorWeight*.15||Math.abs(c.lab[0]-bin.lab[0])>18)continue;
+        const distance=screenDeltaE2000(c.lab,bin.lab);
+        if(distance>8)continue;
+        if(!best||c.anchorWeight>best.anchorWeight||c.anchorWeight===best.anchorWeight&&distance<bestDistance){best=c;bestDistance=distance;}
+      }
+      if(best){best.weight+=bin.weight;best.core+=bin.core;return true;}
+    }
     const near=nearestCluster(bin,clusters);
     // Two well-supported, very flat colors can be deliberate close brand shades.
     const prior=near.index>=0?clusters[near.index]:undefined;
     const stable=seed&&bin.core>bin.weight*.65&&bin.weight>=total*.005;
-    const threshold=stable&&prior&&prior.core>prior.weight*.65&&prior.weight>=total*.005?1.0:seed&&bin.core>bin.weight*.65?2.8:5.0;
+    const threshold=stable&&prior&&prior.anchorCore>prior.anchorWeight*.65&&prior.anchorWeight>=total*.005?1.0:seed&&bin.core>bin.weight*.65?2.8:5.0;
     if(near.index>=0&&near.distance<=threshold){clusters[near.index].weight+=bin.weight;clusters[near.index].core+=bin.core;return true;}
     return false;
   };
@@ -166,7 +211,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
     if(!clusters.length||coherent){
       if(merge(bin,true))continue;
       if(clusters.length>=MAX_DETECTED){complex=true;residual.push(bin);continue;}
-      clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core});
+      clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core});
     }else residual.push(bin);
   }
   if(complex&&clusters.length>=MAX_DETECTED)return {clusters,complex:true,residual:total-clusters.reduce((sum,c)=>sum+c.weight,0)};
@@ -224,11 +269,11 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
   }else for(const edge of edges.values())unassigned.push(edge.bin);
   let unknown=0;
   for(const bin of unassigned){
-    if(merge(bin,false))continue;
+    if(merge(bin,false,true))continue;
     // One isolated low-alpha speck is more likely noise; many such specks make the estimate manual.
     if(bin.weight<Math.min(1,total*.01)){unknown+=bin.weight;continue;}
     if(clusters.length>=MAX_DETECTED){complex=true;unknown+=bin.weight;break;}
-    clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core});
+    clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core});
   }
   // A gradient crossing color families may have small bin counts but large overall residual weight.
   if(blended>total*.025||unknown>total*.002)complex=true;
@@ -249,7 +294,9 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
   const ramp=white?whiteRamp(bins,total):undefined;
   const {clusters,complex}=ramp?{clusters:[ramp],complex:false}:selectClusters(bins,total,rgba,width,height,exactMode);
   const issues:string[]=[];
+  const warnings:string[]=[];
   if(complex)issues.push('Много промежуточных оттенков: требуется проверка цветоделения.');
+  if(clusters.length>1&&bins.length>8&&bins.every(b=>b.maxAlpha<=64))issues.push('Весь рисунок сильно полупрозрачный; число красок требует проверки цветоделения.');
   if(!clusters.length)return manual('Не удалось уверенно выделить видимую краску.');
   if(options.technology!=='plastisol'&&!white)issues.push('Водные или вытравные краски на цветной ткани требуют проверки образца.');
   const book=Array.isArray(options.book)&&options.book.length<=MAX_SCREEN_INK_BOOK?options.book:[];
@@ -274,13 +321,13 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
       if(d<delta){delta=d;nearest=sample;}
     }
     if(nearest){
-      if(delta>8&&!issues.includes('Для некоторых оттенков нет близкой краски в книге.'))issues.push('Для некоторых оттенков нет близкой краски в книге.');
-      if(used.has(nearest.name)&&!issues.includes('Разные исходные оттенки попали в один образец краски.'))issues.push('Разные исходные оттенки попали в один образец краски.');
+      if(delta>8&&!warnings.some(w=>w.startsWith('Для некоторых')))warnings.push('Для некоторых оттенков нет близкой краски в книге. Стоимость предварительная; подбор краски требует согласования.');
+      if(used.has(nearest.name)&&!warnings.some(w=>w.startsWith('Разные исходные')))warnings.push('Разные исходные оттенки попали в один образец краски. Число форм рассчитано по исходным краскам; подбор требует согласования.');
       used.add(nearest.name);
     }
     if(sourceHex===fabric&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issues.push('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
     inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total)});
   }
   if(inks.length>options.maxForms)issues.push(`Предварительно выделено ${inks.length} ${complex?'или более ':''}кандидатов на формы, лимит оборудования — ${options.maxForms}. Число красок требует согласования.`);
-  return issues.length?manual(issues.join(' '),inks):{status:'ok',inks};
+  return issues.length?manual([...issues,...warnings].join(' '),inks):{status:'ok',inks,...(warnings.length?{reason:warnings.join(' ')}:{})};
 }

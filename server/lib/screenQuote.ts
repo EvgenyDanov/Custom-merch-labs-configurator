@@ -19,7 +19,7 @@ import { HttpError } from './guards';
 export const SCREEN_SETTINGS_KEY='screen-printing-v1';
 const settingKey=SCREEN_SETTINGS_KEY;
 export const screenEnabledFor=(product:Product,settings:ScreenPrintingSettings)=>
-  settings.enabled===true && supportsScreenPrinting(product);
+  supportsScreenPrinting(product) && settings.technologies.some(t=>t.enabled);
 const settingsCache=new WeakMap<Db,{raw:string|null;settings:ScreenPrintingSettings}>();
 export function getScreenSettings(db:Db):ScreenPrintingSettings {
   const raw=db.getSetting(settingKey),cached=settingsCache.get(db);

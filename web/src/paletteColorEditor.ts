@@ -5,6 +5,7 @@ import {
   parsePaletteHex, rgbToPaletteHex, paletteRgbToHsv, paletteHsvToRgb,
   paletteRgbToLab, paletteLabToRgb, paletteRgbToCmyk, paletteCmykToRgb,
 } from './paletteColorMath';
+import {screenRgbToLabD50,screenLabD50ToRgb} from '../../shared/screenColorLab';
 import './paletteColorEditor.css';
 
 export interface PaletteColorValue {
@@ -12,6 +13,12 @@ export interface PaletteColorValue {
   name: string;
   description: string;
   hex: string;
+  /** Native values only used when the same editor is opened for a printing ink book. */
+  labD50?: LAB;
+  cmyk?: CMYK;
+}
+export interface PaletteColorEditorOptions {
+  screen?: { referenceOnly: boolean };
 }
 
 type Model = 'hsv' | 'rgb' | 'lab' | 'cmyk';
@@ -31,7 +38,7 @@ const modelFields: Record<Model, FieldSpec[]> = {
   ],
   cmyk: ['C','M','Y','K'].map(label=>({label,unit:'%',min:0,max:100})),
 };
-const groupName: Record<Model,string> = {hsv:'HSB',rgb:'RGB',lab:'LAB · D65/2°',cmyk:'CMYK'};
+const defaultGroupName: Record<Model,string> = {hsv:'HSB',rgb:'RGB',lab:'LAB · D65/2°',cmyk:'CMYK'};
 const clamped = (value:number) => Math.min(100,Math.max(0,value));
 const format = (n:number) => String(Math.round(n*10)/10);
 
@@ -39,15 +46,22 @@ const format = (n:number) => String(Math.round(n*10)/10);
 export function openPaletteColorEditor(
   initial: Partial<PaletteColorValue> = {},
   save?: (value: PaletteColorValue) => Promise<void>,
+  options: PaletteColorEditorOptions = {},
 ): Promise<PaletteColorValue | null> {
   const editing = initial.hex !== undefined;
+  const screen = options.screen;
+  const groupName = {...defaultGroupName,lab:screen?'LAB · D50/2°':defaultGroupName.lab};
+  const initialLab = screen && initial.labD50 ? [...initial.labD50] as LAB : undefined;
+  const initialCmyk = screen?.referenceOnly && initial.cmyk ? [...initial.cmyk] as CMYK : undefined;
+  let labD50 = initialLab;
+  let nativeCmyk = initialCmyk;
   const original = parsePaletteHex(initial.hex ?? '') ?? [168,9,9] as RGB;
   let rgb:RGB = [...original];
   let hsv:HSV = paletteRgbToHsv(rgb);
   let result: PaletteColorValue | null = null;
   let busy = false;
   let invalidMode: Mode | undefined;
-  let clipped = false;
+  let clipped = initialLab ? screenLabD50ToRgb(initialLab).clipped : false;
   const titleId = 'palette-color-editor-title';
   const dialog = h('dialog',{class:'palette-color-editor','aria-labelledby':titleId});
   const form = h('form',{noValidate:true});
@@ -55,7 +69,7 @@ export function openPaletteColorEditor(
   const cancel = h('button',{type:'button'},'Отмена');
   const submit = h('button',{type:'submit',class:'primary'},editing?'Сохранить цвет':'Добавить цвет');
   const code = h('input',{type:'text',name:'code',maxLength:80,value:initial.code ?? '',placeholder:'Например, 51-08'});
-  const name = h('input',{type:'text',name:'name',maxLength:100,value:initial.name ?? '',placeholder:'Например, бордовый'});
+  const name = h('input',{type:'text',name:'name',maxLength:100,value:initial.name ?? '',placeholder:screen?'Например, PANTONE 185 C':'Например, бордовый'});
   const description = h('textarea',{name:'description',maxLength:500,rows:2,value:initial.description ?? '',placeholder:'Комментарий к оттенку'});
   const field = (label:string,control:HTMLElement) => h('label',{class:'f'},h('span',{},label),control);
   const inputError = h('p',{class:'pce-error err','aria-live':'polite'});
@@ -97,11 +111,12 @@ export function openPaletteColorEditor(
   function render(except?: Mode) {
     invalidMode = undefined;
     inputError.textContent = '';
-    gamutStatus.textContent = clipped ? 'Цвет LAB выходит за охват sRGB. Сохраняется ближайший экранный HEX (каналы ограничены).' : '';
-    const values:Record<Model,number[]> = {hsv,rgb,lab:paletteRgbToLab(rgb),cmyk:paletteRgbToCmyk(rgb)};
+    gamutStatus.textContent = clipped ? screen && labD50 ? 'Цвет LAB выходит за охват sRGB. Исходные значения Lab сохранены; экранный HEX приблизителен.' : 'Цвет LAB выходит за охват sRGB. Сохраняется ближайший экранный HEX (каналы ограничены).' : '';
+    const values:Record<Model,number[]> = {hsv,rgb,lab:screen?(labD50??screenRgbToLabD50(rgb)):paletteRgbToLab(rgb),cmyk:nativeCmyk??paletteRgbToCmyk(rgb)};
     for (const model of Object.keys(values) as Model[]) {
       if (model===except) continue;
-      values[model].forEach((value,i)=>fields[model][i].value=format(value));
+      const nativePrecision=(model==='lab'&&labD50)||(model==='cmyk'&&nativeCmyk);
+      values[model].forEach((value,i)=>fields[model][i].value=nativePrecision?String(value):format(value));
     }
     const value = rgbToPaletteHex(rgb);
     if (except!=='hex') hex.value=value;
@@ -113,16 +128,29 @@ export function openPaletteColorEditor(
     swatch.style.backgroundColor=value;
     swatch.setAttribute('aria-label','Новый цвет '+value);
   }
-  function setRgb(value:RGB, except?:Mode, isClipped = false) {
+  function updateNative(value:RGB, native?:{labD50?:LAB;cmyk?:CMYK}) {
+    if (!screen) return;
+    if (native) {
+      labD50 = native.labD50;
+      nativeCmyk = native.cmyk;
+    } else if (value.some((channel,i)=>channel!==rgb[i])) {
+      // A color selected via the screen models is a new RGB value, not a physical Lab/CMYK measurement.
+      labD50=undefined;nativeCmyk=undefined;
+    }
+  }
+  function setRgb(value:RGB, except?:Mode, isClipped = false, native?:{labD50?:LAB;cmyk?:CMYK}) {
+    updateNative(value,native);
     rgb=value;
     hsv=paletteRgbToHsv(rgb,hsv[0]);
-    clipped=isClipped;
+    clipped=labD50?screenLabD50ToRgb(labD50).clipped:isClipped;
     render(except);
   }
   function setHsv(value:HSV, except?:Mode) {
     hsv=value;
-    rgb=paletteHsvToRgb(hsv);
-    clipped=false;
+    const chosen=paletteHsvToRgb(hsv);
+    updateNative(chosen);
+    rgb=chosen;
+    clipped=labD50?screenLabD50ToRgb(labD50).clipped:false;
     render(except);
   }
   function applyModel(model:Model) {
@@ -136,10 +164,11 @@ export function openPaletteColorEditor(
     if(model==='hsv') setHsv(values as HSV,'hsv');
     if(model==='rgb') setRgb(values as RGB,'rgb');
     if(model==='lab') {
-      const converted=paletteLabToRgb(values as LAB);
-      setRgb(converted.rgb,'lab',converted.clipped);
+      const lab=values as LAB;
+      const converted=screen?screenLabD50ToRgb(lab):paletteLabToRgb(lab);
+      setRgb(converted.rgb,'lab',converted.clipped,screen?{labD50:lab}:undefined);
     }
-    if(model==='cmyk') setRgb(paletteCmykToRgb(values as CMYK),'cmyk');
+    if(model==='cmyk') setRgb(paletteCmykToRgb(values as CMYK),'cmyk',false,screen?.referenceOnly?{cmyk:values as CMYK}:undefined);
   }
 
   function pickSv(event:PointerEvent) {
@@ -165,7 +194,7 @@ export function openPaletteColorEditor(
     setHsv([hsv[0],clamped(hsv[1]+x),clamped(hsv[2]+y)]);
   });
   hue.addEventListener('input',()=>setHsv([Number(hue.value),hsv[1],hsv[2]]));
-  reset.addEventListener('click',()=>setRgb([...original]));
+  reset.addEventListener('click',()=>setRgb([...original],undefined,false,screen?{labD50:initialLab,cmyk:initialCmyk}:undefined));
 
   const split = h('div',{class:'pce-previews'},
     h('div',{},h('span',{},'Новый'),swatch),
@@ -174,15 +203,17 @@ export function openPaletteColorEditor(
   );
   form.append(
     h('header',{class:'pce-header'},h('h2',{id:titleId},editing?'Настройка цвета':'Новый цвет палитры'),close),
-    h('div',{class:'pce-identity'},field('Артикул / код (видно клиенту)',code),field('Название (видно клиенту)',name)),
-    field('Описание (видно клиенту)',description),
+    screen?field('Название / код краски',name):h('div',{class:'pce-identity'},field('Артикул / код (видно клиенту)',code),field('Название (видно клиенту)',name)),
+    ...(screen?[]:[field('Описание (видно клиенту)',description)]),
     h('div',{class:'pce-main'},
       h('div',{class:'pce-visual'},h('div',{class:'pce-picker'},square,hue),split),
       h('div',{class:'pce-models'},groups.hsv,groups.lab,groups.rgb,groups.cmyk,
         h('label',{class:'pce-hex'},'HEX',hex)),
     ),
     inputError,gamutStatus,
-    h('p',{class:'muted small-t'},'Все модели связаны с экранным sRGB. LAB (D65, 2°) и CMYK без ICC-профиля — расчётные значения, не новые измерения ткани. Окончательный цвет проверяется по физическому образцу.'),
+    h('p',{class:'muted small-t'},screen
+      ?'LAB (D50, 2°) из книги и вручную введённые значения Lab сохраняются без округления до HEX. RGB, HSB и HEX задают экранный цвет. CMYK без ICC-профиля приблизителен'+(screen.referenceOnly?'; введённые значения CMYK можно сохранить в этой справочной книге.':'.')+' Окончательный цвет проверяется по физическому образцу.'
+      :'Все модели связаны с экранным sRGB. LAB (D65, 2°) и CMYK без ICC-профиля — расчётные значения, не новые измерения ткани. Окончательный цвет проверяется по физическому образцу.'),
     apiError,
     h('footer',{class:'pce-footer'},cancel,submit),
   );
@@ -201,7 +232,14 @@ export function openPaletteColorEditor(
       return;
     }
     const value:PaletteColorValue={code:code.value.trim()||name.value.trim(),name:name.value.trim(),description:description.value.trim(),hex:rgbToPaletteHex(rgb)};
-    if(!value.code || value.code.length>80 || /[\u0000-\u001f\u007f]/.test(value.code)){
+    if(screen){
+      value.code=value.name;
+      if(!value.name||value.name.length>100||/[\u0000-\u001f\u007f]/.test(value.name)){
+        apiError.textContent='Укажите название краски длиной до 100 символов.';name.focus();return;
+      }
+      if(labD50)value.labD50=[...labD50];
+      if(nativeCmyk)value.cmyk=[...nativeCmyk];
+    } else if(!value.code || value.code.length>80 || /[\u0000-\u001f\u007f]/.test(value.code)){
       apiError.textContent='Укажите код цвета или название длиной до 80 символов.';code.focus();return;
     }
     if(!save){result=value;dialog.close();return;}
@@ -227,6 +265,6 @@ export function openPaletteColorEditor(
     dialog.addEventListener('close',()=>{dialog.remove();resolve(result);},{once:true});
     document.body.append(dialog);
     dialog.showModal();
-    code.focus();
+    (screen?name:code).focus();
   });
 }

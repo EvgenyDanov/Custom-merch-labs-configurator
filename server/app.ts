@@ -362,7 +362,7 @@ export function createApp(opts: AppOptions) {
 
   app.get('/api/screen-printing',(_req,res)=>{
     const s=getScreenSettings(db);
-    res.json({enabled:s.enabled,equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,
+    res.json({enabled:s.technologies.some(t=>t.enabled),equipment:s.equipment,maxForms:s.maxForms,recommendAboveQty:s.recommendAboveQty,
       technologies:s.technologies.map(({id,name,enabled})=>({id,label:name,name,enabled})),
       effects:s.effects.map(({id,name,description,enabled,technologies,incompatibleWith})=>({id,label:name,name,description,enabled,technologies,incompatibleWith}))});
   });
@@ -371,7 +371,7 @@ export function createApp(opts: AppOptions) {
   app.post('/api/screen-printing/recommendation',rateLimit({windowMs:60_000,max:30,message:'Слишком частые запросы рекомендации.'}),async(req,res)=>{
     const body=req.body??{},settings=getScreenSettings(db);
     const none={eligible:false,price:null,savingsRub:null};
-    if(!settings.enabled||!settings.book.length) return res.json(none);
+    if(!settings.book.length) return res.json(none);
     let source:Project|undefined;
     if(body.orderDraftId!==undefined||body.orderLineId!==undefined) {
       if(typeof body.orderDraftId!=='string'||typeof body.orderLineId!=='string')throw new HttpError(400,'Проверьте позицию набора.');
@@ -392,7 +392,9 @@ export function createApp(opts: AppOptions) {
     if(!dtf.price||dtf.price.printTotal===undefined)return res.json(none);
     const suggested={...project,technique:SCREEN_NAME,screenPrinting:{}};
     const screen=await screenQuotes.price(product,suggested,pricing,settings);
-    if(!screen.price||screen.problems.length||screen.price.printTotal===undefined)return res.json(none);
+    // Weak Pantone matches are sufficient for a preliminary price, not
+    // sufficient to proactively recommend another technology to a customer.
+    if(!screen.price||screen.problems.length||screen.price.printTotal===undefined||screen.screenGroups?.some(g=>g.analysis?.reason))return res.json(none);
     const savingsRub=Math.round((dtf.price.printTotal-screen.price.printTotal)*100)/100;
     // Re-evaluate the current settings before offering a stale recommendation.
     if(savingsRub<=0||savingsRub<settings.recommendMinSavingsRub||settings!==getScreenSettings(db)||

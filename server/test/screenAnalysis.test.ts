@@ -98,9 +98,11 @@ test('a continuous neutral/tint ramp on white is estimated as one halftone ink, 
   const c=run(256,96,x=>[x,0,255-x,255]);assert.equal(c.status,'manual');
   const d=run(256,96,x=>[x,x,x,255],{fabricHex:'#123456'});assert.equal(d.status,'manual');
 });
-test('book absence, distant swatch, ambiguous nearest color and nonwhite water are manual',()=>{
+test('book absence and nonwhite water are manual; poor or duplicated nearest match only warns',()=>{
   const a=run(32,32,()=>red,{book:[]});assert.equal(a.status,'manual');assert.equal(a.inks[0].sourceHex,'#ff0000');assert.equal(a.inks[0].matchPercent,null);assert.equal(a.inks[0].deltaE,null);
-  const b=run(32,32,()=>red,{book:[{name:'Test blue',hex:'#0000ff'}]});assert.equal(b.status,'manual');assert.ok(b.inks[0].deltaE!>8);
+  const b=run(32,32,()=>red,{book:[{name:'Test blue',hex:'#0000ff'}]});assert.equal(b.status,'ok');assert.ok(b.inks[0].deltaE!>8);assert.match(b.reason!,/Стоимость предварительная/);
+  const duplicate=run(32,32,x=>x<16?red:blue,{book:[{name:'Only one',hex:'#00ff00'}]});
+  assert.equal(duplicate.status,'ok');assert.equal(duplicate.inks.length,2);assert.match(duplicate.reason!,/Разные исходные оттенки/);
   const c=run(32,32,()=>red,{technology:'water',fabricHex:'#121212'});assert.equal(c.status,'manual');assert.equal(c.inks.length,1);assert.match(c.reason!,/образца/);
   const d=run(32,32,()=>[255,255,255,255]);assert.equal(d.status,'manual');assert.deepEqual(colors(d),['#ffffff']);assert.match(d.reason!,/совпадает с цветом ткани/);
 });
@@ -109,4 +111,50 @@ test('reject malformed raster/options and oversized inputs without analyzing or 
   assert.equal(analyzeScreenRgba(new Uint8Array(4),MAX_SCREEN_ANALYSIS_PIXELS+1,1,opts).status,'manual');
   assert.equal(run(32,32,()=>red,{maxForms:0}).status,'manual');
   assert.equal(run(32,32,()=>red,{book:[{name:'x',hex:'#zzzzzz'}]}).status,'manual');
+});
+
+// Regression for actual reported screenshot RGBs, preserving the original
+// representative instead of averaging it with artifacts. Native premultiplied
+// alpha round-trip at opacity 13 and 21 generates similarly light RGB values.
+const creamBook:ScreenInkSample[]=[{name:'Cream',hex:'#d4d2cd'},{name:'Blue',hex:'#0357a7'},{name:'Warm noise',hex:'#d3d2c6'},{name:'Pink noise',hex:'#e3d5d4'},{name:'Green',hex:'#00ff00'}];
+const cream:Pixel=[227,221,213,255],logoBlue:Pixel=[0,90,162,255];
+const darkCreamOpts={fabricHex:'#191919',book:creamBook};
+test('alpha round-trip noise in distressed cream and blue logo stays 2 inks plus underbase',()=>{
+  const w=256,h=256,canvas=createCanvas(w,h),ctx=canvas.getContext('2d');
+  const data=ctx.createImageData(w,h);
+  data.data.set(raster(w,h,(x,y)=>{
+    if(x>10&&x<70&&y>10&&y<230)return [227,221,213,[255,255,255,255,13,21,34,43,98][(x*13+y*17)%9]];
+    if(x>90&&x<230&&y>30&&y<80)return logoBlue;
+    return [0,0,0,0];
+  }));
+  ctx.putImageData(data,0,0);
+  const native=analyzeScreenRgba(ctx.getImageData(0,0,w,h).data,w,h,{...opts,...darkCreamOpts});
+  assert.equal(native.status,'ok');assert.equal(native.inks.length,3);assert.deepEqual(colors(native),['#005aa2','#e3ddd5']);
+  // Match exact screenshot's low-alpha colors even if canvas rounds down
+  // rather than nearest on the previous render step.
+  const exact=run(w,h,(x,y)=>x>=192?logoBlue:x%10===0?[216,216,196,13]:x%10===1?[231,219,219,21]:cream,darkCreamOpts);
+  assert.equal(exact.status,'ok');assert.deepEqual(colors(exact),['#005aa2','#e3ddd5']);
+});
+test('dominant source color absorbs mottled minor similar opaque shades without absorbing independent flat colors',()=>{
+  const w=256,h=256;
+  const mottled=run(w,h,(x,y)=>x>=192?logoBlue:(x*3+y*17)%29===0?[216,216,196,255]:(x*5+y*7)%31===0?[231,219,219,255]:cream,darkCreamOpts);
+  assert.equal(mottled.status,'ok');assert.equal(mottled.inks.length,3);assert.deepEqual(colors(mottled),['#005aa2','#e3ddd5']);
+  assert.equal(mottled.inks.find(i=>i.sourceHex==='#e3ddd5')?.coverage,75);
+  const intentional=run(w,h,(x,y)=>x>=192?logoBlue:x<20&&y<20?[231,219,219,255]:cream,darkCreamOpts);
+  assert.equal(intentional.status,'ok');assert.deepEqual(colors(intentional),['#005aa2','#e3ddd5','#e7dbdb']);
+  const transparentAccent=run(w,h,(x,y)=>x>=192?logoBlue:x<20&&y<20?[0,255,0,30]:cream,darkCreamOpts);
+  assert.equal(transparentAccent.status,'ok');assert.deepEqual(colors(transparentAccent),['#005aa2','#00ff00','#e3ddd5']);
+});
+test('screenshot-like black and saturated green has a quote-eligible form count even with weak Pantone matches',()=>{
+  const a=run(128,128,(x,y)=>x>20&&x<100&&y>30&&y<100?[136,239,0,255]:[0,0,0,255],{book:[{name:'Near dark',hex:'#1f2324'},{name:'Near green',hex:'#91d600'}]});
+  assert.equal(a.status,'ok');assert.deepEqual(colors(a),['#000000','#88ef00']);assert.equal(a.inks.length,2);
+  assert.ok(a.inks.some(i=>(i.deltaE??0)>8));assert.match(a.reason!,/Стоимость предварительная/);
+});
+test('strongly translucent gradient with insufficient separation evidence is manual, not a confident inflated price',()=>{
+  const canvas=createCanvas(256,256),ctx=canvas.getContext('2d');
+  const g=ctx.createLinearGradient(0,0,256,0);g.addColorStop(0,'rgba(227,221,213,0)');g.addColorStop(1,'rgba(227,221,213,0.25)');
+  ctx.fillStyle=g;ctx.fillRect(0,0,256,256);
+  const result=analyzeScreenRgba(ctx.getImageData(0,0,256,256).data,256,256,{...opts,book:creamBook});
+  if(result.status==='ok')assert.equal(result.inks.length,1);
+  else assert.match(result.reason!,/полупрозрачный/);
 });

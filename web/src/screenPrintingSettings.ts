@@ -4,6 +4,8 @@ import { parseScreenSettings, MAX_STORED_SCREEN_BOOKS, MAX_STORED_SCREEN_COLORS,
 import { screenTariff } from '../../shared/screenPricing';
 import { parseScreenBook, MAX_SCREEN_BOOK_BYTES, MAX_SCREEN_BOOK_COLORS } from './screenBookImport';
 import {parseAcbBook} from './screenAcbImport';
+import {openPaletteColorEditor} from './paletteColorEditor';
+import './supplierPaletteSettings.css';
 import './screenPrintingSettings.css';
 
 const URL='/api/admin/screen-printing';
@@ -28,7 +30,7 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
   const cancel=h('button',{type:'button',class:'ghost',disabled:true},'Отменить правки');
   const bookStatus=h('div',{class:'small-t',role:'status'});
   const availability=h('p',{class:'screen-hint'});
-  const bookGrid=h('div',{class:'screen-book-grid'});
+  const bookGrid=h('div',{class:'screen-book-grid supplier-manage-colors'});
   const bookCount=h('span',{class:'muted small-t'});
   const bookSearch=h('input',{type:'text',placeholder:'Поиск по названию или HEX','aria-label':'Поиск краски'});
   const bookPrev=h('button',{type:'button',class:'small'},'← Назад');
@@ -66,10 +68,11 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
   }
   function refreshAvailability(){
     const bookReady=draft.book.length>0;
-    availability.classList.toggle('screen-hint-warn',!bookReady||!draft.enabled);
-    availability.textContent=!bookReady
+    const technologyReady=draft.technologies.some(t=>t.enabled);
+    availability.classList.toggle('screen-hint-warn',!bookReady||!technologyReady);
+    availability.textContent=!technologyReady?'Все типы красок отключены. Для расчёта включите хотя бы один тип краски.':!bookReady
       ? 'Книга красок не загружена. Автоматический подбор и расчёт цены для клиента недоступны; можно настроить тарифы заранее.'
-      : draft.enabled?'Шелкография разрешена. Настройки также должны быть включены в карточках подходящих изделий.':'Шелкография пока скрыта от клиентов.';
+      : 'Доступность шелкографии задаётся в карточках изделий.';
   }
   function preview(){
     const values=[previewW,previewH,previewQty,previewForms];
@@ -121,14 +124,34 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     const pages=Math.max(1,Math.ceil(matches.length/PAGE_SIZE));
     bookPage=Math.min(bookPage,pages-1);
     const visible=matches.slice(bookPage*PAGE_SIZE,(bookPage+1)*PAGE_SIZE);
-    bookGrid.replaceChildren(...visible.map(c=>h('article',{class:'screen-book-card'},
-      h('div',{class:'screen-book-swatch',style:{backgroundColor:c.hex},'aria-hidden':'true'}),
-      h('div',{class:'screen-book-name'},h('b',{},c.name),h('span',{class:'muted small-t'},c.hex),c.labD50?h('span',{class:'muted small-t'},'Lab '+c.labD50.map(x=>Math.round(x*10)/10).join(' / ')):c.cmyk?h('span',{class:'muted small-t'},'CMYK '+c.cmyk.join(' / ')+' %'):null),
-      h('button',{type:'button',class:'small danger','aria-label':'Удалить краску '+c.name,onclick:()=>{
+    bookGrid.replaceChildren(...visible.map(c=>h('article',{class:'screen-book-card supplier-manage-color-card'},
+      h('button',{type:'button',class:'supplier-manage-color-edit',title:c.name+' · '+c.hex.toUpperCase(),'aria-label':'Изменить цвет '+c.name,onclick:()=>void editBookColor(c)},
+        h('span',{class:'screen-book-swatch supplier-color-sample',style:{backgroundColor:c.hex},'aria-hidden':'true'}),
+        h('b',{class:'supplier-manage-color-name'},c.name),
+        h('span',{class:'supplier-manage-color-hex'},c.hex.toUpperCase()),
+        c.labD50?h('span',{class:'muted small-t'},'Lab D50 '+c.labD50.map(x=>Math.round(x*10)/10).join(' / ')):c.cmyk?h('span',{class:'muted small-t'},'CMYK '+c.cmyk.join(' / ')+' %'):null),
+      h('button',{type:'button',class:'small supplier-manage-remove-color','aria-label':'Удалить краску '+c.name,onclick:()=>{
         const idx=selected.indexOf(c);if(idx>=0)selected.splice(idx,1);touched();redrawBook();
       }},'Удалить'))));
     bookPrev.disabled=bookPage<=0;bookNext.disabled=bookPage>=pages-1;
     bookCount.textContent=!selected.length?'Книга пуста':!matches.length?'Ничего не найдено':(bookPage*PAGE_SIZE+1)+'–'+(bookPage*PAGE_SIZE+visible.length)+' из '+matches.length.toLocaleString('ru-RU')+' · всего '+selected.length.toLocaleString('ru-RU');
+  }
+  async function editBookColor(color?:ScreenInkSample){
+    if(busy)return;
+    const selected=currentBook();
+    if(!color&&selected.samples.length>=MAX_BOOK){report(bookStatus,'Книга уже содержит '+MAX_BOOK+' цветов.',true);return;}
+    await openPaletteColorEditor(color,async value=>{
+      // Imported native Lab/CMYK survive a rename or a no-op save; manual screen edits are RGB.
+      const [sample]=parseScreenBook(JSON.stringify([{name:value.name,hex:value.hex,labD50:value.labD50,cmyk:value.cmyk}]),'color.json');
+      const idx=color?selected.samples.indexOf(color):selected.samples.length;
+      if(color&&idx<0)throw new Error('Цвет уже удалён. Откройте редактор снова.');
+      if(selected.samples.some((c,i)=>i!==idx&&c.name.toLocaleLowerCase('ru')===sample.name.toLocaleLowerCase('ru')))throw new Error('Краска с таким названием уже существует.');
+      const previous=selected.samples[idx];selected.samples[idx]=sample;
+      try{storageCheck(draft.book,archive(),draft.bookName);}catch(e){if(previous)selected.samples[idx]=previous;else selected.samples.pop();throw e;}
+      if(!color){bookSearch.value='';bookPage=Math.floor(idx/PAGE_SIZE);}
+      else if(bookSearch.value.trim()){bookSearch.value=sample.name;bookPage=0;}
+      touched();redrawBook();report(bookStatus,color?'Цвет изменён в черновике.':'Краска добавлена в черновик.');
+    },{screen:{referenceOnly:selected.referenceOnly}});
   }
   function bookCard(){
     const file=h('input',{type:'file',accept:'.acb,.json,.csv','aria-label':'Файл книги красок'});
@@ -170,28 +193,18 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
       const url=globalThis.URL.createObjectURL(new Blob([JSON.stringify({name:selected.name,referenceOnly:selected.referenceOnly,samples:selected.samples})],{type:'application/json'}));
       const a=h('a',{href:url,download:selected.name.replace(/[\\/:*?"<>|]/g,'-')+'.json'});document.body.append(a);a.click();a.remove();setTimeout(()=>globalThis.URL.revokeObjectURL(url),1000);
     }},'Экспорт JSON');
-    const name=h('input',{type:'text',maxLength:100,placeholder:'Название из вашей книги','aria-label':'Название краски'});
-    const hex=h('input',{type:'text',maxLength:7,placeholder:'#RRGGBB','aria-label':'HEX краски'});
-    const add=h('button',{type:'button',onclick:()=>{
-      const selected=currentBook().samples;if(selected.length>=MAX_BOOK){report(bookStatus,'Книга уже содержит '+MAX_BOOK+' цветов.',true);return;}
-      try{
-        const [sample]=parseScreenBook(JSON.stringify([{name:name.value,hex:hex.value}]),'color.json');
-        if(selected.some(c=>c.name.toLocaleLowerCase()===sample.name.toLocaleLowerCase()))throw new Error('Краска с таким названием уже существует.');
-        selected.push(sample);try{storageCheck(draft.book,archive(),draft.bookName);}catch(e){selected.pop();throw e;}
-        name.value='';hex.value='';bookSearch.value='';bookPage=Math.floor((selected.length-1)/PAGE_SIZE);touched();redrawBook();report(bookStatus,'Краска добавлена в черновик.');
-      }catch(e){report(bookStatus,message(e),true);}
-    }},'＋ Добавить');
+    const add=h('button',{type:'button',class:'primary',onclick:()=>void editBookColor()},'＋ Добавить цвет');
     const clear=h('button',{type:'button',class:'danger ghost',onclick:()=>{
       const selected=currentBook();if(!selected.samples.length&&!viewedBook)return;
       if(!confirm('Удалить книгу «'+selected.name+'»? Изменения вступят в силу после сохранения.'))return;
-      if(viewedBook){draft.savedBooks=archive().filter(b=>b.name!==viewedBook);viewedBook='';}else{draft.book=[];delete draft.bookName;draft.enabled=false;}
+      if(viewedBook){draft.savedBooks=archive().filter(b=>b.name!==viewedBook);viewedBook='';}else{draft.book=[];delete draft.bookName;}
       draw();touched();report(bookStatus,'Книга удалена в черновике.');
     }},'Удалить книгу');
     bookSearch.oninput=()=>redrawBook(true);bookPrev.onclick=()=>{bookPage--;redrawBook();};bookNext.onclick=()=>{bookPage++;redrawBook();};redrawBook();
     return card('Библиотеки красок','Загрузите разрешённые для работы книги Pantone или собственные палитры. Для обычной шелкографии рекомендуем Solid Coated. Исходные Lab из ACB используются при сравнении цветов; HEX служит только для предпросмотра. CMYK без ICC — справочная книга. Совпадение на экране не гарантирует цвет оттиска.',
       h('div',{class:'screen-import'},h('div',{class:'small-t muted'},'ACB (Lab, RGB, CMYK), JSON: {name, samples:[{name, hex, labD50?}]}, CSV UTF-8: name;hex или name;r;g;b. До 5 000 образцов в книге.'),file,h('div',{class:'row'},importButton,exportButton,clear)),
       field('Выбранная библиотека',bookChoice),h('div',{class:'row'},activateBook,bookInfo),
-      h('div',{class:'screen-inline-add'},field('Название или код',name),field('HEX',hex),add),bookStatus,bookSearch,bookGrid,h('div',{class:'screen-pagination'},bookCount,h('div',{class:'row'},bookPrev,bookNext)));
+      h('div',{class:'row'},add,h('span',{class:'muted small-t'},'Нажмите на образец, чтобы настроить цвет.')),bookStatus,bookSearch,bookGrid,h('div',{class:'screen-pagination'},bookCount,h('div',{class:'row'},bookPrev,bookNext)));
   }
   function redrawRates(){
     const open=new Set([...rateList.querySelectorAll<HTMLDetailsElement>('details[open]')].map(e=>e.dataset.format));
@@ -328,10 +341,9 @@ export async function renderScreenPrintingSettings(panel:HTMLElement) {
     effectsList.replaceChildren(...draft.effects.map(e=>effectEditor(e,open.has(e.id))));
   }
   function draw(){
-    const enabled=check('Разрешить шелкографию клиентам',draft.enabled,v=>{draft.enabled=v;touched();});
     refreshAvailability();redrawTiers();redrawRates();redrawTechnologies();redrawEffects();refreshPreviewOptions();
     controls.replaceChildren(
-      card('Шелкография','Прайс, технологические ограничения и книга красок. Новая технология не изменяет настройки ДТФ.',enabled,availability),
+      card('Шелкография','Прайс, технологические ограничения и книга красок. Новая технология не изменяет настройки ДТФ.',availability),
       card('Оборудование и форматы','Физический предел учитывается по ширине и высоте изделия независимо от поворота принта. Форматы прайса определяются по размеру нанесения с учётом поворота.',
         grid(field('Максимум физических форм (включая подложку)',num(draft.maxForms,1,12,1,'Максимум физических форм',v=>draft.maxForms=v,expandRates)),
           field('Максимальная ширина печати, мм',num(draft.equipment.widthMm,1,3000,1,'Максимальная ширина печати',v=>draft.equipment.widthMm=v)),

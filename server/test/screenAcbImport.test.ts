@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {parseAcbBook} from '../../web/src/screenAcbImport';
 import {parseScreenBook} from '../../web/src/screenBookImport';
 import {defaultScreenSettings,parseScreenSettings} from '../../shared/screenSettings';
-import {screenLabD50ToHex,screenRgbToLabD50} from '../../shared/screenColorLab';
+import {screenLabD50ToHex,screenLabD50ToRgb,screenRgbToLabD50} from '../../shared/screenColorLab';
 import {analyzeScreenRgba} from '../../shared/screenAnalysis';
 const u16=(n:number)=>{const b=Buffer.alloc(2);b.writeUInt16BE(n);return b;};
 const u32=(n:number)=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
@@ -35,6 +35,15 @@ test('Lab D50 conversion roundtrip and matching against original unclipped Lab, 
   const matching=screenRgbToLabD50([255,0,0]);assert.ok(Math.abs(matching[0]-54.29)<.05);
   const result=analyzeScreenRgba(Uint8Array.from([255,0,0,255]),1,1,{fabricHex:'#ffffff',technology:'plastisol',maxForms:6,book:[{name:'Outside gamut',hex:'#ff0000',labD50:[55,125,100]},{name:'Closest Lab',hex:'#ff0000',labD50:matching}]});
   assert.equal(result.inks[0].name,'Closest Lab');assert.equal(result.inks[0].deltaE,0);
+});
+test('D50 editor preview reports gamut clipping without changing authoritative Lab',()=>{
+  const lab:[number,number,number]=[55.1234,125,100];
+  const expected=[...lab];
+  const preview=screenLabD50ToRgb(lab);
+  assert.equal(preview.clipped,true);
+  assert.deepEqual(lab,expected);
+  assert.equal(screenLabD50ToHex(lab),'#'+preview.rgb.map(v=>v.toString(16).padStart(2,'0')).join(''));
+  assert.deepEqual(screenLabD50ToRgb(screenRgbToLabD50([12,90,200])),{rgb:[12,90,200],clipped:false});
 });
 test('Settings preserve active and reference books separately and reject process colors as active',()=>{
   const spot=parseAcbBook(acb(7,[{name:'A',values:[128,128,128]}]),'Solid.acb');const process=parseAcbBook(acb(2,[{name:'B',values:[0,255,255,255]}],'spflproc'),'CMYK.acb');

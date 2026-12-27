@@ -28,10 +28,10 @@ async function instance(t:import('node:test').TestContext) {
   async function json<T=any>(r:Response,status=200):Promise<T>{const value=await r.json();assert.equal(r.status,status,JSON.stringify(value));return value;}
   const setting=(patch:Partial<ReturnType<typeof defaultScreenSettings>>={})=>({ ...defaultScreenSettings(),enabled:true,
     book:[{name:'TEST Red',hex:'#ff0000'},{name:'TEST Green',hex:'#00ff00'},{name:'TEST White',hex:'#ffffff'}],...patch});
-  function product(opts:{width?:number,hoodie?:boolean,enabled?:boolean,quote?:boolean}={}) {
+  function product(opts:{width?:number,hoodie?:boolean,enabled?:boolean,quote?:boolean,apparel?:boolean}={}) {
     const width=opts.width??200,piece=randomUUID(),t=new Date().toISOString();
     const p:Product={id:randomUUID(),name:'Тестовое изделие',status:'draft',version:0,patternId:'',createdAt:t,updatedAt:t,
-      productMode:'flat',sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:opts.quote?'quote':'dtf',printTechnique:opts.quote?SCREEN_NAME:undefined,
+      productMode:opts.apparel?'apparel':'flat',sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:opts.quote?'quote':'dtf',printTechnique:opts.quote?SCREEN_NAME:undefined,
       printMarginMm:5,screenPrinting:opts.enabled===false?undefined:{enabled:true,hoodie:opts.hoodie??false},
       pieces:[{id:piece,name:'Печать',side:'front',glbKey:'front',width,height:300,contour:[[0,0],[width,0],[width,300],[0,300]]}],
       sizes:[{name:FIXED_SIZE,scale:1}],colors:[{name:'Белый',hex:'#ffffff',dark:false}],fabric:ctx.db.getPricing().fabrics[0].name,
@@ -53,13 +53,15 @@ async function instance(t:import('node:test').TestContext) {
 test('Шелкография: настройки защищены, ДТФ не изменён, анализ источника и исторический выбор',async t=>{
   const a=await instance(t),p=a.product(),file=await a.upload('#ff0000');
   assert.equal((await a.req(settingsPath)).status,401);
-  const disabled=await a.json(await a.req('/api/screen-printing'));
-  assert.equal(disabled.enabled,false);assert.equal('book' in disabled,false);
+  const defaults=await a.json(await a.req('/api/screen-printing'));
+  assert.equal(defaults.enabled,true);assert.equal('book' in defaults,false);
   const dtfDesign=a.design(p,file,51,DTF_NAME);
   const old=await a.json<PriceResponse>(await a.send('/api/price',dtfDesign));
   assert.ok(old.price?.printTotal);assert.equal(old.screenGroups,undefined);
-  assert.equal((await a.send('/api/price',a.design(p,file))).status,400);
-  await a.save();
+  const manual=await a.json<PriceResponse>(await a.send('/api/price',a.design(p,file)));
+  assert.equal(manual.price,null);assert.equal(manual.screenGroups?.[0].hasVisibleArtwork,true);
+  // Old global false is no longer an additional requirement for an opted-in item.
+  await a.save({enabled:false});
   const pub=await a.json(await a.req('/api/screen-printing'));
   assert.equal(pub.enabled,true);assert.equal(pub.maxForms,6);assert.equal('book' in pub,false);
   const invalid=a.setting({maxForms:0});
@@ -92,9 +94,15 @@ test('Шелкография: настройки защищены, ДТФ не �
   assert.equal(refreshed.price?.printTotal,4677);
   assert.equal(refreshed.screenGroups?.[0].analysis?.inks[0].name,'TEST Red Revised');
   assert.deepEqual(a.db.getStoredOrderSnapshot(submitted.orderId),frozen);
-  await a.save({enabled:false});
+  await a.save({book:renamed,enabled:false});
   const stored=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${created.project.id}`));
-  assert.equal(stored.project.technique,SCREEN_NAME);assert.equal(stored.price,null);assert.equal(stored.screenGroups?.[0].designKey,undefined);
+  assert.equal(stored.project.technique,SCREEN_NAME);assert.equal(stored.price?.printTotal,4677);
+  // If every ink technology is disabled there still cannot be a new screen order.
+  await a.save({enabled:false,technologies:a.setting().technologies.map(tech=>({...tech,enabled:false}))});
+  assert.equal((await a.json(await a.req('/api/screen-printing'))).enabled,false);
+  assert.equal((await a.send('/api/price',a.design(p,file))).status,400);
+  const unavailable=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${created.project.id}`));
+  assert.equal(unavailable.project.technique,SCREEN_NAME);assert.equal(unavailable.price,null);assert.equal(unavailable.screenGroups?.[0].designKey,undefined);
   assert.deepEqual(a.db.getStoredOrderSnapshot(submitted.orderId),frozen);
   const back=await a.json<PriceResponse>(await a.send('/api/price',dtfDesign));
   assert.deepEqual(back,old);
@@ -218,4 +226,36 @@ test('Шелкография: чрезмерный размерный ряд о�
   assert.deepEqual(a.db.getProject(saved.project.id),before,'недопустимый расчёт не изменил сохранённый проект');
   const restored=await a.json<{project:Project}&PriceResponse>(await a.req(`/api/projects/${saved.project.id}`));
   assert.equal(restored.project.layers.length,1);
+});
+
+
+test('Шелкография: выбор ткани через карточку изменяет тариф только после публикации, старые версии сохраняются',async t=>{
+  const a=await instance(t);await a.save({enabled:false});
+  const p=a.product({apparel:true,hoodie:true}),file=await a.upload('#ff0000');
+  const design=a.design(p,file,50);
+  const v1=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',design),201);
+  // Old contradictory flag must never override the currently selected cotton fabric.
+  assert.equal(v1.price?.printTotal,4600);
+  const draft=await a.json<Product>(await a.send(`/api/admin/products/${p.id}`,{fabric:'Толстовка',screenPrinting:{enabled:true}},'PUT',true));
+  assert.equal(draft.fabric,'Толстовка');assert.deepEqual(draft.screenPrinting,{enabled:true});assert.equal(draft.version,p.version);
+  const before=await a.json<PriceResponse>(await a.send('/api/price',design));
+  assert.equal(before.price?.printTotal,4600);
+  // Fixture intentionally has no GLB; publish the same versioned snapshot as the admin action.
+  const p2=a.db.publishProduct(draft,new Date().toISOString());
+  const after=await a.json<PriceResponse>(await a.send('/api/price',a.design(p2,file,50)));
+  assert.equal(after.price?.printTotal,6900);
+  const pinned=await a.json<PriceResponse>(await a.req(`/api/projects/${v1.project.id}`));
+  assert.equal(pinned.price?.printTotal,4600);
+  assert.equal(a.db.getProductVersion(p.id,p.version)?.fabric,'Футболка, хлопок');
+});
+
+test('Шелкография: предварительная цена по числу красок при низком совпадении Pantone; рекомендация не обещает неподтверждённый цвет',async t=>{
+  const a=await instance(t);await a.save({book:[{name:'Only one distant sample',hex:'#00ff00'}]});
+  const p=a.product(),file=await a.upload('#ff0000');
+  const direct=await a.json<PriceResponse>(await a.send('/api/price',a.design(p,file)));
+  assert.equal(direct.price?.printTotal,4677,JSON.stringify(direct));
+  assert.equal(direct.screenGroups?.[0].forms,1);
+  assert.match(direct.screenGroups?.[0].analysis?.reason??'',/Стоимость предварительная/);
+  const recommendation=await a.json(await a.send('/api/screen-printing/recommendation',a.design(p,file,51,DTF_NAME)));
+  assert.equal(recommendation.eligible,false);
 });

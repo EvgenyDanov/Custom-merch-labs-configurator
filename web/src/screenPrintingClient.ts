@@ -66,7 +66,7 @@ export function screenInkDetails(group:ScreenGroupPlan) {
   node.append(h('div',{class:'screen-ink-heading'},h('b',{},a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
   if(group.effectNames?.length)node.append(h('div',{class:'muted small-t'},'Спецэффекты: '+group.effectNames.join(', ')));
-  if(a.status!=='ok')node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
+  if(a.status!=='ok'||a.reason)node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
   for(const ink of a.inks){
     const under=ink.role==='underbase';
     node.append(h('div',{class:'screen-ink-row'},

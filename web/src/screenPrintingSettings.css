@@ -42,16 +42,6 @@
   display:grid; gap:10px; min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px;
 }
 .screen-settings .screen-import input[type=file] { max-width:100%; }
-.screen-settings .screen-inline-add { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto; gap:8px; align-items:end; }
-.screen-settings .screen-book-grid {
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:8px; min-width:0;
-}
-.screen-settings .screen-book-card {
-  display:grid; gap:7px; padding:9px; border:1px solid var(--line); border-radius:10px; min-width:0; overflow-wrap:anywhere;
-  background:var(--panel-2);
-}
-.screen-settings .screen-book-swatch { min-height:46px; border-radius:6px; border:1px solid var(--line); }
-.screen-settings .screen-book-name { display:grid; gap:2px; min-width:0; }
 .screen-settings .screen-pagination { display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap; }
 .screen-settings .screen-preview-effects { display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:8px; }
 .screen-settings .screen-preview-result {
@@ -62,8 +52,6 @@
 .screen-settings .screen-save ul { padding-left:20px; margin:4px 0; overflow-wrap:anywhere; }
 @media(max-width:620px){
   .screen-settings .screen-format-list details,.screen-settings .screen-option-card { padding:10px; }
-  .screen-settings .screen-inline-add { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
-  .screen-settings .screen-inline-add button { grid-column:1/-1; }
   .screen-settings .screen-save button { flex:1; }
 }
 .screen-settings details.screen-compatibility {

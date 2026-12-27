@@ -72,7 +72,11 @@ export interface Product {
   printPricing?: PrintPricingMode;
   printTechnique?: string;
   /** Opt-in per published product; legacy products retain DTF only. */
-  screenPrinting?: { enabled?: boolean; hoodie?: boolean };
+  screenPrinting?: {
+    enabled?: boolean;
+    /** @deprecated Тариф определяется полем fabric, старый флаг сохраняется только для совместимости снимков. */
+    hoodie?: boolean;
+  };
   /** Extra inward print margin on non-apparel zones; zero means boundary only. */
   printMarginMm?: number;
   options?: ProductOption[];

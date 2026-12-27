@@ -45,6 +45,7 @@ export interface ScreenEffectSetting {
   incompatibleWith?: string[];
 }
 export interface ScreenPrintingSettings {
+  /** @deprecated Legacy field retained in saved settings; availability is per product. */
   enabled: boolean;
   /** Книга реальных образцов красок поставляется администратором. */
   book: ScreenInkSample[];
@@ -120,7 +121,7 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
     return v.trim();
   };
   const flag=(v:unknown,field:string):boolean=>{if(typeof v!=='boolean')fail(`${field}: укажите да или нет.`);return v===true;};
-  const enabled=flag(o.enabled,'Включение шелкографии');
+  const enabled=o.enabled===undefined?false:flag(o.enabled,'Устаревший флаг шелкографии');
   const maxForms=number(o.maxForms,'Максимум форм',1,12,true);
   const eq=object(o.equipment)?o.equipment:{};
   const equipment={widthMm:number(eq.widthMm,'Ширина оборудования, мм',1,3000),heightMm:number(eq.heightMm,'Высота оборудования, мм',1,3000)};
@@ -184,7 +185,6 @@ export function parseScreenSettings(raw:unknown): {ok:true;settings:ScreenPrinti
     const name=label(v.name,`Название ${id}`,80);
     return [{id,name,enabled:flag(v.enabled,`${name}: доступность`),autoQuote:flag(v.autoQuote,`${name}: авторасчёт`),tariffExtraColors:number(v.tariffExtraColors,`${name}: условная надбавка`,0,12,true)}];
   });
-  if(enabled&&!technologies.some(t=>t.enabled))fail('Для включения шелкографии активируйте хотя бы один тип краски.');
   const effectList=Array.isArray(o.effects)&&o.effects.length<=40?o.effects:(fail('Допускается до 40 эффектов.'),[]);
   const effectIds=new Set<string>();
   const effects:ScreenEffectSetting[]=effectList.map((raw,i)=>{

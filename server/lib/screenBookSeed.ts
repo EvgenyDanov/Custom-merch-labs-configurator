@@ -15,7 +15,7 @@ const limit=750*1024;
 const key=(name:string)=>name.toLocaleLowerCase('ru');
 
 /** Idempotent, transactional initial import. A seeded or already present book is never restored
- * after deletion, nor replaced after an administrator edits it. Never activate the technique. */
+ * after deletion, nor replaced after an administrator edits it. Product availability is never modified. */
 export function seedScreenBooks(db:Db, warn:(message:string)=>void=message=>console.warn(message)):string[] {
   const dir=path.join(db.dataDir,'screen-books');
   if(!fs.existsSync(dir))return [];

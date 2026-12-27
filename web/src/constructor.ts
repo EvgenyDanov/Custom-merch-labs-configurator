@@ -542,15 +542,17 @@ function paintRecommendation(){
     declinedRecommendations.set(pos,key);document.getElementById('screen-recommendation')?.remove();
   };
   const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation ym-hide-content',role:'region','aria-label':'Предложение шелкографии'},
-    h('strong',{},'Можно сэкономить на печати'),
-    h('div',{class:'screen-savings'},'Шелкография: −'+rub(r.savingsRub)),
-    h('span',{},'Печать за тираж · ДТФ: '+rub(priceResp!.price!.printTotal??priceResp!.price!.total)+' · Шелкография: '+rub(r.price.price.printTotal??r.price.price.total)),
-    h('span',{},'Пластизоль подходит для тиражных нанесений смесевыми красками.'),
-    h('span',{class:'muted small-t'},'Предварительный расчёт. Итог подтвердит менеджер.'),
-    h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button',onclick:()=>{
+    h('div',{class:'screen-recommend-heading'},
+      h('strong',{},'Шелкография выгоднее'),
+      h('span',{class:'screen-savings'},'−'+rub(r.savingsRub))),
+    h('dl',{class:'screen-recommend-prices'},
+      h('dt',{},'ДТФ'),h('dd',{},rub(priceResp!.price!.printTotal??priceResp!.price!.total)),
+      h('dt',{},'Шелкография'),h('dd',{},rub(r.price.price.printTotal??r.price.price.total))),
+    h('span',{class:'muted screen-recommend-note'},'Печать за тираж. Смесевые краски; цена предварительная.'),
+    h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на шелкографию',onclick:()=>{
       if(currentRecommendationKey()!==key)return;
       chooseTechnique(SCREEN_TECHNIQUE,true);
-    }},'Перейти на шелкографию'),h('button',{type:'button',onclick:decline},'Оставить ДТФ')));
+    }},'Перейти'),h('button',{type:'button',onclick:decline},'Оставить ДТФ')));
   $('pane2d').append(offer);
 }
 function updateRecommendation(){

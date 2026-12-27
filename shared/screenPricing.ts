@@ -4,7 +4,7 @@ import type { ScreenAnalysis } from './screenAnalysis';
 import { effectCompatibility, type ScreenFormat, type ScreenPrintingSettings, type ScreenTechnology } from './screenSettings';
 import { garmentPrice } from './productOptions';
 import { variants } from './sizing';
-import { isApparel, sizeMode } from './productMode';
+import { isApparel, sizeMode, supportsScreenPrinting } from './productMode';
 import { isPrintable, isPrintPlaced, layerExtent, outsideContourRatio, sizeScale } from './prints';
 import { printSafeZone, printTouchesMargin, type PrintSafeZone } from './printSafeZone';
 import { pointInPolygon } from './geometry';
@@ -216,9 +216,10 @@ export function screenTariff(settings:ScreenPrintingSettings,input:TariffInput):
   return {...parts,setupRub:rub(setupCents),total,perItemRub:rub(cents(total/input.quantity)),minimumRub};
 }
 
-/** Категория изделия остаётся управляемой; для старых карточек используем явный тип/название. */
+/** Один источник выбора тарифа — существующее поле ткани изделия.
+ * Устаревший флаг hoodie в опубликованных карточках больше не используется. */
 export function screenHoodie(product:Product):boolean {
-  return product.screenPrinting?.hoodie??/толстовк|свитшот|худи|hoodie|sweatshirt/i.test(`${product.kind??''} ${product.name} ${product.fabric}`);
+  return isApparel(product)&&/толстовк|свитшот|худи|футер|hoodie|sweatshirt/i.test(product.fabric);
 }
 
 /** Распределение строго в копейках, остатки в порядке дробной части и исходных позиций. */
@@ -248,7 +249,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
   for(const item of work){
     const {project,product}=item.input;
     if(!project.quantity)continue;
-    if(!settings.enabled)item.response.problems.push('Шелкография пока недоступна.');
+    if(!supportsScreenPrinting(product))item.response.problems.push('Шелкография недоступна для этого изделия.');
     if(!settings.book.length)item.response.problems.push('Книга красок не настроена: стоимость уточнит менеджер.');
     const groups=item.response.screenGroups!;
     if(!groups.length&&!item.response.problems.length)item.response.problems.push('В макете нет принтов внутри зоны печати.');

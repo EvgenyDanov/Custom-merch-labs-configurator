@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultScreenSettings, effectCompatibility, parseScreenSettings, SCREEN_NAME } from '../../shared/screenSettings';
-import { calcScreenOrder, planScreenGroups, screenFormat, screenFitsEquipment, screenTariff, nearestScreenTier, type ScreenOrderInput, type ScreenGroupPlanning } from '../../shared/screenPricing';
+import { calcScreenOrder, planScreenGroups, screenFormat, screenFitsEquipment, screenTariff, nearestScreenTier, screenHoodie, type ScreenOrderInput, type ScreenGroupPlanning } from '../../shared/screenPricing';
 import type { Layer, Piece, Product, Project } from '../../shared/types';
 import type { ScreenAnalysis, ScreenInk } from '../../shared/screenAnalysis';
 import { DEFAULT_PRICING } from '../lib/defaultPricing';
@@ -81,7 +81,7 @@ test('Шелкография: совпавшие точные формы на р
 });
 test('Шелкография: 30+25 идентичных, наценка свитшота только на его долю; разные формы не суммируются',()=>{
   const tee=input('tee',30,'same',product({garmentRates:[500,450,400,350]}));
-  const hoodie=input('hoodie',25,'same',product({name:'Свитшот',screenPrinting:{enabled:true,hoodie:true},garmentRates:[1000,950,900,850]}));
+  const hoodie=input('hoodie',25,'same',product({name:'Свитшот',fabric:'Толстовка',screenPrinting:{enabled:true,hoodie:false},garmentRates:[1000,950,900,850]}));
   const result=quote(tee,hoodie),a=result.get('tee')!,b=result.get('hoodie')!;
   const expected=Math.round((77*(30+25*1.5)+750*(30+25*1.5)/55)*100)/100;
   assert.equal(Math.round((a.price!.printTotal!+b.price!.printTotal!)*100)/100,expected);
@@ -93,6 +93,20 @@ test('Шелкография: 30+25 идентичных, наценка сви�
   const keyless=quote(input('a',30,undefined),input('b',25,undefined));
   assert.equal(keyless.get('a')?.screenGroups?.[0].sharedRunQty,30);
   assert.equal(keyless.get('b')?.screenGroups?.[0].sharedRunQty,25);
+});
+test('Шелкография: ткань определяет наценку независимо от старого флага или названия изделия',()=>{
+  assert.equal(screenHoodie(product({name:'Свитшот',fabric:'Футболка, хлопок',screenPrinting:{enabled:true,hoodie:true}})),false);
+  assert.equal(screenHoodie(product({name:'Тестовая одежда',fabric:'Толстовка',screenPrinting:{enabled:true,hoodie:false}})),true);
+  assert.equal(screenHoodie(product({fabric:'Толстовка',screenPrinting:{enabled:true}})),true);
+  assert.equal(screenHoodie(product({fabric:'Футер трёхнитка',screenPrinting:{enabled:true}})),true);
+  assert.equal(screenHoodie(product({productMode:'flat',fabric:'Толстовка',screenPrinting:{enabled:true,hoodie:true}})),false);
+  const shirt=input('shirt',50,'same',product({screenPrinting:{enabled:true,hoodie:true}}));
+  const hood=input('hood',50,'different',product({fabric:'Толстовка',screenPrinting:{enabled:true,hoodie:false}}));
+  const result=calcScreenOrder([shirt,hood],DEFAULT_PRICING,{...settings(),enabled:false});
+  assert.equal(result.get('shirt')?.price?.printTotal,4600);
+  assert.equal(result.get('hood')?.price?.printTotal,6900);
+  const notOpted=input('not-opted',50,'same',product({screenPrinting:undefined}));
+  assert.equal(quote(notOpted).get('not-opted')?.price,null);
 });
 test('Шелкография: доплата за минимальный заказ учитывается ровно один раз на общий комплект',()=>{
   const a=input('a',20,'same'),b=input('b',20,'same');
