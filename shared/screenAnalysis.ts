@@ -178,7 +178,7 @@ const makeTonal=(anchor:Bin,bins:readonly Bin[],role:NonNullable<ScreenInk['tona
 });
 function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,darkFabric:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
   if(bins.length<8||w<12||h<12)return;
-  type Family={neutral:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number};
+  type Family={neutral:boolean;minor:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number};
   const neutral:Bin[]=[],chromatic:Bin[]=[];
   for(const b of bins){
     // The small chroma tolerance absorbs quantization close to a genuinely
@@ -186,8 +186,16 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
     if(Math.hypot(b.lab[1],b.lab[2])<8)neutral.push(b);else chromatic.push(b);
   }
   const families:Family[]=[];
+  const chromaMass=(list:readonly Bin[])=>list.reduce((v,b)=>v+b.weight*(b.lab[1]**2+b.lab[2]**2),0);
+  const totalChroma=chromaMass(chromatic);
   const add=(members:Bin[],isNeutral:boolean)=>{
     const mass=weightOf(members);
+    // Small but chromatically significant accents can themselves contain
+    // tonal variation. Never use absolute area alone to discard an accent.
+    // Minor families may support a single ink only after the dominant
+    // tonal model is established and they have their own spatial evidence.
+    const minor=!isNeutral&&mass<total*.025&&mass>=Math.max(2,total*.001)&&totalChroma>0&&chromaMass(members)>=totalChroma*.006;
+    if(minor){if(members.length>=2)families.push({neutral:false,minor:true,members,mass,linked:0,all:0,texture:0});return;}
     if(members.length<8||mass<total*.025)return;
     const core=members.reduce((n,b)=>n+b.core,0);
     // Several solid intentional color patches are not stochastic/tonal art.
@@ -197,7 +205,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
     const enoughBands=Array.from(binsAt).filter(v=>v>=mass*.007).length>=5;
     const span=quantile(members,.95,b=>brightness(b.rgb))-quantile(members,.05,b=>brightness(b.rgb));
     if(!enoughBands||span<40)return;
-    families.push({neutral:isNeutral,members,mass,linked:0,all:0,texture:0});
+    families.push({neutral:isNeutral,minor:false,members,mass,linked:0,all:0,texture:0});
   };
   add(neutral,true);
   // Hue seeds are weighted actual RGB sectors, not preselected Pantones or
@@ -212,7 +220,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       let m=0;for(let j=-2;j<=2;j++)m+=masses[(i+j+72)%72];
       if(m>peakMass){peak=i;peakMass=m;}
     }
-    if(peak<0||peakMass<total*.025)break;
+    if(peak<0||peakMass<Math.max(2,total*.001))break;
     const near=chromatic.filter(b=>pending.has(b.id)&&hueDistance(hue(b.rgb),peak*5+2.5)<=18);
     if(!near.length)break;
     const center=hue(strongest(near).rgb);
@@ -226,23 +234,36 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   // an isolated neutral halftone. Smooth two-color transitions and separate
   // flat stripes don't supply enough local tonal variation.
   const owner=new Map<number,Family>();for(const f of families)for(const b of f.members)owner.set(b.id,f);
-  const familyAt=(i:number)=>d[i+3]>=64?owner.get(exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3)):undefined;
+  const familyAt=(i:number)=>d[i+3]>=16?owner.get(exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3)):undefined;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=(y*w+x)*4,f=familyAt(i);if(!f)continue;
     for(const j of [x+1<w?i+4:-1,y+1<h?i+4*w:-1]){
-      if(j<0||d[j+3]<64)continue;
+      if(j<0||d[j+3]<16)continue;
       const g=familyAt(j),mass=Math.min(d[i+3],d[j+3])/255;
       f.all+=mass;if(g&&g!==f)g.all+=mass;
       if(g!==f)continue;
       f.linked+=mass;
-      if(Math.max(Math.abs(d[i]-d[j]),Math.abs(d[i+1]-d[j+1]),Math.abs(d[i+2]-d[j+2]))>=10)f.texture+=mass;
+      if(Math.max(Math.abs(d[i]-d[j]),Math.abs(d[i+1]-d[j+1]),Math.abs(d[i+2]-d[j+2]))>=10||Math.abs(d[i+3]-d[j+3])>=20)f.texture+=mass;
     }
   }
   const modeled=new Set<number>(),out:Cluster[]=[];
+  const plans:{neutral:boolean;ids:Set<number>;clusters:Cluster[]}[]=[];
   let lightHighlights=false,uncertainTone=false;
   for(const f of families){
-    if(f.linked<Math.max(20,f.mass*.35)||f.linked<f.all*.68||f.texture<f.linked*.07)continue;
+    if(f.minor){
+      if(!out.length||f.linked<Math.max(1,f.mass*.15)||f.linked<f.all*.42)continue;
+    }else if(f.linked<Math.max(20,f.mass*.25)||f.linked<f.all*.68||f.texture<f.linked*.07)continue;
     let members=f.members.slice();
+    const before=out.length;
+    if(!f.neutral&&plans.length&&totalChroma>0&&chromaMass(members)<totalChroma*.02){
+      // A low-chroma shoulder around an already-supported neutral/ink family
+      // is a candidate shade, not new independent pigment by virtue of hue
+      // histogram binning. Contextual assignment below must explain it;
+      // independent coherent swatches/accents remain ordinary candidates.
+      const weak=quantile(members,.90,b=>Math.hypot(b.lab[1],b.lab[2]))<=26;
+      const adjacent=plans.some(p=>!p.neutral&&hueDistance(hue(strongest(members).rgb),hue(p.clusters[0].rgb))<=36);
+      if(weak&&(plans.some(p=>p.neutral)||adjacent))continue;
+    }
     // Preserve independently solid white or gray elements in a tonal image;
     // a tonal light region on underbase is not an explicit flat white mark.
     // Other deliberately flat shades outside the planned ink anchors are
@@ -264,9 +285,18 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       const middle=members.filter(b=>brightness(b.rgb)>24&&brightness(b.rgb)<205);
       let anchors:Bin[],roles:NonNullable<ScreenInk['tonalRole']>[];
       let perceptualSplit=false;
-      if(dark.length&&middle.length&&weightOf(dark)>=mass*.08&&weightOf(middle)>=mass*.12&&weightOf(light)>=mass*.08){
-        const black=strongest(dark),target=quantile(middle,.20,b=>brightness(b.rgb));
-        const gray=strongest(middle.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
+      const hasHighlights=weightOf(light)>=mass*.08;
+      const black=dark.length?strongest(dark):undefined;
+      const middleQ30=middle.length?quantile(middle,.3,b=>brightness(b.rgb)):0;
+      const middlePeak=middle.length?strongest(middle.filter(b=>brightness(b.rgb)>=middleQ30)):undefined;
+      // A black-and-gray tonal composition needn't contain bright whites:
+      // if the true dark region and a distinct midtone each have strong
+      // source support, both may require ink over the base even in a low-key
+      // image. Do not infer this from merely a few dark pixels.
+      const separatedDark=!hasHighlights&&black&&middlePeak&&weightOf(dark)>=mass*.15&&weightOf(middle)>=mass*.20&&quantile(middle,.5,b=>brightness(b.rgb))>=50&&screenDeltaE2000(black.lab,middlePeak.lab)>=8;
+      if(black&&middle.length&&weightOf(dark)>=mass*.08&&weightOf(middle)>=mass*.12&&(hasHighlights||separatedDark)){
+        const target=quantile(middle,.20,b=>brightness(b.rgb));
+        const gray=hasHighlights?strongest(middle.filter(b=>Math.abs(brightness(b.rgb)-target)<=12)):middlePeak!;
         anchors=[black,gray];roles=['black','neutral'];
       }else{
         const target=quantile(members,.15,b=>brightness(b.rgb)),candidates=members.filter(b=>Math.abs(brightness(b.rgb)-target)<=12);
@@ -296,13 +326,19 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       for(const b of members)partitions[anchors.length===2&&(perceptualSplit?screenDeltaE2000(b.lab,anchors[1].lab)<screenDeltaE2000(b.lab,anchors[0].lab):brightness(b.rgb)>24)?1:0].push(b);
       for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
     }else{
-      const main=strongest(members),bright=brightness(main.rgb);
+      // For a tonal ink, its best-supported lighter shade is a more useful
+      // physical ink candidate than a middle/dark histogram mode that may
+      // itself be a shadow. Pick an actual modal source bin within the
+      // supported upper tone range, not a synthetic brightened RGB.
+      const upper=quantile(members,.65,b=>brightness(b.rgb));
+      const main=f.minor?members.reduce((a,b)=>b.weight*(b.lab[1]**2+b.lab[2]**2)>a.weight*(a.lab[1]**2+a.lab[2]**2)?b:a):strongest(members.filter(b=>brightness(b.rgb)>=upper));
+      const bright=brightness(main.rgb);
       // A substantial darker tail within this hue warrants a distinct shadow
       // ink instead of pretending that dozens of lightness values are inks.
       // Modest brightness variation can be a single spot ink halftone.
       const cut=bright-Math.max(25,bright*.18),shadow=members.filter(b=>brightness(b.rgb)<=cut);
       let anchors:Bin[]=[main],roles:NonNullable<ScreenInk['tonalRole']>[]=['main'];
-      if(shadow.length>=3&&weightOf(shadow)>=f.mass*.08){
+      if(!f.minor&&shadow.length>=3&&weightOf(shadow)>=f.mass*.08){
         const target=quantile(shadow,.5,b=>brightness(b.rgb));
         const chosen=strongest(shadow.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
         if(screenDeltaE2000(main.lab,chosen.lab)>=8){anchors.push(chosen);roles.push('shadow');}
@@ -315,8 +351,115 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
     }
     for(const b of members)modeled.add(b.id);
+    if(out.length>before)plans.push({neutral:f.neutral,ids:new Set(members.map(b=>b.id)),clusters:out.slice(before)});
   }
   if(!out.length)return;
+  // A true dark, nearly neutral part of a colored tonal artwork may require
+  // a black ink even if the neutral distribution is too narrow to propose a
+  // full photographic gray family. Keep independent solid colors untouched.
+  const darkNeutral=bins.filter(b=>!modeled.has(b.id)&&Math.hypot(b.lab[1],b.lab[2])<8&&brightness(b.rgb)<=55);
+  const darkMass=weightOf(darkNeutral);
+  const allNeutral=weightOf(neutral.filter(b=>!modeled.has(b.id)));
+  if(plans.some(p=>!p.neutral)&&!plans.some(p=>p.neutral)&&darkNeutral.length>=2&&darkMass>=total*.015&&darkMass>=allNeutral*.65&&darkNeutral.reduce((sum,b)=>sum+b.core,0)<darkMass*.35){
+    const anchor=strongest(darkNeutral),members=darkNeutral.filter(b=>b.core<2||b.core<b.weight*.65||screenDeltaE2000(anchor.lab,b.lab)<=3);
+    if(weightOf(members)>=total*.015){
+      const black=makeTonal(anchor,members,'black');out.push(black);
+      plans.push({neutral:true,ids:new Set(members.map(b=>b.id)),clusters:[black]});
+      for(const b of members)modeled.add(b.id);
+    }
+  }
+  // Explain weak neighboring shade bins in a recognized tonal image using
+  // the source ink's chromaticity direction. In RGB, mixtures towards black
+  // or white change brightness/saturation along the achromatic axis; the
+  // orthogonal hue component remains approximately in the ink direction.
+  // Slightly wider residuals need positive spatial contact with that family;
+  // an isolated different hue or coherent flat color remains a candidate.
+  type Candidate={bin:Bin;plan:number;compatible:Set<number>;near:number;mixedNear:number;weakNeutral:boolean;extended:boolean;minimumContact:number};const candidates=new Map<number,Candidate>();
+  const chromaVector=(rgb:RGB):RGB=>{const mean=(rgb[0]+rgb[1]+rgb[2])/3;return [rgb[0]-mean,rgb[1]-mean,rgb[2]-mean];};
+  for(const b of bins){
+    if(modeled.has(b.id)||b.core>=2&&b.core>=b.weight*.65)continue;
+    const c=b.lab,labC=Math.hypot(c[1],c[2]),v=chromaVector(b.rgb),mag=Math.hypot(...v);
+    let best=-1,bestScore=Infinity;const compatible=new Set<number>();
+    for(const [i,p] of plans.entries()){
+      const anchor=p.clusters.find(c=>c.tonalRole==='main')??p.clusters[0];
+      const uncertainty=Math.min(15,255/Math.max(1,b.maxAlpha)*1.5);
+      let score=Infinity;
+      if(p.neutral){if(labC<=22+uncertainty*.5)score=labC/24;}
+      else{
+        const a=chromaVector(anchor.rgb),length=Math.hypot(...a);
+        if(length){
+          const dot=v.reduce((n,x,k)=>n+x*a[k],0)/length;
+          const perp=Math.sqrt(Math.max(0,mag*mag-dot*dot));
+          if(dot>=0&&hueDistance(hue(b.rgb),hue(anchor.rgb))<=36&&perp<=Math.max(7,mag*.45)+uncertainty)score=perp/Math.max(10,mag)+.05;
+        }
+      }
+      if(Number.isFinite(score))compatible.add(i);
+      if(score<bestScore){best=i;bestScore=score;}
+    }
+    if(best>=0)candidates.set(b.id,{bin:b,plan:best,compatible,near:0,mixedNear:0,
+      weakNeutral:labC<=24&&[...compatible].some(i=>plans[i].neutral),
+      // A diluted shade/alpha fringe may lie slightly outside the immediate
+      // edge of a modeled family. Expand context only for tiny unstructured
+      // low-chroma or translucent candidates, never a vivid opaque accent.
+      extended:b.core===0&&b.weight<=total*.005&&(labC<=24||b.maxAlpha<255),
+      minimumContact:b.maxAlpha<=64&&labC<=20?.60:.75,
+    });
+  }
+  if(candidates.size){
+    const assigned=new Map<number,number>();for(const [i,p] of plans.entries())for(const id of p.ids)assigned.set(id,i);
+    const idAt=(i:number)=>exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;if(!d[i+3])continue;
+      const candidate=candidates.get(idAt(i));if(!candidate)continue;
+      let near=false,mixed=false;
+      // A neutral shade intermixed in a tonal colored region may be made
+      // from the already-established gray/black ink; there need not be a
+      // pure near-black pixel exactly next to every gray highlight. Require
+      // multiple distinct neighboring model tones rather than a single flat
+      // color, so standalone tiny accents don't disappear in uniform fills.
+      let first=-1,second=-1,related=false;
+      const visit=(dx:number,dy:number,extended:boolean)=>{
+        if((!dx&&!dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)return;
+        const j=((y+dy)*w+x+dx)*4;if(d[j+3]<16)return;
+        const id=idAt(j),owner=assigned.get(id);
+        if(owner===undefined)return;
+        if(candidate.compatible.has(owner)){
+          related=true;
+          if(!extended)near=true;
+        }
+        if(candidate.weakNeutral||candidate.extended){if(first<0)first=id;else if(id!==first&&second<0)second=id;if(second>=0&&id!==first&&id!==second)mixed=true;}
+      };
+      for(let dy=-3;dy<=3;dy++){
+        for(let dx=-3;dx<=3;dx++){
+          visit(dx,dy,false);
+          if(near&&(!candidate.weakNeutral||mixed))break;
+        }
+        if(near&&(!candidate.weakNeutral||mixed))break;
+      }
+      if(!near&&candidate.extended&&!(candidate.weakNeutral&&mixed)){
+        // Bounded second ring: at most 72 additional neighbor probes, and
+        // only for a very small ambiguous residual bin. Extended contact
+        // needs a related tonal family AND varied neighboring shade bins.
+        for(let dy=-5;dy<=5;dy++){
+          for(let dx=-5;dx<=5;dx++){
+            if(Math.abs(dx)<=3&&Math.abs(dy)<=3)continue;
+            visit(dx,dy,true);
+            if(related&&mixed)break;
+          }
+          if(related&&mixed)break;
+        }
+        if(related&&mixed)near=true;
+      }
+      if(near)candidate.near+=d[i+3]/255;
+      else if(candidate.weakNeutral&&mixed)candidate.mixedNear+=d[i+3]/255;
+    }
+    for(const {bin,plan,near,mixedNear,minimumContact} of candidates.values()){
+      if(near+mixedNear<bin.weight*minimumContact)continue;
+      const p=plans[plan];
+      const target=p.clusters.reduce((a,b)=>screenDeltaE2000(bin.lab,b.lab)<screenDeltaE2000(bin.lab,a.lab)?b:a);
+      target.weight+=bin.weight;target.core+=bin.core;modeled.add(bin.id);
+    }
+  }
   const remaining=bins.filter(b=>!modeled.has(b.id));
   // A genuinely opaque one-pixel accent is still meaningful. Only ignore
   // extremely weak partially transparent quantization specks, and only if

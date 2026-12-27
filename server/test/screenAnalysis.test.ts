@@ -252,3 +252,48 @@ test('тональный монохромный рисунок на тёмной
   // Modest brightness variation cannot use the broad two-gray heuristic.
   if(subtle.status==='ok')assert.notEqual(subtle.inks.filter(x=>x.tonalRole==='neutral').length,2);
 });
+
+test('тональный малоконтрастный макет на тёмной ткани: две нейтральные формы, цветной свет и тень и небольшой независимый акцент',()=>{
+  const rnd=(x:number,y:number,n:number)=>{let v=Math.imul(x+151,0x85ebca6b)^Math.imul(y+57,0xc2b2ae35)^Math.imul(n+1,0x27d4eb2d);v=Math.imul(v^(v>>>16),0x7feb352d);return ((v^(v>>>15))>>>0)/4294967295;};
+  const palette=[{name:'Gray',hex:'#888888'},{name:'Black',hex:'#080808'},{name:'Purple',hex:'#9661d0'},{name:'Purple shadow',hex:'#4b2c70'},{name:'Blue',hex:'#438bd0'},{name:'Blue shadow',hex:'#20426f'},{name:'Accent',hex:'#fc2824'}];
+  for(const anchor of [[150,84,210],[62,131,210]] as const){
+    const result=run(256,256,(x,y)=>{
+      if(x>=16&&x<28&&y>=16&&y<28){const v=200+Math.round(48*rnd(x,y,8));return [v,12+Math.round(25*rnd(x,y,9)),20,255];}
+      if(x<132){
+        const v=Math.round(rnd(x,y,1)<.45?3+20*rnd(x,y,2):38+143*rnd(x,y,3));
+        if(rnd(x,y,4)<.05)return [Math.max(0,v-5),v+6,Math.max(0,v-6),255];
+        return [v,v,v,255];
+      }
+      const k=.3+.68*rnd(x,y,5),shoulder=rnd(x,y,6)<.04;
+      return [Math.round(anchor[0]*k*(shoulder?.80:1)),Math.round(anchor[1]*k),Math.round(anchor[2]*k),255];
+    },{fabricHex:'#222222',book:palette});
+    assert.equal(result.status,'ok',JSON.stringify(result));assert.equal(result.mode,'tonal');
+    assert.equal(result.inks.length,6,JSON.stringify(result));
+    assert.ok(result.inks.some(i=>i.tonalRole==='black'));assert.ok(result.inks.some(i=>i.tonalRole==='neutral'));
+    assert.ok(result.inks.some(i=>i.name==='Accent'&&i.role==='ink'));
+  }
+});
+test('тональный полупрозрачный цветной растр на белом: основная и теневая краска плюс компактный тёмный нейтральный тон',()=>{
+  const rnd=(x:number,y:number,n:number)=>{let v=Math.imul(x+71,0x85ebca6b)^Math.imul(y+33,0xc2b2ae35)^Math.imul(n+1,0x27d4eb2d);v=Math.imul(v^(v>>>16),0x7feb352d);return ((v^(v>>>15))>>>0)/4294967295;};
+  for(const c of [[155,30,18],[22,136,157]] as const){
+    const result=run(256,192,(x,y)=>{
+      if(x<18){const v=18+Math.round(26*rnd(x,y,1));return [v,v+2,v+4,130+Math.round(125*rnd(x,y,2))];}
+      const k=.30+.70*rnd(x,y,3);
+      return [Math.round(c[0]*k),Math.round(c[1]*k),Math.round(c[2]*k),55+Math.round(200*rnd(x,y,4))];
+    },{fabricHex:'#ffffff',book:[{name:'Primary',hex:rgbCss(c)},{name:'Shadow',hex:rgbCss(c.map(v=>Math.round(v*.6)))},{name:'Black',hex:'#202326'}]});
+    assert.equal(result.status,'ok',JSON.stringify(result));assert.equal(result.mode,'tonal');assert.equal(result.inks.length,3,JSON.stringify(result));
+    assert.ok(result.inks.some(i=>i.tonalRole==='black'));assert.ok(result.inks.some(i=>i.tonalRole==='main'));assert.ok(result.inks.some(i=>i.tonalRole==='shadow'));
+  }
+  function rgbCss(c:readonly number[]){return '#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');}
+});
+
+test('тональный макет с большим непрозрачным фоном цвета ткани требует решения о печати фона',()=>{
+  const a=run(256,192,(x,y)=>{
+    if(x<160)return [0,0,0,255];
+    const v=75+(x*19+y*41)%170;
+    return [v,Math.round(v*.11),Math.round(v*.08),255];
+  },{fabricHex:'#000000',book:[{name:'Black',hex:'#000000'},{name:'Red ink',hex:'#ed1511'},{name:'Red shadow',hex:'#86170e'}]});
+  assert.equal(a.status,'manual',JSON.stringify(a));
+  assert.ok(a.inks.some(i=>i.sourceHex==='#000000'&&i.role==='ink'&&!i.tonalRole));
+  assert.match(a.reason!,/совпадает с цветом ткани/);
+});
