@@ -345,12 +345,14 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
   const node=h('div',{class:'screen-ink-details ym-hide-content'});
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
   const photo=!!a.reviewCodes?.includes('photo');
-  node.append(h('div',{class:'screen-ink-heading'},h('b',{},photo?'Требуется цветоделение':group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
+  const unconfirmed=photo||a.formCountsUnconfirmed===true;
+  node.append(h('div',{class:'screen-ink-heading'},h('b',{},unconfirmed?'Требуется цветоделение':group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
   if(photo)node.append(h('div',{class:'warn small-t'},'Найденные оттенки — только цветовые ориентиры, не подтверждённый список печатных форм. Для сохранения полутонов рекомендуем ДТФ.'));
+  else if(unconfirmed)node.append(h('div',{class:'warn small-t'},'Найденные оттенки — цветовые ориентиры. Число печатных форм не подтверждено и требует проверки технологом.'));
   else if(a.mode==='tonal')node.append(h('div',{class:'muted small-t'},'Растровое нанесение · предварительный подбор форм'));
   if(group.effectNames?.length)node.append(h('div',{class:'muted small-t'},'Спецэффекты: '+group.effectNames.join(', ')));
-  if(!photo&&group.formBreakdown){
+  if(!unconfirmed&&group.formBreakdown){
     const b=group.formBreakdown;
     const parts=[b.ordinary?b.ordinary+' обычн.':null,b.underbase?b.underbase+' подложка':null,b.replacement?b.replacement+' замена':null,b.overlay?b.overlay+' поверх':null,b.extra?b.extra+' доп.':null].filter(Boolean);
     node.append(h('div',{class:'screen-physical-forms'},h('b',{},`Формы: ${b.original} → ${b.total}`),h('span',{class:'muted small-t'},parts.join(' · '))));
@@ -360,11 +362,11 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
     const colors=op.colors.map(hex=>named.find(ink=>ink.sourceHex===hex)?.name||hex.toUpperCase());
     const change=op.formsAdded-op.formsRemoved+op.extraForms;
     return h('div',{class:'screen-effect-operation'},
-      h('strong',{},op.name),h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[op.mode]+(photo?' · формы уточнит технолог':change?` · ${change>0?'+':''}${change} форм`:' · без доп. форм')),
+      h('strong',{},op.name),h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[op.mode]+(unconfirmed?' · формы уточнит технолог':change?` · ${change>0?'+':''}${change} форм`:' · без доп. форм')),
       h('span',{class:'screen-op-colors'},...op.colors.map((hex,i)=>swatch(hex,colors[i])),h('span',{class:'muted small-t'},colors.join(', '))));
   })));
   if(group.effectPlanProblem)node.append(h('div',{class:'warn small-t'},group.effectPlanProblem));
-  const reducedLimitOnly=a.status==='manual'&&!!a.reviewCodes?.length&&a.reviewCodes.every(code=>code==='form-limit')&&
+  const reducedLimitOnly=!unconfirmed&&a.status==='manual'&&!!a.reviewCodes?.length&&a.reviewCodes.every(code=>code==='form-limit')&&
     group.formBreakdown&&group.formBreakdown.total<group.formBreakdown.original&&!group.formLimit&&!group.effectPlanProblem;
   if((a.status!=='ok'||a.reason)&&!reducedLimitOnly)node.append(h('div',{class:'warn small-t'},a.reason||'Необходимо согласование с технологом.'));
   if(reducedLimitOnly)node.append(h('div',{class:'muted small-t'},'После замены число форм укладывается в лимит оборудования.'));

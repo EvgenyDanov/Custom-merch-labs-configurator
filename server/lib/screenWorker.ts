@@ -8,6 +8,7 @@ import { renderScreenProxy } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
 import { analyzeScreenRgba } from '../../shared/screenAnalysis';
+import { analyzeScreenRgbaV2 } from '../../shared/screenAnalysisV2';
 import { SCREEN_PHOTOGRAPHIC_REASON } from '../../shared/screenPhotoSuitability';
 import { layerExtent } from '../../shared/prints';
 import type { ScreenJob, ScreenJobResult } from './screenQuote';
@@ -15,6 +16,9 @@ import type { ScreenJob, ScreenJobResult } from './screenQuote';
 // A source identity includes the original bytes, not just the colors of the proxy.
 // This prevents a visibly similar low-resolution rendering from accidentally sharing forms.
 const hashes=new Map<string,string>();
+// The v2 feature branch is testable through the normal constructor. Keep an
+// explicit rollback switch for comparative tests and staging.
+const analyze=process.env.SCREEN_SEPARATION_V2==='0'?analyzeScreenRgba:analyzeScreenRgbaV2;
 function sourceIdentity(job:ScreenJob,file:string) {
   if(!/^[a-f0-9-]{36}\.(?:png|jpg|svg)$/i.test(file))throw new Error('Invalid source');
   const full=path.join(job.uploadsDir,file);
@@ -42,7 +46,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
     id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache});
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
-  let analysis=analyzeScreenRgba(proxy.rgba,proxy.width,proxy.height,job.options);
+  let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
   // A resampled preview can create RGB shades that are not independent inks.
   // Ordinary accepted spot/raster estimates keep the existing fast path. For
   // a color-count-only abstention, require agreement of two different actual
@@ -54,11 +58,11 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
     // including the shared white form.
     job.project.layers.some(l=>l.type==='image'&&Math.max(l.srcWidthPx??0,l.srcHeightPx??0)>512)){
     const high=await sample(1024,true);
-    const hi=analyzeScreenRgba(high.rgba,high.width,high.height,job.options);
+    const hi=analyze(high.rgba,high.width,high.height,job.options);
     const sufficientlyModeled=(a:typeof analysis)=>a.mode!=='tonal'||(a.evidence?.modeledCoverage??0)>=90;
     if(hi.status==='ok'&&sufficientlyModeled(hi)&&screenRescueConsistent(analysis,hi,analysis.evidence?.independentSpots)){
       const nearest=await sample(512,false);
-      const near=analyzeScreenRgba(nearest.rgba,nearest.width,nearest.height,job.options);
+      const near=analyze(nearest.rgba,nearest.width,nearest.height,job.options);
       if(near.status==='ok'&&sufficientlyModeled(near)&&screenSamplesAgree(hi,near)&&
         screenRescueConsistent(analysis,near,analysis.evidence?.independentSpots)&&
         screenProtectedSpotsFit(hi,near.evidence?.independentSpots??[])&&screenProtectedSpotsFit(near,hi.evidence?.independentSpots??[])){
@@ -84,7 +88,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
     const MAX_REGIONS=8;
     for(const region of unique.slice(0,MAX_REGIONS)){
       const sub=await sample(384,true,region);
-      const check=analyzeScreenRgba(sub.rgba,sub.width,sub.height,job.options);
+      const check=analyze(sub.rgba,sub.width,sub.height,job.options);
       if(check.reviewCodes?.includes('photo')){
         analysis={...analysis,status:'manual',reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'photo' as const])],
           reason:[SCREEN_PHOTOGRAPHIC_REASON,analysis.reason].filter(Boolean).join(' '),resampleEligible:false};

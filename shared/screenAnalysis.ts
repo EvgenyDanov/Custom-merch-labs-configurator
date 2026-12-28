@@ -18,7 +18,7 @@ export type ScreenInk = {
    * Coverage here describes only the original white region, not the base. */
   whiteArtwork?:{sourceHex:string;coverage:number};
 };
-export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean};
+export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean;/** Source colour references only; no physical form count is confirmed. */formCountsUnconfirmed?:true;inference?:{method:'regional-v2';modeledCoverage:number;p95Error:number;coherentCoverage:number}};
 export interface ScreenAnalysisOptions {
   fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge';
 }

@@ -231,3 +231,7 @@ CLO_GLB="$PWD/examples/test-tshirt-clo.glb" npm test
 
 Лицензии ресурсов доступны в [DejaVu](server/assets/fonts/DejaVu-LICENSE.txt) и [Bootstrap Icons](web/public/licenses/bootstrap-icons.txt).
 
+
+### Экспериментальное цветоделение v2
+
+См. [архитектуру и контрольные проверки](docs/SCREEN-SEPARATION-V2.md). В экспериментальной ветке для сравнения со старым расчётом запустите тестовый сервер с `SCREEN_SEPARATION_V2=0`. Не используйте результаты как готовые производственные формы.
