@@ -193,6 +193,82 @@ export function appendScopedEffect(catalog:readonly ScreenPublicEffect[],technol
   const reason=screenScopedEffectProblem(catalog,technology,effects,colorEffects,inks);
   return reason?{ok:false,reason}:{ok:true,effects,colorEffects};
 }
+/** Selection is the currently chosen area, not the last catalog button. A
+ * partially covered selection is mixed; a whole-print recipe is distinct from
+ * a finite list of today's inks (new source colors may appear later). */
+export function scopedEffectSelection(existing:readonly ScreenColorEffect[],effectId:string,colors:string[]|undefined,
+  inks?:readonly ScreenInk[]):'true'|'false'|'mixed' {
+  const same=existing.filter(a=>a.effectId===effectId);
+  if(!same.length)return 'false';
+  if(colors===undefined)return same.some(a=>a.colors===undefined)?'true':'mixed';
+  if(!colors.length||!inks)return 'false';
+  const covered=new Set(same.flatMap(a=>resolveScreenColorTargets(a,inks).colors));
+  const count=colors.filter(c=>covered.has(c)).length;
+  return count===colors.length?'true':count?'mixed':'false';
+}
+/** A catalog click immediately adds the missing coverage or removes exactly
+ * the selected coverage. It never removes another effect, and never treats an
+ * empty selection as the entire artwork. Explicit saved anchors that cannot
+ * be remapped stay intact until the user edits them separately. */
+export function toggleScopedEffect(catalog:readonly ScreenPublicEffect[],technology:ScreenTechnologyId,
+  legacy:readonly string[],existing:readonly ScreenColorEffect[],choice:ScreenColorEffect,inks?:readonly ScreenInk[]):
+  {ok:true;effects:string[];colorEffects:ScreenColorEffect[];removing:boolean}|{ok:false;reason:string} {
+  if(choice.colors!==undefined){
+    if(!inks||!choice.colors.length)return {ok:false,reason:'Выберите хотя бы один цвет или весь принт.'};
+    const resolved=resolveScreenColorTargets(choice,inks);
+    if(resolved.missing.length)return {ok:false,reason:'Выбранные цвета больше не обнаружены. Выберите область заново.'};
+    choice={...choice,colors:resolved.colors};
+  }
+  const active=scopedEffectSelection(existing,choice.effectId,choice.colors,inks);
+  const same=existing.filter(a=>a.effectId===choice.effectId);
+  if(active==='true'){
+    const targets=choice.colors&&new Set(choice.colors);
+    const next=existing.flatMap(a=>{
+      if(a.effectId!==choice.effectId)return [a];
+      if(!targets)return [];
+      if(a.colors===undefined){
+        const colors=resolveScreenColorTargets(a,inks!).colors.filter(c=>!targets.has(c));
+        return colors.length?[{...a,colors}]:[];
+      }
+      const resolved=resolveScreenColorTargets(a,inks!),known=new Set(resolved.colors);
+      const colors=a.colors.filter(c=>{
+        if(resolved.missing.includes(c))return true;
+        const key=resolveScreenColorTargets({...a,colors:[c]},inks!).colors[0];
+        return !known.has(key)||!targets.has(key);
+      });
+      return colors.length?[{...a,colors}]:[];
+    });
+    return {ok:true,effects:[...legacy],colorEffects:normalizedColorEffects(next),removing:true};
+  }
+  // When expanding a previously configured effect, keep its mode if all
+  // existing regions agree. Otherwise default only the new, uncovered colors.
+  if(same.length===1)choice={...choice,mode:same[0].mode};
+  if(choice.colors!==undefined){
+    const covered=new Set(same.flatMap(a=>resolveScreenColorTargets(a,inks!).colors));
+    choice={...choice,colors:choice.colors.filter(c=>!covered.has(c))};
+  }
+  const result=appendScopedEffect(catalog,technology,legacy,existing,choice,undefined,undefined,inks);
+  return result.ok?{...result,removing:false}:result;
+}
+/** Change the mode of an existing recipe in place, or split off a selected
+ * subset of its color coverage. This keeps independent operations on disjoint
+ * colors possible even though a click combines identical recipes by default. */
+export function changeScopedEffectMode(catalog:readonly ScreenPublicEffect[],technology:ScreenTechnologyId,
+  legacy:readonly string[],existing:readonly ScreenColorEffect[],key:string,mode:ScreenEffectMode,colors:string[]|undefined,
+  inks?:readonly ScreenInk[]):{ok:true;effects:string[];colorEffects:ScreenColorEffect[]}|{ok:false;reason:string} {
+  const a=existing.find(a=>scopedAssignmentKey(a)===key);
+  if(!a)return {ok:false,reason:'Выбранный спецэффект уже изменён. Откройте настройки заново.'};
+  if(colors===undefined)return appendScopedEffect(catalog,technology,legacy,existing,{...a,mode},key,undefined,inks);
+  if(!inks||!colors.length)return {ok:false,reason:'Выберите хотя бы один цвет или весь принт.'};
+  const choice={...a,colors};
+  const {colors:requested,missing}=resolveScreenColorTargets(choice,inks);
+  const covered=new Set(resolveScreenColorTargets(a,inks).colors);
+  if(missing.length||requested.some(c=>!covered.has(c)))return {ok:false,reason:'Выбранные цвета больше не обнаружены. Выберите область заново.'};
+  const remainder=toggleScopedEffect(catalog,technology,[],[a],{...choice,colors:requested},inks);
+  if(!remainder.ok)return remainder;
+  if(!remainder.removing)return {ok:false,reason:'Выбранная область уже изменена.'};
+  return appendScopedEffect(catalog,technology,legacy,[...existing.filter(a=>scopedAssignmentKey(a)!==key),...remainder.colorEffects],{effectId:a.effectId,mode,colors:requested},undefined,undefined,inks);
+}
 /** A new client must explicitly clear an optional persisted scoped field after
  * Undo; omission is reserved for old clients incapable of editing this field. */
 export function retainScopedClearMarkers(next:Layer[],previous:readonly Layer[],legacy?:Pick<Project,'technique'|'screenPrinting'>):void {

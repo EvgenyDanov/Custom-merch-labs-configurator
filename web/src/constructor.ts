@@ -28,7 +28,7 @@ import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, screenFormLimitGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, retainScopedClearMarkers, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, screenFormLimitGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import { SCREEN_EFFECT_MODE_LABELS, screenEffectModes, isFoilEffect, FOIL_COLOR_CONFLICT, foilColorConflict } from '../../shared/screenSettings';
 import { screenInkColors, resolveScreenColorTargets, type ScreenColorEffect, type ScreenEffectMode, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import './screenPrintingClient.css';
@@ -624,7 +624,7 @@ function techniqueBlock():HTMLElement {
   return block;
 }
 const effectDisclosure=new Map<string,boolean>();
-type ScopedDraft={colors?:string[];effectId?:string;mode?:ScreenEffectMode;editingKey?:string;legacyEditingId?:string};
+type ScopedDraft={colors?:string[];editingKey?:string;legacyEditingId?:string};
 const scopedDrafts=new Map<string,ScopedDraft>();
 const screenPaletteCache=new Map<string,ScreenLayerPalette>();
 const screenSourcePalettes=new Map<string,ScreenLayerPalette>();
@@ -677,9 +677,6 @@ function effectDraft(layer:Layer):ScopedDraft{
   if(existing)return existing;
   if(scopedDrafts.size>=128)scopedDrafts.clear();
   const draft:ScopedDraft={};scopedDrafts.set(key,draft);return draft;
-}
-function resetEffectDraft(layer:Layer){
-  scopedDrafts.delete(layerEditorKey(layer));clearScreenColorHighlight();
 }
 function cancelPaletteRequest(){
   clearTimeout(paletteTimer);paletteTimer=0;
@@ -745,84 +742,79 @@ function screenColorChip(hex:string,name?:string){
 }
 function screenScopedEffectsBlock(layer:Layer,screen:Extract<ResolvedPrintApplication,{technique:'screen'}>){
   const line=activeLineId(),key=layerEditorKey(layer),draft=effectDraft(layer),palette=paletteFor(layer),inks=screenInkColors(palette?.analysis);
-  const catalog=screenConfig?.effects??[],chosen=screen.colorEffects??[];
-  const legacy=screen.effects;
+  const catalog=screenConfig?.effects??[],chosen=screen.colorEffects??[],legacy=screen.effects;
   const selectedIds=[...legacy,...chosen.map(a=>a.effectId)];
   const groups=screenEffectDisplayGroups(catalog,selectedIds);
   const redraw=()=>refreshSelectedEffects();
   const open=effectDisclosure.get(key)??!!selectedIds.length;
-  const effect=catalog.find(e=>e.id===draft.effectId);
-  const modes=effect?screenEffectModes(effect):[];
-  if(effect&&!modes.includes(draft.mode!))draft.mode=modes[0];
-  const choice:ScreenColorEffect|undefined=effect&&draft.mode?{effectId:effect.id,mode:draft.mode,
-    ...(draft.colors!==undefined?{colors:[...draft.colors]}:{})}:undefined;
-  const editing=draft.editingKey!==undefined||draft.legacyEditingId!==undefined;
-  // The transfer heat cycle permits one foil color for this garment, not
-  // one per source region. Existing choices being explicitly edited are removed
-  // from the candidate only; nothing else is silently changed.
+  const edited=chosen.find(a=>scopedAssignmentKey(a)===draft.editingKey);
+  const editedLegacy=legacy.find(id=>id===draft.legacyEditingId);
+  // Undo, a server response, or removal can invalidate the editing target.
+  // The chosen area is still only a UI filter, never a new saved assignment.
+  if(draft.editingKey&&!edited)delete draft.editingKey;
+  if(draft.legacyEditingId&&!editedLegacy)delete draft.legacyEditingId;
+  const editingId=edited?.effectId??editedLegacy;
+  const editing=editingId!==undefined;
   const otherPrintFoils=layer.visible?state.layers.flatMap(l=>{
     if(l===layer||!l.visible)return [];
     const app=screenApplication(l);
     return [...(app?.effects??[]),...(app?.colorEffects??[]).map(a=>a.effectId)].filter(id=>isFoilEffect(id,catalog));
   }):[];
-  const otherFoils=[...otherPrintFoils,...legacy.filter(id=>id!==draft.legacyEditingId&&isFoilEffect(id,catalog)),
-    ...chosen.filter(a=>scopedAssignmentKey(a)!==draft.editingKey&&isFoilEffect(a.effectId,catalog)).map(a=>a.effectId)];
-  const foilProblem=(id:string)=>isFoilEffect(id,catalog)?foilColorConflict([...otherFoils,id],catalog):undefined;
-  const proposed=choice&&(!choice.colors||palette)?appendScopedEffect(catalog,screen.technology,legacy,chosen,choice,draft.editingKey,draft.legacyEditingId,palette?inks:undefined):undefined;
-  const candidateProblem=proposed?.ok?proposeApplications(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:screen.technology,effects:proposed.effects,colorEffects:proposed.colorEffects}]])):undefined;
-  const result=candidateProblem?{ok:false as const,reason:candidateProblem}:proposed;
+  const otherFoils=[...otherPrintFoils,...selectedIds.filter(id=>isFoilEffect(id,catalog))];
   const details=h('details',{class:'application-effects screen-scoped-effects','data-print-effects':layer.id,open,
     ontoggle:()=>{if(!details.isConnected)return;if(effectDisclosure.size>=128)effectDisclosure.clear();effectDisclosure.set(key,details.open);if(details.open)ensureScreenPalette(layer);else clearScreenColorHighlight();}},
     h('summary',{},h('span',{},'Спецэффекты'),h('span',{class:'effect-count'},selectedIds.length?String(selectedIds.length):'＋')),
-    h('p',{class:'muted small-t'},'Выберите весь принт или нужные исходные цвета, затем способ нанесения.'));
-  const commit=(effects:string[],colorEffects:ScreenColorEffect[],allowReduction=false,afterConfirmedConversion=false)=>{
-    if((!details.isConnected&&!afterConfirmedConversion)||!liveEffectApplication(layer,line))return;
-    effectDisclosure.set(key,true);
-    resetEffectDraft(layer);
-    applyPrintChanges(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:screen.technology,effects,colorEffects}]]),allowReduction);
+    h('p',{class:'muted small-t'},'Выберите область, затем нажмите на спецэффект. Он применится сразу; повторное нажатие снимет его с выбранной области.'));
+  const commit=(effects:string[],colorEffects:ScreenColorEffect[],nextDraft:ScopedDraft={colors:draft.colors},allowReduction=false,afterConfirmedConversion=false)=>{
+    const prior=liveEffectApplication(layer,line);
+    if((!details.isConnected&&!afterConfirmedConversion)||!prior)return false;
+    const change=new Map<number,PrintApplication>([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects,colorEffects}]]);
+    const conflict=proposeApplications(change);
+    if(conflict&&!allowReduction){toast(conflict,true);return false;}
+    // sync() replaces the whole properties panel. Preserve focus and the
+    // chosen area without persisting transient editor selection in the design.
+    const focused=(document.activeElement as HTMLElement)?.dataset?.scopedControl;
+    effectDisclosure.set(key,true);clearScreenColorHighlight();scopedDrafts.set(key,nextDraft);
+    if(!applyPrintChanges(change,allowReduction))return false;
+    if(focused)Array.from(document.querySelectorAll<HTMLElement>('[data-print-effects] [data-scoped-control]')).find(el=>el.dataset.scopedControl===focused)?.focus({preventScroll:true});
+    return true;
   };
-  if(selectedIds.length){
-    const cards=h('div',{class:'screen-assigned-effects'},h('b',{},'Назначенные эффекты'));
-    for(const old of legacy){
-      const e=catalog.find(e=>e.id===old);
-      cards.append(h('article',{class:'screen-assignment screen-assignment--legacy'},
-        h('div',{class:'screen-assignment-name'},e?effectPreviewSwatch(e):null,h('strong',{},e?.label??old)),
-        h('span',{class:'muted small-t'},'Весь принт · прежний способ расчёта'),
-        h('div',{class:'screen-assignment-buttons'},
-          h('button',{type:'button',class:'small',disabled:!e?.enabled,'data-scoped-control':'legacy-edit:'+old,onclick:()=>{
-            if(!liveEffectApplication(layer,line)||!e)return;
-            scopedDrafts.set(key,{effectId:old,mode:screenEffectModes(e)[0],legacyEditingId:old});redraw();
-          }},'Изменить область'),
-          h('button',{type:'button',class:'small','aria-label':'Удалить '+(e?.label??old),onclick:()=>{
-            const prior=liveEffectApplication(layer,line);if(prior)commit(prior.effects.filter(id=>id!==old),prior.colorEffects??[],true);
-          }},'Удалить'))));
+  function updateAssignment(choice:ScreenColorEffect,editingKey?:string,legacyId?:string,keepEditing=false){
+    const prior=liveEffectApplication(layer,line);if(!prior||!details.isConnected)return false;
+    const livePalette=paletteFor(layer);
+    if(choice.colors!==undefined&&!livePalette){toast('Дождитесь анализа выбранных цветов.',true);return false;}
+    const actual=appendScopedEffect(screenConfig?.effects??[],prior.technology,prior.effects,prior.colorEffects??[],choice,editingKey,legacyId,livePalette?screenInkColors(livePalette.analysis):undefined);
+    if(!actual.ok){toast(actual.reason,true);return false;}
+    const result=actual.colorEffects.find(a=>a.effectId===choice.effectId&&a.mode===choice.mode);
+    const nextDraft:ScopedDraft={colors:keepEditing?result?.colors:choice.colors,...(keepEditing&&result?{editingKey:scopedAssignmentKey(result)}:{})};
+    if(legacyId){
+      const conflict=proposeApplications(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects:actual.effects,colorEffects:actual.colorEffects}]]));
+      if(conflict){toast(conflict,true);return false;}
+      const before=JSON.stringify(prior);
+      if(!confirm('Заменить прежнее нанесение новым цветовым спецэффектом? Число форм и стоимость будут рассчитаны заново.'))return false;
+      // A pending quote can replace the panel during confirmation; require the
+      // same live print and unchanged application, not the old DOM node.
+      const latest=liveEffectApplication(layer,line);
+      if(!latest||JSON.stringify(latest)!==before){toast('Назначение изменилось. Повторите выбор спецэффекта.',true);return false;}
+      return commit(actual.effects,actual.colorEffects,nextDraft,false,true);
     }
-    for(const assignment of chosen){
-      const e=catalog.find(e=>e.id===assignment.effectId),aKey=scopedAssignmentKey(assignment);
-      const resolved=palette?resolveScreenColorTargets(assignment,inks):undefined;
-      const colors=assignment.colors===undefined?undefined:resolved?.colors??assignment.colors;
-      cards.append(h('article',{class:'screen-assignment','data-scoped-assignment':assignment.effectId},
-        h('div',{class:'screen-assignment-name'},e?effectPreviewSwatch(e):null,h('strong',{},e?.label??assignment.effectId)),
-        h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[assignment.mode]),
-        colors===undefined?h('span',{class:'screen-region-whole'},'Весь принт'):h('div',{class:'screen-region-chips'},...colors.map(c=>screenColorChip(c,inks.find(i=>i.sourceHex===c)?.name||c.toUpperCase()))),
-        resolved?.missing.length?h('div',{class:'warn small-t'},'Цвета больше не обнаружены: '+resolved.missing.join(', ')+'. Выберите область заново.'):null,
-        !e?.enabled?h('div',{class:'warn small-t'},'Эффект недоступен.'):null,
-        h('div',{class:'screen-assignment-buttons'},
-          h('button',{type:'button',class:'small',disabled:!e?.enabled,'data-scoped-control':'edit:'+aKey,onclick:()=>{
-            if(!liveEffectApplication(layer,line))return;
-            scopedDrafts.set(key,{...structuredClone(assignment),editingKey:aKey});redraw();
-          }},'Изменить'),
-          h('button',{type:'button',class:'small','aria-label':'Удалить '+(e?.label??assignment.effectId)+' '+(assignment.colors?.join(', ')??'весь принт'),onclick:()=>{
-            const prior=liveEffectApplication(layer,line);if(prior)commit(prior.effects,(prior.colorEffects??[]).filter(a=>scopedAssignmentKey(a)!==aKey),true);
-          }},'Удалить'))));
-    }
-    details.append(cards);
+    return commit(actual.effects,actual.colorEffects,nextDraft);
   }
-  const scope=h('div',{class:'screen-effect-scope'},h('div',{class:'screen-scope-heading'},h('b',{},editing?'Изменить эффект':'Добавить спецэффект'),
-    editing?h('button',{type:'button',class:'small','data-scoped-control':'cancel',onclick:()=>{resetEffectDraft(layer);redraw();}},'Отмена'):null),
-    h('button',{type:'button',class:'screen-region-all','aria-pressed':String(draft.colors===undefined),'data-scoped-control':'scope:all',onclick:()=>{
-      if(!details.isConnected)return;draft.colors=undefined;clearScreenColorHighlight();redraw();
-    }},'Весь принт',h('span',{class:'muted small-t'},'Все видимые цвета')),
+  function setScope(colors:string[]|undefined){
+    if(!details.isConnected||!liveEffectApplication(layer,line))return false;
+    if(editing){
+      if(colors!==undefined&&!colors.length){toast('Оставьте хотя бы один цвет или снимите эффект.',true);return false;}
+      const effect=catalog.find(e=>e.id===editingId);
+      const mode=edited?.mode??(effect?screenEffectModes(effect)[0]:undefined);
+      if(!mode||!editingId)return false;
+      return updateAssignment({effectId:editingId,mode,...(colors!==undefined?{colors}:{})},draft.editingKey,draft.legacyEditingId,true);
+    }
+    draft.colors=colors;clearScreenColorHighlight();redraw();return true;
+  }
+  const scope=h('div',{class:'screen-effect-scope'},h('div',{class:'screen-scope-heading'},h('b',{},editing?'Область · '+(catalog.find(e=>e.id===editingId)?.label??editingId):'Область нанесения'),
+    editing?h('button',{type:'button',class:'small','data-scoped-control':'done',onclick:()=>{delete draft.editingKey;delete draft.legacyEditingId;redraw();}},'Готово'):null),
+    editing?h('span',{class:'muted small-t'},editedLegacy?'Выберите новую область; прежний расчёт заменится после подтверждения.':'Изменения выбранной области применяются сразу.'):null,
+    h('button',{type:'button',class:'screen-region-all','aria-pressed':String(draft.colors===undefined),'data-scoped-control':'scope:all',onclick:()=>setScope(undefined)},'Весь принт',h('span',{class:'muted small-t'},'Все видимые цвета')),
     h('span',{class:'muted small-t'},'Или выберите один или несколько исходных цветов. Наведение показывает область на лекале и в 3D.'));
   if(inks.length){
     const resolvedDraft=draft.colors!==undefined?resolveScreenColorTargets({effectId:'preview',mode:'modify',colors:draft.colors},inks):undefined;
@@ -839,7 +831,7 @@ function screenScopedEffectsBlock(layer:Layer,screen:Extract<ResolvedPrintApplic
             const next=new Set(picked);
             // An unselected draft deliberately does not inherit "all" here.
             if(next.has(ink.sourceHex))next.delete(ink.sourceHex);else next.add(ink.sourceHex);
-            draft.colors=[...next];redraw();highlightScreenColor(layer,ink.sourceHex);
+            if(setScope([...next]))highlightScreenColor(layer,ink.sourceHex);
           }},
           h('span',{class:'screen-region-samples'},h('i',{style:{backgroundColor:ink.sourceHex},title:'Исходный оттенок'}),h('i',{style:{backgroundColor:ink.hex},title:'Подобранная краска'})),
           h('strong',{},ink.name||ink.sourceHex.toUpperCase()),h('span',{class:'screen-region-hex muted small-t'},ink.sourceHex.toUpperCase()),h('span',{class:'muted small-t'},fmt(ink.coverage)+'% площади'));
@@ -848,65 +840,104 @@ function screenScopedEffectsBlock(layer:Layer,screen:Extract<ResolvedPrintApplic
     if(resolvedDraft?.missing.length)scope.append(h('p',{class:'warn small-t'},'Некоторые ранее выбранные цвета не обнаружены. Выберите область заново.'));
     scope.append(h('p',{class:'muted small-t'},palette?.analysis.status==='manual'?'Цвета предварительные; пригодность расчёта проверяется по каждой форме. Подложка не выбирается.':'Исходный цвет и подобранный образец. Подложка не является самостоятельной цветовой областью.'));
   }else if(palette||paletteFailures.has(paletteKey(layer))){
-    scope.append(h('p',{class:'muted small-t'},palette?'Цветовые области не определены. Можно добавить эффект на весь принт.':'Не удалось получить цветовые области. Можно добавить эффект на весь принт.'));
+    scope.append(h('p',{class:'muted small-t'},palette?'Цветовые области не определены. Можно применить эффект ко всему принту.':'Не удалось получить цветовые области. Можно применить эффект ко всему принту.'));
     if(!palette)scope.append(h('button',{type:'button',class:'small',onclick:()=>{ensureScreenPalette(layer,true);redraw();}},'Повторить анализ'));
   }else scope.append(h('p',{class:'muted small-t',role:'status'},layer.visible?'Определяем цветовые области…':'Покажите принт для анализа отдельных цветов.'));
   details.append(scope);
-  const cards=h('div',{class:'screen-scoped-catalog',role:'group','aria-label':'Выберите спецэффект'});
-  function selectEffect(e:ScreenPublicEffect){
-    if(!details.isConnected||!liveEffectApplication(layer,line))return;
-    draft.effectId=e.id;
-    draft.mode=screenEffectModes(e)[0];
-    redraw();
-  }
+  const cards=h('div',{class:'screen-scoped-catalog',role:'group','aria-label':'Спецэффекты для выбранной области'});
+  const liveScope=()=>draft.colors!==undefined?(palette?resolveScreenColorTargets({effectId:'preview',mode:'modify',colors:draft.colors},inks):undefined):undefined;
   function effectButton(e:ScreenPublicEffect,label=e.label){
-    const foilConflict=foilProblem(e.id);
-    const modesAvailable=screenEffectModes(e).length>0;
-    const allowed=e.enabled&&(!e.technologies||e.technologies.includes(screen.technology))&&modesAvailable&&!foilConflict;
+    const modes=screenEffectModes(e),scope=liveScope();
+    const selected=draft.colors===undefined?undefined:scope?.colors;
+    const scopeReady=draft.colors===undefined||!!scope?.colors.length&&!scope.missing.length;
+    const legacySelected=legacy.includes(e.id);
+    const pressed=legacySelected?(draft.colors===undefined?'true':'mixed'):scopeReady?scopedEffectSelection(chosen,e.id,selected,inks):'false';
+    const isRemoval=pressed==='true';
+    const foilConflict=isFoilEffect(e.id,catalog)?foilColorConflict([...otherFoils,e.id],catalog):undefined;
+    const choice:ScreenColorEffect={effectId:e.id,mode:modes[0],...(selected!==undefined?{colors:selected}:{})};
+    const proposal=scopeReady&&modes.length&&!legacySelected?toggleScopedEffect(catalog,screen.technology,legacy,chosen,choice,palette?inks:undefined):undefined;
+    const reason=!scopeReady?'Выберите хотя бы один цвет или весь принт.':isRemoval?undefined:foilConflict??(!e.enabled||e.technologies&&!e.technologies.includes(screen.technology)||!modes.length?'Недоступно для выбранной краски':undefined)??(proposal&&!proposal.ok?proposal.reason:undefined);
     return h('button',{type:'button',class:'screen-scoped-effect-option'+(label.length>10?' screen-effect-option-wide':''),'data-scoped-control':'effect:'+e.id,'data-effect-variant':e.id,
-      'aria-pressed':String(draft.effectId===e.id),disabled:!allowed,title:allowed?e.description:foilConflict??'Недоступно для выбранной краски',onclick:()=>selectEffect(e)},
-      effectPreviewSwatch(e),h('span',{},label));
+      'aria-pressed':pressed,disabled:!!reason,title:reason??(pressed==='true'?'Снять с выбранной области':legacySelected?'Изменить область прежнего эффекта':e.description??'Применить к выбранной области'),onclick:()=>{
+        const prior=liveEffectApplication(layer,line);if(!prior||!details.isConnected)return;
+        const p=paletteFor(layer),liveInks=p?screenInkColors(p.analysis):undefined;
+        if(draft.colors!==undefined&&!liveInks)return;
+        if(prior.effects.includes(e.id)){
+          if(draft.colors===undefined){commit(prior.effects.filter(id=>id!==e.id),prior.colorEffects??[],{colors:draft.colors},true);return;}
+          // Converting an existing whole-print legacy effect is a distinct
+          // physical recipe and must never be silently inferred from a click.
+          updateAssignment(choice,undefined,e.id);return;
+        }
+        const actual=toggleScopedEffect(screenConfig?.effects??[],prior.technology,prior.effects,prior.colorEffects??[],choice,liveInks);
+        if(!actual.ok){toast(actual.reason,true);return;}
+        commit(actual.effects,actual.colorEffects,{colors:draft.colors},actual.removing);
+      }},h('span',{class:'screen-effect-option-check','aria-hidden':'true'},pressed==='true'?'✓':pressed==='mixed'?'−':''),effectPreviewSwatch(e),h('span',{class:'screen-effect-option-label'},label));
   }
   for(const group of groups){
     if(group.kind==='single')cards.append(effectButton(group.effect));
     else cards.append(h('div',{class:'screen-scoped-family','data-effect-family':group.id},h('b',{},group.name),
       h('div',{class:'screen-scoped-variants'},...group.variants.map(e=>effectButton(e,e.variantName??e.label))),
-      group.variants.some(e=>isFoilEffect(e.id,catalog))?h('p',{class:'muted small-t'},otherFoils.length?'Один цвет фольги на изделие. Чтобы сменить цвет, удалите остальные назначения фольги.':'На одном изделии доступен только один цвет фольги.'):null));
+      group.variants.some(e=>isFoilEffect(e.id,catalog))?h('p',{class:'muted small-t'},otherFoils.length?'Один цвет фольги на изделие. Чтобы сменить цвет, снимите остальные назначения фольги.':'На одном изделии доступен только один цвет фольги.'):null));
   }
   details.append(cards);
-  if(effect&&draft.mode){
-    const captions:Record<ScreenEffectMode,string>={modify:'Сохраняет цвет, меняет свойства краски.',replace:'Этот цвет заменяется эффектом.',overlay:'Сохраняет цвет и добавляет отдельное нанесение поверх.'};
-    details.append(h('div',{class:'screen-scoped-mode'},h('b',{},effect.label),effect.description?h('p',{class:'muted small-t'},effect.description):null,
-      modes.length>1?h('label',{class:'f'},h('span',{},'Способ нанесения'),h('select',{'aria-label':'Режим спецэффекта','data-scoped-control':'mode',onchange:(ev:Event)=>{
-        const mode=(ev.target as HTMLSelectElement).value as ScreenEffectMode;if(modes.includes(mode)){draft.mode=mode;redraw();}
-      }},...modes.map(mode=>h('option',{value:mode,selected:draft.mode===mode},SCREEN_EFFECT_MODE_LABELS[mode])))):
-      h('span',{class:'screen-region-whole'},SCREEN_EFFECT_MODE_LABELS[draft.mode]),
-      h('p',{class:'muted small-t'},captions[draft.mode]),
-      effect.visual?.kind==='glow'?h('p',{class:'muted small-t'},'Светлые участки светятся ярче; в 3D выберите «Темнота».'):
-      effect.visual?.kind==='reflective'?h('p',{class:'muted small-t'},'В 3D включите «Фонарик» и наведите свет на принт.'):effect.visual?.kind==='fluorescent'?h('p',{class:'muted small-t'},'Неоновая краска подбирается по исходному цветовому тону; белый, серый и чёрный сохраняются.'):null,
-      result&&!result.ok?h('div',{class:'application-warning'},result.reason):null,
-      draft.colors!==undefined&&!palette?h('p',{class:'warn small-t'},'Дождитесь анализа выбранных цветов.'):null,
-      h('button',{type:'button',class:'primary screen-scoped-apply','data-scoped-control':'apply',disabled:!result?.ok,onclick:()=>{
-        const prior=liveEffectApplication(layer,line);if(!prior||!choice||!details.isConnected)return;
-        // Recompute using current palette/catalog, never a detached button.
-        const livePalette=paletteFor(layer);
-        if(choice.colors!==undefined&&!livePalette)return;
-        const actual=appendScopedEffect(screenConfig?.effects??[],prior.technology,prior.effects,prior.colorEffects??[],choice,draft.editingKey,draft.legacyEditingId,livePalette?screenInkColors(livePalette.analysis):undefined);
-        if(!actual.ok){toast(actual.reason,true);return;}
-        const conflict=proposeApplications(new Map([[state.layers.indexOf(layer),{technique:'screen',technology:prior.technology,effects:actual.effects,colorEffects:actual.colorEffects}]]));
-        if(conflict){toast(conflict,true);return;}
-        if(draft.legacyEditingId){
-          const before=JSON.stringify(prior);
-          if(!confirm('Заменить прежнее нанесение новым цветовым спецэффектом? Число форм и стоимость будут рассчитаны заново.'))return;
-          // A pending quote can redraw the panel while confirmation is open.
-          // Do not lose an approved change just because its DOM was replaced;
-          // still require the same live print and unchanged application choice.
-          const latest=liveEffectApplication(layer,line);
-          if(!latest||JSON.stringify(latest)!==before){toast('Назначение изменилось. Повторите выбор спецэффекта.',true);return;}
-          commit(actual.effects,actual.colorEffects,false,true);
-        }else commit(actual.effects,actual.colorEffects);
-      }},editing?'Сохранить спецэффект':'Добавить спецэффект')));
-  } else details.append(h('p',{class:'muted small-t'},'Выберите спецэффект из списка.'));
+  if(draft.colors!==undefined&&!draft.colors.length)details.append(h('p',{class:'muted small-t'},'Выберите хотя бы один цвет или весь принт.'));
+  if(selectedIds.length){
+    const assigned=h('div',{class:'screen-assigned-effects'},h('b',{},'Назначенные эффекты'));
+    function beginEdit(next:ScopedDraft){
+      if(!liveEffectApplication(layer,line))return;
+      scopedDrafts.set(key,next);redraw();
+      document.querySelector<HTMLElement>('[data-print-effects] .screen-effect-scope')?.scrollIntoView({block:'nearest'});
+    }
+    for(const old of legacy){
+      const e=catalog.find(e=>e.id===old);
+      assigned.append(h('article',{class:'screen-assignment screen-assignment--legacy'},
+        h('div',{class:'screen-assignment-name'},e?effectPreviewSwatch(e):null,h('strong',{},e?.label??old)),
+        h('span',{class:'muted small-t'},'Весь принт · прежний способ расчёта'),
+        h('div',{class:'screen-assignment-buttons'},
+          h('button',{type:'button',class:'small',disabled:!e?.enabled,'data-scoped-control':'legacy-edit:'+old,onclick:()=>beginEdit({legacyEditingId:old})},'Изменить область'),
+          h('button',{type:'button',class:'small','aria-label':'Удалить '+(e?.label??old),onclick:()=>{
+            const prior=liveEffectApplication(layer,line);if(prior)commit(prior.effects.filter(id=>id!==old),prior.colorEffects??[],{colors:draft.colors},true);
+          }},'Снять'))));
+    }
+    for(const a of chosen){
+      const e=catalog.find(e=>e.id===a.effectId),aKey=scopedAssignmentKey(a),modes=e?screenEffectModes(e):[];
+      const resolved=palette?resolveScreenColorTargets(a,inks):undefined;
+      const colors=a.colors===undefined?undefined:resolved?.colors??a.colors;
+      // A color subset selected in the scope picker can have a different mode
+      // without changing the others in the merged assignment. Editing the
+      // assignment itself remains an explicit operation on its entire area.
+      const selectedScope=liveScope();
+      const modeColors=!editing&&selectedScope&&!selectedScope.missing.length?selectedScope.colors.filter(c=>resolved?.colors.includes(c)):undefined;
+      const subset=modeColors?.length&&(modeColors.length!==(resolved?.colors.length??0)||a.colors===undefined||!!resolved?.missing.length)?modeColors:undefined;
+      const captions:Record<ScreenEffectMode,string>={modify:'Сохраняет цвет, меняет свойства краски.',replace:'Этот цвет заменяется эффектом.',overlay:'Сохраняет цвет и добавляет отдельное нанесение поверх.'};
+      assigned.append(h('article',{class:'screen-assignment','data-scoped-assignment':a.effectId,'data-scoped-editing':String(aKey===draft.editingKey)},
+        h('div',{class:'screen-assignment-name'},e?effectPreviewSwatch(e):null,h('strong',{},e?.label??a.effectId)),
+        modes.length>1&&modes.includes(a.mode)?h('label',{class:'f'},h('span',{},subset?'Способ для выбранных цветов':'Способ нанесения'),h('select',{'aria-label':'Режим спецэффекта '+(e?.label??a.effectId),'data-scoped-control':'mode:'+aKey,disabled:!e?.enabled,onchange:(ev:Event)=>{
+          const select=ev.target as HTMLSelectElement,mode=select.value as ScreenEffectMode;
+          if(!modes.includes(mode)){select.value=a.mode;return;}
+          if(subset){
+            const prior=liveEffectApplication(layer,line),p=paletteFor(layer);
+            if(!prior||!p||!details.isConnected){select.value=a.mode;return;}
+            const actual=changeScopedEffectMode(screenConfig?.effects??[],prior.technology,prior.effects,prior.colorEffects??[],aKey,mode,subset,screenInkColors(p.analysis));
+            if(!actual.ok){toast(actual.reason,true);select.value=a.mode;return;}
+            if(!commit(actual.effects,actual.colorEffects,{colors:draft.colors}))select.value=a.mode;
+          }else if(!updateAssignment({...a,mode},aKey,undefined,aKey===draft.editingKey))select.value=a.mode;
+        }},...modes.map(mode=>h('option',{value:mode,selected:a.mode===mode},SCREEN_EFFECT_MODE_LABELS[mode])))):
+          h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[a.mode]),
+        h('span',{class:'muted small-t'},captions[a.mode]),
+        colors===undefined?h('span',{class:'screen-region-whole'},'Весь принт'):h('div',{class:'screen-region-chips'},...colors.map(c=>screenColorChip(c,inks.find(i=>i.sourceHex===c)?.name||c.toUpperCase()))),
+        resolved?.missing.length?h('div',{class:'warn small-t'},'Цвета больше не обнаружены: '+resolved.missing.join(', ')+'. Выберите область заново.'):null,
+        !e?.enabled?h('div',{class:'warn small-t'},'Эффект недоступен.'):null,
+        e?.visual?.kind==='glow'?h('p',{class:'muted small-t'},'Светлые участки светятся ярче; в 3D выберите «Темнота».'):
+        e?.visual?.kind==='reflective'?h('p',{class:'muted small-t'},'В 3D включите «Фонарик» и наведите свет на принт.'):e?.visual?.kind==='fluorescent'?h('p',{class:'muted small-t'},'Неоновая краска подбирается по исходному цветовому тону; белый, серый и чёрный сохраняются.'):null,
+        h('div',{class:'screen-assignment-buttons'},
+          h('button',{type:'button',class:'small',disabled:!e?.enabled,'data-scoped-control':'edit:'+aKey,onclick:()=>beginEdit({colors:a.colors&&[...a.colors],editingKey:aKey})},'Изменить область'),
+          h('button',{type:'button',class:'small','aria-label':'Удалить '+(e?.label??a.effectId)+' '+(a.colors?.join(', ')??'весь принт'),onclick:()=>{
+            const prior=liveEffectApplication(layer,line);if(prior)commit(prior.effects,(prior.colorEffects??[]).filter(a=>scopedAssignmentKey(a)!==aKey),{colors:draft.colors},true);
+          }},'Снять'))));
+    }
+    details.append(assigned);
+  }
   if(open&&!palette)queueMicrotask(()=>{if(details.isConnected)ensureScreenPalette(layer);});
   return details;
 }

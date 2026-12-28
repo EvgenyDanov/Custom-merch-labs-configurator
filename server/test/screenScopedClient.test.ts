@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendScopedEffect, scopedAssignmentKey, screenScopedEffectProblem, retainScopedClearMarkers, screenGroupsReady } from '../../web/src/screenPrintingClient';
+import { appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, screenScopedEffectProblem, retainScopedClearMarkers, screenGroupsReady } from '../../web/src/screenPrintingClient';
 import type { ScreenPublicEffect } from '../../web/src/screenPrintingClient';
 import type { ScreenColorEffect } from '../../shared/screenColorEffects';
 import type { ScreenInk } from '../../shared/screenAnalysis';
@@ -142,4 +142,56 @@ test('Фольга допускает обычное нанесение на д�
   const price={price:null,problems:[],warnings:[],screenGroups:[{size:'M',formatId:'a4',hasVisibleArtwork:true,analysis:{status:'ok'}} as any],dtfGroups:[{size:'M'} as any]};
   const line=lineFromResponse({id:'line',product,project,price});
   assert.equal(lineProblem(line,catalog),undefined);
+});
+
+
+test('Нажатие на эффект сразу добавляет и повторно снимает только выбранную область',()=>{
+  const choose=(existing:ScreenColorEffect[],choice:ScreenColorEffect)=>toggleScopedEffect(catalog,'plastisol',[],existing,choice,inks);
+  const a=choose([],gold);assert.ok(a.ok);assert.equal(a.removing,false);assert.deepEqual(a.colorEffects,[gold]);
+  const green={...gold,colors:[colors[1]]};
+  const b=choose([...a.colorEffects,puff],green);assert.ok(b.ok);assert.equal(b.removing,false);assert.equal(scopedEffectSelection(b.colorEffects,'foil',[colors[0],colors[1]],inks),'true');
+  const c=choose(b.colorEffects,green);assert.ok(c.ok);assert.equal(c.removing,true);assert.deepEqual(c.colorEffects,[gold,puff]);
+  const d=choose(c.colorEffects,gold);assert.ok(d.ok);assert.equal(d.removing,true);assert.deepEqual(d.colorEffects,[puff]);
+  assert.equal(choose([], {...gold,colors:[]}).ok,false);
+});
+
+test('Общий эффект снимается со всей области либо только с выбранных цветов',()=>{
+  const whole:ScreenColorEffect={effectId:'gel',mode:'overlay'};
+  const selected={...whole,colors:[colors[1]]};
+  const partial=toggleScopedEffect(catalog,'plastisol',[],[whole,puff],selected,inks);
+  assert.ok(partial.ok);assert.equal(partial.removing,true);
+  assert.deepEqual(partial.colorEffects,[{...whole,colors:[colors[2],colors[0]]},puff]);
+  assert.equal(scopedEffectSelection(partial.colorEffects,'gel',undefined,inks),'mixed');
+  const reapply=toggleScopedEffect(catalog,'plastisol',[],partial.colorEffects,whole,inks);
+  assert.ok(reapply.ok);assert.deepEqual(reapply.colorEffects,[whole,puff]);
+  const remove=toggleScopedEffect(catalog,'plastisol',[],reapply.colorEffects,whole);
+  assert.ok(remove.ok);assert.deepEqual(remove.colorEffects,[puff]);
+});
+
+test('Смешанная область сохраняет назначенный способ, дополняет покрытие и не снимает другие эффекты',()=>{
+  const existing:ScreenColorEffect={effectId:'reflective',mode:'overlay',colors:[colors[0]]};
+  const target:ScreenColorEffect={effectId:'reflective',mode:'replace',colors:[colors[0],colors[1]]};
+  assert.equal(scopedEffectSelection([existing],'reflective',target.colors,inks),'mixed');
+  const mixed=toggleScopedEffect(catalog,'plastisol',[],[existing,puff],target,inks);
+  assert.ok(mixed.ok);assert.equal(mixed.removing,false);assert.deepEqual(mixed.colorEffects,[puff,{...existing,colors:[colors[1],colors[0]]}]);
+  const removed=toggleScopedEffect(catalog,'plastisol',[],mixed.colorEffects,target,inks);
+  assert.ok(removed.ok);assert.equal(removed.removing,true);assert.deepEqual(removed.colorEffects,[puff]);
+  assert.equal(toggleScopedEffect(catalog,'plastisol',[],[gold],silver,inks).ok,false);
+});
+
+test('Снятие области с актуальными цветами не удаляет отсутствующий сохранённый оттенок',()=>{
+  const old:ScreenColorEffect={effectId:'puff',mode:'modify',colors:['#cccccc',colors[0]]};
+  const removed=toggleScopedEffect(catalog,'plastisol',[],[old],{...old,colors:[colors[0]]},inks);
+  assert.ok(removed.ok);assert.equal(removed.removing,true);assert.deepEqual(removed.colorEffects,[{...old,colors:['#cccccc']}]);
+});
+
+
+test('Независимые режимы эффекта по цветам: переключение выделенного цвета разделяет назначение',()=>{
+  const a:ScreenColorEffect={effectId:'reflective',mode:'overlay',colors:[colors[0],colors[1]]};
+  const b=changeScopedEffectMode(catalog,'plastisol',[],[puff,a],scopedAssignmentKey(a),'replace',[colors[1]],inks);
+  assert.ok(b.ok);assert.deepEqual(b.colorEffects,[puff,{...a,colors:[colors[0]]},{effectId:'reflective',mode:'replace',colors:[colors[1]]}]);
+  const whole:ScreenColorEffect={effectId:'reflective',mode:'overlay'};
+  const split=changeScopedEffectMode(catalog,'plastisol',[],[whole],scopedAssignmentKey(whole),'replace',[colors[1]],inks);
+  assert.ok(split.ok);assert.deepEqual(split.colorEffects,[{...whole,colors:[colors[2],colors[0]]},{effectId:'reflective',mode:'replace',colors:[colors[1]]}]);
+  assert.equal(changeScopedEffectMode(catalog,'plastisol',[],[a],scopedAssignmentKey(a),'replace',[colors[2]],inks).ok,false);
 });

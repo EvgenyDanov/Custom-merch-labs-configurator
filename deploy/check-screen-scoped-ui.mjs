@@ -52,9 +52,10 @@ const quote=async()=>await (await fetch(base+'/api/projects/'+project.project.id
 const waitQuote=async(predicate,label)=>{const end=Date.now()+15000;let q;do{q=await quote();if(q.project&&predicate(q))return q;await page.waitForTimeout(500);}while(Date.now()<end);throw new Error(label+': '+JSON.stringify(q));};
 const effects=q=>q.project.layers[0].application.colorEffects??[];
 const open=async()=>{await page.goto(base+'/#p='+project.project.id);await page.locator('#layers .layer .print-method-badge-button').first().click();await page.locator('details[data-print-effects]').waitFor();if(!(await page.locator('details[data-print-effects]').evaluate(el=>el.open)))await page.locator('details[data-print-effects] summary').click();await page.locator('.screen-region-card').first().waitFor({timeout:15000});};
-const choose=async(id,color)=>{if(color)await page.locator('[data-screen-source-color="'+color+'"]').click();await page.locator('[data-scoped-control="effect:'+id+'"]').click();await page.locator('[data-scoped-control="apply"]').click();await page.waitForTimeout(1000);};
+const choose=async(id,color)=>{await page.locator('[data-scoped-control="scope:all"]').click();if(color)await page.locator('[data-screen-source-color="'+color+'"]').click();const btn=page.locator('[data-scoped-control="effect:'+id+'"]');await btn.click();assert.equal(await btn.getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-scoped-control="apply"]').count(),0);};
  await open();
  assert.equal(await page.locator('.screen-region-card').count(),3);
+ assert.equal(await page.getByRole('button',{name:'Добавить спецэффект',exact:true}).count(),0);
  await choose('puff','#ff0000');
  let q=await waitQuote(q=>effects(q).some(e=>e.effectId==='puff'),'Save puff');assert.equal(q.screenGroups[0].forms,4);assert.deepEqual(q.project.layers[0].application.colorEffects,[{effectId:'puff',mode:'modify',colors:['#ff0000']}]);
  await choose('foil','#00ff00');
@@ -62,10 +63,15 @@ const choose=async(id,color)=>{if(color)await page.locator('[data-screen-source-
  await choose('gel','#0000ff');
  q=await waitQuote(q=>effects(q).length===3,'Save gel');assert.equal(q.screenGroups[0].forms,5);
  assert.equal(await page.locator('[data-scoped-assignment]').count(),3);
+ // A second click while blue is still selected immediately removes this gel.
+ const gelButton=page.locator('[data-scoped-control="effect:gel"]');await gelButton.click();assert.equal(await gelButton.getAttribute('aria-pressed'),'false');
+ q=await waitQuote(q=>effects(q).length===2,'Toggle gel off');assert.equal(q.screenGroups[0].forms,4);
+ await gelButton.click();assert.equal(await gelButton.getAttribute('aria-pressed'),'true');
+ q=await waitQuote(q=>effects(q).length===3,'Toggle gel on again');assert.equal(q.screenGroups[0].forms,5);
  if(process.env.SCREEN_SCOPED_UI_CAPTURE)await page.screenshot({path:process.env.SCREEN_SCOPED_UI_CAPTURE});
  // Edit existing gel to cover all and keep other operations.
  await page.locator('[data-scoped-assignment="gel"] button').first().click();await page.locator('[data-scoped-control="scope:all"]').click();
- await page.locator('[data-scoped-control="apply"]').click();await page.waitForTimeout(1000);
+ await page.locator('[data-scoped-control="done"]').click();
  q=await waitQuote(q=>effects(q).some(e=>e.effectId==='gel'&&e.colors===undefined),'Save whole gel');assert.equal(q.project.layers[0].application.colorEffects.find(e=>e.effectId==='gel').colors,undefined);
  assert.equal(q.project.layers[0].application.colorEffects.length,3);
  // Persist and reload exact state.
@@ -77,15 +83,28 @@ const choose=async(id,color)=>{if(color)await page.locator('[data-screen-source-
  // Production foil rule: one foil color on the garment.
  await page.locator('[data-screen-source-color="#00ff00"]').click();
  const foilOption=page.locator('[data-scoped-control="effect:foil-silver"]');
- if(!(await foilOption.isDisabled())){
-   await foilOption.click();
-   assert.equal(await page.locator('[data-scoped-control="apply"]').isDisabled(),true);
- }
+ assert.equal(await foilOption.isDisabled(),true);
+ // A multi-mode finish applies the default immediately, then switching mode
+ // changes the actual saved recipe without re-adding the effect.
+ await choose('reflective','#0000ff');
+ q=await waitQuote(q=>effects(q).some(e=>e.effectId==='reflective'&&e.mode==='replace'),'Default reflective mode');
+ const modeSelect=page.locator('[data-scoped-assignment="reflective"] select');await modeSelect.selectOption('overlay');
+ q=await waitQuote(q=>effects(q).some(e=>e.effectId==='reflective'&&e.mode==='overlay'),'Instant mode edit');
+ assert.deepEqual(effects(q).find(e=>e.effectId==='reflective').colors,['#0000ff']);
+ // Add red coverage with the existing overlay mode, then change only blue.
+ await choose('reflective','#ff0000');
+ q=await waitQuote(q=>effects(q).some(e=>e.effectId==='reflective'&&e.colors?.length===2),'Expand reflective coverage');
+ assert.equal(effects(q).find(e=>e.effectId==='reflective').mode,'overlay');
+ await page.locator('[data-scoped-control="scope:all"]').click();
+ await page.locator('[data-screen-source-color="#0000ff"]').click();
+ await page.locator('[data-scoped-assignment="reflective"] select').selectOption('replace');
+ q=await waitQuote(q=>effects(q).filter(e=>e.effectId==='reflective').length===2,'Split mode by selected color');
+ assert.deepEqual(effects(q).filter(e=>e.effectId==='reflective'),[{effectId:'reflective',mode:'overlay',colors:['#ff0000']},{effectId:'reflective',mode:'replace',colors:['#0000ff']}]);
  // Mobile layout: scroll within panel; no body overflow.
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=390));
  assert.deepEqual(errors,[]);
- console.log('UI PASS forms 4 → 4 → 5; whole gel edit + reload + removal; conflict disabled; mobile no overflow; errors',errors);
+ console.log('UI PASS immediate toggle 4 → 4 → 5 → 4 → 5; whole gel edit + reload + removal; mode change; conflict disabled; mobile no overflow; errors',errors);
  await page.setViewportSize({width:1500,height:950});
  const six=await upload(colors),complexLayer={...layer,id:randomUUID(),file:six};
  project=await send('/api/projects',{...design,layers:[complexLayer]});
@@ -94,7 +113,7 @@ const choose=async(id,color)=>{if(color)await page.locator('[data-screen-source-
  await page.locator('[data-screen-source-color="#ff0000"]').click();
  await page.locator('[data-screen-source-color="#00ff00"]').click();
  await page.locator('[data-scoped-control="effect:foil"]').click();
- await page.locator('[data-scoped-control="apply"]').click();await page.waitForTimeout(1000);
+ assert.equal(await page.locator('[data-scoped-control="effect:foil"]').getAttribute('aria-pressed'),'true');
  q=await waitQuote(q=>q.screenGroups?.[0]?.forms===6&&effects(q).length===1,'Save two-color foil');assert.equal(q.screenGroups[0].forms,6);assert.equal(q.project.layers[0].application.colorEffects[0].colors.length,2);
  await page.locator('#screen-recommendation').waitFor({state:'hidden',timeout:15000});
  assert.match(await page.locator('.screen-physical-forms').first().innerText(),/7 → 6/);
@@ -108,7 +127,6 @@ const choose=async(id,color)=>{if(color)await page.locator('[data-screen-source-
  assert.equal(await page.locator('.screen-assignment--legacy').count(),1);
  await page.locator('.screen-assignment--legacy button').first().click();
  await page.locator('[data-screen-source-color="#0000ff"]').click();
- await page.locator('[data-scoped-control="apply"]').click();
  q=await waitQuote(q=>effects(q).length===1&&!q.project.layers[0].application.effects?.length,'Convert legacy effect');
  console.log('legacy after',q.project.layers[0].application);assert.deepEqual(q.project.layers[0].application.effects??[],[]);assert.deepEqual(q.project.layers[0].application.colorEffects,[{effectId:'puff',mode:'modify',colors:['#0000ff']}]);
  assert.equal(await page.locator('.screen-assignment--legacy').count(),0);

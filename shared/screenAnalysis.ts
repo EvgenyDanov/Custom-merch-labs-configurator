@@ -134,7 +134,7 @@ function collect(d:Uint8Array|Uint8ClampedArray,w:number,h:number):{bins:Bin[];t
 /** A single continuous tint ramp on white may need one halftone ink, not dozens of
  *  distinct gray/colored inks. Only accept substantial continuous single-axis evidence;
  *  several separate flat swatches are not compressed. All colored-fabric ramps are reviewed. */
-function whiteRamp(bins:Bin[],total:number):Cluster|undefined {
+function whiteRamp(bins:Bin[],total:number):{cluster:Cluster;remaining:Bin[]}|undefined {
   if(bins.length<8)return;
   const white:RGB=[255,255,255];
   const substantial=bins.filter(b=>b.weight>=Math.min(2,total*.0003));
@@ -147,14 +147,20 @@ function whiteRamp(bins:Bin[],total:number):Cluster|undefined {
   const positions=substantial.map(b=>axis.reduce((s,v,i)=>s+(b.rgb[i]-white[i])*v,0)/axisLen).sort((a,b)=>a-b);
   if(positions.some((p,i)=>i>0&&(p-positions[i-1]>.18||(p-positions[i-1])*Math.sqrt(axisLen/3)>12)))return;
   let far=0,core=0,dominant=0;
+  const remaining:Bin[]=[];let remainingMass=0,remainingCore=0;
   for(const bin of bins){
-    if(chordDistance(bin.rgb,white,anchor.rgb)>6)far+=bin.weight;
+    const distance=chordDistance(bin.rgb,white,anchor.rgb);
+    if(distance>6)far+=bin.weight;
+    // Do not approve a simple ramp by silently deleting an opaque stray
+    // hue, even a single pixel. Let the contextual tonal path below decide
+    // whether it is an actual independent pigment or an edge residual.
+    if(distance>12&&bin.weight>=1&&bin.maxAlpha>=128){remaining.push(bin);remainingMass+=bin.weight;remainingCore+=bin.core;}
     core+=bin.core;
     if(bin.weight>total*.1&&bin.core>bin.weight*.6)dominant++;
   }
   // Repeated flat swatches, independently chosen accents and multihue blends are not ramps.
   if(far>total*.0009||core>total*.48||dominant>=2)return;
-  return {rgb:anchor.rgb,lab:anchor.lab,weight:total,core,maxAlpha:anchor.maxAlpha,anchorWeight:anchor.weight,anchorCore:anchor.core};
+  return {cluster:{rgb:anchor.rgb,lab:anchor.lab,weight:total-remainingMass,core:core-remainingCore,maxAlpha:anchor.maxAlpha,anchorWeight:anchor.weight,anchorCore:anchor.core},remaining};
 }
 /** Tonal printing inference uses alpha-weighted hue families and actual
  * local texture evidence. It estimates plausible spot inks/halftones, never
@@ -418,7 +424,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   // orthogonal hue component remains approximately in the ink direction.
   // Slightly wider residuals need positive spatial contact with that family;
   // an isolated different hue or coherent flat color remains a candidate.
-  type Candidate={bin:Bin;plan:number;compatible:Set<number>;near:number;mixedNear:number;weakNeutral:boolean;extended:boolean;minimumContact:number;bridge?:[number,number];relaxedAlpha:boolean};const candidates=new Map<number,Candidate>();
+  type Candidate={bin:Bin;plan:number;compatible:Set<number>;near:number;mixedNear:number;weakNeutral:boolean;extended:boolean;minimumContact:number;bridge?:[number,number];relaxedAlpha:boolean;neutralFringe:boolean};const candidates=new Map<number,Candidate>();
   for(const b of bins){
     if(modeled.has(b.id)||b.core>=2&&b.core>=b.weight*.65)continue;
     const c=b.lab,labC=Math.hypot(c[1],c[2]),v=chromaVector(b.rgb),mag=Math.hypot(...v);
@@ -476,6 +482,14 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
         if(error<bestBridge){bestBridge=error;bridge=[i,j];best=primary;}
       }
     }
+    // A mostly neutral tonal image can have narrow colored fringes from
+    // resampling, chroma correction or distressed texture. A handful of
+    // RGB bins beyond the ordinary neutral envelope is not by itself a
+    // new pigment. Only consider them where the established neutral plan
+    // and a spatially continuous, weakening chroma fringe can explain them.
+    // Strong, flat and isolated accents retain the existing selection path.
+    const neutralFringe=best<0&&rare&&b.maxAlpha>=128&&labC<=32&&plans.some(p=>p.neutral);
+    if(neutralFringe)best=plans.findIndex(p=>p.neutral);
     if(best>=0){
       const relaxedAlpha=rare&&b.maxAlpha<255&&labC<=8;
       candidates.set(b.id,{bin:b,plan:best,compatible,near:0,mixedNear:0,
@@ -485,7 +499,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
         // low-chroma or translucent candidates, never a vivid opaque accent.
         extended:b.core===0&&b.weight<=total*.005&&(labC<=24||b.maxAlpha<255),
         minimumContact:b.maxAlpha<=64&&labC<=20||relaxedAlpha?.60:.75,
-        bridge,relaxedAlpha,
+        bridge,relaxedAlpha,neutralFringe,
       });
     }
   }
@@ -495,6 +509,35 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const i=(y*w+x)*4;if(!d[i+3])continue;
       const candidate=candidates.get(idAt(i));if(!candidate)continue;
+      if(candidate.neutralFringe){
+        const mean=(d[i]+d[i+1]+d[i+2])/3;
+        const ar=d[i]-mean,ag=d[i+1]-mean,ab=d[i+2]-mean,length2=ar*ar+ag*ag+ab*ab;
+        if(length2<1)continue;
+        let grayMin=Infinity,grayMax=-Infinity,gray=0,levels=0,minProjection=Infinity,maxProjection=-Infinity,adjacent=false;
+        for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+          if((!dx&&!dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+          const j=((y+dy)*w+x+dx)*4;if(d[j+3]<128)continue;
+          const m=(d[j]+d[j+1]+d[j+2])/3;
+          const owner=assigned.get(idAt(j));
+          if(owner!==undefined&&plans[owner].neutral&&Math.max(d[j],d[j+1],d[j+2])-Math.min(d[j],d[j+1],d[j+2])<=14){
+            gray++;grayMin=Math.min(grayMin,m);grayMax=Math.max(grayMax,m);
+          }
+          const vr=d[j]-m,vg=d[j+1]-m,vb=d[j+2]-m,dot=(vr*ar+vg*ag+vb*ab)/length2;
+          if(dot<.15||dot>.85)continue;
+          const residual=(vr-dot*ar)**2+(vg-dot*ag)**2+(vb-dot*ab)**2;
+          if(residual>Math.max(9,length2*.06))continue;
+          levels|=1<<Math.min(6,Math.floor((dot-.15)/.1));
+          minProjection=Math.min(minProjection,dot);maxProjection=Math.max(maxProjection,dot);
+          if(Math.abs(dx)<=1&&Math.abs(dy)<=1)adjacent=true;
+        }
+        // Multiple distinct intermediate chroma levels, including an
+        // adjacent weakening sample, and contrasting neutral luminances
+        // are positive evidence of an edge fringe. A standalone weak
+        // colored mark on a flat field does not satisfy this test.
+        let bands=0;for(let bits=levels;bits;bits>>=1)bands+=bits&1;
+        if(gray>=6&&grayMax-grayMin>=24&&bands>=3&&maxProjection-minProjection>=.2&&adjacent)candidate.near+=d[i+3]/255;
+        continue;
+      }
       if(candidate.bridge){
         const [a,b]=candidate.bridge,tones=new Set<number>();let hasA=false,hasB=false,adjacent=false;
         for(let dy=-5;dy<=5;dy++){
@@ -555,8 +598,11 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       if(near&&(!candidate.relaxedAlpha||mixed))candidate.near+=d[i+3]/255;
       else if(candidate.weakNeutral&&mixed)candidate.mixedNear+=d[i+3]/255;
     }
-    for(const {bin,plan,near,mixedNear,minimumContact} of candidates.values()){
-      if(near+mixedNear<bin.weight*minimumContact)continue;
+    // Keep an aggregate bound as well as a per-bin bound. Many weakly
+    // supported colors must not be hidden simply because each one is rare.
+    const fringeMass=[...candidates.values()].filter(c=>c.neutralFringe&&c.near>=c.bin.weight*.9).reduce((sum,c)=>sum+c.bin.weight,0);
+    for(const {bin,plan,near,mixedNear,minimumContact,neutralFringe} of candidates.values()){
+      if(neutralFringe ? fringeMass>total*.0015||near<bin.weight*.9 : near+mixedNear<bin.weight*minimumContact)continue;
       const p=plans[plan];
       const target=p.clusters.reduce((a,b)=>screenDeltaE2000(bin.lab,b.lab)<screenDeltaE2000(bin.lab,a.lab)?b:a);
       target.weight+=bin.weight;target.core+=bin.core;modeled.add(bin.id);
@@ -778,7 +824,7 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
       tonal=tonalPlan(sample.bins,sample.total,context.rgba,width,height,sample.exact,darkFabric);
       if(tonal){active=context.rgba;activeExact=sample.exact;retained=context.spots;}
     }
-  }else if(!context&&!rawRamp)tonal=tonalPlan(bins,total,rgba,width,height,exactMode,darkFabric);
+  }else if(!context&&(!rawRamp||rawRamp.remaining.length))tonal=tonalPlan(bins,total,rgba,width,height,exactMode,darkFabric);
   let clusters:Cluster[],complex:boolean;
   let evidence:ScreenAnalysis['evidence'];
   if(context?.overflow){
@@ -807,7 +853,18 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
     }
     evidence={modeledCoverage:roundCoverage(modeledMass,total),independentSpots:independentlyRetained,...(context?.opaqueDarkMatte&&retained.length?{opaqueDarkMatte:true}:{})};
     if(evidence.modeledCoverage>100)evidence.modeledCoverage=100;
-  }else if(rawRamp&&!context){clusters=[rawRamp];complex=false;}
+  }else if(rawRamp&&!context){
+    // Even when a smooth ramp lacks the texture needed by tonalPlan, the
+    // original continuous-axis evidence remains valid. Analyze only its
+    // materially distinct residual colors, not dozens of on-axis shades.
+    clusters=[rawRamp.cluster];complex=false;
+    if(rawRamp.remaining.length){
+      const ids=new Set(rawRamp.remaining.map(b=>b.id)),masked=new Uint8ClampedArray(rgba);
+      for(let i=0;i<masked.length;i+=4){if(!ids.has(exactMode?masked[i]*65536+masked[i+1]*256+masked[i+2]:(masked[i]>>3)*1024+(masked[i+1]>>3)*32+(masked[i+2]>>3)))masked[i+3]=0;}
+      const separate=selectClusters(rawRamp.remaining,weightOf(rawRamp.remaining),masked,width,height,exactMode);
+      clusters.push(...separate.clusters);complex=separate.complex;
+    }
+  }
   else {
     ({clusters,complex}=selectClusters(bins,total,rgba,width,height,exactMode));
     if(context){
