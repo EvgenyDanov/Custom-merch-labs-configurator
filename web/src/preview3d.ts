@@ -20,6 +20,7 @@ import { ReflectiveBloom } from './reflectiveBloom';
 import { makePuffGeometry, PUFF_EXTRA_TRIANGLES, type PuffHeight } from './puffGeometry';
 import { screenInkColors, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import type { ScreenInk } from '../../shared/screenAnalysis';
+import type { ScreenHighlightTarget } from './screenPrintingClient';
 
 interface PrintZone {
   key: string;
@@ -89,7 +90,7 @@ export class Preview3D {
   private effectKey='';
   private screenPalettes=new Map<string,{layerIndex:number;inks:ScreenInk[];sourceKey?:string}>();
   private paletteKey='';
-  private colorHighlight?:{layerId:string;color:string};
+  private colorHighlights:ScreenHighlightTarget[]=[];
   private effectDarkPreview=false;
   private flashlight:PreviewFlashlight;
   private reflectiveBloom?:ReflectiveBloom;
@@ -609,7 +610,7 @@ export class Preview3D {
   }
 
   setProduct(product: Product, keepCamera = false) {
-    if(this.product?.id!==product.id){this.screenPalettes.clear();this.paletteKey='';this.colorHighlight=undefined;}
+    if(this.product?.id!==product.id){this.screenPalettes.clear();this.paletteKey='';this.colorHighlights=[];}
     const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
     this.viewIndicator?.setGeneric(!isApparel(product));
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
@@ -702,9 +703,14 @@ export class Preview3D {
     this.redrawTextures();
   }
   setScreenColorHighlight(layerId:string|null,sourceHex?:string){
-    const next=layerId&&sourceHex?{layerId,color:sourceHex.toLowerCase()}:undefined;
-    if(next?.layerId===this.colorHighlight?.layerId&&next?.color===this.colorHighlight?.color)return;
-    this.colorHighlight=next;this.redrawTextures();
+    const layerIndex=layerId===null?-1:this.layers.findIndex(l=>l.id===layerId&&l.visible);
+    const layer=this.layers[layerIndex],inks=layer?this.layerInks(layer):[];
+    this.setScreenColorHighlights(layerId&&sourceHex&&inks.length?[{layerId,layerIndex,color:sourceHex.toLowerCase(),inks}]:[]);
+  }
+  setScreenColorHighlights(targets:readonly ScreenHighlightTarget[]){
+    const next=targets.filter(t=>this.layers[t.layerIndex]?.id===t.layerId&&this.layers[t.layerIndex].visible&&t.inks.length);
+    if(JSON.stringify(next)===JSON.stringify(this.colorHighlights))return;
+    this.colorHighlights=next;this.redrawTextures();
   }
   private layerInks(layer:Layer):readonly ScreenInk[] {
     const palette=this.screenPalettes.get(layer.id);
@@ -717,9 +723,8 @@ export class Preview3D {
     return effectRecipeForLayer(layer,this.effectLegacy,this.effectCatalog,this.layerInks(layer));
   }
   private highlightForLayer(layer:Layer){
-    if(this.colorHighlight?.layerId!==layer.id)return undefined;
-    const inks=this.layerInks(layer);
-    return inks.length?{color:this.colorHighlight.color,inks}:undefined;
+    const index=this.layers.indexOf(layer),target=this.colorHighlights.find(t=>t.layerIndex===index&&t.layerId===layer.id);
+    return target?{color:target.color,inks:target.inks}:undefined;
   }
   private releaseZoneEffects(zone:PrintZone,destroyController=false) {
     // Keep shader uniforms/controller alive while Three caches this material's
@@ -734,7 +739,7 @@ export class Preview3D {
 
   setLayers(layers: Layer[]) {
     this.layers = layers;
-    if(this.colorHighlight&&!layers.some(l=>l.id===this.colorHighlight!.layerId&&l.visible))this.colorHighlight=undefined;
+    if(this.colorHighlights.some(h=>layers[h.layerIndex]?.id!==h.layerId||!layers[h.layerIndex].visible))this.colorHighlights=[];
     this.redrawTextures();
   }
 
@@ -980,13 +985,13 @@ export class Preview3D {
   /** Снимок рисуется на светлой подложке, а не на прозрачном фоне. */
   private withBackdrop<T>(fn: () => T): T {
     this.scene.background = new THREE.Color(0xf3f4f8);
-    const highlight=this.colorHighlight;
-    if(highlight){this.colorHighlight=undefined;this.redrawTextures();}
+    const highlight=this.colorHighlights;
+    if(highlight.length){this.colorHighlights=[];this.redrawTextures();}
     try {
       return fn();
     } finally {
       this.scene.background = null;
-      if(highlight){this.colorHighlight=highlight;this.redrawTextures();}
+      if(highlight.length){this.colorHighlights=highlight;this.redrawTextures();}
     }
   }
 

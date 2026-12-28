@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, screenScopedEffectProblem, retainScopedClearMarkers, screenGroupsReady } from '../../web/src/screenPrintingClient';
+import { appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, screenGroupHighlightTargets, screenScopedEffectProblem, retainScopedClearMarkers, screenGroupsReady } from '../../web/src/screenPrintingClient';
 import type { ScreenPublicEffect } from '../../web/src/screenPrintingClient';
 import type { ScreenColorEffect } from '../../shared/screenColorEffects';
 import type { ScreenInk } from '../../shared/screenAnalysis';
+import type { ScreenGroupPlan } from '../../shared/screenPricing';
+import type { ScreenAnalysis } from '../../shared/screenAnalysis';
 import type { Layer } from '../../shared/types';
 
 const colors=['#ff0000','#00ff00','#0000ff'];
@@ -194,4 +196,36 @@ test('Независимые режимы эффекта по цветам: пе
   const split=changeScopedEffectMode(catalog,'plastisol',[],[whole],scopedAssignmentKey(whole),'replace',[colors[1]],inks);
   assert.ok(split.ok);assert.deepEqual(split.colorEffects,[{...whole,colors:[colors[2],colors[0]]},{effectId:'reflective',mode:'replace',colors:[colors[1]]}]);
   assert.equal(changeScopedEffectMode(catalog,'plastisol',[],[a],scopedAssignmentKey(a),'replace',[colors[2]],inks).ok,false);
+});
+
+
+test('Подсветка строки расчёта относится ко всем участникам своей группы по индексам, не выбранному принту',()=>{
+  const layer=(id:string,application:Layer['application']):Layer=>({id,pieceId:'front',type:'text',text:'Hi',color:'#f00',cx:0,cy:0,width:20,height:30,rotation:0,visible:true,application});
+  const screen:Layer['application']={technique:'screen',technology:'plastisol'};
+  const layers=[layer('same',screen),layer('unrelated',{technique:'dtf'}),layer('same',screen)];
+  const layout={layers,technique:'Шелкография',size:'M'};
+  const under:ScreenInk={...ink('#ffffff'),role:'underbase'};
+  const a={status:'ok',inks:[under,...inks]} as ScreenAnalysis;
+  const group={size:'M',pieceId:'front',technology:'plastisol',layerIndices:[0,2],layerIds:['same','same'],hasVisibleArtwork:true,analysis:a} as ScreenGroupPlan;
+  const price={screenGroups:[group]};
+  const targets=screenGroupHighlightTargets(group,inks[0],layout,price);
+  assert.deepEqual(targets.map(t=>[t.layerIndex,t.layerId,t.color]),[[0,'same','#ff0000'],[2,'same','#ff0000']]);
+  assert.deepEqual(targets[0].inks,inks);assert.deepEqual(targets[1].inks,inks);
+  assert.deepEqual(screenGroupHighlightTargets(group,under,layout,price),[]);
+  assert.deepEqual(screenGroupHighlightTargets(group,ink('#ffffff'),layout,price),[]);
+  assert.deepEqual(screenGroupHighlightTargets({...group,layerIndices:[0,1]},inks[0],layout,price),[]);
+  assert.deepEqual(screenGroupHighlightTargets(group,inks[0],{...layout,layers:layers.map((l,i)=>i===2?{...l,visible:false}:l)},price),[]);
+});
+
+test('Строка другого размера использует только свежую палитру видимого размера, не подставляет чужой цвет',()=>{
+  const layer:Layer={id:'a',pieceId:'front',type:'text',text:'Hi',color:'#f00',cx:0,cy:0,width:20,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}};
+  const layout={layers:[layer],technique:'Шелкография',size:'M'};
+  const group={size:'L',pieceId:'front',technology:'plastisol',layerIndices:[0],layerIds:['a'],hasVisibleArtwork:true,analysis:{status:'ok',inks} as ScreenAnalysis} as ScreenGroupPlan;
+  const current={...group,size:'M',analysis:{status:'ok',inks:[ink('#fe0000'),inks[1]]} as ScreenAnalysis};
+  assert.equal(screenGroupHighlightTargets(group,inks[0],layout,{screenGroups:[group,current]})[0].color,'#fe0000');
+  assert.deepEqual(screenGroupHighlightTargets(group,inks[2],layout,{screenGroups:[group,current]}),[]);
+  assert.deepEqual(screenGroupHighlightTargets(group,inks[0],layout,{screenGroups:[group]}),[]);
+  const preview={layerId:'a',layerIndex:0,analysis:{status:'ok',inks:[inks[0]]} as ScreenAnalysis};
+  assert.equal(screenGroupHighlightTargets(group,inks[0],layout,{screenPalettes:[preview]})[0].color,inks[0].sourceHex);
+  assert.deepEqual(screenGroupHighlightTargets(group,inks[0],layout,{screenPalettes:[{...preview,layerId:'different'}]}),[]);
 });

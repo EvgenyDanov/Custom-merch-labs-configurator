@@ -281,11 +281,41 @@ export function retainScopedClearMarkers(next:Layer[],previous:readonly Layer[],
     if(l.application?.technique==='screen'&&l.application.colorEffects===undefined)l.application.colorEffects=[];
   }
 }
+/** Preview-only source-color mask, indexed by actual layout layer rather than
+ * selected layer or Pantone match. The same group palette is used for every
+ * member so merged print colors highlight across the correct composition. */
+export interface ScreenHighlightTarget {layerId:string;layerIndex:number;color:string;inks:readonly ScreenInk[]}
+type HighlightLayout=Pick<Project,'layers'|'technique'|'screenPrinting'|'size'>;
+export function screenGroupHighlightTargets(group:ScreenGroupPlan,ink:ScreenInk,layout:HighlightLayout,
+  price:Pick<PriceResponse,'screenGroups'|'screenPalettes'>):ScreenHighlightTarget[] {
+  if(ink.role!=='ink'||group.hasVisibleArtwork!==true||!group.layerIndices.length||
+    group.layerIndices.length!==group.layerIds.length||new Set(group.layerIndices).size!==group.layerIndices.length)return [];
+  const color=ink.sourceHex.toLowerCase();
+  if(!screenInkColors(group.analysis).some(i=>i.sourceHex===color))return [];
+  const members=group.layerIndices.map((index,i)=>({index,layer:layout.layers[index],id:group.layerIds[i]}));
+  if(members.some(({layer,id})=>!layer||!layer.visible||layer.id!==id||layer.pieceId!==group.pieceId||
+    (()=>{const app=layerApplication(layout,layer);return app.technique!=='screen'||app.technology!==group.technology;})()))return [];
+  const match=(inks:readonly ScreenInk[])=>inks.find(i=>i.sourceHex===color)?.sourceHex??resolveScreenColorTargets({effectId:'highlight',mode:'overlay',colors:[color]},inks).colors[0];
+  // The viewed size may not coincide with a row of a mixed-size order. Prefer
+  // the exact visible composition of that same group; otherwise only use a
+  // matching source anchor from each member's current-size server palette.
+  const sameMembers=(g:ScreenGroupPlan)=>g.pieceId===group.pieceId&&g.technology===group.technology&&
+    g.layerIndices.length===members.length&&members.every(({index,id})=>g.layerIds[g.layerIndices.indexOf(index)]===id);
+  const current=group.size===layout.size?group:price.screenGroups?.find(g=>g.size===layout.size&&g.hasVisibleArtwork===true&&sameMembers(g));
+  const currentInks=screenInkColors(current?.analysis),currentColor=currentInks.length?match(currentInks):undefined;
+  if(currentInks.length)return currentColor?members.map(({index,id})=>({layerId:id,layerIndex:index,color:currentColor,inks:currentInks})):[];
+  return members.flatMap(({index,id})=>{
+    const palette=price.screenPalettes?.find(p=>p.layerIndex===index&&p.layerId===id);
+    const inks=screenInkColors(palette?.analysis),target=match(inks);
+    return target?[{layerId:id,layerIndex:index,color:target,inks}]:[];
+  });
+}
+export interface ScreenInkHighlightBindings {enter:(row:HTMLElement)=>void;leave:(row:HTMLElement)=>void}
 const fmt=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2});
 function swatch(hex:string,label:string) {
   return h('span',{class:'screen-ink-swatch',title:label,'aria-label':label,style:{backgroundColor:/^#[0-9a-f]{6}$/i.test(hex)?hex:'transparent'}});
 }
-export function screenInkDetails(group:ScreenGroupPlan) {
+export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk)=>ScreenInkHighlightBindings|undefined) {
   const a=group.analysis;
   const node=h('div',{class:'screen-ink-details ym-hide-content'});
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
@@ -314,14 +344,19 @@ export function screenInkDetails(group:ScreenGroupPlan) {
   for(const ink of a.inks){
     const under=ink.role==='underbase';
     const replacement=!under?group.effectOperations?.find(op=>op.mode==='replace'&&op.colors.includes(ink.sourceHex.toLowerCase())):undefined;
-    node.append(h('div',{class:'screen-ink-row'},
+    const bindings=under?undefined:highlight?.(ink);
+    const row=h('div',{class:'screen-ink-row'+(bindings?' screen-ink-row--highlight':''),
+      ...(bindings?{tabIndex:0,role:'group','aria-label':`Подсветить исходный цвет ${ink.sourceHex.toUpperCase()}`,'data-price-ink':ink.sourceHex.toLowerCase(),
+        onpointerenter:(event:Event)=>bindings.enter(event.currentTarget as HTMLElement),onpointerleave:(event:Event)=>bindings.leave(event.currentTarget as HTMLElement),
+        onfocus:(event:Event)=>bindings.enter(event.currentTarget as HTMLElement),onblur:(event:Event)=>bindings.leave(event.currentTarget as HTMLElement)}:{})},
       h('div',{class:'screen-ink-colors'},under?null:swatch(ink.sourceHex,'Исходный оттенок '+ink.sourceHex),
         under||replacement?null:h('span',{class:'muted','aria-hidden':'true'},'→'),replacement?null:swatch(ink.hex,'Образец краски '+ink.hex)),
       h('div',{class:'screen-ink-label'},h('strong',{},under?(ink.name||'Белая подложка'):replacement?'Исходный цвет '+ink.sourceHex.toUpperCase():ink.name||'Смесевая краска'),
         replacement?h('span',{class:'muted small-t'},'Заменяется эффектом «'+replacement.name+'»'):null,
         !under&&ink.tonalRole?h('span',{class:'muted small-t'},screenTonalRoleLabel(ink.tonalRole)):null,
         !under&&!replacement&&h('span',{class:'muted small-t'},`${ink.sourceHex.toUpperCase()} → ${ink.hex.toUpperCase()}`)),
-      !under&&!replacement&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`)));
+      !under&&!replacement&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`));
+    node.append(row);
   }
   if(a.inks.some(ink=>ink.role==='ink'&&ink.matchPercent!=null))node.append(h('div',{class:'muted small-t'},'Цвета и процент совпадения приблизительные. Реальный оттиск зависит от ткани и красок.'));
   return node;

@@ -5,6 +5,8 @@
 .screen-ink-details { display:grid;gap:7px; padding:9px 0; overflow-wrap:anywhere; }
 .screen-ink-heading { display:flex; flex-wrap:wrap; gap:4px 8px; justify-content:space-between;font-size:12px; }
 .screen-ink-row { display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line); }
+.screen-ink-row--highlight { cursor:crosshair; border-radius:5px; }
+.screen-ink-row--highlight:hover,.screen-ink-row--highlight:focus-visible { background:var(--accent-soft); outline:1px solid var(--accent); outline-offset:2px; }
 .screen-ink-colors { display:flex;align-items:center;gap:4px; flex:none; }
 .screen-ink-swatch { display:block;width:19px;height:19px;border:1px solid var(--line);border-radius:5px;box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);flex:none; }
 .screen-ink-label { min-width:0; flex:1;display:grid;gap:2px; font-size:12px; }

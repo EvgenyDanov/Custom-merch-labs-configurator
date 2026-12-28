@@ -28,7 +28,8 @@ import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenEffectProblem, screenSmallRunWarning, screenFormLimitGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenFormLimitGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { SCREEN_EFFECT_MODE_LABELS, screenEffectModes, isFoilEffect, FOIL_COLOR_CONFLICT, foilColorConflict } from '../../shared/screenSettings';
 import { screenInkColors, resolveScreenColorTargets, type ScreenColorEffect, type ScreenEffectMode, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import './screenPrintingClient.css';
@@ -235,6 +236,7 @@ async function refreshMulti(requireSave=false):Promise<MultiOrderDraftResponse|u
 }
 function markMultiChanged(line?:LocalOrderLine,delay=350) {
   if(!multi)return;
+  highlightQuote=null;highlightQuoteKey='';
   clearRecommendation();
   multi.touch(line);
   if(line?.id===multi.activeId){priceResp=null;priceError='';}
@@ -631,6 +633,9 @@ const screenSourcePalettes=new Map<string,ScreenLayerPalette>();
 const paletteFailures=new Set<string>();
 let paletteRequest:{key:string;controller:AbortController}|undefined;
 let paletteTimer=0,highlightTimer=0;
+let highlightOwner:HTMLElement|undefined,highlightKind:'scope'|'price'|undefined;
+let highlightQuote:PriceResponse|null=null,highlightQuoteKey='';
+function quoteHighlightKey(){return JSON.stringify([activeLineId(),product?.id,product?.version,currentMargin(),state]);}
 function layerEditorKey(layer:Layer){return activeLineId()+':'+state.layers.indexOf(layer)+':'+layer.id;}
 function paletteKey(layer:Layer){
   const app=screenApplication(layer);
@@ -661,16 +666,39 @@ function currentScreenPalettes():ScreenLayerPalette[]{
     return p?[p]:[];
   });
 }
-function clearScreenColorHighlight(){
-  window.clearTimeout(highlightTimer);highlightTimer=0;
-  editor?.setScreenColorHighlight(null);preview?.setScreenColorHighlight(null);
+function clearScreenColorHighlight(owner?:HTMLElement){
+  if(owner&&highlightOwner!==owner)return;
+  window.clearTimeout(highlightTimer);highlightTimer=0;highlightOwner=undefined;highlightKind=undefined;
+  editor?.setScreenColorHighlights([]);preview?.setScreenColorHighlights([]);
 }
-function highlightScreenColor(layer:Layer,color:string){
-  window.clearTimeout(highlightTimer);highlightTimer=0;
-  const palette=paletteFor(layer);if(!palette||editor.selectedId!==layer.id){clearScreenColorHighlight();return;}
-  editor.setScreenColorHighlight(layer.id,color,palette.analysis.inks);
-  preview.setScreenColorHighlight(layer.id,color);
-  highlightTimer=window.setTimeout(clearScreenColorHighlight,2000);
+function showScreenColorHighlights(targets:readonly ScreenHighlightTarget[],kind:'scope'|'price',owner?:HTMLElement){
+  if(!targets.length||owner&&!owner.isConnected)return;
+  window.clearTimeout(highlightTimer);highlightTimer=0;highlightOwner=owner;highlightKind=kind;
+  editor.setScreenColorHighlights(targets);preview.setScreenColorHighlights(targets);
+  // Clicking a source swatch after re-rendering leaves a brief visual hint;
+  // actual pointer/focus preview remains until leaving that particular row.
+  if(!owner)highlightTimer=window.setTimeout(clearScreenColorHighlight,2000);
+}
+function highlightScreenColor(layer:Layer,color:string,owner?:HTMLElement){
+  const palette=paletteFor(layer),index=state.layers.indexOf(layer);
+  if(!palette||editor.selectedId!==layer.id||index<0||!layer.visible){clearScreenColorHighlight(owner);return;}
+  showScreenColorHighlights([{layerId:layer.id,layerIndex:index,color,inks:screenInkColors(palette.analysis)}],'scope',owner);
+}
+function priceGroupInkDetails(group:ScreenGroupPlan,response:PriceResponse){
+  const currentQuote=highlightQuote===response&&highlightQuoteKey===quoteHighlightKey();
+  const line=activeLineId(),productId=product?.id,version=product?.version;
+  return screenInkDetails(group,ink=>{
+    // Only make rows focusable when the quoted ink can be safely traced to the
+    // currently visible layout. A technical underbase has no source region.
+    if(!currentQuote||!screenGroupHighlightTargets(group,ink,state,response).length)return undefined;
+    return {enter:row=>{
+      // A detached price row or a response from another order line must never
+      // tint the newly selected print. Do not fetch a palette on pointer move.
+      if(!row.isConnected||priceResp!==response||highlightQuote!==response||highlightQuoteKey!==quoteHighlightKey()||activeLineId()!==line||product?.id!==productId||product?.version!==version||busy||interacting)return;
+      const targets=screenGroupHighlightTargets(group,ink,state,response);
+      if(targets.length)showScreenColorHighlights(targets,'price',row);
+    },leave:row=>clearScreenColorHighlight(row)};
+  });
 }
 function effectDraft(layer:Layer):ScopedDraft{
   const key=layerEditorKey(layer),existing=scopedDrafts.get(key);
@@ -711,6 +739,7 @@ function ensureScreenPalette(layer:Layer,retry=false){
   },retry?0:450);
 }
 function acceptScreenPalettes(response:PriceResponse|null){
+  highlightQuote=response;highlightQuoteKey=response?quoteHighlightKey():'';
   // Call only at an accepted quote boundary, never after editing a layer with
   // an old quote still in memory. Do not retain a palette from another line.
   for(const palette of response?.screenPalettes??[])cacheScreenPalette(palette);
@@ -733,6 +762,7 @@ function refreshSelectedEffects(){
   if(!layer||!old||old.dataset.printEffects!==layer.id)return;
   const app=screenApplication(layer);if(!app)return;
   const focused=(document.activeElement as HTMLElement)?.dataset?.scopedControl;
+  if(highlightOwner&&old.contains(highlightOwner))clearScreenColorHighlight(highlightOwner);
   const next=screenScopedEffectsBlock(layer,app);
   old.replaceWith(next);
   if(focused)Array.from(next.querySelectorAll<HTMLElement>('[data-scoped-control]')).find(el=>el.dataset.scopedControl===focused)?.focus({preventScroll:true});
@@ -825,7 +855,7 @@ function screenScopedEffectsBlock(layer:Layer,screen:Extract<ResolvedPrintApplic
         const card=h('button',{type:'button',class:'screen-region-card','data-scoped-control':'color:'+ink.sourceHex,'data-screen-source-color':ink.sourceHex,
           'aria-pressed':String(active),'aria-label':(ink.name||ink.sourceHex)+' · '+ink.sourceHex+' · '+fmt(ink.coverage)+'% площади',
           title:ink.sourceHex.toUpperCase()+' → '+ink.hex.toUpperCase()+' · Площадь: '+fmt(ink.coverage)+'%'+(ink.matchPercent!=null?' · Совпадение: '+fmt(ink.matchPercent)+'%':''),
-          onpointerenter:()=>highlightScreenColor(layer,ink.sourceHex),onpointerleave:clearScreenColorHighlight,onfocus:()=>highlightScreenColor(layer,ink.sourceHex),onblur:clearScreenColorHighlight,
+          onpointerenter:(event:Event)=>highlightScreenColor(layer,ink.sourceHex,event.currentTarget as HTMLElement),onpointerleave:(event:Event)=>clearScreenColorHighlight(event.currentTarget as HTMLElement),onfocus:(event:Event)=>highlightScreenColor(layer,ink.sourceHex,event.currentTarget as HTMLElement),onblur:(event:Event)=>clearScreenColorHighlight(event.currentTarget as HTMLElement),
           onclick:()=>{
             if(!details.isConnected||!liveEffectApplication(layer,line))return;
             const next=new Set(picked);
@@ -1109,6 +1139,8 @@ function body() {
 }
 
 function schedulePrice() {
+  highlightQuote=null;highlightQuoteKey='';
+  if(highlightKind==='price')clearScreenColorHighlight();
   clearRecommendation();
   if(multi) {
     // The active state object belongs only to its own line. No single-project save here.
@@ -1201,6 +1233,7 @@ function stepDesign(direction: -1|1) {
 
 let propsRaf = 0;
 function sync(final = true) {
+  if(highlightKind==='price')clearScreenColorHighlight();
   updatePreviewEffects();
   preview.setLayers(state.layers);
   if (final) {
@@ -2063,6 +2096,7 @@ function renderMetrics(l: Layer) {
 }
 
 function renderPrice() {
+  if(highlightKind==='price')clearScreenColorHighlight();
   const box = document.getElementById('price');
   if (!box) return;
   box.replaceChildren();
@@ -2097,7 +2131,7 @@ function renderPrice() {
                 l.members?.length?h('ul',{class:'price-members','aria-label':'Принты в одном нанесении'},
                   ...l.members.map(m=>h('li',{},h('span',{class:'price-member-label'},m.label),h('span',{class:'price-member-dims'},fmt(m.widthMm/10)+' × '+fmt(m.heightMm/10)+' см')))):null,
                 group?.minimumAdjustmentRub?h('div',{class:'muted small-t'},'Минимальный тираж: доплата '+rub(group.minimumAdjustmentRub)):null,
-                group?screenInkDetails(group):null))];
+                group?priceGroupInkDetails(group,r):null))];
           }
           // Старые ответы сервера и одиночные нанесения сохраняют прежнюю компактную строку.
           if (!l.members || l.members.length < 2) return [
@@ -2123,7 +2157,7 @@ function renderPrice() {
       if(unit!=null)card.append(h('div',{class:'muted small-t'},'Изделия без печати: '+rub(unit*state.quantity)));
       if(r.dtfGroups?.length)card.append(h('div',{class:'muted small-t'},'ДТФ · '+r.dtfGroups.length+' '+noun(r.dtfGroups.length,['группа нанесений','группы нанесений','групп нанесений'])));
       for(const group of r.screenGroups??[])card.append(h('div',{class:'screen-quote-group'},h('b',{},group.label),
-        h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),screenInkDetails(group)));
+        h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),priceGroupInkDetails(group,r)));
     } else if (product && printPricingMode(product)==='quote' && !r.problems.length) {
       card.append(h('strong',{},'Стоимость по запросу'),
         h('div',{class:'muted small-t'},state.technique+' · '+state.quantity+' шт.'),
@@ -2316,7 +2350,7 @@ async function boot() {
   });
   editor.onInteract = (active) => {
     interacting=active; preview.setInteracting(active);
-    if(active)clearRecommendation();else updateRecommendation();
+    if(active){clearScreenColorHighlight();clearRecommendation();}else updateRecommendation();
     if (!active && textFontRefreshPending) { textFontRefreshPending=false; editor.refresh(); }
     if(!active&&multi)renderMultiPanel();
   };
@@ -2327,6 +2361,7 @@ async function boot() {
     const binding=product.glbBindings?.find(b=>b.mesh===key && b.role==='print');
     if(binding?.pieceId){editor.setActivePiece(binding.pieceId);editor.select(null);}
   });
+  window.addEventListener('blur',()=>clearScreenColorHighlight());
   window.addEventListener('focus',()=>loadScreenConfig(true));
   window.addEventListener('focus',()=>void refreshTextFontCatalog().then(changed=>{
     if (!changed) return;

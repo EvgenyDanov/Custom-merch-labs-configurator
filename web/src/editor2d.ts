@@ -10,7 +10,7 @@ import { printTouchesMargin } from '../../shared/printSafeZone';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { getSafePreview, type SafePreview } from './printSafeZonePreview';
 import { SafeZonePulse } from './safeZonePulse';
-import { screenResizeAllowed, type ScreenEquipment } from './screenPrintingClient';
+import { screenResizeAllowed, type ScreenEquipment, type ScreenHighlightTarget } from './screenPrintingClient';
 import { applyPreviewRaster } from './screenEffectPreview';
 import type { ScreenInk } from '../../shared/screenAnalysis';
 
@@ -77,8 +77,8 @@ export class Editor2D {
   private product: Product | null = null;
   private color = '#ffffff';
   private layers: Layer[] = [];
-  private colorHighlight?:{layerId:string;color:string;inks:readonly ScreenInk[]};
-  private highlightCache?:{source:CanvasImageSource;key:string;canvas:HTMLCanvasElement};
+  private colorHighlights:ScreenHighlightTarget[]=[];
+  private highlightCache=new Map<number,{source:CanvasImageSource;key:string;canvas:HTMLCanvasElement}>();
   private k = 1;
   private zoom = 1;
   private garmentScale = 1;
@@ -189,7 +189,7 @@ export class Editor2D {
   }
 
   setProduct(p: Product) {
-    if(this.product?.id!==p.id){this.colorHighlight=undefined;this.highlightCache=undefined;}
+    if(this.product?.id!==p.id){this.colorHighlights=[];this.highlightCache.clear();}
     this.product = p;
     this.seamPulses.clear();
     this.activePieceId = (p.pieces.find(t => t.side === 'front' && t.printable !== false)
@@ -206,24 +206,31 @@ export class Editor2D {
   setLayers(layers: Layer[]) {
     this.layers = layers;
     if (this.selectedId && !layers.some((l) => l.id === this.selectedId)) this.selectedId = null;
-    if(this.colorHighlight&&!layers.some(l=>l.id===this.colorHighlight!.layerId&&l.visible)){this.colorHighlight=undefined;this.highlightCache=undefined;}
+    if(this.colorHighlights.some(h=>layers[h.layerIndex]?.id!==h.layerId||!layers[h.layerIndex].visible)){this.colorHighlights=[];this.highlightCache.clear();}
     this.build();
   }
 
   /** Selection-only tint; no change to layers, hit boxes or production exports. */
   setScreenColorHighlight(layerId:string|null,sourceHex?:string,inks:readonly ScreenInk[]=[]){
-    const next=layerId&&sourceHex&&inks.length?{layerId,color:sourceHex.toLowerCase(),inks}:undefined;
-    if(JSON.stringify(next)===JSON.stringify(this.colorHighlight))return;
-    this.colorHighlight=next;this.highlightCache=undefined;this.build();
+    const layerIndex=layerId===null?-1:this.layers.findIndex(l=>l.id===layerId&&l.visible);
+    this.setScreenColorHighlights(layerId&&sourceHex&&inks.length&&layerIndex>=0?[{layerId,layerIndex,color:sourceHex.toLowerCase(),inks}]:[]);
+  }
+  setScreenColorHighlights(targets:readonly ScreenHighlightTarget[]){
+    const next=targets.filter(t=>this.layers[t.layerIndex]?.id===t.layerId&&this.layers[t.layerIndex].visible&&t.inks.length);
+    if(JSON.stringify(next)===JSON.stringify(this.colorHighlights))return;
+    this.colorHighlights=next;this.highlightCache.clear();this.build();
   }
   private highlightedImage(layer:Layer,source:CanvasImageSource):CanvasImageSource {
-    const selection=this.colorHighlight;
-    if(selection?.layerId!==layer.id)return source;
+    const index=this.layers.indexOf(layer),selection=this.colorHighlights.find(h=>h.layerIndex===index&&h.layerId===layer.id);
+    if(!selection)return source;
     const key=JSON.stringify([selection.color,selection.inks.map(i=>[i.sourceHex,i.tonalRole]),layer.width,layer.height]);
-    if(this.highlightCache?.source===source&&this.highlightCache.key===key)return this.highlightCache.canvas;
-    // One bounded private raster for the selected print. Konva uses the same
-    // original transformation and scene clip; no extra hit target or canvas layer.
-    const scale=512/Math.max(1,layer.width,layer.height),canvas=document.createElement('canvas');
+    const previous=this.highlightCache.get(index);
+    if(previous?.source===source&&previous.key===key)return previous.canvas;
+    // Bounded private rasters for the highlighted group. A lone print retains
+    // the original 512px preview; several share a 2 Megapixel total budget.
+    // Konva uses the same scene clip and transformation, with no extra hit target.
+    const limit=Math.min(512,Math.floor(Math.sqrt(2_000_000/Math.max(1,this.colorHighlights.length))));
+    const scale=limit/Math.max(1,layer.width,layer.height),canvas=document.createElement('canvas');
     canvas.width=Math.max(1,Math.round(layer.width*scale));canvas.height=Math.max(1,Math.round(layer.height*scale));
     try{
       const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
@@ -231,7 +238,7 @@ export class Editor2D {
       const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
       applyPreviewRaster(pixels.data,undefined,{color:selection.color,inks:selection.inks});
       ctx.putImageData(pixels,0,0);
-      this.highlightCache={source,key,canvas};return canvas;
+      this.highlightCache.set(index,{source,key,canvas});return canvas;
     }catch{return source;}
   }
 
