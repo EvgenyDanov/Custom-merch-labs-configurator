@@ -468,3 +468,21 @@ test('shared white is one row in PDF and ZIP, original white art remains selecta
   const pic=await z.file(reference.file)!.async('nodebuffer');
   assert.deepEqual(await pngPixels(pic,[[.9,.2],[.19,.28],[.5,.87]]),[[0,0,0,0],[0,0,0,255],[0,0,0,0]]);
 });
+
+test('photo-review tech card labels unconfirmed color references and suppresses physical plate claims',async t=>{
+  const {opts,group}=fixture(t);
+  group.analysis={...group.analysis!,status:'manual',reviewCodes:['photo'],reason:'Полноцветное изображение: требуется отдельное цветоделение.'};
+  delete group.forms;delete group.setupRub;delete group.printRub;
+  group.colorEffects=[{effectId:'foil-silver',mode:'replace',colors:['#00ff00']}];
+  group.effectOperations=[{effectId:'foil-silver',name:'Фольга · Серебро',mode:'replace',colors:['#00ff00'],formsAdded:1,formsRemoved:1,extraForms:0,merged:false}];
+  const result=await buildExport(opts),zip=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string')).groups[0];
+  assert.deepEqual(manifest.group.analysis,group.analysis);
+  assert.equal(manifest.group.forms,undefined);
+  assert.equal(manifest.group.formBreakdown,undefined);
+  assert.ok(manifest.effectRegions.length===1,'исходная область доступна для ручной проверки');
+  const text=(await allText(result.pdf)).replace(/\s+/g,' ');
+  for(const phrase of ['Полноцветное изображение: требуется отдельное цветоделение','Формы: уточнить','Цветовой ориентир / Pantone','Формы уточнит технолог','Фольга · Серебро'])
+    assert.ok(text.includes(phrase),phrase+' not found in PDF');
+  assert.doesNotMatch(text,/Форм: [0-9+]|Оценка форм: \d|До эффектов: \d/);
+});

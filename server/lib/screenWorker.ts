@@ -8,6 +8,8 @@ import { renderScreenProxy } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
 import { analyzeScreenRgba } from '../../shared/screenAnalysis';
+import { SCREEN_PHOTOGRAPHIC_REASON } from '../../shared/screenPhotoSuitability';
+import { layerExtent } from '../../shared/prints';
 import type { ScreenJob, ScreenJobResult } from './screenQuote';
 
 // A source identity includes the original bytes, not just the colors of the proxy.
@@ -36,7 +38,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   // Read only trusted canonical project/group data supplied by the main process.
   const sources=job.project.layers.map(layer=>layer.type==='image'&&layer.file?sourceDigest(job,layer.file):null);
   const imageCache=new Map<string,Image>();
-  const sample=(maxSide:number,smooth:boolean)=>renderScreenProxy(job.product,job.project,job.plan,job.uploadsDir,
+  const sample=(maxSide:number,smooth:boolean,plan=job.plan)=>renderScreenProxy(job.product,job.project,plan,job.uploadsDir,
     id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache});
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
@@ -62,6 +64,38 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
         screenProtectedSpotsFit(hi,near.evidence?.independentSpots??[])&&screenProtectedSpotsFit(near,hi.evidence?.independentSpots??[])){
         analysis={...hi,reason:[hi.reason,'Предварительный подбор подтверждён двумя способами выборки исходных оттенков.'].filter(Boolean).join(' ')};
       }
+    }
+  }
+  // A small photo may be diluted by a much larger neighbouring spot graphic
+  // in the 512px group proxy. Check bounded physical subregions, rendering
+  // the SAME ordered composition (including covering layers and clipping),
+  // never inspecting an occluded original in isolation. Do not replace the
+  // whole-group palette or claim a form count from a subregion.
+  if(visible&&analysis.inks.length&&!analysis.reviewCodes?.includes('photo')&&job.project.layers.length>1){
+    const g=job.plan,fullArea=(g.x1-g.x0)*(g.y1-g.y0);
+    const regions=job.project.layers.flatMap(layer=>{
+      if(layer.type!=='image'||Math.min(layer.srcWidthPx??0,layer.srcHeightPx??0)<32)return [];
+      const b=layerExtent(layer),x0=Math.max(g.x0,b.x0),y0=Math.max(g.y0,b.y0),x1=Math.min(g.x1,b.x1),y1=Math.min(g.y1,b.y1);
+      const area=(x1-x0)*(y1-y0);
+      if(x1<=x0||y1<=y0||area>=fullArea*.85)return [];
+      return [{...g,x0,y0,x1,y1}];
+    });
+    const unique=[...new Map(regions.map(r=>[JSON.stringify([r.x0,r.y0,r.x1,r.y1]),r])).values()];
+    const MAX_REGIONS=8;
+    for(const region of unique.slice(0,MAX_REGIONS)){
+      const sub=await sample(384,true,region);
+      const check=analyzeScreenRgba(sub.rgba,sub.width,sub.height,job.options);
+      if(check.reviewCodes?.includes('photo')){
+        analysis={...analysis,status:'manual',reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'photo' as const])],
+          reason:[SCREEN_PHOTOGRAPHIC_REASON,analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
+        break;
+      }
+    }
+    if(unique.length>MAX_REGIONS&&!analysis.reviewCodes?.includes('photo')&&(analysis.status==='ok'||analysis.reviewCodes?.every(c=>c==='form-limit'))){
+      // Never approve a group after leaving potentially relevant image
+      // regions unexamined. This applies only to unusually large composites.
+      analysis={...analysis,status:'manual',reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'complex' as const])],
+        reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');

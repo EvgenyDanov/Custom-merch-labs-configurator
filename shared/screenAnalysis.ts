@@ -1,5 +1,6 @@
 import {prepareTonalContext,type TonalContextSpot} from './screenTonalContext';
 import {screenTechnologyAllowed} from './printApplications';
+import {screenPhotographicRisk,SCREEN_PHOTOGRAPHIC_REASON} from './screenPhotoSuitability';
 /** Предварительное определение смесевых красок. Это не готовое цветоделение:
  *  не сокращаем картинку до заранее заданного количества цветов и не строим маски.
  *  Для RGB-книг сравнение в Lab D65, для ACB Lab — в общей системе D50; это не физические выкраски.
@@ -17,7 +18,7 @@ export type ScreenInk = {
    * Coverage here describes only the original white region, not the base. */
   whiteArtwork?:{sourceHex:string;coverage:number};
 };
-export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid')[];resampleEligible?:boolean};
+export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean};
 export interface ScreenAnalysisOptions {
   fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge';
 }
@@ -67,7 +68,7 @@ export function screenDeltaE2000(a:Lab,b:Lab):number {
 export const screenMatchPercent=(deltaE:number):number=>Math.round(Math.max(0,100*Math.exp(-deltaE/25))*10)/10;
 
 type Bin={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;id:number};
-type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number;tonalRole?:ScreenInk['tonalRole']};
+type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number;tonalRole?:ScreenInk['tonalRole'];sourceBins?:Bin[]};
 /** Conservative neutral white tolerance for resampled/JPEG artwork. Cream,
  * pale gray and tinted whites remain separate physical inks. */
 const isArtworkWhite=(rgb:RGB)=>Math.min(...rgb)>=248&&Math.max(...rgb)-Math.min(...rgb)<=4;
@@ -196,7 +197,7 @@ const quantile=(bins:readonly Bin[],q:number,value:(bin:Bin)=>number)=>{
 const strongest=(bins:readonly Bin[])=>bins.reduce((a,b)=>b.weight>a.weight||b.weight===a.weight&&b.maxAlpha>a.maxAlpha?b:a);
 const makeTonal=(anchor:Bin,bins:readonly Bin[],role:NonNullable<ScreenInk['tonalRole']>):Cluster=>({
   rgb:anchor.rgb,lab:anchor.lab,weight:weightOf(bins),core:bins.reduce((sum,b)=>sum+b.core,0),maxAlpha:anchor.maxAlpha,
-  anchorWeight:anchor.weight,anchorCore:anchor.core,tonalRole:role,
+  anchorWeight:anchor.weight,anchorCore:anchor.core,tonalRole:role,sourceBins:bins.slice(),
 });
 /** Positive ink chroma along the achromatic axis is the common color
  * geometry of tint/shade variation. Use actual source direction and score
@@ -619,7 +620,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       if(neutralFringe ? fringeMass>total*.0015||near<bin.weight*.9 : near+mixedNear<bin.weight*minimumContact)continue;
       const p=plans[plan];
       const target=p.clusters.reduce((a,b)=>screenDeltaE2000(bin.lab,b.lab)<screenDeltaE2000(bin.lab,a.lab)?b:a);
-      target.weight+=bin.weight;target.core+=bin.core;modeled.add(bin.id);
+      target.weight+=bin.weight;target.core+=bin.core;target.sourceBins?.push(bin);modeled.add(bin.id);
     }
   }
   const remaining=bins.filter(b=>!modeled.has(b.id));
@@ -673,7 +674,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
         const distance=dist2(bin.rgb,c.rgb);
         if(distance<bestDistance){best=c;bestDistance=distance;}
       }
-      if(best){best.weight+=bin.weight;best.core+=bin.core;return true;}
+      if(best){best.weight+=bin.weight;best.core+=bin.core;best.sourceBins?.push(bin);return true;}
     }
     // Texture/compression variation can produce several similar RGB values
     // in the same ink. Use the best-supported actual shade as its anchor,
@@ -690,14 +691,14 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
         if(distance>8)continue;
         if(!best||c.anchorWeight>best.anchorWeight||c.anchorWeight===best.anchorWeight&&distance<bestDistance){best=c;bestDistance=distance;}
       }
-      if(best){best.weight+=bin.weight;best.core+=bin.core;return true;}
+      if(best){best.weight+=bin.weight;best.core+=bin.core;best.sourceBins?.push(bin);return true;}
     }
     const near=nearestCluster(bin,clusters);
     // Two well-supported, very flat colors can be deliberate close brand shades.
     const prior=near.index>=0?clusters[near.index]:undefined;
     const stable=seed&&bin.core>bin.weight*.65&&bin.weight>=total*.005;
     const threshold=stable&&prior&&prior.anchorCore>prior.anchorWeight*.65&&prior.anchorWeight>=total*.005?1.0:seed&&bin.core>bin.weight*.65?2.8:5.0;
-    if(near.index>=0&&near.distance<=threshold){clusters[near.index].weight+=bin.weight;clusters[near.index].core+=bin.core;return true;}
+    if(near.index>=0&&near.distance<=threshold){clusters[near.index].weight+=bin.weight;clusters[near.index].core+=bin.core;clusters[near.index].sourceBins?.push(bin);return true;}
     return false;
   };
   // Preserve tiny coherent fills irrespective of percentage of the overall design.
@@ -707,7 +708,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
     if(!clusters.length||coherent){
       if(merge(bin,true))continue;
       if(clusters.length>=MAX_DETECTED){complex=true;residual.push(bin);continue;}
-      clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core});
+      clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core,sourceBins:[bin]});
     }else residual.push(bin);
   }
   if(complex&&clusters.length>=MAX_DETECTED)return {clusters,complex:true,residual:total-clusters.reduce((sum,c)=>sum+c.weight,0)};
@@ -808,7 +809,7 @@ function selectClusters(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w
     // One isolated low-alpha speck is more likely noise; many such specks make the estimate manual.
     if(bin.weight<Math.min(1,total*.01)){unknown+=bin.weight;continue;}
     if(clusters.length>=MAX_DETECTED){complex=true;unknown+=bin.weight;break;}
-    clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core});
+    clusters.push({rgb:bin.rgb,lab:bin.lab,weight:bin.weight,core:bin.core,maxAlpha:bin.maxAlpha,anchorWeight:bin.weight,anchorCore:bin.core,sourceBins:[bin]});
   }
   // A gradient crossing color families may have small bin counts but large overall residual weight.
   if(blended>total*.025||unknown>total*.002)complex=true;
@@ -1018,6 +1019,181 @@ function anchoredGraphic(spots:readonly TonalContextSpot[],masked:Uint8Array|Uin
   return {clusters:[...anchors.filter(c=>c.weight>0),...unresolved.clusters],complex:unresolved.complex||modeledMass<total*.95||ambiguousEdges.length>=2,modeledMass,anchors:anchors.filter(c=>c.weight>0).map(c=>rgbHex(c.rgb))};
 }
 
+/** Alpha-distressed art normally encodes the missing ink as COVERAGE, not
+ * additional dark pigments. This guard only operates after independent spot
+ * recovery and if compact source pigments dominate the actual raster and its
+ * interior has substantial same-pigment alpha variation. It requires local
+ * shade evidence for each residual bin; an isolated spot of the identical
+ * RGB, including a one-pixel opaque accent, remains an independent candidate.
+ * Never modify the artwork or select colors to match the equipment limit. */
+function mergeDistressedShades(clusters:Cluster[],total:number,original:Uint8Array|Uint8ClampedArray,active:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,independent:readonly string[]):number {
+  if(clusters.length<2||clusters.length>20||w<12||h<12)return 0;
+  const anchors=clusters.filter(c=>c.weight>=total*.04&&c.anchorWeight>=total*.001&&!['shadow','black'].includes(c.tonalRole??''));
+  if(!anchors.length||anchors.length>12||anchors.reduce((n,c)=>n+c.weight,0)<total*.85)return 0;
+  const candidates=clusters.filter(c=>!anchors.includes(c)&&c.sourceBins?.length&&c.core<c.weight*.25&&!independent.includes(rgbHex(c.rgb)));
+  if(!candidates.length)return 0;
+  // Avoid a second color pass for ordinary opaque artwork.
+  let partial=0;for(let i=3;i<original.length;i+=4)if(original[i]<240)partial+=original[i]/255;
+  if(partial<total*.15)return 0;
+  const rgbAt=(i:number):RGB=>[original[i],original[i+1],original[i+2]];
+  const keyAt=(i:number)=>exactMode?active[i]*65536+active[i+1]*256+active[i+2]:(active[i]>>3)*1024+(active[i+1]>>3)*32+(active[i+2]>>3);
+  const nearestCache=new Map<number,{owner:number,distance:number}>();
+  const closest=(i:number)=>{
+    const k=(original[i]>>3)*1024+(original[i+1]>>3)*32+(original[i+2]>>3);
+    const cached=nearestCache.get(k);if(cached)return cached;
+    const lab=screenRgbToLab([(k>>10)*8+3,((k>>5)&31)*8+3,(k&31)*8+3]);let owner=0,distance=Infinity;
+    for(let j=0;j<anchors.length;j++){const v=screenDeltaE2000(lab,anchors[j].lab);if(v<distance){owner=j;distance=v;}}
+    const val={owner,distance};nearestCache.set(k,val);return val;
+  };
+  let compact=0,alphaTexture=0,highAlpha=0,highCompact=0;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=(y*w+x)*4,a=original[i+3]/255;if(a===0)continue;
+    const near=closest(i);if(near.distance<=8)compact+=a;
+    if(a>=.90){highAlpha+=a;if(near.distance<=8)highCompact+=a;}
+    if(near.distance>6||a<.15||a>.94)continue;
+    let related=0,vary=false;
+    for(const j of [i-4,i+4,i-4*w,i+4*w])if(original[j+3]&&dist2(rgbAt(i),rgbAt(j))<=18**2){
+      related++;vary ||= Math.abs(original[j+3]-original[i+3])>=20;
+    }
+    if(related>=3&&vary)alphaTexture+=a;
+  }
+  // More heavily alpha-corrupted art can fail the compact RGB model even
+  // with reliable opaque pigments. A premultiplied-looking source color
+  // C*t at coverage A satisfies A <= t <= 1 after alpha-aware resampling.
+  // Verify a substantial population of such pixels against stronger local
+  // pigment samples. Do not expand an ordinary mixed-hue photograph based
+  // on a mathematical RGB ray alone.
+  const black:RGB=[0,0,0];
+  const projection=(c:RGB,color:RGB)=>{
+    const norm=color[0]**2+color[1]**2+color[2]**2;
+    return norm?(c[0]*color[0]+c[1]*color[1]+c[2]*color[2])/norm:NaN;
+  };
+  const rayCandidate=(c:RGB,a:number,k:number)=>{
+    const anchor=anchors[k].rgb,t=projection(c,anchor);
+    return Number.isFinite(t)&&t>=a/255-.10&&t<=.98&&chordDistance(c,black,anchor)<=Math.min(18,9+1.5*255/Math.max(a,1))?t:undefined;
+  };
+  let recoverRay=false;
+  if(compact<total*.86||alphaTexture<total*.15){
+    if(highAlpha<total*.12||highCompact<highAlpha*.94)return 0;
+    let support=compact,correlated=0,structural=0;
+    for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+      const i=(y*w+x)*4,a=original[i+3];if(!a||a>=230||closest(i).distance<=8)continue;
+      const weight=a/255,c=rgbAt(i);
+      let proven=false;
+      for(let k=0;k<anchors.length&&!proven;k++){
+        const t=rayCandidate(c,a,k);if(t===undefined)continue;
+        let stronger=0,related=0;
+        for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){
+          const j=((y+dy)*w+x+dx)*4,ja=original[j+3];if(!ja)continue;
+          const rgb=rgbAt(j),proj=projection(rgb,anchors[k].rgb);if(chordDistance(rgb,black,anchors[k].rgb)>14)continue;
+          if(ja>=a+20&&proj>=t+.05&&proj>=ja/255-.1)stronger++;
+          // Multiple neighboring samples on the same ray with variation
+          // of opacity explain texture, not an isolated semitransparent fill.
+          if(Math.abs(ja-a)>=16&&(ja-a)*(proj-t)>0&&Math.abs(proj-t)>=.03)related++;
+        }
+        if(stronger>=1&&related>=2)proven=true;
+      }
+      if(proven){support+=weight;correlated+=weight;if(a>=32)structural+=weight;}
+    }
+    recoverRay=support>=total*.88&&correlated>=total*.08&&structural>=total*.05;
+    if(!recoverRay)return 0;
+  }
+  type Proof={cluster:Cluster;total:number;proved:number;opaqueUnexplained:boolean;targets:Float64Array};
+  const byBin=new Map<number,Proof>(),proofs:Proof[]=[];
+  for(const cluster of candidates){
+    const p:Proof={cluster,total:0,proved:0,opaqueUnexplained:false,targets:new Float64Array(anchors.length)};proofs.push(p);
+    for(const b of cluster.sourceBins!)byBin.set(b.id,p);
+  }
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4,a=active[i+3];if(!a)continue;const p=byBin.get(keyAt(i));if(!p)continue;
+    const weight=a/255,c=rgbAt(i);p.total+=weight;
+    const counts=new Uint8Array(anchors.length),rampCounts=new Uint8Array(anchors.length);
+    const rayStronger=new Uint8Array(anchors.length),rayRelated=new Uint8Array(anchors.length);
+    const shades=new Set<number>();let alphaRange=0,neighborAlpha=0,matching=0;
+    const nearOwner=new Int8Array(9*9);nearOwner.fill(-1);
+    for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
+      if(!dx&&!dy||x+dx<0||y+dy<0||x+dx>=w||y+dy>=h)continue;
+      const j=((y+dy)*w+x+dx)*4,ja=original[j+3];if(Math.abs(ja-a)>=30)alphaRange++;
+      if(!ja)continue;
+      const rgb=rgbAt(j);
+      if(recoverRay&&a<230)for(let k=0;k<anchors.length;k++){
+        const t=rayCandidate(c,a,k);if(t===undefined||chordDistance(rgb,black,anchors[k].rgb)>14)continue;
+        const proj=projection(rgb,anchors[k].rgb);
+        if(ja>=a+20&&proj>=t+.05&&proj>=ja/255-.1)rayStronger[k]++;
+        if(Math.abs(ja-a)>=16&&(ja-a)*(proj-t)>0&&Math.abs(proj-t)>=.03)rayRelated[k]++;
+      }
+      if(ja>=Math.max(32,a-20)){
+        const near=closest(j);if(near.distance<=6&&dist2(rgb,anchors[near.owner].rgb)<=20**2){counts[near.owner]++;nearOwner[(dy+4)*9+dx+4]=near.owner;}
+        if(a<=14&&near.distance<=8)neighborAlpha++;
+      }
+      if(ja>=Math.max(16,a/3)){
+        const near=closest(j);if(near.distance>2&&dist2(c,rgb)>4**2&&dist2(c,rgb)<48**2){
+          shades.add((rgb[0]>>2)*4096+(rgb[1]>>2)*64+(rgb[2]>>2));
+          for(let k=0;k<anchors.length;k++)if(chordDistance(rgb,black,anchors[k].rgb)<=12)rampCounts[k]++;
+        }
+      }
+      if(ja>=128&&Math.abs(ja-a)<=16&&dist2(c,rgb)<=5**2)matching++;
+    }
+    let owner=-1,best=Infinity;
+    // At vanishing alpha, byte quantization can turn a colored fringe into
+    // black or an off-axis sRGB value. A real separate mark has no adjacent
+    // supported ink and coverage transition. For other alpha levels require
+    // a physically plausible shade or a mix with evidence of BOTH pigments.
+    if(a<=14&&alphaRange>=6&&neighborAlpha>=2){
+      for(let k=0;k<anchors.length;k++)if(counts[k]>0&&-counts[k]<best){owner=k;best=-counts[k];}
+    }else if(shades.size>=2&&matching<15){
+      const tolerance=Math.min(24,12+2*255/a);
+      for(let k=0;k<anchors.length;k++){
+        if(alphaRange<4||counts[k]<3||rampCounts[k]<2||brightness(c)>brightness(anchors[k].rgb)+10)continue;
+        // An opaque black speck inside an ink region is still a potential
+        // black ink unless it lies on a proven non-black ink transition.
+        if(a>=240&&brightness(c)<=12&&brightness(anchors[k].rgb)>28)continue;
+        const dist=chordDistance(c,black,anchors[k].rgb);
+        if(dist<=tolerance&&dist<best){best=dist;owner=k;}
+      }
+      for(let k=0;k<anchors.length;k++)for(let l=k+1;l<anchors.length;l++){
+        if(counts[k]<2||counts[l]<2)continue;
+        const dist=chordDistance(c,anchors[k].rgb,anchors[l].rgb);
+        if(dist>tolerance+6||dist>=best)continue;
+        // A resampled narrow boundary often retains nearly constant alpha
+        // locally. Require actual neighboring endpoint colors on opposed
+        // rays before relaxing the per-pixel coverage-variation criterion.
+        let opposed=false;
+        for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
+          let before=0,after=0;
+          for(let n=1;n<=4;n++){
+            const forward=nearOwner[(4+dy*n)*9+4+dx*n],backward=nearOwner[(4-dy*n)*9+4-dx*n];
+            if(forward===k)after|=1;else if(forward===l)after|=2;
+            if(backward===k)before|=1;else if(backward===l)before|=2;
+          }
+          if((before&1)&&(after&2)||(before&2)&&(after&1)){opposed=true;break;}
+        }
+        if(alphaRange<4&&!opposed)continue;
+        best=dist;owner=counts[k]>=counts[l]?k:l;
+      }
+    }
+    if(owner<0&&recoverRay&&a<230&&matching<15){
+      let support=0;for(let k=0;k<anchors.length;k++)if(rayCandidate(c,a,k)!==undefined&&rayStronger[k]>=2&&rayRelated[k]>=4&&rayStronger[k]+rayRelated[k]>support){
+        owner=k;support=rayStronger[k]+rayRelated[k];
+      }
+    }
+    if(owner>=0){p.proved+=weight;p.targets[owner]+=weight;}
+    else if(a>=240)p.opaqueUnexplained=true;
+  }
+  let merged=0;
+  for(const p of proofs){
+    const c=p.cluster;
+    // Respect coverage of every sampled seed/residual bin (including
+    // sub-1% accents); spare no independent opaque pixel without local
+    // evidence even when a candidate's overall weight rounds to zero.
+    if(p.total<c.weight*.95||p.proved<p.total*.88||p.opaqueUnexplained)continue;
+    let target=0;for(let i=1;i<anchors.length;i++)if(p.targets[i]>p.targets[target])target=i;
+    anchors[target].weight+=c.weight;anchors[target].core+=c.core;
+    merged+=c.weight;clusters.splice(clusters.indexOf(c),1);
+  }
+  return merged;
+}
+
 function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,height:number,options:ScreenAnalysisOptions,adaptive=false):ScreenAnalysis {
   const manual=(reason:string,inks:ScreenInk[]=[]):ScreenAnalysis=>({status:'manual',inks,reason});
   const pixels=width*height;
@@ -1108,6 +1284,10 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
       if(context.spots.some(s=>!clusters.some(c=>screenDeltaE2000(c.lab,screenRgbToLab(s.rgb))<=2)))complex=true;
     }
   }
+  if(tonal||(!graphic&&!context?.overflow&&!rawRamp)){
+    const merged=mergeDistressedShades(clusters,total,rgba,active,width,height,activeExact,evidence?.independentSpots??[]);
+    if(merged&&evidence)evidence.modeledCoverage=Math.min(100,evidence.modeledCoverage+roundCoverage(merged,total));
+  }
   const aboveCandidateBudget=clusters.length>MAX_DETECTED;
   if(aboveCandidateBudget){clusters=clusters.slice(0,MAX_DETECTED);complex=true;}
   // More independently coherent spots than the available physical forms
@@ -1176,7 +1356,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
  * many residual candidate shades, not because a chosen equipment limit was
  * reached. Keep exact independent source swatches and strong small accents
  * as explicit guards when accepting an alternative estimate. */
-export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number,height:number,options:ScreenAnalysisOptions):ScreenAnalysis {
+function inferScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number,height:number,options:ScreenAnalysisOptions):ScreenAnalysis {
   const base=analyzeScreenRgbaImpl(rgba,width,height,options);
   const inks=screenSourceInks(base.inks);
   const exact=base.evidence?.independentSpots??[];
@@ -1220,4 +1400,13 @@ export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number
     }
   }
   return alternative;
+}
+
+/** Verify inferred tonal/spot palettes against actual color variation. A
+ * photographic warning is a suitability decision, never an inflated count. */
+export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number,height:number,options:ScreenAnalysisOptions):ScreenAnalysis {
+  const result=inferScreenRgba(rgba,width,height,options);
+  if(result.status==='empty'||!result.inks.length||!screenPhotographicRisk(rgba,width,height,screenSourceInks(result.inks)))return result;
+  return {...result,status:'manual',reviewCodes:[...new Set([...(result.reviewCodes??[]),'photo' as const])],
+    reason:[SCREEN_PHOTOGRAPHIC_REASON,result.reason].filter(Boolean).join(' '),resampleEligible:false};
 }

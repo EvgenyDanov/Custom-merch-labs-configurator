@@ -209,3 +209,24 @@ test('shared white is selectable but replacement retains the necessary base; add
   const only=planScopedScreenEffects(settings(),'plastisol',[],[effect('puff','modify',white)],{status:'ok',inks:[combined]});
   assert.ok(only.ok);assert.equal(only.plan.formBreakdown.total,1);
 });
+
+test('Полноцветное фото не получает автоцену, физический лимит или число форм после замены цветов',()=>{
+ const s=settings(),reason='Для полноцветного изображения нужно отдельное цветоделение.';
+ for(const qty of [1,49,50,51,1000]){
+  for(const reviewCodes of [['photo'],['photo','form-limit'],['photo','complex','form-limit']] as NonNullable<ScreenAnalysis['reviewCodes']>[]){
+   const palette=reviewCodes.includes('form-limit')?analysis(red,yellow,blue,green,black,purple,cyan):analysis(red,yellow,blue);
+   const photo:ScreenAnalysis={...palette,status:'manual',reviewCodes,reason};
+   for(const selections of [[],[effect('foil','replace')],[effect('gel','overlay',red)]]){
+    const r=quote(input(selections,photo,qty,s),s),g=r.screenGroups![0];
+    assert.equal(r.price,null);assert.equal(g.forms,undefined);
+    assert.equal(g.formLimit,undefined);assert.equal(g.formBreakdown,undefined);
+    assert.ok(r.problems.some(p=>p.includes(reason)));
+    if(selections.length){
+     assert.ok(g.effectOperations?.length,'сохраняем выбранную область для ручной проверки');
+     assert.ok(g.effectOperations.every(op=>op.formCountsUnconfirmed===true));
+     assert.equal(g.effectPlanProblem,undefined);
+    }
+   }
+  }
+ }
+});

@@ -20,6 +20,8 @@ export interface ScreenFormLimit {estimatedForms:number;maxForms:number;atLeast:
 export interface ScreenEffectOperation {
   effectId:string;name:string;mode:ScreenEffectMode;colors:string[];
   formsAdded:number;formsRemoved:number;extraForms:number;merged:boolean;
+  /** Reference only when the photographic source palette is unconfirmed. */
+  formCountsUnconfirmed?:true;
 }
 export interface ScreenFormBreakdown {
   original:number;underbase:number;ordinary:number;replaced:number;
@@ -441,6 +443,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       }
       const inks=g.analysis?.inks??[];
       const forms=inks.length;
+      const photo=!!g.analysis?.reviewCodes?.includes('photo');
       let scopePlan:ScreenScopedPlan|undefined;
       if(g.colorEffects?.length){
         if(g.hasVisibleArtwork!==true){
@@ -449,7 +452,11 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
         }
         const scoped=planScopedScreenEffects(settings,g.technology,g.effects,g.colorEffects,g.analysis);
         if(!scoped.ok){g.effectPlanProblem=scoped.reason;item.response.problems.push(`${label}: ${scoped.reason}`);continue;}
-        scopePlan=scoped.plan;g.effectOperations=scopePlan.effectOperations;g.formBreakdown=scopePlan.formBreakdown;
+        scopePlan=scoped.plan;g.effectOperations=photo?scopePlan.effectOperations.map(op=>({...op,formCountsUnconfirmed:true as const})):scopePlan.effectOperations;
+        // A photograph's palette is only a set of source-color references.
+        // Preserve the scoped region selection for manual production review,
+        // but do not publish the estimated physical count as a form plan.
+        if(!photo)g.formBreakdown=scopePlan.formBreakdown;
       }
       // Physical screens, not unique Pantone names or tariff-only surcharges.
       // A replacement may eliminate some physical plates; use the resolved
@@ -463,7 +470,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       // inks. For a scoped recipe we can still identify a physical overflow
       // even though auto-price is blocked until the book is configured.
       const scopedBookOnly=!!scopePlan&&!!g.analysis?.reviewCodes?.length&&g.analysis.reviewCodes.every(code=>code==='book');
-      if(g.hasVisibleArtwork===true&&forms&&(g.analysis?.status==='ok'||limitCode||scopedBookOnly)){
+      if(!photo&&g.hasVisibleArtwork===true&&forms&&(g.analysis?.status==='ok'||limitCode||scopedBookOnly)){
         const extra=[...new Set(g.effects)].reduce((sum,id)=>{
           const effect=screenEffectChoice(settings,id);
           return sum+(effect?.enabled?effect.extraForms:0);
@@ -485,7 +492,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       if(rawLimitOnly&&scopePlan!.formBreakdown.total>settings.maxForms){
         item.response.problems.push(`${label}: с учётом спецэффектов нужно ${scopePlan!.formBreakdown.total} форм, оборудование допускает не более ${settings.maxForms}.`);continue;
       }
-      if((g.analysis?.status!=='ok'&&!rawLimitOnly)||!forms){
+      if(photo||(g.analysis?.status!=='ok'&&!rawLimitOnly)||!forms){
         item.response.problems.push(`${label}: ${g.analysis?.reason??'Не удалось подтвердить необходимое количество форм. Стоимость уточнит менеджер.'}`);continue;
       }
       if(g.technology==='plastisol'&&project.color.toLowerCase()!=='#ffffff'&&!inks.some(i=>i.role==='underbase')){

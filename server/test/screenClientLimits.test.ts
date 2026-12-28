@@ -200,3 +200,38 @@ test('Рекомендация ДТФ по лимиту использует т�
   state.layers[0].id='changed';
   assert.equal(screenFormLimitGroup([a],state,6),undefined);
 });
+
+test('ДТФ: фото и лимит форм рекомендуют только для подтверждённого актуального принта, при любом положительном тираже',async()=>{
+  const {screenDtfReviewGroup,screenFormLimitGroup,screenPhotoReviewGroup}=await import('../../web/src/screenPrintingClient');
+  type Layer=import('../../shared/types').Layer;
+  type Group=import('../../shared/screenPricing').ScreenGroupPlan;
+  const layer=(id:string):Layer=>({id,pieceId:'front',type:'text',text:id,cx:110,cy:90,width:40,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}});
+  const state={technique:'Шелкография',layers:[layer('photo'),layer('over'),layer('manual')]};
+  const group=(i:number,qty:number):Group=>({size:'M',pieceId:'front',label:'Перед',layerIds:[state.layers[i].id],layerIndices:[i],quantity:qty,x0:10,y0:10,x1:30,y1:40,members:[],widthMm:20,heightMm:30,technology:'plastisol',effects:[],hasVisibleArtwork:true});
+  for(const qty of [1,49,50,51,1000]){
+    const photo={...group(0,qty),analysis:{status:'manual' as const,inks:[],reviewCodes:['photo' as const]}};
+    const over={...group(1,qty),formLimit:{estimatedForms:8,maxForms:6,atLeast:false}};
+    const manual={...group(2,qty),analysis:{status:'manual' as const,inks:[],reviewCodes:['book' as const]}};
+    assert.deepEqual(screenDtfReviewGroup([photo,over,manual],state,6),{group:photo,reason:'photo'});
+    assert.deepEqual(screenDtfReviewGroup([photo,over,manual],state,6,'over'),{group:over,reason:'form-limit'});
+    assert.deepEqual(screenDtfReviewGroup([photo,over,manual],state,6,'photo'),{group:photo,reason:'photo'});
+    assert.equal(screenDtfReviewGroup([manual],state,6),undefined);
+    // Even if an obsolete estimate accompanies a photo, do not show it as
+    // a known physical limit, or claim that the displayed colors are enough.
+    assert.equal(screenFormLimitGroup([{...photo,formLimit:over.formLimit}],state,6),undefined);
+  }
+  const photo:Group={...group(0,60),analysis:{status:'manual',inks:[],reviewCodes:['photo']}};
+  assert.equal(screenPhotoReviewGroup([{...photo,quantity:0}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,hasVisibleArtwork:false}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,hasVisibleArtwork:undefined}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,pieceId:'back'}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,technology:'water'}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,layerIndices:[0,0],layerIds:['photo','photo']}],state),undefined);
+  assert.equal(screenPhotoReviewGroup([{...photo,layerIndices:[0,1]}],state),undefined);
+  state.layers[0].visible=false;
+  assert.equal(screenPhotoReviewGroup([photo],state),undefined);
+  state.layers[0].visible=true;state.layers[0].application={technique:'dtf'};
+  assert.equal(screenPhotoReviewGroup([photo],state),undefined);
+  state.layers[0].application={technique:'screen',technology:'plastisol'};state.layers[0].id='changed';
+  assert.equal(screenPhotoReviewGroup([photo],state),undefined);
+});

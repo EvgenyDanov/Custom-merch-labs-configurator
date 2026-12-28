@@ -639,6 +639,7 @@ export async function buildExport(opts: ExportOptions): Promise<ExportResult> {
     }
     const manifest=JSON.stringify({version:1,
       note:'Ориентировочный подбор красок. В prints — цветной макет, не цветоделённые маски. Перед печатью согласуйте краски и формы с дизайнером.',
+      ...(screenFiles.some(f=>f.group.analysis?.reviewCodes?.includes('photo'))?{photoReviewNote:'Для групп с причиной photo исходные оттенки и формообразующие операции служат только ориентирами; число форм не подтверждено, требуется отдельное полноцветное цветоделение.'}:{}),
       ...(regionCache.size?{effectRegionsNote:'effect-regions — чёрные области с прозрачным фоном, только справочные маски выбора спецэффектов. Не являются фотоплёнками или готовым цветоделением.'}:{}),
       groups:screenFiles},null,2);
     reserveArchive(budget,Buffer.byteLength(manifest));

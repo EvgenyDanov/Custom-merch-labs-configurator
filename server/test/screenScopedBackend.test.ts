@@ -149,3 +149,32 @@ test('Shared white underbase: live quotes, palette, masks and saved order use on
   const frozen=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(frozen&&'project' in frozen);
   assert.equal(frozen.price.screenGroups?.[0].analysis?.inks[0].whiteArtwork?.sourceHex,white);
 });
+
+test('photographic suitability cannot be hidden in a large grouped logo; a fully occluded photo does not block pricing',async t=>{
+  const a=await instance(t);
+  const c=createCanvas(360,420),ctx=c.getContext('2d'),im=ctx.createImageData(c.width,c.height);
+  const clamp=(v:number)=>Math.round(Math.max(0,Math.min(255,v)));
+  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+    const u=x/c.width,v=y/c.height;
+    const light=.5+.24*Math.sin(u*11+v*5)+.17*Math.cos(v*17-u*6);
+    const hue=.5+.30*Math.sin(v*13+u*7)+.13*Math.cos(u*29-v*8);
+    const tex=3*Math.sin(x*1.21+y*.73)+2*Math.cos(x*.91-y*1.03);
+    const rgb=[clamp(72+176*light+tex),clamp(22+128*light+41*hue+tex),clamp(8+98*light+34*Math.sin(hue*1.5)+tex)];
+    im.data.set([...rgb,255],(y*c.width+x)*4);
+  }
+  ctx.putImageData(im,0,0);
+  const form=new FormData();form.set('file',new Blob([new Uint8Array(c.toBuffer('image/png'))],{type:'image/png'}),'synthetic-continuous-photo.png');
+  const file=(await a.json<{file:string}>(await a.req('/api/uploads',{method:'POST',body:form}))).file;
+  const logoFile=await a.upload(['#e00000']),photo={...a.layer(file),cx:249,cy:90,width:45,height:52,srcWidthPx:360,srcHeightPx:420};
+  const logo={...a.layer(logoFile),cx:135,cy:150,width:180,height:240};
+  const standalone=await a.json<PriceResponse>(await a.send('/api/price',a.design([photo],100)));
+  assert.equal(standalone.price,null,JSON.stringify(standalone));
+  assert.ok(standalone.screenGroups?.[0].analysis?.reviewCodes?.includes('photo'),JSON.stringify(standalone));
+  const grouped=await a.json<PriceResponse>(await a.send('/api/price',a.design([logo,photo],100)));
+  assert.equal(grouped.price,null,JSON.stringify(grouped));
+  assert.ok(grouped.screenGroups?.some(g=>g.analysis?.reviewCodes?.includes('photo')));
+  const cover={...a.layer(logoFile),cx:photo.cx,cy:photo.cy,width:photo.width+4,height:photo.height+4};
+  const hidden=await a.json<PriceResponse>(await a.send('/api/price',a.design([photo,cover],100)));
+  assert.ok(hidden.price,JSON.stringify(hidden));assert.equal(hidden.screenGroups?.[0].forms,2);
+  assert.ok(!hidden.screenGroups?.[0].analysis?.reviewCodes?.includes('photo'));
+});

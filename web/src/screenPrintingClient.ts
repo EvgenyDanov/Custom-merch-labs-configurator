@@ -81,17 +81,42 @@ export function screenSmallRunWarning(quantity:number, minimum:number, groups:re
   if(!Number.isFinite(quantity)||!Number.isFinite(minimum)||quantity<=0||quantity>=minimum)return false;
   return !groups?.length||groups.some(group=>(group.sharedRunQty??group.quantity)<minimum);
 }
+/** Recommendations must point to the exact visible screen composition of the
+ * accepted server quote. IDs alone are not sufficient for older layouts with
+ * duplicate IDs; the original layer indices, piece and current ink must agree. */
+function currentWarningGroup(g:ScreenGroupPlan,state:ApplicationState):boolean {
+  return g.hasVisibleArtwork===true&&g.quantity>0&&g.layerIndices.length>0&&
+    g.layerIndices.length===g.layerIds.length&&new Set(g.layerIndices).size===g.layerIndices.length&&g.layerIndices.every((i,k)=>{
+      const l=state.layers[i];
+      if(!l?.visible||l.id!==g.layerIds[k]||l.pieceId!==g.pieceId)return false;
+      const app=layerApplication(state,l);
+      return app.technique==='screen'&&app.technology===g.technology;
+    });
+}
+/** A failed photographic-model suitability check is not a press-limit estimate.
+ * Prefer an affected selected layer; never fabricate the number of forms. */
+export function screenPhotoReviewGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,selectedId?:string):ScreenGroupPlan|undefined {
+  const valid=(groups??[]).filter(g=>g.analysis?.reviewCodes?.includes('photo')&&currentWarningGroup(g,state));
+  const affected=selectedId?valid.filter(g=>g.layerIds.includes(selectedId)):valid;
+  return (affected.length?affected:valid)[0];
+}
 /** Use only the server's final grouped quote and its physical press limit.
  * A missing/stale quote, hidden print or unrelated manual reason is not an
  * equipment warning. Prefer a selected affected print, then the worst group. */
 export function screenFormLimitGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):ScreenGroupPlan|undefined {
-  const valid=(groups??[]).filter(g=>g.hasVisibleArtwork===true&&g.quantity>0&&g.formLimit?.maxForms===maxForms&&
-    g.formLimit.estimatedForms>maxForms&&g.layerIndices.length>0&&g.layerIndices.every((i,k)=>{
-      const l=state.layers[i];
-      return !!l?.visible&&l.id===g.layerIds[k]&&layerApplication(state,l).technique==='screen';
-    }));
+  const valid=(groups??[]).filter(g=>!g.analysis?.reviewCodes?.includes('photo')&&g.formLimit?.maxForms===maxForms&&
+    g.formLimit.estimatedForms>maxForms&&currentWarningGroup(g,state));
   const affected=selectedId?valid.filter(g=>g.layerIds.includes(selectedId)):valid;
   return (affected.length?affected:valid).sort((a,b)=>b.formLimit!.estimatedForms-a.formLimit!.estimatedForms)[0];
+}
+/** The selected affected print wins over another group's problem; otherwise
+ * recommend the photographic alternative before a numerical equipment limit. */
+export function screenDtfReviewGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):{group:ScreenGroupPlan;reason:'photo'|'form-limit'}|undefined {
+  const photo=screenPhotoReviewGroup(groups,state,selectedId);
+  const over=screenFormLimitGroup(groups,state,maxForms,selectedId);
+  if(photo&&(!selectedId||photo.layerIds.includes(selectedId)||!over?.layerIds.includes(selectedId)))
+    return {group:photo,reason:'photo'};
+  return over?{group:over,reason:'form-limit'}:undefined;
 }
 export function screenLimitText(equipment:ScreenEquipment):string {
   return `Максимум для шелкографии: ${equipment.widthMm/10} × ${equipment.heightMm/10} см (ширина × высота с учётом поворота).`;
@@ -319,11 +344,13 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
   const a=group.analysis;
   const node=h('div',{class:'screen-ink-details ym-hide-content'});
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
-  node.append(h('div',{class:'screen-ink-heading'},h('b',{},group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
+  const photo=!!a.reviewCodes?.includes('photo');
+  node.append(h('div',{class:'screen-ink-heading'},h('b',{},photo?'Требуется цветоделение':group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
-  if(a.mode==='tonal')node.append(h('div',{class:'muted small-t'},'Растровое нанесение · предварительный подбор форм'));
+  if(photo)node.append(h('div',{class:'warn small-t'},'Найденные оттенки — только цветовые ориентиры, не подтверждённый список печатных форм. Для сохранения полутонов рекомендуем ДТФ.'));
+  else if(a.mode==='tonal')node.append(h('div',{class:'muted small-t'},'Растровое нанесение · предварительный подбор форм'));
   if(group.effectNames?.length)node.append(h('div',{class:'muted small-t'},'Спецэффекты: '+group.effectNames.join(', ')));
-  if(group.formBreakdown){
+  if(!photo&&group.formBreakdown){
     const b=group.formBreakdown;
     const parts=[b.ordinary?b.ordinary+' обычн.':null,b.underbase?b.underbase+' подложка':null,b.replacement?b.replacement+' замена':null,b.overlay?b.overlay+' поверх':null,b.extra?b.extra+' доп.':null].filter(Boolean);
     node.append(h('div',{class:'screen-physical-forms'},h('b',{},`Формы: ${b.original} → ${b.total}`),h('span',{class:'muted small-t'},parts.join(' · '))));
@@ -333,7 +360,7 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
     const colors=op.colors.map(hex=>named.find(ink=>ink.sourceHex===hex)?.name||hex.toUpperCase());
     const change=op.formsAdded-op.formsRemoved+op.extraForms;
     return h('div',{class:'screen-effect-operation'},
-      h('strong',{},op.name),h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[op.mode]+(change?` · ${change>0?'+':''}${change} форм`:' · без доп. форм')),
+      h('strong',{},op.name),h('span',{class:'muted small-t'},SCREEN_EFFECT_MODE_LABELS[op.mode]+(photo?' · формы уточнит технолог':change?` · ${change>0?'+':''}${change} форм`:' · без доп. форм')),
       h('span',{class:'screen-op-colors'},...op.colors.map((hex,i)=>swatch(hex,colors[i])),h('span',{class:'muted small-t'},colors.join(', '))));
   })));
   if(group.effectPlanProblem)node.append(h('div',{class:'warn small-t'},group.effectPlanProblem));

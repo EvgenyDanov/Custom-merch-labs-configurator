@@ -28,7 +28,7 @@ import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenFormLimitGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenDtfReviewGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { SCREEN_EFFECT_MODE_LABELS, screenEffectModes, isFoilEffect, FOIL_COLOR_CONFLICT, foilColorConflict } from '../../shared/screenSettings';
 import { screenInkColors, resolveScreenColorTargets, type ScreenColorEffect, type ScreenEffectMode, type ScreenLayerPalette } from '../../shared/screenColorEffects';
@@ -1012,14 +1012,14 @@ function clearRecommendation(){
   recommendationKey='';recommendationResult=null;document.getElementById('screen-recommendation')?.remove();
 }
 function smallRunMinimum(){return screenConfig?.minQty??50;}
-function formLimitRecommendation(){
+function requiredDtfRecommendation(){
   if(!product||!screenConfig||!modernApplicationProduct(product)||printTechniqueName(product)!==DTF_NAME||
-    (multi&&(multi.dirty||multi.saving))||state.quantity<=0)return undefined;
-  return screenFormLimitGroup(priceResp?.screenGroups,state,screenConfig.maxForms,editor?.selectedId??undefined);
+    (multi&&(multi.dirty||multi.saving))||state.quantity<=0||!priceResp||highlightQuote!==priceResp||highlightQuoteKey!==quoteHighlightKey())return undefined;
+  return screenDtfReviewGroup(priceResp?.screenGroups,state,screenConfig.maxForms,editor?.selectedId??undefined);
 }
 function recommendationTarget(){
-  const over=formLimitRecommendation();
-  if(over)return state.layers[over.layerIndices[0]];
+  const review=requiredDtfRecommendation();
+  if(review)return state.layers[review.group.layerIndices[0]];
   if(!product||!screenAvailable()||activeApplicationProblem())return undefined;
   const visible=state.layers.filter(l=>l.visible);
   const selected=visible.find(l=>l.id===editor?.selectedId);
@@ -1037,9 +1037,9 @@ function recommendationScope(target:Layer){
 function currentRecommendationKey(){
   const target=recommendationTarget();
   if(!target||!product||(multi&&(multi.dirty||multi.saving)))return '';
-  const over=formLimitRecommendation();
-  if(over)
-    return JSON.stringify(['form-limit',activeLineId(),product.id,product.version,over.layerIndices,over.size,over.formLimit,currentMargin(),state]);
+  const review=requiredDtfRecommendation();
+  if(review)
+    return JSON.stringify([review.reason,activeLineId(),product.id,product.version,review.group.layerIndices,review.group.size,review.group.formLimit,currentMargin(),state]);
   if(needsSmallRunRecommendation(target))
     return JSON.stringify(['small-run',activeLineId(),product.id,product.version,target.id,smallRunMinimum(),state.quantity]);
   if(printUsesScreen(target)||state.quantity<=(screenConfig?.recommendAboveQty??50)||
@@ -1058,17 +1058,17 @@ function paintRecommendation(){
     if(declinedRecommendations.size>=32)declinedRecommendations.clear();
     declinedRecommendations.set(scope,key);document.getElementById('screen-recommendation')?.remove();
   };
-  const over=formLimitRecommendation();
-  if(over?.formLimit){
-    const limit=over.formLimit,indices=over.layerIndices,group=indices.length>1;
+  const review=requiredDtfRecommendation();
+  if(review){
+    const over=review.group,photo=review.reason==='photo',limit=over.formLimit,indices=over.layerIndices,group=indices.length>1;
     const names=indices.map(i=>layerTitle(state.layers[i])).join(', ');
     const effects=indices.some(i=>{const app=screenApplication(state.layers[i]);return !!(app?.effects.length||app?.colorEffects?.length);});
-    const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':'Рекомендация ДТФ: превышен лимит форм'},
+    const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':photo?'Рекомендация ДТФ: сложное полноцветное изображение':'Рекомендация ДТФ: превышен лимит форм'},
       h('div',{class:'screen-recommend-heading'},
-        h('strong',{},'Слишком много цветов для шелкографии'),
+        h('strong',{},photo?'Для этого изображения лучше ДТФ':'Слишком много цветов для шелкографии'),
         h('span',{class:'screen-recommend-target'},names),
-        h('span',{class:'screen-small-run-threshold'},(limit.atLeast?'От ':'')+fmt(limit.estimatedForms)+' / '+fmt(limit.maxForms)+' форм')),
-      h('span',{class:'muted screen-recommend-note'},'По предварительному расчёту требуется больше печатных форм, чем позволяет оборудование. ДТФ передаст многоцветный принт без ограничения по числу форм.'+
+        photo?h('span',{class:'muted small-t'},'Сложное полноцветное изображение'):limit?h('span',{class:'screen-small-run-threshold'},(limit.atLeast?'От ':'')+fmt(limit.estimatedForms)+' / '+fmt(limit.maxForms)+' форм'):null),
+      h('span',{class:'muted screen-recommend-note'},(photo?'Непрерывные полутона и множество оттенков требуют отдельного цветоделения. Число печатных форм и качество шелкографии подтвердить автоматически нельзя. ДТФ лучше сохранит детали и переходы цвета.':'По предварительному расчёту требуется больше печатных форм, чем позволяет оборудование. ДТФ передаст многоцветный принт без ограничения по числу форм.')+
         (group?' Рекомендация относится к указанной группе принтов.':'')+(effects?' Спецэффекты шелкографии будут сняты.':'')),
       h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на ДТФ',onclick:()=>{
         if(currentRecommendationKey()!==key||busy||interacting)return;
@@ -1112,7 +1112,7 @@ function updateRecommendation(){
   if(declinedRecommendations.get(recommendationScope(target))===key){if(recommendationKey!==key)clearRecommendation();return;}
   if(key===recommendationKey)return;
   clearRecommendation();recommendationKey=key;
-  if(formLimitRecommendation()||needsSmallRunRecommendation(target)){paintRecommendation();return;}
+  if(requiredDtfRecommendation()||needsSmallRunRecommendation(target)){paintRecommendation();return;}
   const seq=recommendationSeq,targetLayerId=target.id;
   // Heavy colour analysis is not on the pointer-move/price request path. Only run
   // after a valid quote settles; never show stale async results for another print.

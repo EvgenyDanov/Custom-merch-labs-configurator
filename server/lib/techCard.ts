@@ -555,11 +555,12 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       for(const groupRows of byDesign.values()) {
         const {file,group:g}=groupRows[0];
         const rows=g.analysis?.inks??[];
+        const photo=!!g.analysis?.reviewCodes?.includes('photo');
         const qty=groupRows.reduce((n,r)=>n+r.group.quantity,0);
         const sizesText=groupRows.map(r=>fixed?'':r.group.size+' · '+r.group.quantity+' шт.').filter(Boolean).join(', ');
         const rescued=g.forms!==undefined&&!!g.formBreakdown&&g.analysis?.status==='manual'&&g.analysis.reviewCodes?.every(code=>code==='form-limit');
-        const status=rescued?'Предварительный план с учётом замены красок':g.analysis?.status==='ok'?(g.analysis.mode==='tonal'?'Предварительный растровый план':'Предварительный подбор'):g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
-        const formCount=g.forms??g.formBreakdown?.total??(g.analysis?.status==='ok'?rows.length:undefined);
+        const status=photo?'Полноцветное изображение: требуется отдельное цветоделение':rescued?'Предварительный план с учётом замены красок':g.analysis?.status==='ok'?(g.analysis.mode==='tonal'?'Предварительный растровый план':'Предварительный подбор'):g.analysis?.status==='empty'?'Нет краски в зоне':'Требуется проверка дизайнером';
+        const formCount=photo?undefined:g.forms??g.formBreakdown?.total??(g.analysis?.status==='ok'?rows.length:undefined);
         const rub=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' руб.';
         const money=[g.setupRub!==undefined?'Формы (доля): '+rub(groupRows.reduce((n,r)=>n+(r.group.setupRub??0),0)): '',
           g.printRub!==undefined?'Итого печать с формами: '+rub(groupRows.reduce((n,r)=>n+(r.group.printRub??0),0)): ''].filter(Boolean).join(' · ');
@@ -568,7 +569,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           g.format??g.formatId,dimensions(file.w,file.h), 'На позицию: '+qty+' шт.',
           g.sharedRunQty!==undefined?'Общий тираж форм: '+g.sharedRunQty+' шт.':'',
           formCount!==undefined?(g.forms===undefined&&g.formBreakdown?'Оценка форм: ':'Форм: ')+formCount:'Формы: уточнить',
-          g.formBreakdown?'До эффектов: '+g.formBreakdown.original+'; после: '+g.formBreakdown.total:'',
+          !photo&&g.formBreakdown?'До эффектов: '+g.formBreakdown.original+'; после: '+g.formBreakdown.total:'',
           g.designKey?'Комплект: '+g.designKey.slice(0,12):''].filter(Boolean).join(' · ');
         const message=[status,rescued?'Исходный лимит пересчитан после замены красок.':g.analysis?.reason,g.effectPlanProblem,money].filter(Boolean).join(' · ');
         const details=wrap(sizesText||'Без размерного ряда',W-2*M-16,9);
@@ -585,7 +586,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           for(const row of statusLines){text(pg,row,M+8,top+11,10,g.analysis?.status==='ok'||rescued?muted:gapColor);top+=13;}
           rect(pg,M,top,W-2*M,20,pale);
           text(pg,'Исходный оттенок',M+10,top+14,9,muted);
-          text(pg,'Приблизительная краска / Pantone',M+194,top+14,9,muted);
+          text(pg,photo?'Цветовой ориентир / Pantone':'Приблизительная краска / Pantone',M+194,top+14,9,muted);
           text(pg,'Совпадение',M+570,top+14,9,muted);
           text(pg,'ΔE',M+700,top+14,9,muted);
           top+=20;
@@ -624,7 +625,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
             const region=file.effectRegions?.find(r=>r.operationIndex===operationIndex);
             const selected=op.colors.map(hex=>{const paint=screenInkColors(g.analysis).find(p=>p.sourceHex.toLowerCase()===hex.toLowerCase());return hex+(paint?.name?' ('+paint.name+')':'');});
             const label=op.name+' · '+modes[op.mode];
-            const counts=['Форм: +'+op.formsAdded+' / −'+op.formsRemoved,op.extraForms?'доп. формы: '+op.extraForms:'',op.merged?'общая форма вместо нескольких цветов':''].filter(Boolean).join(' · ');
+            const counts=photo?'Формы уточнит технолог':['Форм: +'+op.formsAdded+' / −'+op.formsRemoved,op.extraForms?'доп. формы: '+op.extraForms:'',op.merged?'общая форма вместо нескольких цветов':''].filter(Boolean).join(' · ');
             const lines=wrap([label+' · '+counts,'Цветовые области: '+selected.join(', '),region?.note].filter(Boolean).join(String.fromCharCode(10)),W-2*M-108,9);
             // Long color lists can exceed an entire page. Keep them intact
             // and paginate bounded chunks, showing the reference image once.
