@@ -1,0 +1,14 @@
+/** Offline regression across provided artwork with no implied physical truth.
+ * Manifest is private, file paths are not printed to output. */
+import {readFile,writeFile} from 'node:fs/promises';import {createCanvas,loadImage} from '@napi-rs/canvas';import {createHash} from 'node:crypto';
+import {createDesignerProxy} from './lib/designerProxy';import {createV4RegisteredPrimary} from '../shared/screenV4HighRes';import {analyzeScreenRgbaV2} from '../shared/screenAnalysisV2';import {diagnoseScreenRgbaV4Experimental} from '../shared/screenAnalysisV4Experimental';import {screenSourceInks} from '../shared/screenAnalysis';import {blindOptions} from '../server/test/screenV2BlindCorpus';
+const file=process.argv[2];if(!file)throw Error('Usage: node --import tsx deploy/check-screen-v4-artwork.mts manifest.json [--out=...]');const m=JSON.parse(await readFile(file,'utf8')) as {id:string;file:string}[],out=process.argv.find(x=>x.startsWith('--out='))?.slice(6),rows=[];
+for(const x of m){const image=await loadImage(x.file);if(image.width*image.height>16_000_000)throw Error('Artwork exceeds bounded source pixels');const canvas=createCanvas(image.width,image.height),ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);const rgba=ctx.getImageData(0,0,image.width,image.height).data;
+ const direct=createDesignerProxy(rgba,image.width,image.height,512,'smooth'),highSide=Math.min(1024,Math.max(direct.registration.width,direct.registration.height));const high=createDesignerProxy(rgba,image.width,image.height,highSide,'smooth'),highSample={data:high.rgba,width:high.width,height:high.height,name:'native-proxy'},registered=highSide>512?createV4RegisteredPrimary(highSample,512):undefined;
+ for(const fabricHex of ['#ffffff','#191919','#405a6b']){const o={...blindOptions,fabricHex},a=analyzeScreenRgbaV2(direct.rgba,direct.width,direct.height,o);const start=performance.now(),b=diagnoseScreenRgbaV4Experimental(direct.rgba,direct.width,direct.height,o),ms=performance.now()-start;
+  const simple=(v:typeof a)=>({count:v.inks.length,status:v.status,review:v.reviewCodes??[],unconfirmed:!!v.formCountsUnconfirmed,palette:screenSourceInks(v.inks).map(c=>c.sourceHex)});
+  let reg:unknown;if(registered){const st=performance.now(),before=createHash('sha256').update(registered.data).digest('hex'),c=diagnoseScreenRgbaV4Experimental(registered.data,registered.width,registered.height,o,{comparisonSamples:[highSample]});reg={baseline:simple(c.baseline),v4:simple(c.analysis),decision:c.decision,ms:Math.round(performance.now()-st),mutated:before!==createHash('sha256').update(registered.data).digest('hex')};}
+  const row={id:x.id,fabricHex,original:size(image.width,image.height),directV2:simple(a),directV4:simple(b.analysis),decision:b.decision,ms:Math.round(ms),registered:reg};rows.push(row);console.log(JSON.stringify(row));
+ }
+}
+function size(w:number,h:number){return {width:w,height:h};}if(out)await writeFile(out,JSON.stringify({rows},null,2),{flag:'wx'});
