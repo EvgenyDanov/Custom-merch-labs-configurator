@@ -412,6 +412,10 @@ dialog .row, .telegram-settings .row { flex-wrap: wrap; }
 .option-editor .grid2 > * { min-width:0; }
 .variant-rates { table-layout:fixed; min-width:440px; }
 .variant-rates input { width:100%; }
+.garment-tier-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+.garment-tier-row { display:flex; align-items:flex-end; gap:5px; min-width:0; }
+.garment-tier-row .f { flex:1; min-width:0; }
+.garment-tier-row input { width:100%; min-width:0; }
 @media (max-width:740px) { .option-editor .grid2 { grid-template-columns:1fr; } }
 .dtf-scroll { overflow:auto; }
 table.dtf-table { min-width:800px; table-layout:fixed; }

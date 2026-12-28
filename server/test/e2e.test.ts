@@ -381,6 +381,26 @@ test('Ставки изделия меняются на 26, 101 и 301 шт. н�
   }
 });
 
+test('Настраиваемая сетка цен изделий не меняет тиражные тарифы печати и старые семь ставок',()=>{
+  const cost=[700,600,500,400,300,200,100];
+  const legacy=mkProduct({garmentRates:cost});
+  assert.deepEqual([1,9,10,26,27,50,51,100,101,300,301,500,501,1001].map(q=>garmentPrice(legacy,{},q)),
+    [700,700,600,600,500,500,400,400,300,300,200,200,100,null]);
+  const tiers=mkProduct({garmentTierStarts:[1,5,10,20,50,100,500],garmentRates:cost});
+  assert.deepEqual([1,4,5,9,10,19,20,49,50,99,100,499,500,1001].map(q=>garmentPrice(tiers,{},q)),
+    [700,700,600,600,500,500,400,400,300,300,200,200,100,100]);
+  for(const quantity of [4,5,9,10,19,20,25,26,49,50,99,100,500]){
+    const project=mkProject([imgLayer({width:50,height:50})],{quantity,technique:DTF_NAME});
+    const result=calcPrice({project,product:tiers,pricing:DEFAULT_PRICING});
+    const original=calcPrice({project,product:legacy,pricing:DEFAULT_PRICING});
+    assert.equal(result.price?.printTotal,original.price?.printTotal);
+    assert.equal(result.price?.garmentTotal,quantity*garmentPrice(tiers,{},quantity)!);
+  }
+  assert.equal(garmentPrice({...tiers,garmentRates:[10,20]}, {},5),null);
+  assert.equal(garmentPrice({...tiers,garmentTierStarts:[1,5,5,20,50,100,500]}, {},5),null);
+  assert.equal(garmentPrice({...tiers,garmentTierStarts:[1],garmentRates:[123]}, {},1000),123);
+});
+
 test('Вариант, свойства и пошив сохраняются в ссылке и заявке. Малый тираж можно согласовать',async t=>{
   const {base,close}=startServer();
   t.after(close);

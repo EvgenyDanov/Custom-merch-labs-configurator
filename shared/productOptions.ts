@@ -3,11 +3,24 @@ import { legacyGarmentTier, validRub } from './dtf';
 import { isApparel, productMode } from './productMode';
 import { isDarkColor } from './colors';
 
-export const garmentRanges = ['1–25','26–100','101–300','301+'];
-export const emptyRates = () => garmentRanges.map(():number|null=>null);
+export const DEFAULT_GARMENT_TIER_STARTS = [1,26,101,301] as const;
+export const MAX_GARMENT_TIERS=12;
+export const MAX_GARMENT_QTY=100000;
+export function validGarmentTierStarts(value:unknown):value is number[] {
+  return Array.isArray(value) && value.length>=1 && value.length<=MAX_GARMENT_TIERS &&
+    value[0]===1 && value.every((n,i)=>Number.isInteger(n) && n>=1 && n<=MAX_GARMENT_QTY && (!i||n>value[i-1]));
+}
+export function garmentRangeLabels(starts:readonly number[]=DEFAULT_GARMENT_TIER_STARTS):string[] {
+  return starts.map((start,i)=>Number.isInteger(start)&&start>=1 &&
+    (i===starts.length-1||Number.isInteger(starts[i+1])&&starts[i+1]>start)
+    ? i===starts.length-1 ? start+'+' : start===starts[i+1]-1 ? String(start) : start+'–'+(starts[i+1]-1)
+    : '—');
+}
+export const garmentRanges = garmentRangeLabels();
+export const emptyRates = (starts:readonly number[]=DEFAULT_GARMENT_TIER_STARTS) => starts.map(():number|null=>null);
 
-export function validRow(row:unknown):row is ProductOption['rates'] {
-  return Array.isArray(row) && row.length===garmentRanges.length && row.every(n=>n===null || validRub(n));
+export function validRow(row:unknown,starts:readonly number[]=DEFAULT_GARMENT_TIER_STARTS):row is ProductOption['rates'] {
+  return Array.isArray(row) && row.length===starts.length && row.every(n=>n===null || validRub(n));
 }
 
 export function validMinimum(n:unknown) {
@@ -75,7 +88,7 @@ export function optionVisualProblems(p:Pick<Product,'productMode'|'options'|'glb
   return out;
 }
 
-export function optionProblem(options:unknown):string | undefined {
+export function optionProblem(options:unknown,starts:readonly number[]=DEFAULT_GARMENT_TIER_STARTS):string | undefined {
   if (!Array.isArray(options) || options.length>50) return 'Допустимо до 50 вариантов изделия.';
   const ids=new Set<string>(), names=new Set<string>();
   const valid=(s:unknown,max:number):s is string=>typeof s==='string' && !!s.trim() && s.length<=max;
@@ -88,7 +101,7 @@ export function optionProblem(options:unknown):string | undefined {
     if (!Array.isArray(o.colors) || o.colors.length>40 || o.colors.some((c:ProductOption['colors'][number])=>typeof c?.hex!=='string' || !/^#[0-9a-f]{6}$/i.test(c.hex)) ||
         new Set(o.colors.map((c:ProductOption['colors'][number])=>c.hex.toLowerCase())).size!==o.colors.length) return 'Проверьте складские цвета варианта «'+o.name+'». Значения HEX должны различаться.';
     if (o.visual!==undefined&&!validOptionVisual(o.visual)) return 'Проверьте внешний вид варианта «'+o.name+'».';
-    if (!validRow(o.rates)) return 'Проверьте цены варианта «'+o.name+'».';
+    if (!validRow(o.rates,starts)) return 'Проверьте цены варианта «'+o.name+'».';
     if (!Array.isArray(o.properties) || o.properties.length>12) return 'Допустимо до 12 свойств на вариант.';
     const keys=new Set<string>();
     for (const item of o.properties) {
@@ -117,11 +130,18 @@ export function optionLabel(p:Product,id?:string) {
 }
 
 export function garmentPrice(p:Product,project:Pick<Project,'optionId'>,qty:number,pricing?:Pricing) {
-  const row=p.options?.length ? selectedOption(p,project.optionId)?.rates : p.garmentRates ?? pricing?.garments?.[p.id];
+  const ownRow=p.options?.length ? selectedOption(p,project.optionId)?.rates : p.garmentRates;
+  const row=ownRow ?? (!p.options?.length ? pricing?.garments?.[p.id] : undefined);
   if (!row || qty<1) return null;
-  // Не переносим прежние семь ставок в несовпадающие интервалы новых карточек.
+  // Versioned custom tiers are explicit, even when they happen to have seven columns.
+  if(ownRow && p.garmentTierStarts!==undefined) {
+    const starts=p.garmentTierStarts;
+    if(!validGarmentTierStarts(starts)||!validRow(row,starts))return null;
+    return row[starts.filter(from=>qty>=from).length-1]??null;
+  }
+  // Old seven-column prices retain their original DTF-independent intervals.
   if (row.length===7) return row[legacyGarmentTier(qty)] ?? null;
-  return row[qty<=25 ? 0 : qty<=100 ? 1 : qty<=300 ? 2 : 3] ?? null;
+  return row[DEFAULT_GARMENT_TIER_STARTS.filter(from=>qty>=from).length-1] ?? null;
 }
 
 export function stockColors(p:Product,id?:string) {

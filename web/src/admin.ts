@@ -829,7 +829,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
   const payload = () => ({
     kind: ed.kind, productMode:ed.productMode, sizeMode:ed.sizeMode, printPricing:ed.printPricing,
     printTechnique:ed.printTechnique, printMarginMm:apparel()?undefined:ed.printMarginMm, screenPrinting:ed.screenPrinting,
-    options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, baseSize: ed.baseSize,
+    options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, garmentTierStarts:ed.garmentTierStarts??null, baseSize: ed.baseSize,
     description: ed.description ?? '',
     name: ed.name, fabric: ed.fabric, techniques: ed.techniques, sizes: ed.sizes, colors: ed.colors,
     glbUrl: ed.glbUrl, glbBindings: ed.glbBindings ?? [], glbRotateY: ed.glbRotateY ?? 0,

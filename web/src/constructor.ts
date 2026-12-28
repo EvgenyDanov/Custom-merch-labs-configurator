@@ -1831,9 +1831,8 @@ function layersSection() {
   }},'Добавить надпись');
   textIn.addEventListener('input',()=>{addTextButton.disabled=!textIn.value.trim();});
   return section('Принты',
-    product && !isApparel(product) ? h('div',{id:'zone-picker'}) : null,
     h('button', { type:'button', class: 'primary print-image-upload', onclick: () => file.click() }, '＋ Загрузить изображение'), file,
-    h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Выберите зону нанесения или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
+    h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Нажмите на зону в рабочей области или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
     h('div', { class: 'new-text-print' }, h('label',{class:'f new-text-print-field'},h('span',{},'Надпись'),textIn), h('div', { class: 'row' }, colorIn, addTextButton)),
     modernApplicationProduct(product)?h('p',{class:'application-layer-hint muted small-t'},'У каждого принта свой способ печати. Нажмите на метку ДТФ или Шелкография, чтобы изменить нанесение.'):null,
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
@@ -1843,20 +1842,7 @@ function layerTitle(l: Layer): string {
   return l.type === 'text' ? `«${(l.text ?? '').replace(/\s+/g,' ')}»` : (l.file && labels.get(l.file)) || 'Изображение';
 }
 
-function renderZonePicker() {
-  const box=document.getElementById('zone-picker');
-  if(!box || !product) return;
-  const zones=product.pieces.filter(piece=>piece.printable!==false);
-  box.replaceChildren(h('div',{class:'muted small-t'},'Зона нанесения'),
-    h('div',{style:{display:'flex',flexWrap:'wrap',gap:'4px',marginTop:'4px'},role:'group','aria-label':'Зоны нанесения'},
-      ...zones.map(piece=>h('button',{class:'small chip',type:'button','aria-pressed':String(piece.id===editor.activePieceId),onclick:()=>{
-        editor.setActivePiece(piece.id);
-        editor.select(null);
-      }},piece.name))));
-}
-
 function renderLayers() {
-  renderZonePicker();
   const box = document.getElementById('layers');
   if (!box || !product) return;
   box.replaceChildren();
@@ -2390,7 +2376,7 @@ async function boot() {
     if(!active&&multi)renderMultiPanel();
   };
   editor.onSelect = () => { cancelPaletteRequest();renderLayers(); renderProps(); updateRecommendation(); };
-  editor.onPiece = () => { renderZonePicker(); renderProps(); };
+  editor.onPiece = () => { renderProps(); };
   preview.enableMeshSelection(key=>{
     if(!product || isApparel(product))return;
     const binding=product.glbBindings?.find(b=>b.mesh===key && b.role==='print');

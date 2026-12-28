@@ -1,5 +1,5 @@
 import type { Product, ProductOption } from '../../shared/types';
-import { emptyRates, garmentRanges, optionProblem, optionVisualProblems, validMinimum, validRow } from '../../shared/productOptions';
+import { emptyRates, garmentRangeLabels, DEFAULT_GARMENT_TIER_STARTS, MAX_GARMENT_QTY, MAX_GARMENT_TIERS, validGarmentTierStarts, optionProblem, optionVisualProblems, validMinimum, validRow } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
 import { isApparel, productMode, sizeMode } from '../../shared/productMode';
 import { ApiError, h, uuid } from './api';
@@ -7,8 +7,9 @@ import { ApiError, h, uuid } from './api';
 export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:boolean)=>void) {
   const box=h('section',{class:'card option-editor'});
   const options=ed.options ??= [];
-  const previousRates=ed.garmentRates?.length===7 && ed.garmentRates.some(n=>n!==null);
-  if (!validRow(ed.garmentRates)) ed.garmentRates=emptyRates();
+  const starts=[...(ed.garmentTierStarts??DEFAULT_GARMENT_TIER_STARTS)];
+  const previousRates=ed.garmentTierStarts===undefined&&ed.garmentRates?.length===7 && ed.garmentRates.some(n=>n!==null);
+  if (!validRow(ed.garmentRates,starts)) ed.garmentRates=emptyRates(starts);
   const baseRates=ed.garmentRates;
   const label=(title:string,input:HTMLElement)=>h('label',{class:'f'},h('span',{},title),input);
   function text(value:string,title:string,maxLength:number,on:(v:string)=>void) {
@@ -17,13 +18,57 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
     return input;
   }
   function ratesTable(row:ProductOption['rates']) {
-    return h('div',{class:'scroll-x'},h('table',{class:'t variant-rates'},
-      h('thead',{},h('tr',{},...garmentRanges.map(range=>h('th',{},range+' шт.')))),
+    const ranges=garmentRangeLabels(starts);
+    return h('div',{class:'scroll-x'},h('table',{class:'t variant-rates',style:{minWidth:Math.max(440,starts.length*115)+'px'}},
+      h('thead',{},h('tr',{},...ranges.map(range=>h('th',{class:'garment-range-header'},range+' шт.')))),
       h('tbody',{},h('tr',{},...row.map((v,i)=>{
-        const input=h('input',{type:'number',step:0.01,min:0.01,max:1000000,value:v ?? '',placeholder:'—','aria-label':'Цена за '+garmentRanges[i]+' шт.'});
+        const input=h('input',{type:'number',step:0.01,min:0.01,max:1000000,value:v ?? '',placeholder:'—','aria-label':'Цена за '+ranges[i]+' шт.'});
         input.oninput=()=>row[i]=input.value==='' && !input.validity.badInput ? null : input.valueAsNumber;
         return h('td',{},input);
       })))));
+  }
+  const allRows=()=>[baseRates,...options.map(o=>o.rates)];
+  const rememberStarts=()=>{
+    ed.garmentTierStarts=starts.every((v,i)=>v===DEFAULT_GARMENT_TIER_STARTS[i])&&starts.length===DEFAULT_GARMENT_TIER_STARTS.length
+      ?undefined:[...starts];
+  };
+  function updateRangeLabels(){
+    const ranges=garmentRangeLabels(starts);
+    box.querySelectorAll('.variant-rates').forEach(t=>{
+      t.querySelectorAll('.garment-range-header').forEach((th,i)=>th.textContent=ranges[i]+' шт.');
+      t.querySelectorAll('input').forEach((input,i)=>input.setAttribute('aria-label','Цена за '+ranges[i]+' шт.'));
+    });
+  }
+  let tierOpen=!!ed.garmentTierStarts;
+  function tierEditor(){
+    const valid=validGarmentTierStarts(starts);
+    const warning=h('div',{class:'warn small-t',hidden:valid},'Границы должны строго возрастать: целые числа от 1 до 100 000.');
+    const add=h('button',{type:'button',class:'small',disabled:!valid||starts.length>=MAX_GARMENT_TIERS||starts.at(-1)!>=MAX_GARMENT_QTY,onclick:()=>{
+      if(!validGarmentTierStarts(starts)||starts.length>=MAX_GARMENT_TIERS||starts.at(-1)!>=MAX_GARMENT_QTY)return;
+      const last=starts.at(-1)!;
+      starts.push(Math.min(MAX_GARMENT_QTY,Math.max(last+1,last*2)));
+      allRows().forEach(row=>row.push(null));
+      rememberStarts();render();
+    }},'＋ Тираж');
+    const changed=()=>{
+      rememberStarts();updateRangeLabels();
+      const ok=validGarmentTierStarts(starts);
+      warning.hidden=ok;add.disabled=!ok||starts.length>=MAX_GARMENT_TIERS||starts.at(-1)!>=MAX_GARMENT_QTY;
+    };
+    return h('details',{class:'option-appearance garment-tiers',open:tierOpen,ontoggle:(event:Event)=>{tierOpen=(event.currentTarget as HTMLDetailsElement).open;}},
+      h('summary',{},'Тиражные диапазоны'),
+      h('div',{class:'option-fields'},
+        h('div',{class:'muted small-t'},'Задайте начало каждого диапазона. Первый начинается с 1 шт., последний действует без верхней границы. Диапазоны общие для всех вариантов изделия, цены у каждого свои.'),
+        h('div',{class:'garment-tier-grid'},...starts.map((start,index)=>{
+          const input=h('input',{type:'number',min:1,max:MAX_GARMENT_QTY,step:1,value:Number.isFinite(start)?start:'',disabled:index===0,'aria-label':'Тираж от '+(index+1)});
+          input.oninput=()=>{starts[index]=input.valueAsNumber;changed();};
+          return h('div',{class:'garment-tier-row'},label('От, шт.',input),
+            h('button',{type:'button',class:'small danger',disabled:index===0,'aria-label':'Удалить тиражный диапазон '+(index+1),onclick:()=>{
+              if(index===0||!confirm('Удалить диапазон и его цены во всех вариантах?'))return;
+              starts.splice(index,1);allRows().forEach(row=>row.splice(index,1));
+              rememberStarts();render();
+            }},'×'));
+        })),warning,add));
   }
   function stock(item:Product|ProductOption) {
     const minimum=h('input',{type:'number',min:1,max:100000,step:1,value:item.sewingMinimum ?? '',placeholder:'Не задан','aria-label':isApparel(ed)?'Минимальный тираж пошива':'Минимальный тираж под заказ'});
@@ -152,7 +197,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       h('div',{class:'row'},h('h3',{class:'grow'},'Вариант '+(index+1)),
         h('button',{class:'small',disabled:options.length>=50,onclick:()=>{
           const copy=structuredClone(o);
-          copy.id=uuid();copy.name='';copy.rates=emptyRates();
+          copy.id=uuid();copy.name='';copy.rates=emptyRates(starts);
           options.splice(index+1,0,copy);render(copy);
         }},'Дублировать'),
         h('button',{class:'small danger',onclick:()=>{
@@ -168,21 +213,23 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       h('div',{class:'muted small-t'},sizeMode(ed)==='fixed'?'Цена в рублях за штуку без печати по общему тиражу. Пустая ячейка означает «по запросу».':'Цена в рублях за штуку без печати по сумме всех размеров. Пустая ячейка означает «по запросу».'),
       h('div',{class:'muted small-t'},isApparel(ed)?'У вариантов общие лекала и размерная сетка. Для каждого можно задать ткань, плотность и другие свойства. Цвета вне склада доступны под пошив. При тираже ниже минимума клиент сможет отправить заявку на согласование.':'У вариантов общие зоны нанесения и модель. Можно задать материал, объём, характеристики и цвета. Цвета вне склада доступны под заказ. При тираже ниже минимума клиент сможет отправить заявку на согласование.'),
       ...(previousRates ? [h('div',{class:'warn'},'У этой модели были цены по прежней сетке тиражей. Заполните новые ставки перед публикацией.')] : []),
+      tierEditor(),
       ...(options.length ? options.map(card) : [ratesTable(baseRates),stock(ed)]),
       h('div',{},h('button',{class:'small',disabled:options.length>=50,onclick:()=>{
         const o:ProductOption={id:uuid(),name:'',properties:[],colors:structuredClone(ed.colors),
-          rates:options.length ? emptyRates() : baseRates.slice(),sewingMinimum:ed.sewingMinimum};
+          rates:options.length ? emptyRates(starts) : baseRates.slice(),sewingMinimum:ed.sewingMinimum};
         options.push(o);render(o);
       }},'＋ Добавить вариант')));
     if (focus) box.querySelectorAll<HTMLInputElement>('input[aria-label="Название варианта"]')[options.indexOf(focus)]?.focus();
   }
   render();
   return {ratesBox:box,refreshMode:()=>render(),refreshMeshes:()=>render(),validateOptions(){
-    const problem=optionProblem(options);
+    if(!validGarmentTierStarts(starts))throw new ApiError('Границы тиража должны строго возрастать, начиная с 1, до 100 000.');
+    const problem=optionProblem(options,starts);
     if (problem) throw new ApiError(problem);
     const visualProblem=optionVisualProblems(ed,false)[0];
     if(visualProblem)throw new ApiError(visualProblem);
-    if (!validRow(baseRates)) throw new ApiError('Укажите положительные цены с точностью до копейки.');
+    if (!validRow(baseRates,starts)) throw new ApiError('Укажите положительные цены с точностью до копейки.');
     if (!validMinimum(ed.sewingMinimum)) throw new ApiError('Укажите целый минимальный тираж от 1 до 100 000.');
     if (new Set(ed.colors.map(c=>c.hex.toLowerCase())).size!==ed.colors.length) throw new ApiError('Складские цвета должны различаться.');
   }};

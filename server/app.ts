@@ -20,7 +20,7 @@ import { garmentViews } from './lib/garmentViews';
 import { CatalogThumbnails } from './lib/catalogThumbnails';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice, normalizedOptionVisual, optionVisualProblems, fixedOptionColor } from '../shared/productOptions';
+import { validRow, validGarmentTierStarts, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice, normalizedOptionVisual, optionVisualProblems, fixedOptionColor } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { SCREEN_NAME, getScreenEffectVisual, screenEffectChoices, screenEffectModes, screenEffectMergeReplacement } from '../shared/screenSettings';
 import { layerApplication, printApplicationConflict } from '../shared/printApplications';
@@ -1067,18 +1067,30 @@ export function createApp(opts: AppOptions) {
     const changed=applyModeSettings(product,b);
     product.name = str(b.name, 120) || product.name;
     if (b.kind !== undefined) product.kind = str(b.kind, 60);
+    if(b.garmentTierStarts!==undefined){
+      if(b.garmentTierStarts!==null&&!validGarmentTierStarts(b.garmentTierStarts))
+        throw new HttpError(400,'Границы тиража: от 1 до 12 строго возрастающих целых значений, начиная с 1, до 100 000.');
+      product.garmentTierStarts=b.garmentTierStarts===null?undefined:[...b.garmentTierStarts];
+    }
+    const starts=product.garmentTierStarts;
     if (b.garmentRates !== undefined) {
-      if (!validRow(b.garmentRates)) throw new HttpError(400, 'Проверьте цены изделия. Укажите положительные суммы с точностью до копейки.');
+      if (!validRow(b.garmentRates,starts)) throw new HttpError(400, 'Проверьте цены изделия. Укажите по одной положительной цене или пустой ячейке для каждого тиража.');
       product.garmentRates = b.garmentRates;
     }
     if (b.options!==undefined) {
-      const problem=optionProblem(b.options);
+      const problem=optionProblem(b.options,starts);
       if (problem) throw new HttpError(400,problem);
       product.options=(b.options as NonNullable<Product['options']>).map(o=>({
         id:o.id,name:o.name.trim(),rates:o.rates,colors:sanitizeColors(o.colors),sewingMinimum:o.sewingMinimum ?? undefined,
         properties:o.properties.map(a=>({name:a.name.trim(),value:a.value.trim()})),
         visual:normalizedOptionVisual(o.visual),
       }));
+    }
+    if(b.garmentTierStarts!==undefined || starts!==undefined){
+      if(product.garmentRates!==undefined&&!validRow(product.garmentRates,starts))
+        throw new HttpError(400,'Количество цен изделия должно совпадать с количеством тиражных диапазонов.');
+      const problem=optionProblem(product.options??[],starts);
+      if(problem)throw new HttpError(400,problem);
     }
     const visualProblem=optionVisualProblems(product,false)[0];
     if(visualProblem)throw new HttpError(400,visualProblem);

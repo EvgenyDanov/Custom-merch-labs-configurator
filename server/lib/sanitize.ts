@@ -7,7 +7,7 @@ import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTe
 import { scopedEffectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { normalizedColorEffects, type ScreenColorEffect } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
-import { optionVisualProblems } from '../../shared/productOptions';
+import { optionVisualProblems, validGarmentTierStarts, validRow, optionProblem } from '../../shared/productOptions';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
 export const num = (v: unknown, min: number, max: number, def: number): number => {
@@ -120,6 +120,11 @@ export function productModeProblem(raw: Record<string, unknown>): string | undef
 /** Что мешает опубликовать изделие. Пустой список — можно. */
 export function publishProblems(p: Product, pricing: Pricing, publishing=false): string[] {
   const out: string[] = optionVisualProblems(p);
+  if(p.garmentTierStarts!==undefined){
+    if(!validGarmentTierStarts(p.garmentTierStarts))out.push('Проверьте границы тиражных диапазонов.');
+    else if((p.garmentRates!==undefined&&!validRow(p.garmentRates,p.garmentTierStarts))||optionProblem(p.options??[],p.garmentTierStarts))
+      out.push('Проверьте цены по тиражным диапазонам.');
+  }
   if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
   else if (!p.pieces.some((x) => x.printable !== false)) out.push('Нет деталей, на которые можно печатать.');
@@ -162,7 +167,7 @@ export function publishProblems(p: Product, pricing: Pricing, publishing=false):
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0,p.screenPrinting??undefined]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0,p.screenPrinting??undefined,p.garmentTierStarts??undefined]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 

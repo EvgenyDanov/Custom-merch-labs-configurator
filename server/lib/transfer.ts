@@ -6,7 +6,7 @@ import { defaultBranding, type Branding } from '../../shared/branding';
 import { parseNotice, type Notice } from '../../shared/notice';
 import { parsePricing } from '../../shared/pricing';
 import { validRates } from '../../shared/dtf';
-import { optionProblem, optionVisualProblems, validMinimum, validRow } from '../../shared/productOptions';
+import { validGarmentTierStarts, optionProblem, optionVisualProblems, validMinimum, validRow } from '../../shared/productOptions';
 import { getBranding, prepareBranding } from './branding';
 import { HttpError } from './guards';
 import type { Db } from './db';
@@ -165,7 +165,7 @@ function unpack(data: Buffer) {
       }
       check(Array.isArray(p.colors) && p.colors.every(x=>HEX.test(x.hex)) && typeof p.fabric==='string' &&
         Array.isArray(p.techniques) && p.techniques.every(t=>typeof t==='string'));
-      check(!optionProblem(p.options ?? []) && !optionVisualProblems(p,false).length && validMinimum(p.sewingMinimum) && (!p.garmentRates || validRow(p.garmentRates)));
+      check((p.garmentTierStarts===undefined||validGarmentTierStarts(p.garmentTierStarts)) && !optionProblem(p.options ?? [],p.garmentTierStarts) && !optionVisualProblems(p,false).length && validMinimum(p.sewingMinimum) && (!p.garmentRates || validRow(p.garmentRates,p.garmentTierStarts)));
       check(p.glbBindings===undefined || (Array.isArray(p.glbBindings) && p.glbBindings.every(b=>typeof b.mesh==='string')));
     }
   }

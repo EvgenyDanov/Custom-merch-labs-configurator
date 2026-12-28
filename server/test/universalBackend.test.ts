@@ -301,3 +301,64 @@ test('Складские варианты объёмных изделий: цв�
   const apparel=await a.json<Product>(await a.send('/api/admin/products',{name:'Одежда',blank:true}),201);
   assert.equal((await a.send('/api/admin/products/'+apparel.id,{options},'PUT')).status,400);
 });
+
+test('Тиражные диапазоны изделия: общие границы, независимые цены, версии и перенос',async t=>{
+  const a=await instance(t),b=await instance(t);
+  const draft=await a.json<Product>(await a.send('/api/admin/products',{name:'Кружка с тарифами',blank:true,productMode:'volume',
+    sizeMode:'fixed',printPricing:'quote',printTechnique:'Сублимация'}),201);
+  const url='/api/admin/products/'+draft.id;
+  const zoned=await a.json<Product>(await a.send(url+'/pieces',{name:'Развёртка',widthMm:205,heightMm:96}),201);
+  const pieceId=zoned.pieces[0].id;
+  const glbUrl=await a.uploadGlb(mugGlb());
+  const glbBindings=[{mesh:'mug_print',role:'print',pieceId},{mesh:'mug_handle',role:'static'},{mesh:'mug_body',role:'fabric'},
+    {mesh:'mug_inner',role:'static'},{mesh:'mug_rim',role:'static'},{mesh:'mug_bottom',role:'static'}];
+  const base={properties:[],colors:[{name:'Белый',hex:'#ffffff',dark:false}]};
+  const options=[{...base,id:'white',name:'Белая',rates:[100,90,80,70]},{...base,id:'heat',name:'Хамелеон',rates:[200,180,160,140]}];
+  await a.json(await a.send(url,{glbUrl,glbBindings,options,garmentRates:[100,90,80,70]},'PUT'));
+  await a.json(await a.send(url+'/publish',{}));
+  const design={productId:draft.id,optionId:'heat',quantity:10,color:'#ffffff',layers:[
+    {id:'print',pieceId,type:'text',text:'CML',cx:80,cy:40,width:35,height:20}]};
+  const old=await a.json<PriceResponse&{project:Project}>(await a.send('/api/projects',design,'POST',false),201);
+  assert.equal(old.knownGarmentTotal,2000);
+  const starts=[1,5,10,20,50,100,500]; // Explicit 7 columns must NOT trigger legacy tariff selection.
+  const next=options.map((o,i)=>({...o,rates:i?[200,190,180,170,160,null,130]:[100,90,80,70,60,50,40]}));
+  const rates=[100,90,80,70,60,50,40];
+  for(const invalid of [[],[2,3],[1,1],[1,0],[1,2.5],[1,100001],[1,'5'],Array.from({length:13},(_,i)=>i+1)]){
+    assert.equal((await a.send(url,{garmentTierStarts:invalid},'PUT')).status,400);
+  }
+  assert.equal((await a.send(url,{garmentTierStarts:starts},'PUT')).status,400);
+  assert.equal((await a.send(url,{garmentTierStarts:starts,options:next},'PUT')).status,400);
+  assert.equal((await a.send(url,{garmentTierStarts:starts,garmentRates:rates,options:[options[0]]},'PUT')).status,400);
+  assert.equal(a.db.getProduct(draft.id)?.garmentTierStarts,undefined);
+  const updated=await a.json<Product>(await a.send(url,{garmentTierStarts:starts,garmentRates:rates,options:next},'PUT'));
+  assert.deepEqual(updated.garmentTierStarts,starts);
+  assert.equal((updated as Product&{dirty:boolean}).dirty,true);
+  assert.deepEqual(a.db.getPublished(draft.id)?.options?.map(o=>o.rates),options.map(o=>o.rates));
+  await a.json(await a.send(url+'/publish',{}));
+  for(const [quantity,rate] of [[1,200],[4,200],[5,190],[9,190],[10,180],[19,180],[20,170],[49,170],[50,160],[99,160],[500,130],[1000,130]]){
+    const price=await a.json<PriceResponse>(await a.send('/api/price',{...design,quantity},'POST',false));
+    assert.equal(price.price,null);
+    assert.equal(price.knownGarmentTotal,rate*quantity);
+  }
+  const unknown=await a.json<PriceResponse>(await a.send('/api/price',{...design,quantity:100},'POST',false));
+  assert.equal(unknown.knownGarmentTotal,undefined);
+  const white=await a.json<PriceResponse>(await a.send('/api/price',{...design,optionId:'white',quantity:10},'POST',false));
+  assert.equal(white.knownGarmentTotal,800);
+  const restored=await a.json<{product:Product;project:Project}>(await a.get('/api/projects/'+old.project.id));
+  assert.equal(restored.product.version,1);
+  assert.equal(restored.product.garmentTierStarts,undefined);
+  assert.equal(restored.product.options?.[1].rates[0],200);
+  const archive=await a.get('/api/admin/transfer',{headers:admin});
+  assert.equal(archive.status,200);
+  const form=new FormData();
+  form.set('file',new Blob([await archive.arrayBuffer()]),'tiers.cmlabs');
+  form.set('action','import');form.set('publish','true');
+  await b.json(await b.get('/api/admin/transfer',{method:'POST',headers:admin,body:form}));
+  const copied=b.db.listProducts()[0];
+  assert.deepEqual(copied.garmentTierStarts,starts);
+  assert.deepEqual(b.db.getPublished(copied.id)?.options?.[1].rates,next[1].rates);
+  // A return to the default grid must update all corresponding rows together.
+  assert.equal((await a.send(url,{garmentTierStarts:null},'PUT')).status,400);
+  await a.json(await a.send(url,{garmentTierStarts:null,garmentRates:[100,90,80,70],options},'PUT'));
+  assert.equal(a.db.getProduct(draft.id)?.garmentTierStarts,undefined);
+});

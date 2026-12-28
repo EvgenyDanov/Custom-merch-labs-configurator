@@ -94,6 +94,8 @@ export interface Product {
   sewingMinimum?: number;
   kind?: string;
   baseSize?: string;
+  /** Starts of contiguous quantity intervals, shared by every variant; absent = legacy defaults. */
+  garmentTierStarts?: number[];
   garmentRates?: (number | null)[];
   description?: string;
   id: string;
