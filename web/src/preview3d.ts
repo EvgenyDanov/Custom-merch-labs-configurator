@@ -13,7 +13,6 @@ import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
 import { StudioLighting } from './studioLighting';
-import { installClothFacingNormals } from './clothFacingNormals';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
 import './screenEffectPreview.css';
 import { PreviewFlashlight } from './previewFlashlight';
@@ -100,9 +99,6 @@ export class Preview3D {
   private bloomShaderFailed=false;
   private effectShadersAvailable=true;
   private effectShaderFailed=false;
-  private clothFacingAvailable=true;
-  private clothFacingFailed=false;
-  private readonly clothFacingRestorers=new Map<THREE.MeshPhysicalMaterial,()=>void>();
   private disposed=false;
   private readonly darkPreviewBackground=new THREE.Color(0x090d18);
   private effectPainter=new EffectPainter();
@@ -144,9 +140,6 @@ export class Preview3D {
       }else if(gl.getShaderSource(fragment)?.includes('cmlEffectActive')){
         this.effectShaderFailed=true;
         console.warn('Спецэффекты 3D недоступны на этом устройстве; сохраняем обычный вид.',log);
-      }else if(gl.getShaderSource(fragment)?.includes('cmlClothFacingNormal')){
-        this.clothFacingFailed=true;
-        console.warn('Коррекция нормалей 3D недоступна на этом устройстве; сохраняем исходное освещение.',log);
       }else console.error('Ошибка шейдера 3D',log);
     };
     this.renderer.setClearColor(0x000000, 0); // фон даёт страница, снимки рисуются на светлой подложке
@@ -252,7 +245,7 @@ export class Preview3D {
     try{
       lamps.forEach(l=>{l.intensity*=.045;});this.scene.environmentIntensity*=.05;
       this.scene.background=flash?null:this.darkPreviewBackground;
-      failed=this.renderScene(flash,true);
+      failed=this.renderScene(flash);
     }finally{
       lamps.forEach((l,i)=>{l.intensity=intensities[i];});this.scene.environmentIntensity=environment;this.scene.background=background;
     }
@@ -263,33 +256,15 @@ export class Preview3D {
    * stay visible. A driver that rejects the custom shader falls back for this
    * viewer session (not the saved design or calculated effects). */
   private releaseReflectiveBloom(){this.reflectiveBloom?.dispose();this.reflectiveBloom=undefined;}
-  private renderScene(flash=false,dark=false){
-    // Either optional shader can fail independently. Repaint with the failing
-    // hook removed, without losing original color maps or geometry.
-    let effectsFailed=false;
-    for(let attempt=0;;attempt++){
-      try{this.renderer.render(this.scene,this.camera);}
-      catch(error){if(!this.effectShaderFailed&&!this.clothFacingFailed)throw error;}
-      if(!this.effectShaderFailed&&!this.clothFacingFailed)break;
-      if(attempt>=2)throw new Error('Не удалось восстановить исходный 3D-материал.');
-      if(this.effectShaderFailed){
-        this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);
-        effectsFailed=true;
-      }
-      this.releaseReflectiveBloom();
-      // EffectMaterial captured the base compile hook: dispose it before
-      // restoring the cloth hook, and recreate it only if effects remain supported.
+  private renderScene(flash=false){
+    try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed)throw error;}
+    if(this.effectShaderFailed){
+      this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);this.releaseReflectiveBloom();
       for(const zone of this.printZones){this.releaseZoneEffects(zone,true);zone.fullSig=zone.lowSig=undefined;}
-      if(this.clothFacingFailed){
-        this.clothFacingFailed=false;this.clothFacingAvailable=false;
-        for(const restore of this.clothFacingRestorers.values())restore();
-        this.clothFacingRestorers.clear();
-      }
-      this.updateTextures();
-      if(effectsFailed)this.onEffectPreviewUnavailable();
-      else for(const zone of this.printZones)zone.effectMaterial?.setDark(dark,flash?this.flashlight.gain:1);
+      this.updateTextures();this.onEffectPreviewUnavailable();
+      this.renderer.render(this.scene,this.camera);
+      return true;
     }
-    if(effectsFailed)return true;
     if(flash&&this.garmentModel&&this.bloomAvailable){
       const sources=new Map<THREE.Material,EffectMaterial>();
       for(const zone of this.printZones)if(zone.effectMaterial?.reflectiveBloomSource)sources.set(zone.mat,zone.effectMaterial);
@@ -516,7 +491,6 @@ export class Preview3D {
     const common = cloth ? this.clothStyle() : original;
     const remember=(mat:THREE.MeshPhysicalMaterial)=>{
       if(generic) this.genericSurfaces.set(key,{mat,original,cloth});
-      else if(this.clothFacingAvailable)this.clothFacingRestorers.set(mat,installClothFacingNormals(mat));
     };
     if (role === 'fabric') {
       // Деталь без печати (кант) остаётся в исходных UV: нормали ткани из CLO здесь корректны.
@@ -615,7 +589,6 @@ export class Preview3D {
     this.highlight = undefined;
     if(this.textureRaf){cancelAnimationFrame(this.textureRaf);this.textureRaf=0;}
     for (const zone of this.printZones) this.releaseZoneEffects(zone,true);
-    this.clothFacingRestorers.clear();
     if (this.garmentModel) {
       this.group.remove(this.garmentModel);
       disposeModel(this.garmentModel);
