@@ -1,6 +1,7 @@
-import type { Product, ProductOption, Pricing, Project } from './types';
+import type { Product, ProductOption, ProductOptionVisual, Pricing, Project } from './types';
 import { legacyGarmentTier, validRub } from './dtf';
-import { isApparel } from './productMode';
+import { isApparel, productMode } from './productMode';
+import { isDarkColor } from './colors';
 
 export const garmentRanges = ['1–25','26–100','101–300','301+'];
 export const emptyRates = () => garmentRanges.map(():number|null=>null);
@@ -11,6 +12,67 @@ export function validRow(row:unknown):row is ProductOption['rates'] {
 
 export function validMinimum(n:unknown) {
   return n==null || (typeof n==='number' && Number.isInteger(n) && n>=1 && n<=100000);
+}
+
+const hex=(s:unknown):s is string=>typeof s==='string' && /^#[0-9a-f]{6}$/i.test(s);
+const meshKey=(s:unknown):s is string=>typeof s==='string' && s.trim()===s && !!s.length && s.length<=120 && !/[\x00-\x1f\x7f]/.test(s);
+const record=(o:unknown):o is Record<string,unknown>=>!!o && typeof o==='object' && !Array.isArray(o);
+const known=(o:Record<string,unknown>,keys:string[])=>Object.keys(o).every(k=>keys.includes(k));
+
+/** Structural validation at every untrusted catalogue boundary. */
+export function validOptionVisual(value:unknown):value is ProductOptionVisual {
+  if(!record(value)||!known(value,['fixedColor','meshColors','heatReveal']))return false;
+  if(value.fixedColor!==undefined&&!hex(value.fixedColor))return false;
+  const colors=value.meshColors;
+  if(colors!==undefined){
+    if(!Array.isArray(colors)||colors.length>100||colors.some(c=>!record(c)||!known(c,['meshKey','color'])||!meshKey(c.meshKey)||!hex(c.color)))return false;
+    if(new Set(colors.map(c=>c.meshKey)).size!==colors.length)return false;
+  }
+  const heat=value.heatReveal;
+  if(heat!==undefined){
+    if(!record(heat)||!known(heat,['meshKeys','coldColor','hotColor'])||!hex(heat.coldColor)||!hex(heat.hotColor)||
+      heat.coldColor.toLowerCase()===heat.hotColor.toLowerCase()||!Array.isArray(heat.meshKeys)||!heat.meshKeys.length||
+      heat.meshKeys.length>100||!heat.meshKeys.every(meshKey)||new Set(heat.meshKeys).size!==heat.meshKeys.length)return false;
+    if(Array.isArray(colors)&&colors.some(c=>(heat.meshKeys as string[]).includes(c.meshKey)))return false;
+    // The hot color is the base color of the permanent print. This also fixes
+    // the 2D editor and exports to the printable (hot) state.
+    if(!hex(value.fixedColor)||heat.hotColor.toLowerCase()!==value.fixedColor.toLowerCase())return false;
+  }
+  return true;
+}
+
+/** Canonicalize without retaining arbitrary fields. */
+export function normalizedOptionVisual(value:ProductOptionVisual|undefined):ProductOptionVisual|undefined {
+  if(!value)return undefined;
+  const next:ProductOptionVisual={
+    ...(value.fixedColor?{fixedColor:value.fixedColor.toLowerCase()}:{}),
+    ...(value.meshColors?.length?{meshColors:value.meshColors.map(c=>({meshKey:c.meshKey,color:c.color.toLowerCase()}))}:{}),
+    ...(value.heatReveal?{heatReveal:{meshKeys:[...value.heatReveal.meshKeys],coldColor:value.heatReveal.coldColor.toLowerCase(),hotColor:value.heatReveal.hotColor.toLowerCase()}}:{})
+  };
+  return Object.keys(next).length?next:undefined;
+}
+
+/** Binding-specific problems can be repaired in the draft; publication is strict. */
+export function optionVisualProblems(p:Pick<Product,'productMode'|'options'|'glbBindings'>, checkBindings=true):string[] {
+  const out:string[]=[];
+  for(const o of p.options??[]){
+    const v=o.visual;
+    if(!v)continue;
+    if(!validOptionVisual(v)){out.push('Проверьте внешний вид варианта «'+o.name+'».');continue;}
+    if(productMode(p)!=='volume'){out.push('Настройки внешнего вида варианта доступны только для объёмных изделий.');continue;}
+    if(!checkBindings)continue;
+    const bindings=new Map((p.glbBindings??[]).map(b=>[b.mesh,b.role]));
+    for(const c of v.meshColors??[]){
+      const role=bindings.get(c.meshKey);
+      if(role!=='fabric'&&role!=='static')out.push('Для цвета варианта «'+o.name+'» назначьте видимый меш без печати: '+c.meshKey+'.');
+    }
+    const heat=v.heatReveal;
+    if(heat){
+      for(const key of heat.meshKeys)if(!bindings.has(key)||bindings.get(key)==='hidden')out.push('Для прогрева варианта «'+o.name+'» назначьте видимый меш: '+key+'.');
+      if(!heat.meshKeys.some(k=>bindings.get(k)==='print'))out.push('Выберите печатную часть модели для прогрева варианта «'+o.name+'».');
+    }
+  }
+  return out;
 }
 
 export function optionProblem(options:unknown):string | undefined {
@@ -25,6 +87,7 @@ export function optionProblem(options:unknown):string | undefined {
     if (!validMinimum(o.sewingMinimum)) return 'Укажите целый минимальный тираж от 1 до 100 000 для «'+o.name+'».';
     if (!Array.isArray(o.colors) || o.colors.length>40 || o.colors.some((c:ProductOption['colors'][number])=>typeof c?.hex!=='string' || !/^#[0-9a-f]{6}$/i.test(c.hex)) ||
         new Set(o.colors.map((c:ProductOption['colors'][number])=>c.hex.toLowerCase())).size!==o.colors.length) return 'Проверьте складские цвета варианта «'+o.name+'». Значения HEX должны различаться.';
+    if (o.visual!==undefined&&!validOptionVisual(o.visual)) return 'Проверьте внешний вид варианта «'+o.name+'».';
     if (!validRow(o.rates)) return 'Проверьте цены варианта «'+o.name+'».';
     if (!Array.isArray(o.properties) || o.properties.length>12) return 'Допустимо до 12 свойств на вариант.';
     const keys=new Set<string>();
@@ -41,6 +104,13 @@ export function selectedOption(p:Product,id?:string) {
   return p.options?.find(o=>o.id===id);
 }
 
+export function optionVisual(p:Product,id?:string) {
+  return productMode(p)==='volume'?selectedOption(p,id)?.visual:undefined;
+}
+export function fixedOptionColor(p:Product,id?:string) {
+  return optionVisual(p,id)?.fixedColor?.toLowerCase();
+}
+
 export function optionLabel(p:Product,id?:string) {
   const o=selectedOption(p,id);
   return o && [o.name,...o.properties.map(a=>a.name+' — '+a.value)].join(' · ');
@@ -55,14 +125,18 @@ export function garmentPrice(p:Product,project:Pick<Project,'optionId'>,qty:numb
 }
 
 export function stockColors(p:Product,id?:string) {
-  return selectedOption(p,id)?.colors ?? p.colors;
+  const colors=selectedOption(p,id)?.colors ?? p.colors;
+  const fixed=fixedOptionColor(p,id);
+  if(!fixed)return colors;
+  return [colors.find(c=>c.hex.toLowerCase()===fixed)??{name:'Цвет варианта',hex:fixed,dark:isDarkColor(fixed)}];
 }
 
 export function sewing(p:Product,s:Pick<Project,'optionId'|'color'|'quantity'|'supplierColor'>) {
   const item=selectedOption(p,s.optionId) ?? p;
   // Экранный HEX поставщика может совпадать у разных физических оттенков.
   // Выбор артикула поставщика не подтверждает наличие этой ткани на складе.
-  const stock=s.supplierColor ? undefined : item.colors.find(c=>c.hex.toLowerCase()===s.color.toLowerCase());
+  const fixed=fixedOptionColor(p,s.optionId);
+  const stock=fixed?stockColors(p,s.optionId)[0]:s.supplierColor ? undefined : item.colors.find(c=>c.hex.toLowerCase()===s.color.toLowerCase());
   const minimum=stock ? undefined : item.sewingMinimum;
   const needsApproval=!!minimum && s.quantity<minimum;
   if(!isApparel(p)) {

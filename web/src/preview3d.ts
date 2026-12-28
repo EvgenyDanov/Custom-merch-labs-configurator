@@ -12,6 +12,8 @@ import { isPrintPlaced } from '../../shared/prints';
 import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
+import { selectedOption } from '../../shared/productOptions';
+import { HeatRevealMaterial, volumeTextureSize } from './volumePreview';
 import { StudioLighting } from './studioLighting';
 import { shouldReverseClothWinding, reverseClothIndex } from './clothWinding';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
@@ -85,6 +87,21 @@ export class Preview3D {
   private printZones: PrintZone[] = [];
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
+  private optionId?:string;
+  private optionVisualKey='';
+  private heatProgress=0;
+  private heatTarget=false;
+  private heatMotion?:{from:number;to:number;start:number;duration:number};
+  private heatMaterials=new Map<THREE.Material,HeatRevealMaterial>();
+  private activeHeatMaterials=new Set<HeatRevealMaterial>();
+  private heatShaderFailed=false;
+  private heatShadersAvailable=true;
+  private volumeZoneCount=1;
+  private staticVariantMaterials=new Map<THREE.Mesh,{source:THREE.Mesh['material'];clone:THREE.Mesh['material']}>();
+  onHeatPreviewUnavailable:()=>void=()=>{};
+  private get visualOption(){return this.product&&productMode(this.product)==='volume'?selectedOption(this.product,this.optionId)?.visual:undefined;}
+  get heatPreviewAvailable(){return this.heatShadersAvailable&&!!this.visualOption?.heatReveal;}
+  get heatPreviewHot(){return this.heatTarget;}
   private layers: Layer[] = [];
   private effectCatalog:EffectCatalog=[];
   private effectLegacy:Pick<Project,'technique'|'screenPrinting'>={technique:''};
@@ -138,6 +155,8 @@ export class Preview3D {
       const log=[gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment)].filter(Boolean).join('\n');
       if(this.bloomRendering){
         this.bloomShaderFailed=true;console.warn('Оптический ореол светоотражения недоступен на этом устройстве; сохраняем основное нанесение.',log);
+      }else if(gl.getShaderSource(fragment)?.includes('cmlHeatProgress')){
+        this.heatShaderFailed=true;console.warn('Прогрев недоступен на этом устройстве; показываем раскрытый принт.',log);
       }else if(gl.getShaderSource(fragment)?.includes('cmlEffectActive')){
         this.effectShaderFailed=true;
         console.warn('Спецэффекты 3D недоступны на этом устройстве; сохраняем обычный вид.',log);
@@ -204,6 +223,7 @@ export class Preview3D {
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
       this.controls.update();
+      this.advanceHeat(performance.now());
       if (this.dirty) {
         this.dirty = false;
         this.renderFrame();
@@ -258,7 +278,13 @@ export class Preview3D {
    * viewer session (not the saved design or calculated effects). */
   private releaseReflectiveBloom(){this.reflectiveBloom?.dispose();this.reflectiveBloom=undefined;}
   private renderScene(flash=false){
-    try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed)throw error;}
+    try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed&&!this.heatShaderFailed)throw error;}
+    if(this.heatShaderFailed){
+      this.heatShaderFailed=false;this.heatShadersAvailable=false;this.heatMotion=undefined;
+      this.heatTarget=true;this.heatProgress=1;this.clearHeatMaterials();this.onHeatPreviewUnavailable();
+      this.renderer.render(this.scene,this.camera);
+      return true;
+    }
     if(this.effectShaderFailed){
       this.effectShaderFailed=false;this.effectShadersAvailable=false;this.effectDarkPreview=false;this.flashlight.setActive(false);this.releaseReflectiveBloom();
       for(const zone of this.printZones){this.releaseZoneEffects(zone,true);zone.fullSig=zone.lowSig=undefined;}
@@ -409,6 +435,7 @@ export class Preview3D {
 
       model.updateMatrixWorld(true);
       const reverseWinding=isApparel(product)&&shouldReverseClothWinding(roles.filter(r=>r.info.binding.role==='print'||r.info.binding.role==='fabric').map(r=>r.meshes));
+      this.volumeZoneCount=Math.max(1,roles.filter(r=>r.info.binding.role==='print'&&r.piece&&r.info.hasUv).length);
       for(const r of roles)this.applyRole(r.key,r.meshes,r.info,r.piece,r.uvBox,reverseWinding);
 
       const bound = new Set(infos.filter((i) => i.binding.role === 'print' && this.printZones.some((z) => z.key === i.key)).map((i) => i.binding.pieceId));
@@ -418,6 +445,7 @@ export class Preview3D {
       this.garmentModel = model;
       this.updateTextile();
       this.group.add(model);
+      this.applyOptionVisual();
       this.bindingsKey = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
       if (missingPieces.length) {
         this.errorEl.textContent = `К деталям не привязаны меши модели: ${missingPieces.join(', ')}.`;
@@ -539,8 +567,13 @@ export class Preview3D {
     const k = Math.min(1, MAX_TEX / Math.max(piece!.width, piece!.height));
     const make = (scale: number, mip: boolean) => {
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(32, Math.round(piece!.width * k * scale));
-      canvas.height = Math.max(32, Math.round(piece!.height * k * scale));
+      if(this.product&&productMode(this.product)==='volume'){
+        const size=volumeTextureSize(piece!.width,piece!.height,this.volumeZoneCount,this.renderer.capabilities.maxTextureSize,mip);
+        canvas.width=size.width;canvas.height=size.height;
+      }else{
+        canvas.width = Math.max(32, Math.round(piece!.width * k * scale));
+        canvas.height = Math.max(32, Math.round(piece!.height * k * scale));
+      }
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.flipY = false; // v = 0 — верх детали, как в glTF
@@ -597,6 +630,14 @@ export class Preview3D {
     this.highlightMeshes([]);
     this.highlight?.dispose();
     this.highlight = undefined;
+    this.clearHeatMaterials();
+    // Restore shared imported materials before disposal; temporary override
+    // clones never belong to the imported GLB.
+    for(const [mesh,pair] of this.staticVariantMaterials){
+      mesh.material=pair.source;
+      this.materialArray(pair.clone).forEach(m=>m.dispose());
+    }
+    this.staticVariantMaterials.clear();
     if(this.textureRaf){cancelAnimationFrame(this.textureRaf);this.textureRaf=0;}
     for (const zone of this.printZones) this.releaseZoneEffects(zone,true);
     if (this.garmentModel) {
@@ -620,18 +661,24 @@ export class Preview3D {
   }
 
   setProduct(product: Product, keepCamera = false) {
-    if(this.product?.id!==product.id){this.screenPalettes.clear();this.paletteKey='';this.colorHighlights=[];}
+    if(this.product?.id!==product.id){
+      this.screenPalettes.clear();this.paletteKey='';this.colorHighlights=[];
+      this.optionId=undefined;this.optionVisualKey='';this.heatMotion=undefined;this.heatTarget=false;this.heatProgress=0;
+    }
+    if(!selectedOption(product,this.optionId))this.optionId=product.options?.[0]?.id;
     const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
     this.viewIndicator?.setGeneric(!isApparel(product));
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
     if (this.garmentModel && product.glbUrl && this.glbUrl === product.glbUrl && this.bindingsKey === key) {
       this.product = product;
       this.updateTextile();
+      this.setOption(this.optionId);
       this.redrawTextures();
       return;
     }
     const sameModel = !!this.garmentModel && this.glbUrl === product.glbUrl;
     this.product = product;
+    this.setOption(this.optionId);
     this.clearGarmentModel();
     this.errorEl.hidden = false;
     if (!product.glbUrl) {
@@ -660,6 +707,120 @@ export class Preview3D {
       });
   }
 
+  /** Existing product options select visual overrides without reloading geometry. */
+  setOption(id?:string){
+    const option=this.product?selectedOption(this.product,id):undefined;
+    this.optionId=option?.id;
+    const key=JSON.stringify([this.optionId,this.visualOption]);
+    if(key!==this.optionVisualKey){
+      this.optionVisualKey=key;this.heatMotion=undefined;this.heatTarget=false;this.heatProgress=0;
+    }
+    this.applyOptionVisual();
+    this.redrawTextures();
+  }
+
+  /** The demo never edits the saved design. Starting again reverses smoothly
+   * from the current temperature. Reduced-motion users get the same endpoints. */
+  setHeatPreview(hot:boolean,animate=true){
+    if(!this.heatPreviewAvailable)return;
+    this.heatTarget=hot;
+    const to=hot?1:0;
+    if(!animate||window.matchMedia('(prefers-reduced-motion: reduce)').matches||Math.abs(this.heatProgress-to)<.001){
+      this.heatMotion=undefined;this.heatProgress=to;this.syncHeatProgress();
+    }else{
+      this.heatMotion={from:this.heatProgress,to,start:performance.now(),duration:3300*Math.abs(to-this.heatProgress)};
+      this.dirty=true;
+    }
+  }
+
+  private advanceHeat(now:number){
+    const m=this.heatMotion;
+    if(!m)return;
+    const t=Math.max(0,Math.min(1,(now-m.start)/Math.max(1,m.duration)));
+    const smooth=t*t*(3-2*t);
+    this.heatProgress=m.from+(m.to-m.from)*smooth;
+    if(t>=1){this.heatProgress=m.to;this.heatMotion=undefined;}
+    this.syncHeatProgress();
+  }
+
+  private syncHeatProgress(){
+    for(const m of this.activeHeatMaterials)m.setProgress(this.heatProgress);
+    this.dirty=true;
+  }
+  private clearHeatMaterials(){
+    for(const m of this.heatMaterials.values())m.dispose();
+    this.heatMaterials.clear();this.activeHeatMaterials.clear();
+  }
+
+  private materialArray(m:THREE.Mesh['material']):THREE.Material[]{return Array.isArray(m)?m:[m];}
+  private setMaterialColor(mat:THREE.Material,color:THREE.Color){
+    const c=(mat as THREE.MeshStandardMaterial).color;
+    if(c?.isColor)c.copy(color);
+  }
+  private zoneBackground(zone:PrintZone){
+    const visual=this.visualOption;
+    return visual?.heatReveal?.meshKeys.includes(zone.key)?visual.heatReveal.hotColor:
+      visual?.meshColors?.find(c=>c.meshKey===zone.key)?.color??visual?.fixedColor??this.color;
+  }
+
+  /** Recolour only configured mesh parts. Static material instances are cloned
+   * lazily so glTF sharing can't recolour an adjacent unselected mesh. Printed
+   * meshes receive the hot/background colour on the print canvas, never as a
+   * material tint that would destroy original artwork colours. */
+  private applyOptionVisual(){
+    if(!this.garmentModel||!this.product||productMode(this.product)!=='volume')return;
+    if(this.originalMaterials.size)this.highlightMeshes([]);
+    const visual=this.visualOption, heat=visual?.heatReveal;
+    const colors=new Map(visual?.meshColors?.map(c=>[c.meshKey,c.color])??[]);
+    const targets=new Set(heat?.meshKeys??[]);
+    this.activeHeatMaterials.clear();
+    for(const m of this.heatMaterials.values())m.setProgress(1);
+    const box=new THREE.Box3();
+    this.group.updateMatrixWorld(true);
+    for(const key of targets)for(const mesh of this.unitMeshes.get(key)??[])if(mesh.visible)box.expandByObject(mesh);
+    const minY=box.isEmpty()?0:box.min.y, height=box.isEmpty()?1:Math.max(.001,box.max.y-box.min.y);
+    const applyHeat=(mat:THREE.Material)=>{
+      if(!heat||!this.heatShadersAvailable||!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial)return;
+      let controller=this.heatMaterials.get(mat);
+      if(!controller){controller=new HeatRevealMaterial(mat);this.heatMaterials.set(mat,controller);}
+      controller.setBounds(minY,height);controller.setCold(heat.coldColor);controller.setProgress(this.heatProgress);
+      this.activeHeatMaterials.add(controller);
+    };
+    for(const [key,meshes] of this.unitMeshes){
+      const heated=targets.has(key)&&!!heat;
+      const color=heated?heat!.hotColor:colors.get(key);
+      const zone=this.printZones.find(z=>z.key===key);
+      if(zone){
+        if(heated)applyHeat(zone.mat);
+        continue;
+      }
+      const generic=this.genericSurfaces.get(key);
+      if(generic){
+        this.setMaterialColor(generic.mat,new THREE.Color(color??visual?.fixedColor??this.color));
+        if(heated)applyHeat(generic.mat);
+        continue;
+      }
+      for(const mesh of meshes){
+        if(!mesh.visible)continue;
+        let pair=this.staticVariantMaterials.get(mesh);
+        if(!pair&&color){
+          const source=mesh.material;
+          const clone=Array.isArray(source)?source.map(m=>m.clone()):source.clone();
+          pair={source,clone};this.staticVariantMaterials.set(mesh,pair);
+          mesh.material=clone;
+        }
+        if(!pair)continue;
+        const source=this.materialArray(pair.source),clones=this.materialArray(pair.clone);
+        clones.forEach((mat,i)=>{
+          const original=(source[i] as THREE.MeshStandardMaterial).color;
+          if(original?.isColor)this.setMaterialColor(mat,color?new THREE.Color(color):original);
+          if(heated)applyHeat(mat);
+        });
+      }
+    }
+    this.dirty=true;
+  }
+
   setColor(hex: string) {
     this.color = hex;
     this.flashlight.setFabricColor(hex);
@@ -669,6 +830,7 @@ export class Preview3D {
     } else for(const s of this.genericSurfaces.values()) {
       if(s.cloth) s.mat.sheenColor = this.sheenFor(hex);
     }
+    this.applyOptionVisual();
     this.redrawTextures();
     this.dirty = true;
   }
@@ -799,7 +961,7 @@ export class Preview3D {
     const ls = layers.map((l,i) => [l.id, l.cx, l.cy, l.width, l.height, l.rotation, l.type, l.file, l.text, l.color, l.typography, recipes[i]]);
     const effectLimits=recipes.some(hasPrintEffect)?[this.effectFullLimit,this.effectLowLimit]:undefined;
     const mask=piece && layers.length && !this.calibration ? getSafePreview(piece,this.safeMarginMm,!!this.product&&!isApparel(this.product)) : undefined;
-    return JSON.stringify([this.color, this.calibration, piece?.width, piece?.height, mask?.id, ls, effectLimits, recipes.some(r=>r.surface[3]>0)?this.puffTriangleBudget:undefined, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
+    return JSON.stringify([this.zoneBackground(zone), this.calibration, piece?.width, piece?.height, mask?.id, ls, effectLimits, recipes.some(r=>r.surface[3]>0)?this.puffTriangleBudget:undefined, this.imageEpoch, layers.some(l=>l.typography) ? textFontEpoch() : 0, this.product&&forMesh(this.product,zone.key)]);
   }
 
   private updateZone(zone: PrintZone) {
@@ -876,7 +1038,7 @@ export class Preview3D {
       try{this.paintPrintZone(zone,canvas,tex,false);}catch(fallback){
         console.warn('Не удалось показать принт 3D',fallback);
         const ctx=canvas.getContext('2d')!;ctx.setTransform(1,0,0,1,0,0);
-        ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle=this.color;ctx.fillRect(0,0,canvas.width,canvas.height);tex.needsUpdate=true;
+        ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle=this.zoneBackground(zone);ctx.fillRect(0,0,canvas.width,canvas.height);tex.needsUpdate=true;
       }
     }
   }
@@ -884,8 +1046,10 @@ export class Preview3D {
   private paintPrintZone(zone: PrintZone, canvas: HTMLCanvasElement, tex: THREE.CanvasTexture, effects:boolean,materialDirty=true) {
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const fullVolume=this.product&&productMode(this.product)==='volume'&&canvas===zone.canvas;
+    if(fullVolume){ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';}
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = this.color;
+    ctx.fillStyle = this.zoneBackground(zone);
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const piece = this.product?.pieces.find((p) => p.id === zone.pieceId);
@@ -920,7 +1084,7 @@ export class Preview3D {
               }
               else if(effects&&!recipe.regions&&recipe.fluorescent)this.effectPainter.fluorescent(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.fluorescent,recipe.tint);
               else if(effects&&!recipe.regions&&recipe.tint)this.effectPainter.tint(ctx,layer,piece,canvas.width,canvas.height,drawLayerMm,recipe.tint);
-              else drawLayerMm(ctx,layer);
+              else drawLayerMm(ctx,layer,!!fullVolume);
             }
           }finally{ctx.restore();}
           if(!materialDirty&&effects){/* transient color tint only: reuse packed maps and puff geometry */}
@@ -996,12 +1160,17 @@ export class Preview3D {
   private withBackdrop<T>(fn: () => T): T {
     this.scene.background = new THREE.Color(0xf3f4f8);
     const highlight=this.colorHighlights;
+    const fullSnapshot=this.product&&productMode(this.product)==='volume'&&this.interacting;
+    if(fullSnapshot){this.interacting=false;this.redrawTextures();}
     if(highlight.length){this.colorHighlights=[];this.redrawTextures();}
+    for(const m of this.activeHeatMaterials)m.setProgress(1);
     try {
       return fn();
     } finally {
       this.scene.background = null;
+      if(fullSnapshot){this.interacting=true;this.redrawTextures();}
       if(highlight.length){this.colorHighlights=highlight;this.redrawTextures();}
+      this.syncHeatProgress();
     }
   }
 

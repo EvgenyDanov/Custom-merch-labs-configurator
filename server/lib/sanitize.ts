@@ -7,6 +7,7 @@ import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTe
 import { scopedEffectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { normalizedColorEffects, type ScreenColorEffect } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
+import { optionVisualProblems } from '../../shared/productOptions';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
 export const num = (v: unknown, min: number, max: number, def: number): number => {
@@ -118,7 +119,7 @@ export function productModeProblem(raw: Record<string, unknown>): string | undef
 
 /** Что мешает опубликовать изделие. Пустой список — можно. */
 export function publishProblems(p: Product, pricing: Pricing, publishing=false): string[] {
-  const out: string[] = [];
+  const out: string[] = optionVisualProblems(p);
   if (!p.glbUrl) out.push('Не загружена 3D-модель GLB.');
   if (!p.pieces.length) out.push('Нет деталей.');
   else if (!p.pieces.some((x) => x.printable !== false)) out.push('Нет деталей, на которые можно печатать.');

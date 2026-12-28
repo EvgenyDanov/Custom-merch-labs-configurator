@@ -15,7 +15,15 @@ export function aggregateMultiOrder(items: readonly MultiOrderLine[]): MultiOrde
   for(const {project,price} of items) {
     quantity+=project.quantity;
     const result=price.price;
-    if(!result || project.quantity<=0) {unpricedItems++;continue;}
+    if(!result || project.quantity<=0) {
+      unpricedItems++;
+      if(project.quantity>0&&price.knownGarmentTotal!==undefined){
+        const blank=kopecks(price.knownGarmentTotal);
+        knownGarmentTotal+=blank;
+        knownTotal+=blank;
+      }
+      continue;
+    }
     knownTotal+=kopecks(result.total);
     knownPrintTotal+=kopecks(result.printTotal ?? result.total-(result.garmentTotal??0));
     knownGarmentTotal+=kopecks(result.garmentTotal??0);

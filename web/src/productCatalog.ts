@@ -102,7 +102,8 @@ function productCard(product:Product,selected:boolean,choose:()=>void) {
 }
 
 function variantCard(product:Product,option:ProductOption,quantity:number,selected:boolean,choose:()=>void) {
-  const valid=option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
+  const visual=productMode(product)==='volume'?option.visual:undefined;
+  const valid=visual?.fixedColor?[{hex:visual.heatReveal?.coldColor??visual.fixedColor,name:'Цвет корпуса'},...Array.from(new Set((visual.meshColors??[]).map(c=>c.color))).map(hex=>({hex,name:'Цвет детали'}))].filter((c,i,all)=>all.findIndex(x=>x.hex===c.hex)===i):option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
   const swatches=valid.slice(0,8).map(c=>h('span',{class:'catalog-option-swatch',style:{backgroundColor:c.hex},title:c.name+' · '+c.hex,'aria-hidden':'true'}));
   const colors=h('span',{class:'catalog-option-colors',role:'img','aria-label':valid.length?'Складские цвета: '+valid.map(c=>c.name).join(', '):'Складские цвета не указаны'},
     ...swatches,valid.length>8?h('span',{class:'catalog-option-more-color'},'+'+(valid.length-8)):null,
@@ -113,6 +114,7 @@ function variantCard(product:Product,option:ProductOption,quantity:number,select
     option.properties.length ? h('span',{class:'catalog-properties'},...option.properties.map(prop=>
       h('span',{class:'catalog-property'},h('span',{},prop.name),h('strong',{},prop.value)))) : null,
     colors,
+    visual?.heatReveal?h('span',{class:'catalog-card-info'},'♨ Проявляется при нагреве'):null,
     cardPrice(catalogVariantPrice(product,option.id,quantity)));
 }
 

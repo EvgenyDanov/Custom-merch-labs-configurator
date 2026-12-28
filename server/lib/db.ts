@@ -368,6 +368,7 @@ export class Db {
       technique: snapshotTechniqueLabel(s.project,s.price),
       quantity: s.project.quantity,
       price: s.price.price,
+      ...(s.price.knownGarmentTotal!==undefined?{knownGarmentTotal:s.price.knownGarmentTotal}:{}),
       problems: s.price.problems,
       warnings: s.price.warnings,
       webhook: r.webhook,

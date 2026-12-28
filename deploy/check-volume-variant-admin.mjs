@@ -1,0 +1,75 @@
+/** Browser smoke for the ordinary admin product editor; all data is temporary. */
+import {createApp} from '../server/app.ts';
+import {mugGlb} from '../server/test/universalFixtures.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.SCREEN_PREVIEW_PLAYWRIGHT||'playwright');
+const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-test-variant-admin-')),adminToken=randomUUID();
+const ctx=createApp({dataDir,adminToken});const server=ctx.app.listen(0,'127.0.0.1');await once(server,'listening');
+const base='http://127.0.0.1:'+server.address().port;
+const send=async(url,body,method='POST')=>{
+  const res=await fetch(base+url,{method,headers:{'content-type':'application/json','x-admin-token':adminToken},body:JSON.stringify(body)});
+  const obj=await res.json();assert.ok(res.ok,JSON.stringify(obj));return obj;
+};
+let browser;
+try {
+  const draft=await send('/api/admin/products',{name:'Кружка 330 мл',blank:true,productMode:'volume',sizeMode:'fixed',printPricing:'quote',printTechnique:'Сублимация'});
+  const product=await send('/api/admin/products/'+draft.id+'/pieces',{name:'Развёртка',widthMm:200,heightMm:85});
+  const form=new FormData();form.set('file',new Blob([new Uint8Array(mugGlb())]),'mug.glb');
+  const uploaded=await fetch(base+'/api/uploads/glb',{method:'POST',headers:{'x-admin-token':adminToken},body:form});assert.ok(uploaded.ok);
+  const pieceId=product.pieces[0].id,url='/api/admin/products/'+draft.id;
+  const glbBindings=[{mesh:'mug_print',role:'print',pieceId},{mesh:'mug_handle',role:'static'},{mesh:'mug_body',role:'fabric'},
+    {mesh:'mug_inner',role:'static'},{mesh:'mug_rim',role:'static'},{mesh:'mug_bottom',role:'static'}];
+  await send(url,{glbUrl:(await uploaded.json()).url,glbBindings},'PUT');
+  browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1440,height:950}});
+  const errors=[];page.on('pageerror',err=>errors.push(err.message));
+  await page.addInitScript(token=>sessionStorage.setItem('labs-admin-token',token),adminToken);
+  await page.goto(base+'/admin.html');
+  await page.getByRole('button',{name:'Редактировать'}).click();
+  await page.waitForFunction(()=>!!document.querySelector('.preview-error[hidden]'),null,{timeout:20000});
+  const add=page.getByRole('button',{name:'＋ Добавить вариант',exact:true});
+  await add.click();
+  let first=page.locator('.option-card').first();
+  await first.getByRole('textbox',{name:'Название варианта'}).fill('Синяя');
+  for(const field of await first.locator('.variant-rates input').all())await field.fill('170');
+  await first.locator('summary').click();
+  await first.getByRole('checkbox',{name:'Фиксированный цвет варианта'}).check();
+  await first.getByRole('button',{name:'＋ Цвет детали модели'}).click();
+  await first.getByRole('combobox',{name:'Меш цвета 1'}).selectOption('mug_handle');
+  await first.getByLabel('Цвет детали mug_handle',{exact:true}).fill('#113377');
+  await first.getByRole('button',{name:'＋ Цвет детали модели'}).click();
+  await first.getByRole('combobox',{name:'Меш цвета 2'}).selectOption('mug_inner');
+  await first.getByLabel('Цвет детали mug_inner',{exact:true}).fill('#113377');
+  await first.getByRole('button',{name:'Показать на 3D'}).click();
+  await add.click();
+  const heat=page.locator('.option-card').nth(1);
+  await heat.getByRole('textbox',{name:'Название варианта'}).fill('Хамелеон');
+  for(const field of await heat.locator('.variant-rates input').all())await field.fill('250');
+  await heat.locator('summary').click();
+  await heat.getByRole('checkbox',{name:'Демонстрация термохромного покрытия'}).check();
+  await heat.getByRole('checkbox',{name:'Прогрев mug_body'}).check();
+  await heat.getByRole('button',{name:'＋ Цвет детали модели'}).click();
+  await heat.getByRole('combobox',{name:'Меш цвета 1'}).selectOption('mug_handle');
+  await heat.getByLabel('Цвет детали mug_handle',{exact:true}).fill('#151515');
+  await heat.getByRole('button',{name:'Показать холодное покрытие'}).click();
+  await heat.getByRole('button',{name:'Прогреть',exact:true}).click();
+  await page.getByRole('button',{name:'Опубликовать',exact:true}).click();
+  await page.getByText('Опубликовано, версия 1',{exact:true}).waitFor();
+  const published=ctx.db.getPublished(draft.id);
+  assert.equal(published.options[0].visual.fixedColor,'#ffffff');
+  assert.deepEqual(published.options[0].visual.meshColors,[{meshKey:'mug_handle',color:'#113377'},{meshKey:'mug_inner',color:'#113377'}]);
+  assert.deepEqual(published.options[1].visual.heatReveal,{meshKeys:['mug_print','mug_body'],coldColor:'#1a1a1a',hotColor:'#ffffff'});
+  assert.equal(published.options[1].rates[0],250);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'mobile viewport has no horizontal overflow');
+  assert.deepEqual(errors,[]);
+  console.log('Admin: variant creation, prices, mesh colors, heat preview controls, publish and 390px mobile OK.');
+} finally {
+  await browser?.close();server.close();ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});
+}

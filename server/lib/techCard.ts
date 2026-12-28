@@ -16,7 +16,7 @@ import { arrange, box } from '../../shared/layout';
 import { placement } from './placement';
 import type { PrintFile } from './export';
 
-import { sewing, sewingLabel, optionLabel, selectedOption } from '../../shared/productOptions';
+import { sewing, sewingLabel, optionLabel, selectedOption, optionVisual } from '../../shared/productOptions';
 
 interface Card {
   product: Product;
@@ -144,7 +144,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     }
 
     const info=sewing(product,project);
+    const visual=optionVisual(product,project.optionId);
     const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
+      visual?.meshColors?.length?'Цвета деталей · '+visual.meshColors.map(({meshKey,color})=>meshKey+' '+color.toUpperCase()).join(' · '):'',
+      visual?.heatReveal?'Термохромное покрытие: '+visual.heatReveal.coldColor.toUpperCase()+' → '+visual.heatReveal.hotColor.toUpperCase()+'. В ТЗ показан полностью проявленный принт.':'',
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval,productMode:productMode(product)}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');
     const description = wrap(notes || product.name+' · '+techniqueLabel, W-2*M-16, 10.5);
@@ -668,7 +671,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     }
     {
       const rub = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '\u00a0руб.';
-      paragraph(price?.garmentTotal != null ? 'Расчёт стоимости заказа' : 'Расчёт стоимости печати', true);
+      paragraph(priceResp.knownGarmentTotal!==undefined?'Расчёт стоимости изделий':price?.garmentTotal != null ? 'Расчёт стоимости заказа' : 'Расчёт стоимости печати', true);
       if (price) {
         if (price.garmentTotal === null) paragraph('Стоимость изделий не включена и уточняется отдельно.');
         else if (price.garmentTotal !== undefined && price.printTotal !== undefined)
@@ -683,7 +686,13 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
         }
         for (const [rate,names] of rates) paragraph(rate+' — '+names.join(', '),false,muted);
         for (const n of price.notes) paragraph(n, false, muted);
-      } else paragraph('Стоимость уточняется. ' + priceResp.problems.join(' '));
+      } else {
+        if(priceResp.knownGarmentTotal!==undefined) {
+          paragraph('Изделия — '+rub(priceResp.knownGarmentTotal)+' за тираж.');
+          paragraph('Печать и итоговая стоимость уточняются.');
+          if(priceResp.problems.length)paragraph(priceResp.problems.join(' '));
+        } else paragraph('Стоимость уточняется. ' + priceResp.problems.join(' '));
+      }
     }
     const summaryTop = 113 + sorted.length * 34;
     const summaryHeight = blocks.reduce((sum,b) => sum + (b.heading ? 30 : wrap(b.value,270,10).length * 15), 0);

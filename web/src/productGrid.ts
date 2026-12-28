@@ -1,11 +1,11 @@
-import type { Product } from '../../shared/types';
+import type { Product, ProductOption } from '../../shared/types';
 import { optionEditor } from './optionEditor';
 import { sizeMode, FIXED_SIZE, isApparel } from '../../shared/productMode';
 import { measures, referenceMeasures, ratios, gridProblem } from '../../shared/sizing';
 import { ApiError, h } from './api';
 
-export function productGrid(ed: Product) {
-  const {ratesBox,validateOptions,refreshMode:refreshOptionMode}=optionEditor(ed);
+export function productGrid(ed: Product,showOption?:(option:ProductOption,hot:boolean)=>void) {
+  const {ratesBox,validateOptions,refreshMode:refreshOptionMode,refreshMeshes}=optionEditor(ed,showOption);
   const sizesBox = h('div',{class:'card'});
   let base = ed.sizes.find(s=>s.name===ed.baseSize) ?? ed.sizes.find(s=>s.scale===1) ?? ed.sizes[0];
   let previousMode=sizeMode(ed);
@@ -137,5 +137,5 @@ export function productGrid(ed: Product) {
     for (const s of ed.sizes) s.scale=1;
     validateOptions();
   }
-  return {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode};
+  return {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode,refreshMeshes};
 }

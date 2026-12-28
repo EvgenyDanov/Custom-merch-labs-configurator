@@ -1,6 +1,6 @@
 import type { MultiOrderItemSummary, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
 import './multiOrderAdmin.css';
-import { sewingLabel } from '../../shared/productOptions';
+import { sewingLabel, optionVisualProblems } from '../../shared/productOptions';
 import { DTF_NAME } from '../../shared/dtf';
 import { isSleeve, sleeveAxis } from '../../shared/sizing';
 import { productGrid } from './productGrid';
@@ -358,6 +358,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
               ed.meshTextiles=[];
               material.setMeshes([]);
               ed.glbBindings = [];
+              refreshMeshes();
               report = null;
               activeMesh = null;
               renderBindings();
@@ -379,7 +380,15 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     ));
 
   // --- размеры ---
-  const {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode} = productGrid(ed);
+  const {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode,refreshMeshes} = productGrid(ed,(option,hot)=>{
+    if(!preview){toast('Сначала загрузите модель и настройте зоны нанесения.',true);return;}
+    const problem=optionVisualProblems({...ed,options:[option]})[0];
+    if(problem){toast(problem,true);return;}
+    preview.setOption(option.id);
+    preview.setColor(option.visual?.fixedColor??option.colors[0]?.hex??'#ffffff');
+    preview.setHeatPreview(hot);
+    view3d.scrollIntoView({block:'center',behavior:'smooth'});
+  });
 
   // --- детали ---
   const pieceBox = h('div', { class: 'card' });
@@ -515,6 +524,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
       material.setMeshes(r.meshes);
       // Автоопределённые роли сохраняем в изделии, чтобы они не менялись при смене имён и публиковались как есть.
       if (!ed.glbBindings?.length) ed.glbBindings = r.meshes.map((m) => ({ ...m.binding }));
+      if(!apparel())refreshMeshes();
       renderBindings();
     };
     preview.setProduct(ed);
@@ -1197,7 +1207,7 @@ function orderItemRow(item:MultiOrderItemSummary,index:number) {
     result?h('div',{class:'multi-order-item-price'},
       h('b',{},rub(result.total)),
       result.garmentTotal===null?h('span',{class:'warn small-t'},'Только печать · стоимость изделия по запросу'):null)
-      :h('div',{class:'warn small-t'},'Стоимость позиции по запросу'),
+      :h('div',{class:'warn small-t'},item.price.knownGarmentTotal!=null?'Изделия: '+rub(item.price.knownGarmentTotal)+' · нанесение по запросу':'Стоимость позиции по запросу'),
     diagnostics.length?h('details',{class:'multi-order-diagnostics'},h('summary',{class:'warn small-t'},
       'Замечаний: '+diagnostics.length),h('ul',{class:'small-t'},...diagnostics)):null);
 }
@@ -1270,6 +1280,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
       h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт.${sizeMode(o)==='fixed'?'':' · '+(o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size)}`)),
     o.items?.length?multiOrderPrice(o):h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
+      o.knownGarmentTotal!=null&&h('div',{class:'small-t'},'Изделия: '+rub(o.knownGarmentTotal)),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
     h('td', {}, sel),
     h('td', {}, notice),

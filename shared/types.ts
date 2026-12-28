@@ -52,7 +52,18 @@ export interface SizeOption {
   scale: number;
 }
 
+/** Optional appearance of an existing volume-product variant, independent of price. */
+export interface ProductOptionVisual {
+  /** Stock body color; prevents arbitrary/supplier color selection for this variant. */
+  fixedColor?: string;
+  /** Named GLB meshes without print, individually recolored. */
+  meshColors?: { meshKey:string; color:string }[];
+  /** Visual-only heat demonstration; target outer meshes, including printed surface. */
+  heatReveal?: { meshKeys:string[]; coldColor:string; hotColor:string };
+}
+
 export interface ProductOption {
+  visual?: ProductOptionVisual;
   colors: ColorOption[];
   sewingMinimum?: number;
   id: string;
@@ -266,6 +277,8 @@ export interface PriceResult {
 }
 
 export interface PriceResponse {
+  /** Известная стоимость изделий при нанесении по запросу; полный итог остаётся неизвестным. */
+  knownGarmentTotal?: number;
   /** План новых заявок; отсутствие поля отличает прежний неизменяемый снимок. */
   dtfGroups?: DtfGroupPlan[];
   /** Immutable plan of a new screen-printing quote/order (not the legacy area price). */
@@ -355,6 +368,8 @@ export interface MultiOrderItemSummary {
 }
 
 export interface Order {
+  /** Стоимость изделий в заявке без подтверждённого тарифа нанесения. */
+  knownGarmentTotal?: number;
   items?: MultiOrderItemSummary[];
   multiTotals?: MultiOrderTotals;
   id: number;

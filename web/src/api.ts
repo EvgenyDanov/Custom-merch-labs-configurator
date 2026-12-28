@@ -113,7 +113,7 @@ const PREVIEW_MAX = 1600;
 const proxies = new Map<string, HTMLCanvasElement>();
 
 /** Изображение для отрисовки на экране: большие картинки (4000+ px) заменяются уменьшенной копией, это заметно быстрее. */
-export function getImage(file: string): CanvasImageSource | null {
+export function getImage(file: string, original = false): CanvasImageSource | null {
   let img = imgCache.get(file);
   if (!img) {
     img = new Image();
@@ -133,7 +133,7 @@ export function getImage(file: string): CanvasImageSource | null {
     img.src = `/uploads/${encodeURIComponent(file)}`;
     imgCache.set(file, img);
   }
-  return imgLoaded.has(file) ? (proxies.get(file) ?? img) : null;
+  return imgLoaded.has(file) ? (original ? img : proxies.get(file) ?? img) : null;
 }
 
 export const FONT_FAMILY = '"DejaVu Sans", sans-serif';
@@ -215,12 +215,12 @@ export function isTextFontReady(t:TextTypography):boolean {
 }
 
 /** Рисует слой в системе координат детали (единицы = мм). Так же, как это делает серверный экспорт. */
-export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer) {
+export function drawLayerMm(ctx: CanvasRenderingContext2D, l: Layer, original = false) {
   ctx.save();
   ctx.translate(l.cx, l.cy);
   ctx.rotate((l.rotation * Math.PI) / 180);
   if (l.type === 'image' && l.file) {
-    const img = getImage(l.file);
+    const img = getImage(l.file,original);
     if (img) ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
   } else if (l.type === 'text' && l.text) {
     const typography=normalizeTypography(l.typography);

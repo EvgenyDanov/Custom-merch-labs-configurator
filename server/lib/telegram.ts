@@ -54,7 +54,9 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
           ? 'Изделия · ' + rub(price.garmentTotal) + '\nПечать · ' + rub(price.printTotal) + '\nИтого · ' : '') +
       '<b>' + rub(price.total) + '</b> за тираж' +
       (order.quantity > 1 ? ' · ' + rub(price.perItem) + '/шт.' : '')
-    : '<b>Стоимость по запросу</b>';
+    : order.knownGarmentTotal!==undefined
+      ? 'Изделия · <b>'+rub(order.knownGarmentTotal)+'</b>\nПечать и итоговая стоимость по запросу'
+      : '<b>Стоимость по запросу</b>';
   const sizes = Object.entries(order.sizeQuantities ?? {}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
   const length=(s:string)=>s.replace(/<\/?(?:b|code)>/g,'').replace(/&(?:amp|lt|gt);/g,'x').length;
   const detailsFor = (optionLimit:number, sizeLimit:number, compactSupplier=false) => [

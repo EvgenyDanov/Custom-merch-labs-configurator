@@ -39,6 +39,7 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
           perItem: order.price?.perItem ?? null,
           printTotal: order.price?.printTotal,
           garmentTotal: order.price?.garmentTotal,
+          ...(order.knownGarmentTotal!==undefined?{knownGarmentTotal:order.knownGarmentTotal}:{}),
         }),
         problems: order.problems,
         warnings: order.warnings,

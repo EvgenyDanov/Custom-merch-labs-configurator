@@ -13,7 +13,7 @@ function itemCaption(item:MultiOrderItemSummary,index:number,compact:boolean) {
   const price=item.price.price;
   const amount=price
     ? price.garmentTotal===null?'Печать '+rub(price.total)+'; изделие по запросу':rub(price.total)
-    : 'по запросу';
+    : item.price.knownGarmentTotal!==undefined?'Изделия '+rub(item.price.knownGarmentTotal)+'; печать по запросу':'по запросу';
   const sizelist=Object.entries(item.sizeQuantities??{}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
   const sizes=sizeMode(item)==='fixed'?'':sizelist||item.size;
   const hex=item.color.toUpperCase();

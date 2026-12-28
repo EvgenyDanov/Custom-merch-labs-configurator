@@ -5,6 +5,7 @@ import { stockColors } from '../../shared/productOptions';
 import { HttpError } from './guards';
 
 export type ThumbnailProduct=Pick<Product,'productMode'|'glbBindings'|'glbRotateY'> & {
+  options?: Product['options'];
   pieces:Pick<Piece,'id'|'name'|'glbKey'|'side'>[];
 };
 export interface ThumbnailInput {file:string;product:ThumbnailProduct;color:string}
@@ -53,6 +54,7 @@ export class CatalogThumbnails {
       file:path.join(this.uploadsDir,path.basename(p.glbUrl)),
       color,
       product:{productMode:p.productMode,glbBindings:p.glbBindings,glbRotateY:p.glbRotateY,
+        ...(p.options?.[0]?.visual?{options:[p.options[0]]}:{}),
         pieces:p.pieces.map(({id,name,glbKey,side})=>({id,name,glbKey,side}))},
     };
     this.queue.push({key,productId:p.id,version:p.version,input,resolve});

@@ -223,3 +223,81 @@ test('Кружка: фиксированный размер, цена по за�
   assert.equal(copied.pieces.length,0);
   assert.equal(b.db.getPublished(copied.id)?.pieces[0].id,pieceId);
 });
+
+test('Складские варианты объёмных изделий: цвета мешей, термохромное покрытие, цены и неизменяемые снимки',async t=>{
+  const a=await instance(t), b=await instance(t);
+  const draft=await a.json<Product>(await a.send('/api/admin/products',{name:'Кружка 330 мл',blank:true,productMode:'volume',
+    sizeMode:'fixed',printPricing:'quote',printTechnique:'Сублимация'}),201);
+  const url='/api/admin/products/'+draft.id;
+  const zoned=await a.json<Product>(await a.send(url+'/pieces',{name:'Развёртка',widthMm:200,heightMm:85}),201);
+  const pieceId=zoned.pieces[0].id;
+  const glbUrl=await a.uploadGlb(mugGlb());
+  const bindings=[{mesh:'mug_print',role:'print',pieceId},{mesh:'mug_handle',role:'static'},{mesh:'mug_body',role:'fabric'},
+    {mesh:'mug_bottom',role:'static'},{mesh:'mug_rim',role:'static'},{mesh:'mug_inner',role:'static'}];
+  const base={properties:[],colors:[{name:'Белый',hex:'#ffffff',dark:false}],rates:[100,90,80,70]};
+  const options=[
+    {...base,id:'white',name:'Белая',visual:{fixedColor:'#ffffff'}},
+    {...base,id:'blue',name:'Синяя',rates:[170,150,130,110],visual:{fixedColor:'#FFFFFF',meshColors:[
+      {meshKey:'mug_handle',color:'#113377'},{meshKey:'mug_rim',color:'#113377'},{meshKey:'mug_inner',color:'#113377'}
+    ]}},
+    {...base,id:'heat',name:'Хамелеон',rates:[250,225,200,175],visual:{fixedColor:'#ffffff',meshColors:[{meshKey:'mug_handle',color:'#151515'}],
+      heatReveal:{meshKeys:['mug_body','mug_print'],coldColor:'#1a1a1a',hotColor:'#ffffff'}}}
+  ];
+  const working=await a.json<Product>(await a.send(url,{glbUrl,glbBindings:bindings,options},'PUT'));
+  assert.equal(working.options?.[1].visual?.fixedColor,'#ffffff');
+  assert.deepEqual(working.options?.[2].visual,options[2].visual);
+  for(const visual of [
+    {fixedColor:'#zzzzzz'},
+    {meshColors:[{meshKey:'mug_handle',color:'#111111'},{meshKey:'mug_handle',color:'#222222'}]},
+    {fixedColor:'#ffffff',heatReveal:{meshKeys:[],coldColor:'#000000',hotColor:'#ffffff'}},
+    {fixedColor:'#000000',heatReveal:{meshKeys:['mug_print'],coldColor:'#222222',hotColor:'#ffffff'}},
+    {fixedColor:'#ffffff',heatReveal:{meshKeys:['mug_print'],coldColor:'#ffffff',hotColor:'#ffffff'}},
+    {fixedColor:'#ffffff',meshColors:[{meshKey:'mug_body',color:'#000000'}],heatReveal:{meshKeys:['mug_body','mug_print'],coldColor:'#000000',hotColor:'#ffffff'}},
+    {fixedColor:'#ffffff',unexpected:true}
+  ]) {
+    assert.equal((await a.send(url,{options:[{...options[0],visual}]},'PUT')).status,400);
+  }
+  for(const visual of [
+    {meshColors:[{meshKey:'unknown',color:'#111111'}]},
+    {meshColors:[{meshKey:'mug_print',color:'#111111'}]},
+    {fixedColor:'#ffffff',heatReveal:{meshKeys:['mug_body'],coldColor:'#000000',hotColor:'#ffffff'}}
+  ]) {
+    // Invalid bindings may be repaired while editing a draft; they cannot be published.
+    await a.json(await a.send(url,{options:[{...options[0],visual}]},'PUT'));
+    assert.equal((await a.send(url+'/publish',{})).status,422);
+  }
+  await a.json(await a.send(url,{options},'PUT'));
+  const published=await a.json<Product>(await a.send(url+'/publish',{}));
+  assert.equal(published.version,1);
+  assert.deepEqual(published.options?.[2].visual,options[2].visual);
+  const design={productId:draft.id,optionId:'blue',quantity:30,color:'#f01010',layers:[
+    {id:'print',pieceId,type:'text',text:'CML',cx:80,cy:40,width:35,height:20}]};
+  const saved=await a.json<PriceResponse&{project:Project}>(await a.send('/api/projects',design,'POST',false),201);
+  assert.equal(saved.project.color,'#ffffff'); // stock variant is server-authoritative
+  assert.equal(saved.project.optionId,'blue');
+  assert.equal(saved.price,null); // printing remains "price on request"
+  assert.equal(saved.knownGarmentTotal,4500);
+  const hot=await a.json<PriceResponse&{project:Project}>(await a.send('/api/projects',{...design,optionId:'heat'},'POST',false),201);
+  assert.equal(hot.knownGarmentTotal,6750);
+  assert.equal((await a.send('/api/projects',{...design,optionId:'heat',supplierColor:{paletteId:'fake'}},'POST',false)).status,400);
+  // A later catalog revision or deletion cannot change the prior composition/prices.
+  await a.json(await a.send(url,{options:[{...options[0],rates:[999,999,999,999]}]},'PUT'));
+  await a.json(await a.send(url+'/publish',{}));
+  const restored=await a.json<{product:Product;project:Project}>(await a.get('/api/projects/'+saved.project.id));
+  assert.equal(restored.product.version,1);
+  assert.deepEqual(restored.product.options?.[1].visual,working.options?.[1].visual);
+  // Catalog transfer preserves draft and published visual settings.
+  await a.json(await a.send(url,{options},'PUT'));
+  await a.json(await a.send(url+'/publish',{}));
+  const archive=await a.get('/api/admin/transfer',{headers:admin});
+  assert.equal(archive.status,200);
+  const form=new FormData();
+  form.set('file',new Blob([await archive.arrayBuffer()]),'fixture.cmlabs');
+  form.set('action','import');form.set('publish','true');
+  await b.json(await b.get('/api/admin/transfer',{method:'POST',headers:admin,body:form}));
+  const copied=b.db.listProducts()[0];
+  assert.deepEqual(copied.options?.[2].visual,options[2].visual);
+  assert.deepEqual(b.db.getPublished(copied.id)?.options?.[2].visual,options[2].visual);
+  const apparel=await a.json<Product>(await a.send('/api/admin/products',{name:'Одежда',blank:true}),201);
+  assert.equal((await a.send('/api/admin/products/'+apparel.id,{options},'PUT')).status,400);
+});

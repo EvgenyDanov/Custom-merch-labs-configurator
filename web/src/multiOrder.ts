@@ -15,7 +15,7 @@ export function multiTotalsText(totals:MultiOrderTotals):string {
 export function linePriceText(price:PriceResponse|null,quantity:number):string {
   if(!quantity)return 'Тираж не указан';
   if(!price)return 'Расчёт…';
-  if(!price.price)return 'По запросу';
+  if(!price.price)return price.knownGarmentTotal!=null?'Изделия '+rub(price.knownGarmentTotal)+' · нанесение по запросу':'По запросу';
   return price.price.garmentTotal===null?'Рассчитано '+rub(price.price.total)+' + изделия':rub(price.price.total);
 }
 function thumbnail(product:Product,reuse?:HTMLElement) {

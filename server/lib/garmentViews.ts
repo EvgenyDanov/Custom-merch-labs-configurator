@@ -3,6 +3,7 @@ import { Box3, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { glbMeshKeys, mapUv, resolveBinding } from '../../shared/glbBinding';
 import type { Product, GlbBinding } from '../../shared/types';
 import { isApparel } from '../../shared/productMode';
+import { optionVisual } from '../../shared/productOptions';
 import { glbReader } from './glbGeometry';
 
 type Texture = ReturnType<ReturnType<Canvas['getContext']>['getImageData']>;
@@ -17,8 +18,21 @@ interface Surface {
 }
 
 /** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
-export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false) {
-  return renderViews(glb,product,color,textures,thumbnail,false).map(view=>view.png);
+export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false, optionId?:string) {
+  // Каталог показывает первый складской вариант в холодном состоянии,
+  // производственный снимок — выбранный вариант в полностью проявленном.
+  const selected=optionId??(thumbnail?product.options?.[0]?.id:undefined);
+  // У объёмного варианта слегка приподнимаем оба ракурса, чтобы цвет
+  // внутренней поверхности/ободка был виден в карточке и ТЗ. Для прежних
+  // моделей и одежды остаются исходные ортографические виды.
+  if(optionVisual(product,selected)){
+    const front=renderViews(glb,product,color,textures,thumbnail,false,selected,true);
+    if(thumbnail)return front.map(view=>view.png);
+    const back=renderViews(glb,{...product,glbRotateY:((product.glbRotateY??0)+180)%360 as Product['glbRotateY']},
+      color,textures,false,false,selected,true);
+    return [...front,...back].map(view=>view.png);
+  }
+  return renderViews(glb,product,color,textures,thumbnail,false,selected).map(view=>view.png);
 }
 
 /** У названия лекала и поля side могут быть разные стороны. Выбираем вид по видимости привязанного меша. */
@@ -33,7 +47,11 @@ export function garmentSideViews(glb:Buffer, product:Product, color:string, text
   return result;
 }
 
-function renderViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>, thumbnail:boolean, trackPieces:boolean) {
+function renderViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>, thumbnail:boolean, trackPieces:boolean, optionId?:string, elevated=false) {
+  const visual=optionVisual(product,optionId);
+  const meshColors=new Map((visual?.meshColors??[]).map(entry=>[entry.meshKey,entry.color]));
+  const heatKeys=new Set(visual?.heatReveal?.meshKeys??[]);
+  const hexRgb=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
   const { json, read } = glbReader(glb);
   const keys = glbMeshKeys((json.meshes ?? []).map(m => m.name));
   const taken = new Set<string>();
@@ -90,8 +108,11 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
           u0 = Math.min(u0, uv[i]); u1 = Math.max(u1, uv[i]);
           v0 = Math.min(v0, uv[i+1]); v1 = Math.max(v1, uv[i+1]);
         }
-        const base = binding.role === 'static' ? (json.materials?.[prim.material ?? -1]?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1])
-          .map(n => Math.pow(n,1/2.2)*255) : undefined;
+        const override=visual?.heatReveal&&heatKeys.has(key)
+          ? (thumbnail?visual.heatReveal.coldColor:visual.heatReveal.hotColor) : meshColors.get(key);
+        const base=override?hexRgb(override):
+          binding.role === 'static' ? (json.materials?.[prim.material ?? -1]?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1])
+            .map(n => Math.pow(n,1/2.2)*255) : undefined;
         batch.push({ pos, normals, uv, indices, base });
       }
       const canvas = binding.role === 'print' && binding.pieceId ? textures.get(binding.pieceId) : undefined;
@@ -114,13 +135,14 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
     }
   }
   const rotation = new Matrix4().makeRotationY((product.glbRotateY ?? 0) * Math.PI / 180);
+  if(elevated) rotation.premultiply(new Matrix4().makeRotationX(Math.PI/12));
   for (const root of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(root, rotation);
   if ([...textures.keys()].some(id => !mapped.has(id))) throw new Error('В модели нет привязки для нанесения.');
   const size = bounds.getSize(new Vector3());
   if (!(size.x > 0 && size.y > 0)) throw new Error('Нет объёмной модели.');
   const k = (thumbnail ? 180 : 1200) / Math.max(size.x, size.y);
   const width = Math.ceil(size.x * k) + 8, height = Math.ceil(size.y * k) + 8;
-  const fabric = [1,3,5].map(i => parseInt(color.slice(i,i+2),16));
+  const fabric = hexRgb(visual?.fixedColor??color);
   for (const {pos} of surfaces) {
     for (let i = 0; i < pos.length; i += 3) {
       pos[i] = (pos[i] - bounds.min.x) * k + 4;
@@ -190,5 +212,5 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
     }
     return {png:canvas.toBuffer('image/png'),visible};
   }
-  return thumbnail ? [render(1)] : [render(1), render(-1)];
+  return thumbnail || elevated ? [render(1)] : [render(1), render(-1)];
 }

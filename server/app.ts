@@ -20,7 +20,7 @@ import { garmentViews } from './lib/garmentViews';
 import { CatalogThumbnails } from './lib/catalogThumbnails';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice } from '../shared/productOptions';
+import { validRow, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice, normalizedOptionVisual, optionVisualProblems, fixedOptionColor } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { SCREEN_NAME, getScreenEffectVisual, screenEffectChoices, screenEffectModes, screenEffectMergeReplacement } from '../shared/screenSettings';
 import { layerApplication, printApplicationConflict } from '../shared/printApplications';
@@ -156,8 +156,10 @@ export function createApp(opts: AppOptions) {
     const optionId = body?.optionId ?? existing?.optionId ?? product.options?.[0]?.id;
     if (optionId!==undefined && !selectedOption(product,optionId)) throw new HttpError(400,'Выберите доступный вариант изделия.');
     if (body?.supplierColor!=null && (typeof body.color!=='string' || !HEX.test(body.color))) throw new HttpError(400,'Укажите HEX выбранного цвета поставщика.');
-    const color = HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff';
-    const supplierColor = supplierPalettes.normalize(body?.supplierColor, product.id, optionId, color.toLowerCase(), existing);
+    const fixedColor=fixedOptionColor(product,optionId);
+    if(fixedColor&&body?.supplierColor!=null)throw new HttpError(400,'Цвет этого варианта задан производителем.');
+    const color = fixedColor ?? (HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff');
+    const supplierColor = fixedColor?undefined:supplierPalettes.normalize(body?.supplierColor, product.id, optionId, color.toLowerCase(), existing);
     const fixed=sizeMode(product)==='fixed';
     const size = fixed ? FIXED_SIZE : (product.sizes.find((s) => s.name === (body?.size ?? (sizeMode(product)!=='apparel'?existing?.size:undefined)))?.name ?? product.sizes[0]?.name ?? '');
     let quantity = Math.round(num(body?.quantity, 1, 100000, 1));
@@ -651,7 +653,7 @@ export function createApp(opts: AppOptions) {
     if (notify) enqueue(id);
     const order = db.getOrder(id)!;
     await deliverWebhook(order);
-    res.status(201).json({ orderId: id, price: price.price, problems: price.problems });
+    res.status(201).json({ orderId: id, price: price.price, problems: price.problems, ...(price.knownGarmentTotal!==undefined?{knownGarmentTotal:price.knownGarmentTotal}:{}) });
   });
 
   function submittedDraftResponse(orderId:number,customer:Customer) {
@@ -1075,8 +1077,11 @@ export function createApp(opts: AppOptions) {
       product.options=(b.options as NonNullable<Product['options']>).map(o=>({
         id:o.id,name:o.name.trim(),rates:o.rates,colors:sanitizeColors(o.colors),sewingMinimum:o.sewingMinimum ?? undefined,
         properties:o.properties.map(a=>({name:a.name.trim(),value:a.value.trim()})),
+        visual:normalizedOptionVisual(o.visual),
       }));
     }
+    const visualProblem=optionVisualProblems(product,false)[0];
+    if(visualProblem)throw new HttpError(400,visualProblem);
     if (b.sewingMinimum!==undefined) {
       const n=b.sewingMinimum;
       if (!validMinimum(n)) throw new HttpError(400,'Минимальный тираж пошива должен быть целым числом от 1 до 100 000.');

@@ -681,3 +681,11 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
   .view3d-indicator span { font-size:10px; }
 }
 @media(prefers-reduced-motion:reduce) { .view3d-indicator { transition:none; } }
+
+/* Optional appearance settings for existing volume-product variants. */
+.option-appearance { border:1px solid var(--line); border-radius:10px; padding:12px; min-width:0; }
+.option-appearance > summary { cursor:pointer; font-weight:600; }
+.option-appearance[open] > summary { margin-bottom:12px; }
+.option-appearance .row { flex-wrap:wrap; overflow-wrap:anywhere; }
+.option-appearance select { min-width:0; max-width:100%; flex:1 1 180px; }
+.option-heat-meshes { display:grid; gap:4px; padding:8px; border-radius:8px; border:1px solid var(--line); }

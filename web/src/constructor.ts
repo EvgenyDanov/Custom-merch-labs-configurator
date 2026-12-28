@@ -3,7 +3,7 @@ import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
-import { garmentPrice, selectedOption, sewing, stockColors, optionLabel } from '../../shared/productOptions';
+import { garmentPrice, selectedOption, sewing, stockColors, optionLabel, fixedOptionColor, optionVisual } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded, getTextFontCatalog, getTextFontEntry, refreshTextFontCatalog } from './api';
 import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, typographyFontFamily, withSupportedTypography, type TextTypography, type TypographyFontId } from '../../shared/textTypography';
@@ -481,6 +481,21 @@ function chooseEffectPreviewMode(mode:EffectPreviewMode){
   if((mode==='dark'&&!capabilities.glow)||(mode==='flashlight'&&!capabilities.reflective))return;
   applyEffectPreviewMode(mode===effectPreviewMode?'normal':mode);
   updateEffectPreviewControls();
+}
+function updateHeatPreviewControls(){
+  const configured=!!(product&&optionVisual(product,state.optionId)?.heatReveal);
+  const wrapper=document.getElementById('heat-preview-controls');
+  const cold=document.getElementById('heat-preview-cold') as HTMLButtonElement|null;
+  const hot=document.getElementById('heat-preview-hot') as HTMLButtonElement|null;
+  if(wrapper)wrapper.hidden=!configured||preview?.heatPreviewAvailable===false;
+  const isHot=!!preview?.heatPreviewHot;
+  if(cold)cold.setAttribute('aria-pressed',String(!isHot));
+  if(hot)hot.setAttribute('aria-pressed',String(isHot));
+}
+function chooseHeatPreview(hot:boolean){
+  if(!product||!optionVisual(product,state.optionId)?.heatReveal)return;
+  preview.setHeatPreview(hot,!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  updateHeatPreviewControls();
 }
 function updatePreviewEffects(){
   updateEffectPreviewControls();
@@ -1226,7 +1241,9 @@ function stepDesign(direction: -1|1) {
     editor.setActivePiece(changed.pieceId);
     editor.select(changed.id);
   }
+  preview.setOption(state.optionId);
   preview.setColor(state.color);
+  updateHeatPreviewControls();
   renderSide();
   sync();
 }
@@ -1537,7 +1554,8 @@ function orderDialog() {
       combined?multiCheckoutSummary():h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт.${sizeMode(product!)==='fixed'?'':' · '+sizeSummary()}`,
         priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
-          : 'Ориентировочно ' + rub(priceResp.price.total))),
+          : 'Ориентировочно ' + rub(priceResp.price.total)),
+        priceResp?.knownGarmentTotal!=null&&h('div',{},'Изделия без нанесения: '+rub(priceResp.knownGarmentTotal)+'. Стоимость нанесения по запросу.')),
       !combined && optionLabel(product!,state.optionId) && h('div',{class:'small-t'},optionLabel(product!,state.optionId)),
       !combined && sewing(product!,state).message && h('div',{class:'warn small-t'},sewing(product!,state).message),
       h('div', { class: 'grid2 order-required' },
@@ -1650,6 +1668,9 @@ function quantityTable(p:Product) {
         if (active) editor.setActivePiece(active);
         if (selected) editor.select(selected);
         preview.setProduct(product,true);
+        preview.setOption(state.optionId);
+        preview.setColor(state.color);
+        updateHeatPreviewControls();
         for (const [name,b] of buttons) b.setAttribute('aria-pressed',String(name===state.size));
         sync();
         redrawRulers();
@@ -1681,8 +1702,14 @@ function optionSection(p:Product) {
       if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
       state.optionId=id;
       state.supplierColor=undefined;
+      const fixed=fixedOptionColor(p,id);
+      if(fixed)state.color=fixed;
+      preview.setOption(id);
+      editor.setColor(state.color);
+      preview.setColor(state.color);
+      updateHeatPreviewControls();
       rememberDesign();
-      // Оттенок остаётся частью макета. Склад и условия пересчитываем по новому варианту.
+      // У обычных вариантов оттенок остаётся частью макета; склад и условия пересчитываются.
       renderSide();
       schedulePrice();
     });
@@ -1750,12 +1777,13 @@ function renderSide() {
   side.replaceChildren();
   if (!product) return;
   const p = product;
+  const fixed=fixedOptionColor(p,state.optionId);
 
   side.append(
     h('header',{},brand),
     section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
-    section('Цвет изделия',
+    fixed ? section('Цвет изделия',h('div',{class:'row'},h('span',{class:'sw',style:{background:optionVisual(p,state.optionId)?.heatReveal?.coldColor??fixed},'aria-hidden':'true'}),h('span',{class:'small-t'},optionVisual(p,state.optionId)?.heatReveal?'Термохромное покрытие · цвет задан вариантом':stockColors(p,state.optionId)[0]?.name??'Цвет задан вариантом'))) : section('Цвет изделия',
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
         h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderTechnique();renderProps();renderActions(); schedulePrice(); } })),
@@ -2159,7 +2187,8 @@ function renderPrice() {
       for(const group of r.screenGroups??[])card.append(h('div',{class:'screen-quote-group'},h('b',{},group.label),
         h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),priceGroupInkDetails(group,r)));
     } else if (product && printPricingMode(product)==='quote' && !r.problems.length) {
-      card.append(h('strong',{},'Стоимость по запросу'),
+      card.append(h('strong',{},r.knownGarmentTotal!=null?'Изделия без нанесения':'Стоимость по запросу'),
+        ...(r.knownGarmentTotal!=null?[h('div',{class:'total'},rub(r.knownGarmentTotal))]:[]),
         h('div',{class:'muted small-t'},state.technique+' · '+state.quantity+' шт.'),
         h('div',{class:'muted small-t'},'Отправьте макет, менеджер рассчитает итоговую стоимость.'));
     } else {
@@ -2211,6 +2240,8 @@ function setProduct(p: Product, s: State, save=true) {
     if(state.optionId!==optionId)state.supplierColor=undefined;
     state.optionId=optionId;
   }
+  const fixed=fixedOptionColor(p,state.optionId);
+  if(fixed){state.color=fixed;state.supplierColor=undefined;}
   if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
   if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
@@ -2230,6 +2261,9 @@ function setProduct(p: Product, s: State, save=true) {
   editor.setColor(state.color);
   editor.setLayers(state.layers);
   preview.setProduct(product);
+  preview.setOption(state.optionId);
+  preview.setHeatPreview(false,false);
+  updateHeatPreviewControls();
   const apparel=isApparel(product);
   $('face-front').textContent=apparel?'Перед':'Спереди';
   $('face-back').textContent=apparel?'Спина':'Сзади';
@@ -2258,6 +2292,7 @@ async function boot() {
   editor = new Editor2D($('host2d'));
   preview = new Preview3D($('host3d'), true);
   preview.onEffectPreviewUnavailable=()=>{effectPreviewMode='normal';updateEffectPreviewControls();};
+  preview.onHeatPreviewUnavailable=()=>{updateHeatPreviewControls();toast('Не удалось показать эффект нагрева. Макет и цена не изменились.',true);};
   preview.setLighting(lightingConfig);
   editor.setSafeZoneSettings(safeZoneConfig);
   preview.setSafeMargin(safeZoneConfig.safeMarginMm);
@@ -2384,6 +2419,12 @@ async function boot() {
       h('button',{class:'small chip',type:'button',hidden:true,id:'effect-dark-mode','aria-pressed':'false',title:'Предпросмотр люминофора в темноте',onclick:()=>chooseEffectPreviewMode('dark')},'Темнота'),
       h('button',{class:'small chip',type:'button',hidden:true,id:'effect-flashlight-mode','aria-pressed':'false',title:'Направить свет на светоотражающий принт',onclick:()=>chooseEffectPreviewMode('flashlight')},'Фонарик')),
     h('p',{class:'effect-preview-hint',id:'effect-preview-hint',hidden:true,role:'status'})));
+
+  $('pane3d').append(h('div',{class:'effect-preview-controls',hidden:true,id:'heat-preview-controls'},
+    h('div',{class:'effect-preview-toolbar',role:'group','aria-label':'Термохромное покрытие'},
+      h('button',{class:'small chip',type:'button',id:'heat-preview-cold','aria-pressed':'true',onclick:()=>chooseHeatPreview(false)},'Холодная'),
+      h('button',{class:'small chip',type:'button',id:'heat-preview-hot','aria-pressed':'false',onclick:()=>chooseHeatPreview(true)},'♨ Налить кипяток')),
+    h('p',{class:'effect-preview-hint'},'Демонстрация нагрева · не меняет макет и стоимость.')));
 
   // переключатель 2D/3D на телефоне
   const tabs = $('tabs-m');

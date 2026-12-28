@@ -107,6 +107,11 @@ function validateGenericGeometry(buffer:Buffer, product:Product):string[] {
       }
     }
     const issues:string[]=[];
+    const visualKeys=new Set((product.options??[]).flatMap(o=>[
+      ...(o.visual?.meshColors??[]).map(c=>c.meshKey),...(o.visual?.heatReveal?.meshKeys??[])
+    ]));
+    for(const key of visualKeys)if(!reachable.has(keys.indexOf(key)))
+      issues.push(`Меш варианта «${key}» отсутствует в основной сцене GLB.`);
     const verified=new Map<string,boolean>();
     const componentBytes:Record<number,number>={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
     const accessorFits=(accessor:NonNullable<typeof json.accessors>[number],n:number)=>{

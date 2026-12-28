@@ -1,11 +1,11 @@
 import type { DtfGroupPlan, Pricing, PriceLine, PriceResponse, Product, Project } from './types';
 import { isDarkColor, printColorCount } from './colors';
-import { garmentPrice } from './productOptions';
+import { garmentPrice, selectedOption } from './productOptions';
 import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
 import { DTF_NAME, initialRates, qtySteps, tier, validRates, validGarments } from './dtf';
 import { planDtfGroups, planQuoteGroups } from './dtfGrouping';
-import { printPricingMode, sizeMode } from './productMode';
+import { printPricingMode, productMode, sizeMode } from './productMode';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -52,7 +52,13 @@ function calculate(input: {project:Project; product:Product; pricing:Pricing}, r
     }
     if(!dtfGroups.length && !problems.length) problems.push('В макете нет принтов внутри зоны нанесения.');
     if(dtfGroups.length) warnings.push('Стоимость нанесения уточнит менеджер.');
-    return {price:null,problems,warnings,dtfGroups};
+    // У складских вариантов объёмного изделия может быть известна стоимость
+    // самого изделия, даже когда нанесение пока рассчитывает менеджер. Не
+    // превращаем её в полный price и не меняем историю обычных изделий.
+    const blank=productMode(product)==='volume'&&selectedOption(product,project.optionId)
+      ? garmentPrice(product,project,project.quantity,pricing) : null;
+    return {price:null,problems,warnings,dtfGroups,
+      ...(blank!==null&&project.quantity>0?{knownGarmentTotal:rub2(blank*project.quantity)}:{})};
   }
   const dtf = project.technique === DTF_NAME;
   if(!rowIsSized && sizeMode(product)==='dimensions' && !project.sizeQuantities)

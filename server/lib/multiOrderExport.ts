@@ -8,7 +8,7 @@ import JSZip from 'jszip';
 import type { MultiOrderLine, MultiOrderSnapshot, Pricing } from '../../shared/types';
 import type { TypographyFontId } from '../../shared/textTypography';
 import { MAX_ORDER_DRAFT_ITEMS } from '../../shared/multiOrder';
-import { optionLabel } from '../../shared/productOptions';
+import { optionLabel, optionVisual } from '../../shared/productOptions';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { variants } from '../../shared/sizing';
 import { combinedPrintPlans,hasMixedPrintPlans,snapshotTechniqueLabel } from '../../shared/printPlanLabels';
@@ -59,7 +59,9 @@ export function multiOrderFolder(index:number,name:string) {
 }
 function itemCost(line:MultiOrderLine) {
   const result=line.price.price;
-  if (!result) return {main:'По запросу',sub:''};
+  if (!result) return line.price.knownGarmentTotal!==undefined
+    ? {main:'Изделия '+rub(line.price.knownGarmentTotal),sub:'Печать по запросу'}
+    : {main:'По запросу',sub:''};
   return result.garmentTotal===null ? {main:rub(result.total),sub:'Изделие по запросу'} : {main:rub(result.total),sub:''};
 }
 function itemDetail(line:MultiOrderLine) {
@@ -173,7 +175,8 @@ async function createPreview(opts:MultiOrderExportOptions) {
     const x=32+(index%cols)*(tileW+16),y=100+Math.floor(index/cols)*(tileH+16);
     ctx.fillStyle='#ffffff';ctx.fillRect(x,y,tileW,tileH);
     ctx.fillStyle='#19212e';ctx.font='bold 23px "DejaVu Sans"';
-    ctx.fillText(number(index+1)+' · '+line.product.name,x+13,y+30,tileW-26);
+    ctx.fillText(number(index+1)+' · '+line.product.name+
+      (optionVisual(line.product,line.project.optionId)?' · '+(line.product.options?.find(o=>o.id===line.project.optionId)?.name??''):''),x+13,y+30,tileW-26);
     ctx.fillStyle='#526071';ctx.font='19px "DejaVu Sans"';
     ctx.fillText(line.project.quantity+' шт. · '+itemCost(line).main+
       (hasMixedPrintPlans(line.price)?' · '+snapshotTechniqueLabel(line.project,line.price):''),x+13,y+57,tileW-26);
@@ -327,6 +330,7 @@ async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
       productName:line.product.name,projectId:line.project.id,quantity:line.project.quantity,
       size:line.project.size,sizeQuantities:line.project.sizeQuantities,color:line.project.color,
       supplierColor:line.project.supplierColor,optionId:line.project.optionId,technique:snapshotTechniqueLabel(line.project,line.price),
+      ...(optionVisual(line.product,line.project.optionId)?{optionLabel:optionLabel(line.product,line.project.optionId),optionVisual:optionVisual(line.product,line.project.optionId)}:{}),
       price:line.price,techcard:folder+'/techcard.pdf',pages:{from:startPage,to:endPage}});
   }
   const pdf=Buffer.from(await document.save());
