@@ -13,6 +13,7 @@ import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
 import { StudioLighting } from './studioLighting';
+import { shouldReverseClothWinding, reverseClothIndex } from './clothWinding';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
 import './screenEffectPreview.css';
 import { PreviewFlashlight } from './previewFlashlight';
@@ -371,6 +372,7 @@ export class Preview3D {
 
       const taken = new Set<string>();
       const infos: MeshInfo[] = [];
+      const roles:Array<{key:string;meshes:THREE.Mesh[];info:MeshInfo;piece:Product['pieces'][number]|undefined;uvBox:{minU:number;maxU:number;minV:number;maxV:number}}> = [];
       for (const [key, unit] of units) {
         const mats = unit.meshes.flatMap((m) => (Array.isArray(m.material) ? m.material : [m.material]));
         const matName = mats[0]?.name ?? '';
@@ -402,8 +404,12 @@ export class Preview3D {
         }
         infos.push(info);
         this.unitMeshes.set(key, unit.meshes);
-        this.applyRole(key, unit.meshes, info, piece, { minU, maxU, minV, maxV });
+        roles.push({key,meshes:unit.meshes,info,piece,uvBox:{ minU, maxU, minV, maxV }});
       }
+
+      model.updateMatrixWorld(true);
+      const reverseWinding=isApparel(product)&&shouldReverseClothWinding(roles.filter(r=>r.info.binding.role==='print'||r.info.binding.role==='fabric').map(r=>r.meshes));
+      for(const r of roles)this.applyRole(r.key,r.meshes,r.info,r.piece,r.uvBox,reverseWinding);
 
       const bound = new Set(infos.filter((i) => i.binding.role === 'print' && this.printZones.some((z) => z.key === i.key)).map((i) => i.binding.pieceId));
       const missingPieces = product.pieces.filter((p) => p.printable !== false && !bound.has(p.id)).map((p) => p.name);
@@ -455,7 +461,7 @@ export class Preview3D {
   }
 
   /** Применяет роль к мешу glTF (всем его примитивам): печать, цвет ткани, без изменений или скрыть. */
-  private applyRole(key: string, meshes: THREE.Mesh[], info: MeshInfo, piece: Product['pieces'][number] | undefined, uvBox: { minU: number; maxU: number; minV: number; maxV: number }) {
+  private applyRole(key: string, meshes: THREE.Mesh[], info: MeshInfo, piece: Product['pieces'][number] | undefined, uvBox: { minU: number; maxU: number; minV: number; maxV: number },reverseWinding=false) {
     const role: MeshRole = info.binding.role === 'print' && (!piece || !info.hasUv) ? 'fabric' : info.binding.role;
     for (const m of meshes) {
       m.castShadow = true;
@@ -499,7 +505,10 @@ export class Preview3D {
       this.fabricMats.push(mat);
       if (info.hasUv) this.textileMaps.set(key,new TextileMap(mat));
       this.garmentMats.push(mat);
-      for (const m of meshes) m.material = mat;
+      for (const m of meshes) {
+        if(reverseWinding){const geom=m.geometry.clone();reverseClothIndex(geom);m.geometry=geom;}
+        m.material = mat;
+      }
 
       return;
     }
@@ -522,6 +531,7 @@ export class Preview3D {
       }
       const geom = m.geometry.clone();
       geom.setAttribute('uv', dstAttr);
+      if(reverseWinding)reverseClothIndex(geom);
       m.geometry = geom;
     }
     // Нормали и цветовой атлас CLO содержат контуры всех деталей в исходных UV; на растянутой развёртке они
