@@ -23,7 +23,8 @@ const base='http://127.0.0.1:'+server.address().port;
 const send=async(url,body,method='POST',admin=false)=>{const res=await fetch(base+url,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});const obj=await res.json();assert.ok(res.ok,JSON.stringify(obj));return obj;};
 let browser;
 try{
- const colors=['#ff0000','#00ff00','#0000ff'];
+ const sharedWhite=process.env.SCREEN_PREVIEW_SHARED_WHITE==='1';
+ const colors=['#ff0000','#00ff00',sharedWhite?'#ffffff':'#0000ff'];
  const settings=defaultScreenSettings();settings.enabled=true;settings.book=colors.map((hex,i)=>({name:'Test '+i,hex}));await send('/api/admin/screen-printing',{settings},'PUT',true);
  const t0=new Date().toISOString(),glb=path.join(root,'examples','test-tshirt-clo.glb'),model='price-highlight-fixture.glb';
  fs.copyFileSync(glb,path.join(ctx.db.uploadsDir,model));
@@ -42,6 +43,7 @@ try{
  const project=await send('/api/projects',design),pid=project.project.id;
  assert.ok(project.price,JSON.stringify(project));assert.deepEqual(project.screenGroups.map(g=>g.layerIndices),[[0,1]]);
  assert.equal(project.dtfGroups.length,1);
+ assert.equal(project.screenGroups[0].forms,sharedWhite?3:4);
  browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
  const page=await browser.newPage({viewport:{width:1500,height:950}}),errors=[],requests=[];
  page.on('pageerror',err=>errors.push(err.message));page.on('request',req=>{if(['POST','PUT'].includes(req.method())&&/\/api\/(?:price|projects|screen-printing\/palette|order-drafts)/.test(req.url()))requests.push(req.url());});
@@ -68,7 +70,19 @@ try{
  assert.deepEqual(hover.samples[2],clean.samples[2]);assert.equal(hover.selected,clean.selected);assert.equal(hover.layers,clean.layers);
  await page.waitForTimeout(2200);assert.deepEqual((await read()).two,[0,1],'hover persists while pointer remains on the row');
  const under=page.locator('.screen-ink-row').filter({hasText:'Белая подложка'}).first();
- assert.equal(await under.getAttribute('data-price-ink'),null);await under.hover();assert.deepEqual((await read()).samples,clean.samples);
+ if(sharedWhite){
+   assert.equal(await under.getAttribute('data-price-ink'),'#ffffff');
+   assert.equal(await page.locator('[data-price-ink="#ffffff"]').count(),1);
+   await under.hover();const whiteHover=await read();
+   for(let i=0;i<2;i++)for(const view of ['two','three']){
+     assert.deepEqual(whiteHover.samples[i][view].slice(0,2),clean.samples[i][view].slice(0,2));
+     assert.notDeepEqual(whiteHover.samples[i][view][2],clean.samples[i][view][2]);
+   }
+   assert.deepEqual(whiteHover.samples[2],clean.samples[2]);
+   await page.mouse.move(750,300);assert.deepEqual((await read()).samples,clean.samples);
+ }else{
+   assert.equal(await under.getAttribute('data-price-ink'),null);await under.hover();assert.deepEqual((await read()).samples,clean.samples);
+ }
  await row.focus();hover=await read();assert.deepEqual(hover.two,[0,1]);assert.deepEqual(hover.three,[0,1]);
  await row.evaluate(el=>el.blur());assert.deepEqual((await read()).samples,clean.samples);
  await row.hover();await page.mouse.move(750,300);assert.deepEqual((await read()).samples,clean.samples);
@@ -81,5 +95,5 @@ try{
  await stale.evaluate(el=>el.dispatchEvent(new PointerEvent('pointerenter')));
  assert.deepEqual((await read()).two,[]);assert.deepEqual((await read()).three,[]);
  await page.locator('[data-price-ink="#ff0000"]').waitFor({timeout:15000});
- assert.deepEqual(errors,[]);console.log('PASS price row hover/focus: real CLO 2D and 3D source RGB, both merged prints only, unrelated selected DTF/source bytes unchanged, underbase inert, no pricing/saving, leave/blur and stale row clear.');
+ assert.deepEqual(errors,[]);console.log('PASS price row hover/focus: real CLO 2D and 3D source RGB, both merged prints only, unrelated selected DTF/source bytes unchanged, underbase correctly scoped, no pricing/saving, leave/blur and stale row clear.');
 } finally {await browser?.close();await new Promise(r=>server.close(r));ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});}

@@ -33,8 +33,8 @@ async function instance(t:import('node:test').TestContext){
   const p:Product={id:randomUUID(),name:'Тестовое изделие',status:'draft',version:0,patternId:'',createdAt:t0,updatedAt:t0,productMode:'flat',sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:'dtf',printMarginMm:5,screenPrinting:{enabled:true},
     pieces:[{id:piece,name:'Печать',side:'front',glbKey:'front',width:320,height:300,contour:[[0,0],[320,0],[320,300],[0,300]]}],sizes:[{name:FIXED_SIZE,scale:1}],colors:[{name:'Белый',hex:'#ffffff',dark:false}],fabric:ctx.db.getPricing().fabrics[0].name,techniques:[DTF_NAME],garmentRates:[100,90,80,70]};
   ctx.db.insertProduct(p);const product=ctx.db.publishProduct(p,t0);
-  async function upload(fills:string[]){
-    const canvas=createCanvas(fills.length*30,40),c=canvas.getContext('2d');fills.forEach((hex,i)=>{c.fillStyle=hex;c.fillRect(i*30,0,30,40);});
+  async function upload(fills:string[],separated=false){
+    const canvas=createCanvas(fills.length*30,40),c=canvas.getContext('2d');fills.forEach((hex,i)=>{c.fillStyle=hex;c.fillRect(i*30,0,separated?24:30,40);});
     const form=new FormData();form.set('file',new Blob([new Uint8Array(canvas.toBuffer('image/png'))],{type:'image/png'}),'scoped.png');
     return (await json<{file:string}>(await req('/api/uploads',{method:'POST',body:form}))).file;
   }
@@ -126,4 +126,26 @@ test('Один вариант фольги на изделие: свои вар�
   const order=await a.json(await a.send('/api/order-drafts/'+d.id+'/order',{...contact,revision:d.revision,safeMargins:{[line1]:5,[line2]:5}}),201);
   const snap=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(snap&&'kind' in snap);assert.deepEqual(snap.items.map(item=>item.price.screenGroups?.[0].effectOperations?.[0].effectId),['foil','copper-transfer']);
   assert.deepEqual(a.db.getStoredOrderSnapshot(order.orderId),snap);
+});
+
+test('Shared white underbase: live quotes, palette, masks and saved order use one physical form',async t=>{
+  const a=await instance(t);a.settings.book.push({name:'White',hex:'#ffffff'});await a.save();
+  const white='#ffffff',layer=a.layer(await a.upload([white,...colors.slice(0,5)],true));
+  for(const fabric of ['#191919','#ffffff','#405a80']){
+    const q=await a.json<PriceResponse>(await a.send('/api/price',a.design([layer],100,fabric)));
+    assert.ok(q.price,JSON.stringify(q));const g=q.screenGroups![0];
+    assert.equal(g.forms,6);assert.equal(g.formLimit,undefined);assert.equal(g.analysis?.inks.length,6);
+    assert.equal(g.analysis?.inks.filter(i=>i.role==='underbase').length,fabric===white?0:1);
+    if(fabric!==white)assert.equal(g.analysis?.inks[0].whiteArtwork?.sourceHex,white);
+  }
+  const pure=a.layer(await a.upload([white]));
+  const q=await a.json<PriceResponse>(await a.send('/api/price',a.design([pure])));
+  assert.ok(q.price);assert.equal(q.screenGroups![0].forms,1);
+  const overlay={...pure,application:{...pure.application,colorEffects:[{effectId:'gel',mode:'overlay' as const,colors:[white]}]}};
+  const saved=await a.json<{project:Project}&PriceResponse>(await a.send('/api/projects',a.design([overlay])),201);
+  assert.ok(saved.price,JSON.stringify(saved));assert.equal(saved.screenGroups![0].forms,2);
+  assert.deepEqual(saved.screenGroups![0].effectOperations?.[0].colors,[white]);
+  const order=await a.json(await a.send('/api/projects/'+saved.project.id+'/order',contact),201);
+  const frozen=a.db.getStoredOrderSnapshot(order.orderId);assert.ok(frozen&&'project' in frozen);
+  assert.equal(frozen.price.screenGroups?.[0].analysis?.inks[0].whiteArtwork?.sourceHex,white);
 });

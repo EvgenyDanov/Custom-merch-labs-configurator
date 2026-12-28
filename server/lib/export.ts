@@ -6,6 +6,7 @@ import { isApparel, printPricingMode } from '../../shared/productMode';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { createTechCard } from './techCard';
+import {screenInkColors} from '../../shared/screenColorEffects';
 import {buildScreenEffectRegions,type ScreenEffectRegion} from './screenEffectRegions';
 import { garmentSideViews, garmentViews } from './garmentViews';
 import { orderPreview } from './orderPreview';
@@ -508,14 +509,14 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     const key=printKey(g,layerKey,scale,crop);
     const shared=files.get(key);
     if (shared && !texture) {
-      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{}),...(mixed&&plan?{mixedPlan:plan}:{}),...(screen?{screen,palette:screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[]}: {})});
+      prints.push({...shared,x:g.x0*scale,y:g.y0*scale,label:g.label,...(plan?{format:plan.format}:{}),...(mixed&&plan?{mixedPlan:plan}:{}),...(screen?{screen,palette:screenInkColors(screen.analysis).map(ink=>ink.sourceHex)}: {})});
       if (shared.emptyAfterCrop) warnings.push(`Размер ${project.size}: «${shared.name}» полностью скрыт безопасной зоной, проверьте размещение до печати.`);
       continue;
     }
     const pf = await renderPrint(g, layerKey, scale, uploadsDir, imgCache, warnings, texture, pdfOnly, opts.registerCustomFont,crop,plan,forceClip||printPricingMode(product)==='quote'||!!screen);
     if(screen){
       pf.screen=screen;
-      pf.palette=screen.analysis?.inks.filter(ink=>ink.role==='ink').map(ink=>ink.sourceHex)??[];
+      pf.palette=screenInkColors(screen.analysis).map(ink=>ink.sourceHex);
     }
     if(mixed&&plan)pf.mixedPlan=plan;
     pf.name=shared?.name ?? String(files.size+1).padStart(2,'0')+'_'+(mixed?(screen?'screen_':'dtf_'):'')+pf.name;

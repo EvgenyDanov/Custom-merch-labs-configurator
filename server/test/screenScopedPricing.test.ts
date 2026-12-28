@@ -192,3 +192,20 @@ test('Флюр на всём принте заменяет только хром
  const invalid=planScopedScreenEffects(s,'plastisol',[],[effect('fluorescent','replace','#808080')],pal);
  assert.equal(invalid.ok,false);
 });
+
+test('shared white is selectable but replacement retains the necessary base; additive white uses its own plate when needed',()=>{
+  const white='#ffffff',combined={...base,whiteArtwork:{sourceHex:white,coverage:35}};
+  const a:ScreenAnalysis={status:'ok',inks:[combined,ink(red)]};
+  for(const [choice,forms,added,removed] of [
+    [effect('foil','replace',white),3,1,0],
+    [effect('foil','replace',white,red),2,1,1],
+    [effect('gel','overlay',white),3,1,0],
+    [effect('puff','modify',white),3,1,0],
+    [effect('puff','modify',red),2,0,0]
+  ] as const){
+    const p=planScopedScreenEffects(settings(),'plastisol',[],[choice],a);assert.ok(p.ok);
+    assert.equal(p.plan.formBreakdown.total,forms);assert.equal(p.plan.effectOperations[0].formsAdded,added);assert.equal(p.plan.effectOperations[0].formsRemoved,removed);
+  }
+  const only=planScopedScreenEffects(settings(),'plastisol',[],[effect('puff','modify',white)],{status:'ok',inks:[combined]});
+  assert.ok(only.ok);assert.equal(only.plan.formBreakdown.total,1);
+});

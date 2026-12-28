@@ -7,6 +7,7 @@ import type { Piece, PriceResponse, Product, Project } from '../../shared/types'
 import { isApparel, productMode, sizeMode } from '../../shared/productMode';
 import { hexToRgb } from '../../shared/colors';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
+import {screenInkColors} from '../../shared/screenColorEffects';
 import {screenTonalRoleLabel} from '../../shared/screenTonalLabels';
 import {snapshotTechniqueLabel,screenGroupTechniqueLabel,hasMixedPrintPlans} from '../../shared/printPlanLabels';
 import {DTF_NAME} from '../../shared/dtf';
@@ -601,8 +602,8 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           if(top+rowHeight>540){nextPage();header(true);}
           if(i%2===0)rect(pg,M,top,W-2*M,rowHeight,pale);
           const base=paint.role==='underbase';
-          if(!base)pg.drawRectangle({x:M+10,y:H-top-18,width:13,height:13,color:hexColor(paint.sourceHex),borderColor:line,borderWidth:.5});
-          text(pg,base?'—':paint.sourceHex,M+30,top+15,10,ink,146);
+          if(!base||paint.whiteArtwork)pg.drawRectangle({x:M+10,y:H-top-18,width:13,height:13,color:hexColor(paint.sourceHex),borderColor:line,borderWidth:.5});
+          text(pg,base?(paint.whiteArtwork?.sourceHex??'—'):paint.sourceHex,M+30,top+15,10,ink,146);
           pg.drawRectangle({x:M+194,y:H-top-18,width:13,height:13,color:hexColor(paint.hex),borderColor:line,borderWidth:.5});
           const role=screenTonalRoleLabel(paint.tonalRole);
           const replaced=!base&&g.effectOperations?.some(op=>op.mode==='replace'&&op.colors.includes(paint.sourceHex.toLowerCase()));
@@ -621,7 +622,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           top+=22;
           for(const [operationIndex,op] of g.effectOperations.entries()){
             const region=file.effectRegions?.find(r=>r.operationIndex===operationIndex);
-            const selected=op.colors.map(hex=>{const paint=rows.find(p=>p.role==='ink'&&p.sourceHex.toLowerCase()===hex.toLowerCase());return hex+(paint?.name?' ('+paint.name+')':'');});
+            const selected=op.colors.map(hex=>{const paint=screenInkColors(g.analysis).find(p=>p.sourceHex.toLowerCase()===hex.toLowerCase());return hex+(paint?.name?' ('+paint.name+')':'');});
             const label=op.name+' · '+modes[op.mode];
             const counts=['Форм: +'+op.formsAdded+' / −'+op.formsRemoved,op.extraForms?'доп. формы: '+op.extraForms:'',op.merged?'общая форма вместо нескольких цветов':''].filter(Boolean).join(' · ');
             const lines=wrap([label+' · '+counts,'Цветовые области: '+selected.join(', '),region?.note].filter(Boolean).join(String.fromCharCode(10)),W-2*M-108,9);

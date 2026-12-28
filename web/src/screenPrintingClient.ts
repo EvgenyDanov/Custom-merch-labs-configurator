@@ -344,15 +344,19 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
   for(const ink of a.inks){
     const under=ink.role==='underbase';
     const replacement=!under?group.effectOperations?.find(op=>op.mode==='replace'&&op.colors.includes(ink.sourceHex.toLowerCase())):undefined;
-    const bindings=under?undefined:highlight?.(ink);
+    const visibleWhite=under&&ink.whiteArtwork?screenInkColors(a).find(i=>i.sourceHex===ink.whiteArtwork!.sourceHex):undefined;
+    const bindings=highlight&&(visibleWhite||!under)?highlight(visibleWhite??ink):undefined;
+    const hoverHex=visibleWhite?.sourceHex??ink.sourceHex;
     const row=h('div',{class:'screen-ink-row'+(bindings?' screen-ink-row--highlight':''),
-      ...(bindings?{tabIndex:0,role:'group','aria-label':`Подсветить исходный цвет ${ink.sourceHex.toUpperCase()}`,'data-price-ink':ink.sourceHex.toLowerCase(),
+      ...(bindings?{tabIndex:0,role:'group','aria-label':`Подсветить исходный цвет ${hoverHex.toUpperCase()}`,'data-price-ink':hoverHex.toLowerCase(),
         onpointerenter:(event:Event)=>bindings.enter(event.currentTarget as HTMLElement),onpointerleave:(event:Event)=>bindings.leave(event.currentTarget as HTMLElement),
         onfocus:(event:Event)=>bindings.enter(event.currentTarget as HTMLElement),onblur:(event:Event)=>bindings.leave(event.currentTarget as HTMLElement)}:{})},
       h('div',{class:'screen-ink-colors'},under?null:swatch(ink.sourceHex,'Исходный оттенок '+ink.sourceHex),
         under||replacement?null:h('span',{class:'muted','aria-hidden':'true'},'→'),replacement?null:swatch(ink.hex,'Образец краски '+ink.hex)),
       h('div',{class:'screen-ink-label'},h('strong',{},under?(ink.name||'Белая подложка'):replacement?'Исходный цвет '+ink.sourceHex.toUpperCase():ink.name||'Смесевая краска'),
         replacement?h('span',{class:'muted small-t'},'Заменяется эффектом «'+replacement.name+'»'):null,
+        visibleWhite?h('span',{class:'muted small-t'},'Белые области принта · одна форма'):null,
+        visibleWhite&&group.effectOperations?.some(op=>op.mode==='replace'&&op.colors.includes(visibleWhite.sourceHex))?h('span',{class:'muted small-t'},'Белые области заменяются эффектом; подложка сохраняется'):null,
         !under&&ink.tonalRole?h('span',{class:'muted small-t'},screenTonalRoleLabel(ink.tonalRole)):null,
         !under&&!replacement&&h('span',{class:'muted small-t'},`${ink.sourceHex.toUpperCase()} → ${ink.hex.toUpperCase()}`)),
       !under&&!replacement&&ink.matchPercent!=null&&h('span',{class:'screen-match',title:ink.deltaE==null?'Приблизительная оценка совпадения':`Оценка совпадения по ΔE: ${fmt(ink.deltaE)}`},`${fmt(ink.matchPercent)}%`));

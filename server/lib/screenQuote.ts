@@ -15,7 +15,7 @@ import { SCREEN_NAME, defaultScreenSettings, parseScreenSettings, effectCompatib
 import { planScreenGroups, calcScreenOrder, type ScreenGroupPlanning, type ScreenGroupPlan, screenFitsEquipment, screenFormat, MIXED_APPLICATION_OVERLAP, mixedDtfPrice } from '../../shared/screenPricing';
 import { hasScreenLayers, isScreenLayer, layerApplication, printApplicationConflict } from '../../shared/printApplications';
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
-import { normalizedColorEffects, type ScreenLayerPalette } from '../../shared/screenColorEffects';
+import { normalizedColorEffects, screenInkColors, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
 
 export const SCREEN_SETTINGS_KEY='screen-printing-v1';
@@ -124,7 +124,7 @@ export function screenPrintsPresent(product:Product,project:Project,price:PriceR
       const a=layerApplication(row.project,layer);
       if(!layer.visible||a.technique!=='screen'||!a.colorEffects?.length)continue;
       const proof=groups.find(g=>g.layerIndices.length===1&&g.layerIndices[0]===index);
-      if(!proof||proof.hasVisibleArtwork!==true||!proof.effectOperations?.length||!proof.analysis?.inks.some(ink=>ink.role==='ink'))
+      if(!proof||proof.hasVisibleArtwork!==true||!proof.effectOperations?.length||!screenInkColors(proof.analysis).length)
         throw new HttpError(422,'Не удалось подтвердить области выбранных спецэффектов. Проверьте принт и повторите расчёт.'+sizeLabel);
     }
     // New individual choices cannot quietly omit an entirely blank screen

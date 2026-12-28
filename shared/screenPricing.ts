@@ -306,6 +306,7 @@ export function planScopedScreenEffects(settings:ScreenPrintingSettings,technolo
   const conflict=scopedEffectCompatibility(settings,technology,legacyIds,resolved);
   if(conflict)return {ok:false,reason:conflict};
   const original=analysis.inks.length,underbase=analysis.inks.filter(ink=>ink.role==='underbase').length;
+  const sharedWhite=analysis.inks.find(ink=>ink.role==='underbase'&&ink.whiteArtwork)?.whiteArtwork?.sourceHex.toLowerCase();
   const effects:ScreenEffectOperation[]=[];
   let replaced=0,replacement=0,overlay=0;
   let extra=[...new Set(legacyIds)].reduce((sum,id)=>sum+(screenEffectChoice(settings,id)?.extraForms??0),0);
@@ -314,9 +315,17 @@ export function planScopedScreenEffects(settings:ScreenPrintingSettings,technolo
     if(!choice)return {ok:false,reason:`Спецэффект «${selection.effectId}» недоступен.`};
     const colors=selection.colors!;
     const removed=selection.mode==='replace'?analysis.inks.filter(ink=>ink.role!=='underbase'&&colors.includes(ink.sourceHex.toLowerCase())).length:0;
-    const merged=selection.mode==='replace'&&screenEffectMergeReplacement(choice)&&removed>1;
-    const added=selection.mode==='overlay'?1:selection.mode==='replace'?(merged?1:removed):0;
+    // The shared white plate cannot disappear when only its exposed white
+    // region is replaced: it is still needed under the other inks.
+    const targetsWhite=sharedWhite!==undefined&&colors.includes(sharedWhite);
+    const targets=removed+(selection.mode==='replace'&&targetsWhite?1:0);
+    const merged=selection.mode==='replace'&&screenEffectMergeReplacement(choice)&&targets>1;
+    // A selective additive on white must not also change the underbase of
+    // other colors. A white-only print can modify its single white plate.
+    const modifyWhite=selection.mode==='modify'&&targetsWhite&&original>underbase?1:0;
+    const added=selection.mode==='overlay'?1:selection.mode==='replace'?(merged?1:targets):modifyWhite;
     replaced+=removed;replacement+=selection.mode==='replace'?added:0;overlay+=selection.mode==='overlay'?added:0;
+    extra+=modifyWhite;
     extra+=choice.extraForms;
     effects.push({effectId:choice.id,name:choice.name,mode:selection.mode,colors,formsAdded:added,formsRemoved:removed,extraForms:choice.extraForms,merged});
   }
@@ -492,7 +501,7 @@ export function calcScreenOrder(items:readonly ScreenOrderInput[],pricing:Pricin
       // серверного рендера с точными физическими габаритами и clipping.
       // Технология, набор красок, ткань и эффекты также обязаны совпадать.
       const key=g.designKey?JSON.stringify([g.designKey,Math.round(g.widthMm*UNIT),Math.round(g.heightMm*UNIT),check.format.id,
-        project.color.toLowerCase(),g.technology,[...g.effects].sort(),inks.map(i=>[i.role,i.name,i.hex,i.sourceHex]),scopePlan?.effectOperations]):
+        project.color.toLowerCase(),g.technology,[...g.effects].sort(),inks.map(i=>[i.role,i.name,i.hex,i.sourceHex,i.whiteArtwork?.sourceHex]),scopePlan?.effectOperations]):
         JSON.stringify(['unique',item.input.id,index]);
       const entry={item,group:g,index,multiplier:screenHoodie(product)?settings.hoodieMultiplier:1,forms,scopePlan};
       const existing=runs.get(key);if(existing)existing.push(entry);else runs.set(key,[entry]);

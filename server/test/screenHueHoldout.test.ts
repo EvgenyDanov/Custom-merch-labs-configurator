@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
-import {analyzeScreenRgba, screenDeltaE2000, screenRgbToLab, type ScreenAnalysis, type ScreenAnalysisOptions, type ScreenInkSample} from '../../shared/screenAnalysis';
+import {analyzeScreenRgba,screenSourceInks, screenDeltaE2000, screenRgbToLab, type ScreenAnalysis, type ScreenAnalysisOptions, type ScreenInkSample} from '../../shared/screenAnalysis';
 
 type RGB=readonly [number,number,number];
 type Pixel=readonly [number,number,number,number];
@@ -28,7 +28,7 @@ const book:ScreenInkSample[]=[];
 for(let h=0;h<360;h+=15)for(const [s,v] of [[.85,.9],[.75,.48],[.35,.95],[.42,.65]])book.push({name:`TEST ${h}/${s}/${v}`,hex:hex(hsv(h,s,v))});
 for(const v of [0,20,45,75,105,145,185,225,255])book.push({name:`TEST gray ${v}`,hex:hex([v,v,v])});
 const opts:ScreenAnalysisOptions={fabricHex:'#171717',technology:'plastisol',maxForms:9,book};
-const ink=(a:ScreenAnalysis)=>a.inks.filter(x=>x.role==='ink');
+const ink=(a:ScreenAnalysis)=>screenSourceInks(a.inks);
 const nearHue=(a:ScreenAnalysis,h:number,tol=24)=>ink(a).some(i=>{const c=rgb(i.sourceHex),max=Math.max(...c),min=Math.min(...c);return max-min>=23&&hueDelta(hue(c),h)<=tol;});
 const neutral=(a:ScreenAnalysis)=>ink(a).some(i=>{const c=rgb(i.sourceHex);return Math.max(...c)-Math.min(...c)<=17;});
 const nearest=(a:ScreenAnalysis,c:RGB)=>Math.min(...ink(a).map(i=>screenDeltaE2000(screenRgbToLab(c),screenRgbToLab(rgb(i.sourceHex)))));
@@ -105,7 +105,7 @@ test('holdout: opaque matching black fabric remains explicit or requires review;
     assert.ok(nearest(a,[0,0,0])<=6,`opaque black is a real ink candidate: ${brief(a)}`);
     if(a.status==='ok'){
       assert.match(a.reason??'',/(фон|ч[её]рн|непрозрач)/i,`matching opaque backdrop assumption should be explicit: ${brief(a)}`);
-      assert.ok(nearest(a,[255,255,255])<=4,`explicit white highlight must be separate: ${brief(a)}`);
+      assert.ok(nearest(a,[255,255,255])<=4,`explicit white highlight must remain selectable: ${brief(a)}`);
     }
   }
 });

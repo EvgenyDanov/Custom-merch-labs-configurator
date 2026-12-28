@@ -1,5 +1,5 @@
 import {fluorescentWeight} from './fluorescentPreview';
-import { screenDeltaE2000, screenRgbToLab, type ScreenAnalysis, type ScreenInk } from './screenAnalysis';
+import { screenDeltaE2000, screenRgbToLab,screenSourceInks, type ScreenAnalysis, type ScreenInk } from './screenAnalysis';
 
 /** A selection is attached to the original ink, never to its nearest Pantone:
  * two independent source colors can legitimately have the same catalog match. */
@@ -51,8 +51,8 @@ export function normalizedColorEffects(choices: readonly ScreenColorEffect[] | u
  * elsewhere: a zero-rounded tiny opaque accent must not be discarded. */
 function visibleInks(inks: readonly ScreenInk[]): ScreenInk[] {
   const seen=new Set<string>(),result:ScreenInk[]=[];
-  for(const ink of inks) {
-    if(ink.role!=='ink'||!validKey(ink.sourceHex))continue;
+  for(const ink of screenSourceInks(inks)) {
+    if(!validKey(ink.sourceHex))continue;
     const sourceHex=ink.sourceHex.toLowerCase();
     if(seen.has(sourceHex))continue;
     seen.add(sourceHex);

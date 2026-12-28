@@ -1,9 +1,9 @@
-import {screenDeltaE2000,screenRgbToLab,type ScreenAnalysis,type ScreenInk} from './screenAnalysis';
+import {screenDeltaE2000,screenRgbToLab,screenSourceInks,type ScreenAnalysis,type ScreenInk} from './screenAnalysis';
 
 type RGB=[number,number,number];
 const rgb=(hex:string):RGB=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)) as RGB;
 const lab=(i:ScreenInk)=>screenRgbToLab(rgb(i.sourceHex));
-const pigment=(a:ScreenAnalysis)=>a.inks.filter(x=>x.role==='ink');
+const pigment=(a:ScreenAnalysis)=>screenSourceInks(a.inks);
 const difference=(a:ScreenInk,b:ScreenInk)=>screenDeltaE2000(lab(a),lab(b));
 const chroma=(l:readonly number[])=>Math.hypot(l[1],l[2]);
 /** A second sampling geometry can turn interpolation noise into different RGB values.
@@ -12,6 +12,7 @@ export function screenSamplesAgree(a:ScreenAnalysis,b:ScreenAnalysis):boolean {
   if(a.status!=='ok'||b.status!=='ok'||a.inks.length!==b.inks.length||a.inks.length>12||
      a.inks.filter(x=>x.role==='underbase').length!==b.inks.filter(x=>x.role==='underbase').length)return false;
   const left=pigment(a),right=pigment(b);
+  if(left.length!==right.length)return false;
   const options=left.map(l=>right.flatMap((r,i)=>{
     const roleMatch=!!l.tonalRole&&l.tonalRole===r.tonalRole;
     const d=difference(l,r);

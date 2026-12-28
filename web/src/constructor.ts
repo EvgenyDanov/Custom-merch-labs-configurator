@@ -868,7 +868,7 @@ function screenScopedEffectsBlock(layer:Layer,screen:Extract<ResolvedPrintApplic
         return card;
       })));
     if(resolvedDraft?.missing.length)scope.append(h('p',{class:'warn small-t'},'Некоторые ранее выбранные цвета не обнаружены. Выберите область заново.'));
-    scope.append(h('p',{class:'muted small-t'},palette?.analysis.status==='manual'?'Цвета предварительные; пригодность расчёта проверяется по каждой форме. Подложка не выбирается.':'Исходный цвет и подобранный образец. Подложка не является самостоятельной цветовой областью.'));
+    scope.append(h('p',{class:'muted small-t'},palette?.analysis.status==='manual'?'Цвета предварительные; пригодность расчёта проверяется по каждой форме. Выбираются только видимые цвета, включая белый цвет рисунка.':'Исходный цвет и подобранный образец. Техническая подложка отдельно не выбирается.'));
   }else if(palette||paletteFailures.has(paletteKey(layer))){
     scope.append(h('p',{class:'muted small-t'},palette?'Цветовые области не определены. Можно применить эффект ко всему принту.':'Не удалось получить цветовые области. Можно применить эффект ко всему принту.'));
     if(!palette)scope.append(h('button',{type:'button',class:'small',onclick:()=>{ensureScreenPalette(layer,true);redraw();}},'Повторить анализ'));

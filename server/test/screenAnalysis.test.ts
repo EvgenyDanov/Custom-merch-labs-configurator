@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {
-  analyzeScreenRgba, MAX_SCREEN_ANALYSIS_PIXELS, screenDeltaE2000, screenMatchPercent, screenRgbToLab,
+  analyzeScreenRgba, screenSourceInks, MAX_SCREEN_ANALYSIS_PIXELS, screenDeltaE2000, screenMatchPercent, screenRgbToLab,
   type ScreenAnalysisOptions, type ScreenInkSample,
 } from '../../shared/screenAnalysis';
 
@@ -21,7 +21,7 @@ function raster(w:number,h:number,pixel:(x:number,y:number)=>Pixel){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++)rgba.set(pixel(x,y),(y*w+x)*4);
   return rgba;
 }
-const colors=(a:ReturnType<typeof analyzeScreenRgba>)=>a.inks.filter(x=>x.role==='ink').map(i=>i.sourceHex).sort();
+const colors=(a:ReturnType<typeof analyzeScreenRgba>)=>screenSourceInks(a.inks).map(i=>i.sourceHex).sort();
 const red:Pixel=[255,0,0,255],blue:Pixel=[0,0,255,255];
 const run=(w:number,h:number,fn:(x:number,y:number)=>Pixel,options:Partial<ScreenAnalysisOptions>={})=>analyzeScreenRgba(raster(w,h,fn),w,h,{...opts,...options});
 
@@ -45,10 +45,14 @@ test('continuous alpha for a red logo does not create extra shades and hidden co
   assert.equal(a.inks[0].coverage,100);assert.equal(a.inks[0].matchPercent,100);
   const empty=run(32,32,()=>[123,40,255,0]);assert.equal(empty.status,'empty');assert.deepEqual(empty.inks,[]);
 });
-test('explicit colored fabric always has one additional white plastisol base; top white is distinct',()=>{
+test('white artwork shares the plastisol underbase on colored cloth, remains an independent ink on white cloth',()=>{
   const a=run(64,64,x=>x<32?red:[255,255,255,255],{fabricHex:'#050506'});
   assert.equal(a.status,'ok');assert.deepEqual(colors(a),['#ff0000','#ffffff']);
-  assert.equal(a.inks.length,3);assert.equal(a.inks[0].role,'underbase');
+  assert.equal(a.inks.length,2);assert.equal(a.inks[0].role,'underbase');
+  assert.deepEqual(a.inks[0].whiteArtwork,{sourceHex:'#ffffff',coverage:50});
+  const white=run(64,64,x=>x<32?red:[255,255,255,255]);
+  assert.equal(white.status,'ok');assert.equal(white.inks.length,2);assert.ok(white.inks.every(i=>i.role==='ink'));
+  assert.deepEqual(colors(white),colors(a));
   assert.equal(a.inks[0].deltaE,null);assert.equal(a.inks[0].matchPercent,null);
   assert.equal(run(32,32,()=>red,{fabricHex:'#fefefe',maxForms:1}).status,'manual');
 });
@@ -104,7 +108,7 @@ test('book absence and nonwhite water are manual; poor or duplicated nearest mat
   const duplicate=run(32,32,x=>x<16?red:blue,{book:[{name:'Only one',hex:'#00ff00'}]});
   assert.equal(duplicate.status,'ok');assert.equal(duplicate.inks.length,2);assert.match(duplicate.reason!,/Разные исходные оттенки/);
   const c=run(32,32,()=>red,{technology:'water',fabricHex:'#121212'});assert.equal(c.status,'manual');assert.equal(c.inks.length,1);assert.match(c.reason!,/образца/);
-  const d=run(32,32,()=>[255,255,255,255]);assert.equal(d.status,'manual');assert.deepEqual(colors(d),['#ffffff']);assert.match(d.reason!,/совпадает с цветом ткани/);
+  const d=run(32,32,()=>[255,255,255,255]);assert.equal(d.status,'ok');assert.deepEqual(colors(d),['#ffffff']);
 });
 test('reject malformed raster/options and oversized inputs without analyzing or throwing',()=>{
   assert.equal(analyzeScreenRgba(new Uint8Array(4),2,2,opts).status,'manual');
@@ -205,7 +209,8 @@ test('general two-ink JPEG sweep: rounded corners, narrow wedges and holes acros
       pairs++;
       assert.notEqual(result.status,'empty',`${a}/${b} quality ${quality}`);
       if(result.status==='ok'){
-        assert.equal(result.inks.length,3,`${a}/${b} quality ${quality}: ${JSON.stringify(result.inks)}`);
+        assert.equal(result.inks.length,a==='#ffffff'||b==='#ffffff'?2:3,`${a}/${b} quality ${quality}: ${JSON.stringify(result.inks)}`);
+        assert.equal(screenSourceInks(result.inks).length,2);
         assert.equal(result.inks.filter(x=>x.role==='underbase').length,1);accepted++;
       }
     }
@@ -224,7 +229,8 @@ test('тональный нейтральный растр отделяет св
   assert.equal(a.status,'ok');assert.equal(a.mode,'tonal');
   assert.equal(a.inks[0].role,'underbase');assert.match(a.inks[0].name,/светлые полутона/);
   assert.ok(a.inks.some(i=>i.tonalRole==='neutral'));
-  assert.ok(a.inks.some(i=>i.sourceHex==='#ffffff'&&i.role==='ink'&&!i.tonalRole));
+  assert.ok(a.inks[0].whiteArtwork?.sourceHex==='#ffffff');
+  assert.ok(screenSourceInks(a.inks).some(i=>i.sourceHex==='#ffffff'&&!i.tonalRole));
   assert.ok(a.inks.some(i=>i.sourceHex==='#a0a0a0'&&i.role==='ink'&&!i.tonalRole));
 });
 test('чисто хроматическая тоновая краска не переименовывает обычную белую подложку',()=>{
@@ -323,7 +329,7 @@ test('резерв независимых плашек сохраняется и
   const palette:Pixel[]=[[20,20,20,255],[62,119,155,255],[231,211,22,255],[190,48,57,255],[53,178,89,255],[160,48,176,255],[255,255,255,255],[117,117,117,255]];
   const a=run(256,64,(x)=>palette[Math.floor(x/32)],{fabricHex:'#191919',maxForms:6,book:palette.map((p,i)=>({name:'source '+i,hex:'#'+p.slice(0,3).map(v=>v.toString(16).padStart(2,'0')).join('')}))});
   assert.equal(a.status,'manual');assert.equal(a.mode,undefined);assert.equal(a.evidence?.modeledCoverage,0);assert.equal(a.evidence?.independentSpots.length,8);
-  assert.equal(a.inks.length,9);assert.equal(a.resampleEligible,false);
+  assert.equal(a.inks.length,8);assert.equal(screenSourceInks(a.inks).length,8);assert.equal(a.resampleEligible,false);
 });
 
 
@@ -331,4 +337,26 @@ test('множество независимых плашек ограничив�
   const colors:Pixel[]=Array.from({length:64},(_,i)=>[(i%4)*64+24,(Math.floor(i/4)%4)*64+24,Math.floor(i/16)*64+24,255]);
   const a=run(160,160,(x,y)=>colors[Math.floor(y/20)*8+Math.floor(x/20)],{fabricHex:'#191919',maxForms:6});
   assert.equal(a.status,'manual');assert.equal(a.evidence?.independentSpots.length,32);assert.ok(a.inks.length<=33);assert.equal(a.resampleEligible,false);assert.match(a.reason!,/более 32 самостоятельных/);
+});
+
+test('white plus five independent colors fits six physical forms on both fabrics; cream and pale gray stay distinct',()=>{
+  const palette:Pixel[]=[[255,255,255,255],[240,232,210,255],[220,220,220,255],red,blue,[0,180,60,255]];
+  for(const fabricHex of ['#ffffff','#191919','#405a80']){
+    const a=run(192,96,x=>palette[Math.floor(x/32)],{fabricHex,maxForms:6});
+    assert.equal(a.status,'ok',JSON.stringify(a));assert.equal(a.inks.length,6);
+    assert.equal(screenSourceInks(a.inks).length,6);
+    assert.ok(colors(a).includes('#f0e8d2'));assert.ok(colors(a).includes('#dcdcdc'));
+    const limited=run(192,96,x=>palette[Math.floor(x/32)],{fabricHex,maxForms:5});
+    assert.equal(limited.status,'manual');assert.ok(limited.reviewCodes?.includes('form-limit'));
+  }
+  for(const white of [[255,255,255,255],[253,254,253,255]] as Pixel[]){
+    const a=run(32,32,()=>white,{fabricHex:'#191919',maxForms:1});
+    assert.equal(a.status,'ok',JSON.stringify(a));assert.equal(a.inks.length,1);assert.equal(a.inks[0].whiteArtwork?.coverage,100);
+  }
+  for(const near of [[245,245,245,255],[253,249,230,255]] as Pixel[]){
+    const a=run(64,64,x=>x<32?red:near,{fabricHex:'#191919'});
+    assert.equal(a.inks.length,3);assert.equal(a.inks[0].whiteArtwork,undefined);
+  }
+  const discharge=run(64,64,x=>x<32?red:[255,255,255,255],{fabricHex:'#191919',technology:'discharge'});
+  assert.equal(discharge.inks.length,2);assert.ok(discharge.inks.every(i=>i.role==='ink'));
 });

@@ -137,3 +137,10 @@ test('Цветовые эффекты: белый конец однокрасо�
   assert.equal(white(255,255,255),'#fafafa');
   assert.equal(createScreenColorCoverage(actual)(255,255,255,'#fafafa'),1);
 });
+
+test('source mask of shared white highlights artwork only, never the entire base or transparent margins',()=>{
+  const data=Uint8ClampedArray.from([255,255,255,255,255,0,0,255,255,255,255,0,255,255,255,128]);
+  const a=analyzeScreenRgba(data,4,1,{fabricHex:'#191919',technology:'plastisol',maxForms:2,book:[{name:'Red',hex:'#ff0000'}]});
+  assert.equal(a.inks.length,2);assert.deepEqual(screenInkColors(a).map(i=>i.sourceHex).sort(),['#ff0000','#ffffff']);
+  assert.deepEqual([...screenColorMask(data,a.inks,['#ffffff'])],[255,0,0,128]);
+});

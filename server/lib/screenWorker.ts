@@ -48,7 +48,8 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   // This never changes the render/export or overrides a fabrication constraint,
   // missing book, ambiguous fabric choice, or independent hue evidence.
   if(visible&&analysis.resampleEligible&&job.options.technology==='plastisol'&&
-    (analysis.evidence?.independentSpots.length??0)+analysis.inks.filter(i=>i.role==='underbase').length<=job.options.maxForms&&
+    // resampleEligible already checks the physical independent-spot floor,
+    // including the shared white form.
     job.project.layers.some(l=>l.type==='image'&&Math.max(l.srcWidthPx??0,l.srcHeightPx??0)>512)){
     const high=await sample(1024,true);
     const hi=analyzeScreenRgba(high.rgba,high.width,high.height,job.options);

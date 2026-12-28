@@ -13,6 +13,9 @@ export type ScreenInk = {
   coverage:number;
   /** Optional role in a preliminary tonal plan, not an actual production mask. */
   tonalRole?:'neutral'|'black'|'main'|'shadow';
+  /** Visible white artwork printed by the same physical white underbase.
+   * Coverage here describes only the original white region, not the base. */
+  whiteArtwork?:{sourceHex:string;coverage:number};
 };
 export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid')[];resampleEligible?:boolean};
 export interface ScreenAnalysisOptions {
@@ -65,6 +68,17 @@ export const screenMatchPercent=(deltaE:number):number=>Math.round(Math.max(0,10
 
 type Bin={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;id:number};
 type Cluster={rgb:RGB;lab:Lab;weight:number;core:number;maxAlpha:number;anchorWeight:number;anchorCore:number;tonalRole?:ScreenInk['tonalRole']};
+/** Conservative neutral white tolerance for resampled/JPEG artwork. Cream,
+ * pale gray and tinted whites remain separate physical inks. */
+const isArtworkWhite=(rgb:RGB)=>Math.min(...rgb)>=248&&Math.max(...rgb)-Math.min(...rgb)<=4;
+/** Physical forms and source regions are distinct: a shared white screen
+ * contributes one visible source anchor without a second physical row. */
+export function screenSourceInks(inks:readonly ScreenInk[]):ScreenInk[]{
+  return inks.flatMap(ink=>ink.role==='ink'?[ink]:ink.whiteArtwork?[{
+    role:'ink' as const,sourceHex:ink.whiteArtwork.sourceHex,hex:ink.hex,
+    name:'Белая краска (подложка)',deltaE:null,matchPercent:null,coverage:ink.whiteArtwork.coverage,
+  }]:[]);
+}
 const dist2=(a:RGB,b:RGB)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;
 const chordDistance=(p:RGB,a:RGB,b:RGB)=>{
   const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],d=x*x+y*y+z*z;
@@ -1099,7 +1113,14 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   // More independently coherent spots than the available physical forms
   // are not a sampling ambiguity and must never be rescued by a different
   // raster whose sampling accidentally loses them.
-  const independentOverLimit=!!context?.overflow||(evidence?.independentSpots.length??0)+(!white&&options.technology==='plastisol'?1:0)>options.maxForms;
+  const hasBase=!white&&options.technology==='plastisol';
+  // Merge only the brightest independently detected neutral white. Do not
+  // collapse multiple intentionally different near-white swatches.
+  const sharedWhite=hasBase?clusters.filter(c=>!c.tonalRole&&isArtworkWhite(c.rgb))
+    .sort((a,b)=>brightness(b.rgb)-brightness(a.rgb)||b.weight-a.weight)[0]:undefined;
+  const sharedWhiteHex=sharedWhite?rgbHex(sharedWhite.rgb):undefined;
+  const protectedWhite=sharedWhiteHex!==undefined&&evidence?.independentSpots.includes(sharedWhiteHex)?1:0;
+  const independentOverLimit=!!context?.overflow||(evidence?.independentSpots.length??0)+(hasBase?1:0)-protectedWhite>options.maxForms;
   const issues:string[]=[];
   const reviewCodes:NonNullable<ScreenAnalysis['reviewCodes']>=[];
   const issue=(code:NonNullable<ScreenAnalysis['reviewCodes']>[number],text:string)=>{reviewCodes.push(code);issues.push(text);};
@@ -1126,9 +1147,12 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   }
   if(!samples.length||invalid)issue('book',!samples.length?'Книга печатных красок не настроена.':'В книге красок есть недопустимые или повторяющиеся образцы.');
   const inks:ScreenInk[]=[];
-  if(!white&&options.technology==='plastisol')inks.push({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',name:tonal?.lightHighlights?'Белая подложка и светлые полутона':'Белая подложка',deltaE:null,matchPercent:null,coverage:100});
+  if(hasBase)inks.push({role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',
+    name:sharedWhite?(tonal?.lightHighlights?'Белая подложка, белый цвет и светлые полутона':'Белая подложка и белый цвет'):tonal?.lightHighlights?'Белая подложка и светлые полутона':'Белая подложка',
+    deltaE:null,matchPercent:null,coverage:100,...(sharedWhite?{whiteArtwork:{sourceHex:sharedWhiteHex!,coverage:roundCoverage(sharedWhite.weight,total)}}:{})});
   const used=new Set<string>();
   for(const c of clusters){
+    if(c===sharedWhite)continue;
     const sourceHex=rgbHex(c.rgb), sourceLab=nativeLab?screenRgbToLabD50(c.rgb):c.lab;let nearest:typeof samples[number]|undefined,delta=Infinity;
     for(const sample of samples){
       const d=screenDeltaE2000(sourceLab,sample.lab);
@@ -1140,7 +1164,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
       used.add(nearest.name);
     }
     const countedMatte=!!evidence?.opaqueDarkMatte&&retained.some(s=>s.matte&&rgbHex(s.rgb)===sourceHex);
-    if(sourceHex===fabric&&!countedMatte&&!c.tonalRole&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issue('fabric','Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
+    if(sourceHex===fabric&&!(white&&isArtworkWhite(c.rgb))&&!countedMatte&&!c.tonalRole&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issue('fabric','Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
     inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total),...(c.tonalRole?{tonalRole:c.tonalRole}:{})});
   }
   if(inks.length>options.maxForms)issue('form-limit',`Предварительно выделено ${inks.length} ${complex?'или более ':''}кандидатов на формы, лимит оборудования — ${options.maxForms}. Число красок требует согласования.`);
@@ -1154,10 +1178,10 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
  * as explicit guards when accepting an alternative estimate. */
 export function analyzeScreenRgba(rgba:Uint8Array|Uint8ClampedArray,width:number,height:number,options:ScreenAnalysisOptions):ScreenAnalysis {
   const base=analyzeScreenRgbaImpl(rgba,width,height,options);
-  const inks=base.inks.filter(i=>i.role==='ink');
+  const inks=screenSourceInks(base.inks);
   const exact=base.evidence?.independentSpots??[];
   if(inks.length<(base.mode==='tonal'?4:5)||exact.length>=inks.length||!inks.some(i=>i.coverage>=8)||inks.length<8&&base.mode!=='tonal'&&inks.filter(i=>i.coverage<1).length<2)return base;
-  const alternative=analyzeScreenRgbaImpl(rgba,width,height,options,true),next=alternative.inks.filter(i=>i.role==='ink');
+  const alternative=analyzeScreenRgbaImpl(rgba,width,height,options,true),next=screenSourceInks(alternative.inks);
   if(next.length===0||alternative.mode==='tonal'||(alternative.evidence?.modeledCoverage??0)<95)return base;
   const lab=(s:string)=>screenRgbToLab(rgbFromHex(s));
   const nextLabs=next.map(i=>lab(i.sourceHex));

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCanvas} from '@napi-rs/canvas';
-import {analyzeScreenRgba,screenDeltaE2000,screenRgbToLab,type ScreenAnalysis} from '../../shared/screenAnalysis';
+import {analyzeScreenRgba,screenSourceInks,screenDeltaE2000,screenRgbToLab,type ScreenAnalysis} from '../../shared/screenAnalysis';
 
 const rgb=(s:string)=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)) as [number,number,number];
 const palettes=[
@@ -31,7 +31,7 @@ function graphic(palette:readonly string[],level:number,side:number,outline:bool
   return {d:dc.getImageData(0,0,dest.width,dest.height).data,w:dest.width,h:dest.height};
 }
 function evaluate(palette:readonly string[],level:number,side:number,outline:boolean,accent?:string){const {d,w,h}=graphic(palette,level,side,outline,accent),source=d.slice();const expected=accent?[...palette,accent]:[...palette];const a=analyzeScreenRgba(d,w,h,{fabricHex:'#191919',technology:'plastisol',maxForms:12,book:expected.map((hex,i)=>({name:`Synthetic ${i}`,hex}))});assert.deepEqual(d,source);return a;}
-function check(a:ScreenAnalysis,expected:readonly string[]){const inks=a.inks.filter(x=>x.role==='ink'),used=new Set<string>();assert.notEqual(a.status,'empty',JSON.stringify(a));
+function check(a:ScreenAnalysis,expected:readonly string[]){const inks=screenSourceInks(a.inks),used=new Set<string>();assert.notEqual(a.status,'empty',JSON.stringify(a));
   for(const hex of expected){const target=screenRgbToLab(rgb(hex));const best=inks.map(i=>({hex:i.sourceHex,d:screenDeltaE2000(target,screenRgbToLab(rgb(i.sourceHex)))})).sort((a,b)=>a.d-b.d)[0];assert.ok(best&&best.d<=7&&!used.has(best.hex),`${hex}: ${JSON.stringify(a)}`);used.add(best.hex);}
   assert.ok(inks.length<=expected.length+3,JSON.stringify(a));assert.equal(a.inks.filter(x=>x.role==='underbase').length,1);return inks.length;}
 

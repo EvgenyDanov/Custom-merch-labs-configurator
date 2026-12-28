@@ -440,3 +440,31 @@ test('scoped finish production references preserve clipped source artwork and fr
   assert.deepEqual(await multiZip.file(folder+'/'+inner.groups[0].effectRegions[0].file)!.async('nodebuffer'),redMask);
   assert.match(await allText(multi.pdf),/Спецэффекты по областям/);
 });
+
+test('shared white is one row in PDF and ZIP, original white art remains selectable in reference masks',async t=>{
+  const {opts,group}=fixture(t);
+  const c=createCanvas(200,200),ctx=c.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,200,200);
+  fs.writeFileSync(path.join(opts.uploadsDir,green),c.toBuffer('image/png'));
+  const proxy=await renderScreenProxy(opts.product,opts.project,group,opts.uploadsDir,undefined,256);
+  const {analyzeScreenRgba}=await import('../../shared/screenAnalysis');
+  group.analysis=analyzeScreenRgba(proxy.rgba,proxy.width,proxy.height,{fabricHex:'#000000',technology:'plastisol',maxForms:6,book:[{name:'Red',hex:'#ff0000'}]});
+  assert.equal(group.analysis.inks.length,2,JSON.stringify(group.analysis));
+  assert.equal(group.analysis.inks[0].whiteArtwork?.sourceHex,'#ffffff');
+  group.forms=2;
+  const result=await buildExport(opts),zip=await JSZip.loadAsync(result.zip),pdf=await allText(result.pdf);
+  assert.match(pdf,/Белая подложка и белый цвет/);assert.match(pdf,/Форм: 2/);
+  const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
+  assert.deepEqual(manifest.groups[0].group.analysis,group.analysis);
+  assert.deepEqual(await pngPixels(result.prints[0].png,[[.9,.2],[.19,.28],[.5,.87]]),[[255,0,0,255],[255,255,255,255],[0,0,0,0]]);
+  assert.ok(result.prints[0].palette?.includes('#ffffff'));
+  const {planScopedScreenEffects}=await import('../../shared/screenPricing');
+  const {defaultScreenSettings}=await import('../../shared/screenSettings');
+  const s=defaultScreenSettings();s.effects.forEach(e=>{e.autoQuote=true;e.extraForms=0;});
+  const scope=planScopedScreenEffects(s,'plastisol',[],[{effectId:'gel',mode:'overlay',colors:['#ffffff']}],group.analysis);
+  assert.ok(scope.ok);group.effectOperations=scope.plan.effectOperations;group.formBreakdown=scope.plan.formBreakdown;group.forms=3;
+  const scoped=await buildExport(opts),z=await JSZip.loadAsync(scoped.zip);
+  const m=JSON.parse(await z.file('screen-printing.json')!.async('string'));
+  const reference=m.groups[0].effectRegions[0];
+  const pic=await z.file(reference.file)!.async('nodebuffer');
+  assert.deepEqual(await pngPixels(pic,[[.9,.2],[.19,.28],[.5,.87]]),[[0,0,0,0],[0,0,0,255],[0,0,0,0]]);
+});
