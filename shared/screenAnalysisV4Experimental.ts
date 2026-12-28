@@ -20,7 +20,7 @@ import type { V2Rgb,V2Regions } from './screenV2Regions';
 export type V4Decision='baseline'|'density-certified'|'overprint-certified'|'candidate-certified'|'high-res-certified'|'alternative-reference'|'photo-retained'|'conflict';
 export interface V4Trial { method:string; sourceRgb:V2Rgb[]; accepted:boolean; reason:string; modeledCoverage?:number;p95?:number; diagnostics?:unknown }
 export interface V4Diagnostic {analysis:ScreenAnalysis;decision:V4Decision;baseline:ScreenAnalysis;trials:V4Trial[];reason:string;}
-export interface V4ExperimentalOptions {comparisonSamples?:readonly V4ComparisonSample[];maxModelTrials?:number;maxModelWork?:number}
+export interface V4ExperimentalOptions {comparisonSamples?:readonly V4ComparisonSample[];maxModelTrials?:number;maxModelWork?:number;/** Optional limited pilot: only positive alpha-family and native supplement paths. Never a production default. */densityAndNativeOnly?:boolean}
 const hex=(rgb:V2Rgb)=>'#'+rgb.map(x=>Math.round(x).toString(16).padStart(2,'0')).join('');
 const rgb=(s:string):V2Rgb=>[parseInt(s.slice(1,3),16),parseInt(s.slice(3,5),16),parseInt(s.slice(5,7),16)];
 const signature=(a:ScreenAnalysis)=>screenSourceInks(a.inks).map(x=>x.sourceHex.toLowerCase()).sort().join(',');
@@ -174,6 +174,7 @@ export function diagnoseScreenRgbaV4Experimental(data:Uint8Array|Uint8ClampedArr
  const supplied=Array.isArray(options.comparisonSamples)?options.comparisonSamples.slice(0,2).map((s,i)=>({...s,name:`source-${i}-${Math.max(s.width,s.height)}`})):[];
  const reg=supplied.length&&oldPalette.length?discoverV4HighResSupplements(data,w,h,supplied,oldPalette):undefined;
  const registered=supplied.filter(s=>checkV4HighResRegistration(data,w,h,s).accepted);
+ if(options.densityAndNativeOnly&&!reg?.supplements.length)return fallback('baseline','Ограниченный эксперимент: проверены плотность и нативные опоры; остальные исследовательские гипотезы не используются.',trials);
  const proposals=discoverV4CandidateHypotheses(data,w,h,r,{sourcePalette:oldPalette,comparisonSamples:registered});
  if(reg?.supplements.length)trials.push({method:'high-resolution-anchor',sourceRgb:[...oldPalette,...reg.supplements.map(s=>s.rgb)],accepted:false,reason:'Сохранить новые геометрически обоснованные опоры для альтернативного исследования; число форм не утверждено.',diagnostics:reg});
  const edge=reg?proposeV4ComparativeEdgePalette(proposals,reg,baseline,Math.max(w,h)):undefined;
@@ -214,4 +215,11 @@ export function analyzeScreenRgbaV4Experimental(data:Uint8Array|Uint8ClampedArra
 export function diagnoseScreenRgbaV4Registered(sample:V4ComparisonSample,o:ScreenAnalysisOptions,options:Omit<V4ExperimentalOptions,'comparisonSamples'>={}):V4Diagnostic{
  const side=Math.min(512,Math.max(sample.width,sample.height)),p=createV4RegisteredPrimary(sample,side);if(!p){const a:ScreenAnalysis={status:'manual',inks:[],formCountsUnconfirmed:true,reviewCodes:['invalid']};return {analysis:a,baseline:a,decision:'baseline',trials:[],reason:'Невозможно зарегистрировать исходный прокси.'};}
  return diagnoseScreenRgbaV4Experimental(p.data,p.width,p.height,o,{...options,comparisonSamples:Math.max(sample.width,sample.height)>side?[sample]:[]});
+}
+
+/** Limited experimental pilot prioritizes the two positively tested classes
+ * (alpha-linked source structure and native-only protected detail) and
+ * unchanged V2 fallback, avoiding expensive unproved model exploration. */
+export function diagnoseScreenRgbaV4LeanExperimental(data:Uint8Array|Uint8ClampedArray,w:number,h:number,o:ScreenAnalysisOptions,options:Omit<V4ExperimentalOptions,'densityAndNativeOnly'>={}):V4Diagnostic{
+ return diagnoseScreenRgbaV4Experimental(data,w,h,o,{...options,densityAndNativeOnly:true});
 }

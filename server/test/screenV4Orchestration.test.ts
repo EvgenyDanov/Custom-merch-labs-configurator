@@ -24,3 +24,7 @@ test('Raw V4 alpha-family can reconcile a coarser partial V3 decomposition with 
 test('Raw family can correct an unconfirmed lower-than-true reference count without capping to earlier estimate',()=>{
  const data=new Uint8ClampedArray(256*256*4),colors=[[204,83,49],[27,78,188]],levels=[255,225,199,171,141,100];for(let y=0;y<256;y++)for(let x=0;x<256;x++){const a=levels[(Math.floor(x/2)+2*Math.floor(y/2))%6],c=colors[Math.floor(x*2/256)],t=1-.56*(1-a/255);data.set([...c.map(v=>Math.round(t*v)),a],4*(y*256+x));}const a=diagnoseScreenRgbaV4Experimental(data,256,256,{...blindOptions,fabricHex:'#ffffff'});assert.equal(a.analysis.inks.length,2);assert.ok(!a.analysis.formCountsUnconfirmed);assert.equal(a.decision,'density-certified');
 });
+test('Limited pilot keeps positively certified density and the exact previous fallback for ordinary unsupported work',async()=>{
+ const {diagnoseScreenRgbaV4LeanExperimental}=await import('../../shared/screenAnalysisV4Experimental');const data=density(256,4),o={...blindOptions,fabricHex:'#ffffff'};const a=diagnoseScreenRgbaV4Experimental(data,256,256,o),b=diagnoseScreenRgbaV4LeanExperimental(data,256,256,o);assert.deepEqual(a.analysis,b.analysis);
+ const ordinary=new Uint8ClampedArray(128*128*4);for(let y=0;y<128;y++)for(let x=0;x<128;x++)ordinary.set([Math.round(140+x*.3),40,30,255],4*(y*128+x));const c=diagnoseScreenRgbaV4LeanExperimental(ordinary,128,128,o);assert.ok(c.analysis.inks.length);if(c.decision==='baseline')assert.deepEqual(c.baseline,c.analysis);
+});

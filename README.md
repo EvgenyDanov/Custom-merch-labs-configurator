@@ -235,3 +235,7 @@ CLO_GLB="$PWD/examples/test-tshirt-clo.glb" npm test
 ### Экспериментальное цветоделение v2
 
 См. [архитектуру и контрольные проверки](docs/SCREEN-SEPARATION-V2.md). [Научная база и направления следующих экспериментов](docs/SCREEN-SEPARATION-RESEARCH-NEXT.md). [Исследовательский V3-прототип и проверки](docs/SCREEN-SEPARATION-V3-EXPERIMENT.md). [Проверка по готовым формам технолога](docs/SCREEN-DESIGNER-VALIDATION.md). В экспериментальной ветке для сравнения со старым расчётом запустите тестовый сервер с `SCREEN_SEPARATION_V2=0`. Не используйте результаты как готовые производственные формы.
+
+### Эксперимент V4 (только диагностические инструменты)
+
+В ветке `feature/screen-separation-v4` доступны офлайн-модели исходной прозрачности, перекрывающихся плотностей, нативной геометрии, векторных заливок и подготовленная модель калибровки. Рабочий расчёт и HTTP worker **не переключаются на V4**. Быстрая воспроизводимая проверка: `node --import tsx deploy/check-screen-v4-demo.mts /tmp/v4-demo.png`, профильные тесты `node --import tsx --test server/test/screenV4*.test.ts`. Методика, реальные и слепые экспериментальные сравнения: `docs/SCREEN-V4-MODEL.md`, `docs/SCREEN-V4-BLIND-VALIDATION.md`, `docs/SCREEN-V4-ALPHA-CHALLENGE.md`. Промышленное переключение не рекомендовано до прохождения количественных критериев допуска.

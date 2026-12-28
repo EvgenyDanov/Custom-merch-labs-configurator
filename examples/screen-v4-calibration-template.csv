@@ -1,0 +1,103 @@
+﻿calibration_id;patch_id;replicate_id;fabric_article_lot;technology;ink_order;state_inks;nominal_W0_pct;nominal_A_pct;nominal_B_pct;dot_overlap_layout;instrument_geometry;illuminant_observer;white_X;white_Y;white_Z;L;a;b;X;Y;Z;spectral_file;notes
+WHITE-FILL_ME;S0;1;FILL_ME;plastisol;A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S0;2;FILL_ME;plastisol;A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S0;3;FILL_ME;plastisol;A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S1;1;FILL_ME;plastisol;A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S1;2;FILL_ME;plastisol;A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S1;3;FILL_ME;plastisol;A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S2;1;FILL_ME;plastisol;A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S2;2;FILL_ME;plastisol;A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S2;3;FILL_ME;plastisol;A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S3;1;FILL_ME;plastisol;A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S3;2;FILL_ME;plastisol;A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;S3;3;FILL_ME;plastisol;A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+WHITE-FILL_ME;T-A-25;1;FILL_ME;plastisol;A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-25;2;FILL_ME;plastisol;A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-25;3;FILL_ME;plastisol;A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-50;1;FILL_ME;plastisol;A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-50;2;FILL_ME;plastisol;A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-50;3;FILL_ME;plastisol;A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-75;1;FILL_ME;plastisol;A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-75;2;FILL_ME;plastisol;A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-A-75;3;FILL_ME;plastisol;A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-25;1;FILL_ME;plastisol;A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-25;2;FILL_ME;plastisol;A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-25;3;FILL_ME;plastisol;A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-50;1;FILL_ME;plastisol;A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-50;2;FILL_ME;plastisol;A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-50;3;FILL_ME;plastisol;A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-75;1;FILL_ME;plastisol;A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-75;2;FILL_ME;plastisol;A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;T-B-75;3;FILL_ME;plastisol;A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+WHITE-FILL_ME;M-ALIGNED;1;FILL_ME;plastisol;A>B;A+B;0;50;50;aligned;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-ALIGNED;2;FILL_ME;plastisol;A>B;A+B;0;50;50;aligned;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-ALIGNED;3;FILL_ME;plastisol;A>B;A+B;0;50;50;aligned;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-COMPLEMENT;1;FILL_ME;plastisol;A>B;A+B;0;50;50;complementary;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-COMPLEMENT;2;FILL_ME;plastisol;A>B;A+B;0;50;50;complementary;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-COMPLEMENT;3;FILL_ME;plastisol;A>B;A+B;0;50;50;complementary;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-TYPICAL;1;FILL_ME;plastisol;A>B;A+B;0;50;50;typical;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-TYPICAL;2;FILL_ME;plastisol;A>B;A+B;0;50;50;typical;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+WHITE-FILL_ME;M-TYPICAL;3;FILL_ME;plastisol;A>B;A+B;0;50;50;typical;;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;S0;1;FILL_ME;plastisol;W0>A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S0;2;FILL_ME;plastisol;W0>A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S0;3;FILL_ME;plastisol;W0>A>B;none;0;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S1;1;FILL_ME;plastisol;W0>A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S1;2;FILL_ME;plastisol;W0>A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S1;3;FILL_ME;plastisol;W0>A>B;B;0;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S2;1;FILL_ME;plastisol;W0>A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S2;2;FILL_ME;plastisol;W0>A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S2;3;FILL_ME;plastisol;W0>A>B;A;0;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S3;1;FILL_ME;plastisol;W0>A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S3;2;FILL_ME;plastisol;W0>A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S3;3;FILL_ME;plastisol;W0>A>B;A+B;0;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S4;1;FILL_ME;plastisol;W0>A>B;W0;100;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S4;2;FILL_ME;plastisol;W0>A>B;W0;100;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S4;3;FILL_ME;plastisol;W0>A>B;W0;100;0;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S5;1;FILL_ME;plastisol;W0>A>B;W0+B;100;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S5;2;FILL_ME;plastisol;W0>A>B;W0+B;100;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S5;3;FILL_ME;plastisol;W0>A>B;W0+B;100;0;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S6;1;FILL_ME;plastisol;W0>A>B;W0+A;100;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S6;2;FILL_ME;plastisol;W0>A>B;W0+A;100;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S6;3;FILL_ME;plastisol;W0>A>B;W0+A;100;100;0;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S7;1;FILL_ME;plastisol;W0>A>B;W0+A+B;100;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S7;2;FILL_ME;plastisol;W0>A>B;W0+A+B;100;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;S7;3;FILL_ME;plastisol;W0>A>B;W0+A+B;100;100;100;solid states;;;;;;;;;;;;;"Измеренное сплошное состояние; не рекомендация рецепта"
+DARK-FILL_ME;T-W0-25;1;FILL_ME;plastisol;W0>A>B;W0;25;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-25;2;FILL_ME;plastisol;W0>A>B;W0;25;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-25;3;FILL_ME;plastisol;W0>A>B;W0;25;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-50;1;FILL_ME;plastisol;W0>A>B;W0;50;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-50;2;FILL_ME;plastisol;W0>A>B;W0;50;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-50;3;FILL_ME;plastisol;W0>A>B;W0;50;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-75;1;FILL_ME;plastisol;W0>A>B;W0;75;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-75;2;FILL_ME;plastisol;W0>A>B;W0;75;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-W0-75;3;FILL_ME;plastisol;W0>A>B;W0;75;0;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-25;1;FILL_ME;plastisol;W0>A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-25;2;FILL_ME;plastisol;W0>A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-25;3;FILL_ME;plastisol;W0>A>B;A;0;25;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-50;1;FILL_ME;plastisol;W0>A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-50;2;FILL_ME;plastisol;W0>A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-50;3;FILL_ME;plastisol;W0>A>B;A;0;50;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-75;1;FILL_ME;plastisol;W0>A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-75;2;FILL_ME;plastisol;W0>A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-A-75;3;FILL_ME;plastisol;W0>A>B;A;0;75;0;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-25;1;FILL_ME;plastisol;W0>A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-25;2;FILL_ME;plastisol;W0>A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-25;3;FILL_ME;plastisol;W0>A>B;B;0;0;25;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-50;1;FILL_ME;plastisol;W0>A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-50;2;FILL_ME;plastisol;W0>A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-50;3;FILL_ME;plastisol;W0>A>B;B;0;0;50;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-75;1;FILL_ME;plastisol;W0>A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-75;2;FILL_ME;plastisol;W0>A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;T-B-75;3;FILL_ME;plastisol;W0>A>B;B;0;0;75;single tone;;;;;;;;;;;;;Тоновая кривая, реальный растр
+DARK-FILL_ME;M-W0-SOLID-ALIGNED;1;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; aligned";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-SOLID-ALIGNED;2;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; aligned";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-SOLID-ALIGNED;3;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; aligned";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-SOLID-COMPLEMENT;1;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; complementary";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-SOLID-COMPLEMENT;2;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; complementary";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-SOLID-COMPLEMENT;3;FILL_ME;plastisol;W0>A>B;W0+A+B;100;50;50;"solid base; complementary";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-TYPICAL;1;FILL_ME;plastisol;W0>A>B;W0+A+B;50;50;50;"tonal base; typical";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-TYPICAL;2;FILL_ME;plastisol;W0>A>B;W0+A+B;50;50;50;"tonal base; typical";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-TYPICAL;3;FILL_ME;plastisol;W0>A>B;W0+A+B;50;50;50;"tonal base; typical";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-ALTERNATE;1;FILL_ME;plastisol;W0>A>B;W0+A+B;50;25;75;"tonal base; alternate";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-ALTERNATE;2;FILL_ME;plastisol;W0>A>B;W0+A+B;50;25;75;"tonal base; alternate";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
+DARK-FILL_ME;M-W0-TONAL-ALTERNATE;3;FILL_ME;plastisol;W0>A>B;W0+A+B;50;25;75;"tonal base; alternate";;;;;;;;;;;;;"Контроль наложения; не подгонять и не выдумывать измерения"
