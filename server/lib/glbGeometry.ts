@@ -26,7 +26,8 @@ type Json = {
   bufferViews?: Array<{ buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }>;
   accessors?: Array<{ bufferView?: number; byteOffset?: number; componentType: number; normalized?: boolean; count: number; type: string; sparse?: unknown }>;
   meshes?: Array<{ name?: string; primitives?: Array<{ attributes?: Record<string, number>; indices?: number; material?: number; mode?: number }> }>;
-  materials?: Array<{ name?: string; pbrMetallicRoughness?: { baseColorFactor?: number[] } }>;
+  materials?: Array<{ name?: string; pbrMetallicRoughness?: { baseColorFactor?: number[]; roughnessFactor?:number; metallicFactor?:number };
+    extensions?: { KHR_materials_clearcoat?:{clearcoatFactor?:number;clearcoatRoughnessFactor?:number}; KHR_materials_specular?:{specularFactor?:number} } }>;
 };
 
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
