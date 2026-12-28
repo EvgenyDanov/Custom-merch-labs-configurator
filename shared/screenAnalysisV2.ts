@@ -10,6 +10,7 @@ import {screenProtectedSpotsFit} from './screenEvidence';
 import {extractV2Regions,type V2Rgb,type V2Regions} from './screenV2Regions';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import {screenV2Suitability,type V2Suitability} from './screenV2Suitability';
+import {reduceV2Palette} from './screenV2Reduction';
 
 const HEX=/^#[0-9a-f]{6}$/i;
 const rgb=(s:string):V2Rgb=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)) as unknown as V2Rgb;
@@ -18,6 +19,14 @@ const white=(c:V2Rgb)=>Math.min(...c)>=248&&Math.max(...c)-Math.min(...c)<=4;
 const portion=(w:number,t:number)=>Math.round(10000*Math.max(0,w)/Math.max(Number.MIN_VALUE,t))/100;
 type ReviewCode=NonNullable<ScreenAnalysis['reviewCodes']>[number];
 export type V2Decision='region-certified'|'photo-review'|'legacy-compatible'|'uncertain-review'|'legacy-invalid';
+export type V2RegionalStage={regions:V2Regions;reconstruction:V2Reconstruction;suitability:V2Suitability;removed:V2Rgb[];ambiguousDependent:V2Rgb[]};
+/** Optional internal, exact-content memo; no inference is reused by image name,
+ * physical size alone, or perceptual similarity. The server owns its bounded
+ * lifetime and hashes the actual rendered RGBA. */
+export interface V2InferenceMemo {
+  regions(build:()=>V2Regions):V2Regions;
+  regional(build:()=>V2RegionalStage):V2RegionalStage;
+}
 export type V2Diagnostic={analysis:ScreenAnalysis;decision:V2Decision;legacy:ScreenAnalysis;regional?:ScreenAnalysis;
   regions?:V2Regions;reconstruction?:V2Reconstruction;suitability?:V2Suitability};
 
@@ -108,13 +117,16 @@ function photoReview(legacy:ScreenAnalysis,regional?:ScreenAnalysis):ScreenAnaly
     resampleEligible:false};
 }
 const reliable=(a:ScreenAnalysis)=>a.status==='ok'||a.status==='manual'&&!!a.reviewCodes?.length&&a.reviewCodes.every(c=>c==='book'||c==='form-limit'||c==='fabric')&&!a.formCountsUnconfirmed;
-function hasProvenLegacyLimit(a:ScreenAnalysis,maxForms:number) {
+function hasCorroboratedLegacyPalette(a:ScreenAnalysis,regional:ScreenAnalysis) {
   const sources=screenSourceInks(a.inks);
   const independent=new Set(a.evidence?.independentSpots??[]);
-  const base=a.inks.find(i=>i.role==='underbase');
-  const shared=base?.whiteArtwork?.sourceHex;
-  const floor=independent.size+(base?1:0)-(shared&&independent.has(shared)?1:0);
-  return floor>maxForms||(a.evidence?.modeledCoverage??0)>=95&&sources.length>0;
+  // Global tonal coverage is not evidence that every counted RGB shade
+  // needs a separate form. For a non-certified regional reconstruction,
+  // require explicit independent support and a one-to-one pairing of all
+  // source references. This confidence test is independent of press limit.
+  return sources.length>0&&independent.size>=sources.length&&samePalette(a,regional)&&
+    screenProtectedSpotsFit(regional,[...independent])&&
+    (regional.evidence?.independentSpots.length??0)>=sources.length;
 }
 /** Reuse the earlier independent swatches as a second mask hypothesis, not a
  * cap on the new palette. A larger palette is not justified by a lower global
@@ -165,15 +177,31 @@ function samePalette(a:ScreenAnalysis,b:ScreenAnalysis){
 /** Runs independently of the press limit (the limit is applied only to the
  * final estimated pigments). Exposes debug intermediates to offline tools,
  * but only the small ScreenAnalysis is returned by the worker. */
-export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis):V2Diagnostic {
+export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
   const legacy=precomputedLegacy??analyzeScreenRgba(data,w,h,options);
   if(!validInput(data,w,h,options)||legacy.status==='empty')return {analysis:legacy,legacy,decision:'legacy-invalid'};
-  const regions=extractV2Regions(data,w,h);
-  const reconstruction=verifyV2Palette(data,w,h,regions,options.fabricHex);
-  const suitability=screenV2Suitability(data,w,h,regions,reconstruction);
+  const buildRegions=()=>extractV2Regions(data,w,h);
+  const buildRegional=():V2RegionalStage=>{
+    const original=memo?memo.regions(buildRegions):buildRegions();
+    const initial=verifyV2Palette(data,w,h,original,options.fabricHex);
+    // Assess the source phenotype independently of any proposed removal.
+    const suitability=screenV2Suitability(data,w,h,original,initial);
+    // Don't spend a second reconstruction on a confidently continuous-tone
+    // image. For graphics, a removal must prove local dependency AND fidelity.
+    if(suitability.kind==='photo'||suitability.lowChromaConflict)return {regions:original,reconstruction:initial,suitability,removed:[],ambiguousDependent:[]};
+    const reduced=reduceV2Palette(data,w,h,original,options.fabricHex,initial);
+    return {...reduced,suitability:reduced.reconstruction.accepted!==initial.accepted?
+      screenV2Suitability(data,w,h,original,reduced.reconstruction):suitability};
+  };
+  const {regions,reconstruction,suitability,ambiguousDependent}=memo?memo.regional(buildRegional):buildRegional();
   const regional=finalize(regions,reconstruction,suitability,options);
   const diagnostic={legacy,regional,regions,reconstruction,suitability};
   if(suitability.kind==='photo')return {...diagnostic,analysis:photoReview(legacy,regional),decision:'photo-review'};
+  if(suitability.lowChromaConflict)return {...diagnostic,analysis:{...manualUnknown(legacy,regional),continuousToneUnconfirmed:true},decision:'uncertain-review'};
+  // Repeated interleaved candidate mixtures can be a digital halftone or
+  // separately authored spots. A low pixel reconstruction error cannot
+  // settle that ambiguity; never force a number of physical forms.
+  if(ambiguousDependent.length)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
   // Preserve explicitly verified independent spots from the existing estimator.
   // This guard is injective, so several real swatches cannot map to one.
   const protectsLegacy=screenProtectedSpotsFit(regional,legacy.evidence?.independentSpots??[]);
@@ -195,6 +223,7 @@ export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,
     return {...diagnostic,analysis:regional,decision:'region-certified'};
   }
   if(legacy.reviewCodes?.includes('photo')){
+    if(suitability.legacyPhotoConflict)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
     // A dense graphic certificate without complete reconstruction can rebut
     // an automatic photo classification, but cannot grant a screen quote.
     if((suitability.graphicEvidence||suitability.localPhotoConflict)&&!suitability.broadPhoto&&reconstruction.modeledCoverage>=95&&reconstruction.p95Error<=8)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
@@ -212,13 +241,27 @@ export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,
   if(!protectsRegions&&!legacyTonalCompatible(legacy,regionColors)&&suitability.graphicEvidence&&suitability.kind!=='tonal'&&reconstruction.modeledCoverage>=90)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
   if((suitability.legacyRisk&&suitability.photoWindows>0||suitability.localPhotoConflict)&&!reconstruction.accepted)
     return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
-  if(legacy.reviewCodes?.includes('form-limit')&&(legacy.reviewCodes.includes('complex')||!hasProvenLegacyLimit(legacy,options.maxForms))){
-    return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
+  if(reliable(legacy)){
+    // Absence of a photo classification is not positive proof of a palette.
+    // A failed regional model may still have the explicitly evidenced old
+    // limited-tone route (e.g. intentional raster shading); preserve it only
+    // with its established coverage floor and affirmative spatial evidence.
+    // Otherwise both regional and legacy spot hypotheses must corroborate
+    // the same palette. Evaluate this regardless of the equipment limit:
+    // changing capacity cannot change the alleged source inks.
+    const legacyTonalProof=legacy.mode==='tonal'&&(legacy.evidence?.modeledCoverage??0)>=95&&
+      (suitability.graphicEvidence||suitability.kind==='tonal')||
+      // Independent evidence for the established *continuous* white-to-ink
+      // ramp, not an arbitrary one-hue histogram or separate flat swatches.
+      !!legacy.singleTintRamp&&suitability.singleAxisProof&&options.fabricHex.toLowerCase()==='#ffffff'&&screenSourceInks(legacy.inks).length===1;
+    const corroborated=hasCorroboratedLegacyPalette(legacy,regional)||reconstruction.accepted&&samePalette(legacy,regional);
+    if(!legacyTonalProof&&!corroborated)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
+    return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
   }
-  if(reliable(legacy))return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
+  if(legacy.reviewCodes?.some(c=>c==='form-limit'||c==='complex'))return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
   return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
 }
-export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions):ScreenAnalysis {
+export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,memo?:V2InferenceMemo):ScreenAnalysis {
   // For a small exact palette we can prove that each visible source RGB
   // is already represented by a separate old source anchor. No second
   // per-pixel pass is needed. This is a palette identity check, not a
@@ -235,8 +278,8 @@ export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h
       const old=new Set(screenSourceInks(legacy.inks).map(p=>p.sourceHex));
       if(colors.size===old.size&&[...colors].every(c=>old.has('#'+c.toString(16).padStart(6,'0')))&&
         !legacy.reviewCodes?.some(c=>c==='complex'||c==='photo'))return legacy;
-      return diagnoseScreenRgbaV2(data,w,h,options,legacy).analysis;
+      return diagnoseScreenRgbaV2(data,w,h,options,legacy,memo).analysis;
     }
   }
-  return diagnoseScreenRgbaV2(data,w,h,options).analysis;
+  return diagnoseScreenRgbaV2(data,w,h,options,undefined,memo).analysis;
 }

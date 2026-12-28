@@ -1,6 +1,7 @@
 /** End-to-end quote smoke using operator-supplied originals. No production data.
  * node --import tsx deploy/check-screen-v2-api.mjs /path/to/private/corpus
  * Set SCREEN_SEPARATION_V2=0 to test the unchanged v1 worker.
+ * SCREEN_V2_API_GEOMETRIES=1 adds translated and smaller un-clipped layouts.
  * See check-screen-v2-real.mjs for the supplied local fixture names. */
 import {createApp} from '../server/app.ts';
 import {defaultScreenSettings,SCREEN_NAME} from '../shared/screenSettings.ts';
@@ -46,8 +47,15 @@ try{
   const res=await fetch(base+'/api/uploads',{method:'POST',body:form});assert.ok(res.ok,await res.clone().text());const upload=await res.json();
   const width=Math.min(fixtures[name],480*sw/sh,380),height=width*sh/sw;
   const layer={id:randomUUID(),type:'image',file:upload.file,pieceId:piece,cx:300,cy:300,width,height,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}};
-  for(const color of ['#ffffff','#191919','#405a80']){
-    const design={productId:p.id,productVersion:product.version,size:FIXED_SIZE,quantity:60,color,technique:SCREEN_NAME,layers:[layer]};
+  const geometryVariants=process.env.SCREEN_V2_API_GEOMETRIES==='1'?
+    [{tag:'center',cx:300,cy:300,scale:1},{tag:'translated',cx:390,cy:345,scale:1},{tag:'scaled',cx:300,cy:300,scale:.63}]:
+    [{cx:300,cy:300,scale:1}];
+  const fabrics=process.env.SCREEN_V2_API_GEOMETRIES==='1'?['#ffffff','#191919']:['#ffffff','#191919','#405a80'];
+  for(const geometry of geometryVariants)for(const color of fabrics){
+    const variantLayer={...layer,cx:geometry.cx,cy:geometry.cy,width:width*geometry.scale,height:height*geometry.scale};
+    assert.ok(variantLayer.cx-variantLayer.width/2>=0&&variantLayer.cx+variantLayer.width/2<=600&&
+      variantLayer.cy-variantLayer.height/2>=0&&variantLayer.cy+variantLayer.height/2<=600,'Geometry must not clip');
+    const design={productId:p.id,productVersion:product.version,size:FIXED_SIZE,quantity:60,color,technique:SCREEN_NAME,layers:[variantLayer]};
     const start=performance.now(),quote=await send('/api/price',design),ms=Math.round(performance.now()-start);
     const group=quote.screenGroups?.[0],analysis=group?.analysis;
     assert.equal(group?.hasVisibleArtwork,true,JSON.stringify(quote));
@@ -64,7 +72,7 @@ try{
       if(process.env.SCREEN_V2_API_PROXY_DIR){
         // Optional offline diagnostic capture; supplied originals remain local.
         const target=process.env.SCREEN_V2_API_PROXY_DIR;fs.mkdirSync(target,{recursive:true});
-        const stem=path.join(target,name+'-'+color.slice(1));
+        const stem=path.join(target,name+'-'+color.slice(1)+(geometry.tag?'-'+geometry.tag:''));
         fs.writeFileSync(stem+'.rgba',Buffer.from(proxy.rgba));
         fs.writeFileSync(stem+'.json',JSON.stringify({width:proxy.width,height:proxy.height}));
       }
@@ -72,7 +80,7 @@ try{
       const {masks,...reconstruction}=d.reconstruction??{};
       diagnostic={decision:d.decision,suitability:d.suitability,reconstruction,legacy:d.legacy,regional:d.regional};
     }
-    console.log(JSON.stringify({name,color,diagnostic,source:[sw,sh],size:[width,height],ms,status:analysis.status,referenceCount:analysis.inks.length,
+    console.log(JSON.stringify({name,color,...(geometry.tag?{geometry:geometry.tag}:{}),diagnostic,source:[sw,sh],size:[variantLayer.width,variantLayer.height],ms,status:analysis.status,referenceCount:analysis.inks.length,
       forms:group.forms,formLimit:group.formLimit,price:quote.price?.printTotal??null,codes:analysis.reviewCodes??[],
       unconfirmed:!!analysis.formCountsUnconfirmed,inference:analysis.inference,
       inks:analysis.inks.map(x=>[x.role,x.sourceHex,x.coverage])}));

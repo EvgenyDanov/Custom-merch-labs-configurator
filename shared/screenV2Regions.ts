@@ -40,15 +40,32 @@ export function extractV2Regions(rgba:Uint8Array|Uint8ClampedArray,w:number,h:nu
   const alpha=(p:number)=>rgba[p*4+3];
   const visible=(p:number)=>alpha(p)>=80;
   const near=(p:number,r:number,g:number,b:number,tolerance:number)=>visible(p)&&distance(p,r,g,b)<=tolerance;
+  // Packed values are used only for equality (independent of endianness).
+  // An unaligned typed-array view still follows the generic path.
+  const packed=rgba.byteOffset%4===0?new Uint32Array(rgba.buffer,rgba.byteOffset,n):undefined;
+  const uniformAt=(p:number,stride:number,d:number,value:number)=>
+    packed![p-stride-d]===value&&packed![p-stride]===value&&packed![p-stride+d]===value&&
+    packed![p-d]===value&&packed![p+d]===value&&packed![p+stride-d]===value&&packed![p+stride]===value&&packed![p+stride+d]===value;
 
   // Analyse native local geometry first. Quantisation only indexes the
   // candidate search; it does not decide which colours are distinct.
   for(let p=0;p<n;p++){
     const a=alpha(p);visibleWeight+=a/255;if(!visible(p))continue;
     const i=p*4,r=rgba[i],g=rgba[i+1],b=rgba[i+2],x=p%w,y=Math.floor(p/w);
+    // Flat opaque interiors are common. Eight identical packed neighbors
+    // are a sufficient exact-positive witness, not a relaxed RGB tolerance.
+    // The full geometry path remains for every edge, alpha change or noise.
+    if(packed&&x>=scale&&x+scale<w&&y>=scale&&y+scale<h&&uniformAt(p,w,1,packed[p])&&(scale===1||uniformAt(p,w*scale,scale,packed[p]))){
+      flags[p]=CORE|LINE|EXACT;
+      const key=r*65536+g*256+b,k=bin(r,g,b),weight=a/255;
+      exactModes.set(key,(exactModes.get(key)??0)+1);
+      next[p]=heads[k];heads[k]=p;
+      coreScores[k]+=weight*5;otherScores[k]+=weight;
+      continue;
+    }
     let same=0,valid=0,transparent=0,foreign=0,foreignReference=-1,foreignUniform=true,nearMask=0,wide=0,wideTransparent=0,exactNeighbors=0;
     for(let k=0;k<8;k++){
-      const [dx,dy]=dirs[k],xx=x+dx,yy=y+dy;
+      const dx=dirs[k][0],dy=dirs[k][1],xx=x+dx,yy=y+dy;
       if(scale>1){
         const wx=x+dx*scale,wy=y+dy*scale;
         if(wx<0||wx>=w||wy<0||wy>=h)wideTransparent++;
@@ -108,9 +125,9 @@ export function extractV2Regions(rgba:Uint8Array|Uint8ClampedArray,w:number,h:nu
   // establish this possibility. The later local boundary witness decides
   // whether it is protected against reconstruction.
   const excludedExact=(p:number,rgb:V2Rgb)=>{
-    if(!(flags[p]&EXACT))return false;
+    if(!(flags[p]&EXACT)||distance(p,rgb[0],rgb[1],rgb[2])<7)return false;
     const i=p*4,key=rgba[i]*65536+rgba[i+1]*256+rgba[i+2];
-    return (exactModes.get(key)??0)>=8 && distance(p,rgb[0],rgb[1],rgb[2])>=7;
+    return (exactModes.get(key)??0)>=8;
   };
   const supportedExact=(rgb:V2Rgb)=>(exactModes.get(rgb[0]*65536+rgb[1]*256+rgb[2])??0)>=8;
 
@@ -174,12 +191,15 @@ export function extractV2Regions(rgba:Uint8Array|Uint8ClampedArray,w:number,h:nu
     // between different source plates.
     for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
       let A=-1,B=-1;
-      for(let step=1;step<=4*scale;step++)for(const sign of [-1,1]){
-        const xx=x+sign*dx*step,yy=y+sign*dy*step;
-        if(xx<0||xx>=w||yy<0||yy>=h)continue;
-        const j=owner(yy*w+xx);
-        if(sign<0&&A<0&&j>=0)A=j;
-        if(sign>0&&B<0&&j>=0)B=j;
+      for(let step=1;step<=4*scale&&(A<0||B<0);step++){
+        if(A<0){
+          const xx=x-dx*step,yy=y-dy*step;
+          if(xx>=0&&xx<w&&yy>=0&&yy<h)A=owner(yy*w+xx);
+        }
+        if(B<0){
+          const xx=x+dx*step,yy=y+dy*step;
+          if(xx>=0&&xx<w&&yy>=0&&yy<h)B=owner(yy*w+xx);
+        }
       }
       if(A<0||B<0||A===B)continue;
       const a=candidates[A].rgb,z=candidates[B].rgb,dr=z[0]-a[0],dg=z[1]-a[1],db=z[2]-a[2];
@@ -280,9 +300,12 @@ export function extractV2Regions(rgba:Uint8Array|Uint8ClampedArray,w:number,h:nu
   // cannot be represented within the analyser's own budget, abstain.
   for(const phase of ['core','detail'] as const){
     const scores=phase==='core'?coreScores:otherScores;
+    // Scores only decrease during proposals; empty bins can never become seeds.
+    const activeBins:number[]=[];
+    for(let j=0;j<BINS;j++)if(scores[j]>1e-6)activeBins.push(j);
     for(let attempt=0;attempt<(phase==='core'?96:128);attempt++){
       let k=-1,best=1e-6;
-      for(let j=0;j<BINS;j++)if(scores[j]>best){best=scores[j];k=j;}
+      for(const j of activeBins)if(scores[j]>best){best=scores[j];k=j;}
       if(k<0)break;
       const modal=new Map<number,number>();
       let picked=-1;
@@ -319,8 +342,8 @@ export function extractV2Regions(rgba:Uint8Array|Uint8ClampedArray,w:number,h:nu
             if(flags[q]&ACCENT)accent++;
             if(distance(q,rgb[0],rgb[1],rgb[2])===0){exact++;if(flags[q]&CORE)exactCore++;}
           }
-          for(const [dx,dy] of dirs){
-            const xx=x+dx,yy=y+dy;
+          for(let k=0;k<8;k++){
+            const dx=dirs[k][0],dy=dirs[k][1],xx=x+dx,yy=y+dy;
             if(xx<0||xx>=w||yy<0||yy>=h){boundary++;strongBoundary++;continue;}
             const t=yy*w+xx;
             if(visited[t]===epoch)continue;

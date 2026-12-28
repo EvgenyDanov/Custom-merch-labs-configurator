@@ -33,6 +33,24 @@ export interface V2Suitability {
   /** Independent graphic phenotype evidence; not permission to price a failed reconstruction. */
   graphicEvidence:boolean;
   legacyRisk:boolean;
+  /** Raw fixed-pixel legacy guard is contradicted by affirmative, scale-stable
+   * spatial evidence. This demotes a photo-only classification to review,
+   * never authorizes a quote or a physical form count. */
+  legacyPhotoConflict:boolean;
+  /** Raw compact flat/single-axis neighborhoods; diagnostic, not plates. */
+  flatOrAxisCoverage:number;
+  /** Fixed-pixel guard at a canonical bounded reference scale, or true when
+   * no scale disagreement could be established. */
+  referenceLegacyRisk:boolean;
+  /** Subtle but spatially coherent chromatic variation in continuous tone.
+   * Independent safety veto; never overridden by reconstruction acceptance. */
+  lowChromaConflict:boolean;
+  lowChromaCoverage:number;
+  /** Strict union-of-supported chromatic rays, not a histogram average. */
+  narrowToneCoverage:number;
+  /** Raw mathematical through-neutral single-axis proof, not approximate
+   * palette fitting; permits the separate established one-pigment route. */
+  singleAxisProof:boolean;
 }
 const MAX_PIXELS=1_048_576;
 const SQRT2=Math.sqrt(2),SQRT6=Math.sqrt(6),SQRT3=Math.sqrt(3);
@@ -40,7 +58,7 @@ const UNVERIFIED='Пригодность цветоделения не подт�
 const pct=(a:number,b:number)=>Math.round(10000*Math.max(0,Math.min(1,a/Math.max(Number.MIN_VALUE,b))))/100;
 const sq=(x:number)=>x*x;
 type Pixels=Uint8Array|Uint8ClampedArray;
-const empty=():V2Suitability=>({kind:'uncertain',reason:UNVERIFIED,coherentCoverage:0,protectedCoverage:0,tonalCoverage:0,continuousCoverage:0,photoWindows:0,photoCoverage:0,broadPhoto:false,localPhotoConflict:false,graphicEvidence:false,legacyRisk:false});
+const empty=():V2Suitability=>({kind:'uncertain',reason:UNVERIFIED,coherentCoverage:0,protectedCoverage:0,tonalCoverage:0,continuousCoverage:0,photoWindows:0,photoCoverage:0,broadPhoto:false,localPhotoConflict:false,graphicEvidence:false,legacyRisk:false,legacyPhotoConflict:false,flatOrAxisCoverage:0,referenceLegacyRisk:false,lowChromaConflict:false,lowChromaCoverage:0,narrowToneCoverage:0,singleAxisProof:false});
 
 function validColor(a:V2Rgb):boolean{return Array.isArray(a)&&a.length===3&&a.every(n=>Number.isFinite(n)&&n>=0&&n<=255);}
 const hex=(rgb:V2Rgb)=>'#'+rgb.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
@@ -98,29 +116,101 @@ function sourceAgreement(data:Pixels,regions:V2Regions){
   }
   return {total,moderate,coherent,tonal,labelMass,exactLimited:exact.size<=12&&moderate>=total*.7,provenSingleAxis:provenSingleAxis&&moderate>=total*.7,palette};
 }
-interface Plane {w:number;h:number;rgb:Float32Array;span:Float32Array;mass:Float32Array;valid:Uint8Array;varied:Uint8Array;slow:Uint8Array;flat:Uint8Array;visible:number;continuous:number;flatMass:number;}
+/** Strict one-ray authorization: even a single visible authored accent
+ * defeats it (including pixels below the moderate-alpha analysis cutoff).
+ * Allow only RGB quantization around a positive through-neutral ray.
+ * The older aggregate check is kept separately for classification, not
+ * used as proof of the one-pigment compatibility route.
+ */
+function exactSingleRay(data:Pixels):boolean{
+  let longest=0,au=0,av=0,first=-1;
+  for(let i=0;i<data.length;i+=4){
+    if(!data[i+3])continue;
+    if(first<0)first=i;
+    const u=(data[i]-data[i+1])/SQRT2,v=(data[i]+data[i+1]-2*data[i+2])/SQRT6,mag=u*u+v*v;
+    if(mag>longest){longest=mag;au=u;av=v;}
+  }
+  if(first<0)return false;
+  if(longest<=1.4*1.4)return true;
+  const length=Math.sqrt(longest);au/=length;av/=length;
+  // Positive hue direction is necessary but not sufficient: an achromatic
+  // grayscale ramp PLUS a single chromatic accent has one chroma ray,
+  // yet spans two full RGB dimensions. Require full-color collinearity
+  // too (allow both white-to-ink and black/neutral-to-ink authored ramps).
+  const farthest=(from:number)=>{
+    let best=from,distance=-1;
+    for(let i=0;i<data.length;i+=4){
+      if(!data[i+3])continue;
+      const d=sq(data[i]-data[from])+sq(data[i+1]-data[from+1])+sq(data[i+2]-data[from+2]);
+      if(d>distance){distance=d;best=i;}
+    }
+    return best;
+  };
+  const a=farthest(first),b=farthest(a),dr=data[b]-data[a],dg=data[b+1]-data[a+1],db=data[b+2]-data[a+2],ll=dr*dr+dg*dg+db*db;
+  for(let i=0;i<data.length;i+=4){
+    if(!data[i+3])continue;
+    const u=(data[i]-data[i+1])/SQRT2,v=(data[i]+data[i+1]-2*data[i+2])/SQRT6;
+    if(Math.abs(u*av-v*au)>1.4||u*au+v*av< -1.4)return false;
+    if(ll>2){
+      const r=data[i]-data[a],g=data[i+1]-data[a+1],bl=data[i+2]-data[a+2],dot=r*dr+g*dg+bl*db;
+      if(r*r+g*g+bl*bl-dot*dot/ll>1.4*1.4)return false;
+    }
+  }
+  return true;
+}
+interface Plane {w:number;h:number;rgb:Float32Array;span:Float32Array;mass:Float32Array;valid:Uint8Array;varied:Uint8Array;broad:Uint8Array;anchored:Uint8Array;slow:Uint8Array;flat:Uint8Array;visible:number;continuous:number;flatMass:number;flatOrAxisMass:number;}
 /** Average compact blocks: RGB noise is not counted as independent
  * color content. The standard deviation gate rejects discontinuities.
  * Erode the validity mask by a full block border before finding connected
  * continuous surfaces. This prevents a coloured contour from passing photo
  * tests simply because it has edges in many different orientations. */
-function plane(data:Pixels,w:number,h:number,b:number,coarse:boolean):Plane{
+function plane(data:Pixels,w:number,h:number,b:number,coarse:boolean,regions:V2Regions):Plane{
   const gw=Math.floor(w/b),gh=Math.floor(h/b),n=gw*gh;
   const rgb=new Float32Array(n*3),span=new Float32Array(n),mass=new Float32Array(n);
   const valid=new Uint8Array(n),varied=new Uint8Array(n),flat=new Uint8Array(n),broad=new Uint8Array(n),slow=new Uint8Array(n);
+  const anchors=new Int16Array(n);anchors.fill(-1);
+  const anchored=new Uint8Array(n);
   const area=b*b;
-  let visible=0,continuous=0,flatMass=0;
+  const protectedColors=regions.candidates.map(c=>c.protected?c.rgb:undefined);
+  // One reusable block histogram; label support alone is insufficient:
+  // a raw RGB must also directly agree with the corresponding pigment.
+  const labelWeight=new Float64Array(protectedColors.length);
+  let visible=0,continuous=0,flatMass=0,flatOrAxisMass=0;
   for(let by=0;by<gh;by++)for(let bx=0;bx<gw;bx++){
     let sr=0,sg=0,sb=0,rr=0,gg=0,bb=0,alo=255,ahi=0,weight=0;
+    if(coarse)labelWeight.fill(0);
     for(let y=by*b;y<(by+1)*b;y++)for(let x=bx*b;x<(bx+1)*b;x++){
       const i=(y*w+x)*4,r=data[i],g=data[i+1],b0=data[i+2],a=data[i+3];
       sr+=r;sg+=g;sb+=b0;rr+=r*r;gg+=g*g;bb+=b0*b0;
       alo=Math.min(alo,a);ahi=Math.max(ahi,a);weight+=a/255;
+      if(coarse&&a>=96){
+        const label=regions.labels[y*w+x],c=protectedColors[label];
+        if(c&&Math.max(Math.abs(r-c[0]),Math.abs(g-c[1]),Math.abs(b0-c[2]))<=4)labelWeight[label]+=a/255;
+      }
     }
     const p=by*gw+bx,j=p*3,mr=sr/area,mg=sg/area,mb=sb/area;
     rgb[j]=mr;rgb[j+1]=mg;rgb[j+2]=mb;mass[p]=weight;visible+=weight;
     span[p]=Math.sqrt(Math.max(0,rr/area-mr*mr,gg/area-mg*mg,bb/area-mb*mb));
     if(alo>=96&&(alo>=224||ahi-alo<=12)&&span[p]<=(coarse?22:14))valid[p]=1;
+    if(coarse&&valid[p]&&span[p]<=3.5){
+      for(let k=0;k<labelWeight.length;k++)if(labelWeight[k]>=weight*.8){anchors[p]=k;break;}
+    }
+  }
+  // Protected flat CORE, not a histogram mode or nearest-label map.
+  // Require a genuine compact contiguous interior of one directly
+  // supported pigment. Tiny swatches and boundary/transition pixels
+  // cannot create this marker, and their color is not removed from the
+  // estimator. The marker is solely an exclusion from weak surface tests.
+  // It prevents covariance between known stable spot regions from
+  // masquerading as subtle full-color continuous variation.
+  if(coarse)for(let y=2;y<gh-2;y++)for(let x=2;x<gw-2;x++){
+    const p=y*gw+x,id=anchors[p];if(id<0)continue;
+    let stable=true;
+    for(let dy=-2;dy<=2&&stable;dy++)for(let dx=-2;dx<=2;dx++){
+      const q=p+dy*gw+dx;
+      if(anchors[q]!==id||Math.max(Math.abs(rgb[p*3]-rgb[q*3]),Math.abs(rgb[p*3+1]-rgb[q*3+1]),Math.abs(rgb[p*3+2]-rgb[q*3+2]))>4){stable=false;break;}
+    }
+    if(stable)anchored[p]=1;
   }
   for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){
     const p=y*gw+x;if(!valid[p])continue;
@@ -134,8 +224,32 @@ function plane(data:Pixels,w:number,h:number,b:number,coarse:boolean):Plane{
     const range=Math.max(rhi-rlo,ghi-glo,bhi-blo);
     if(range>(coarse?80:46))continue;
     broad[p]=1;
-    if(range<=(coarse?20:13)&&maxDev<=(coarse?8.5:5.5)){flat[p]=1;flatMass+=mass[p];continue;}
+    if(range<=(coarse?20:13)&&maxDev<=(coarse?8.5:5.5)){
+      flat[p]=1;flatMass+=mass[p];flatOrAxisMass+=mass[p];continue;
+    }
     varied[p]=1;continuous+=mass[p];
+    // Positive local tone proof: every actual neighboring block mean lies
+    // near the SAME through-neutral chromatic axis. A broad hue histogram
+    // or a plethora of nearby proposed swatches cannot substitute for this.
+    // The tight absolute residual is independent of print color count.
+    // Also require low within-block deviation so averaging textured photo
+    // pixels cannot by itself manufacture a tonal certificate.
+    if(maxDev<=(coarse?12:8.5)){
+      let longest=0,au=0,av=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const j=(p+dy*gw+dx)*3,u=(rgb[j]-rgb[j+1])/SQRT2,v=(rgb[j]+rgb[j+1]-2*rgb[j+2])/SQRT6,mag=u*u+v*v;
+        if(mag>longest){longest=mag;au=u;av=v;}
+      }
+      let stable=true;
+      if(longest>64){
+        const d=Math.sqrt(longest);au/=d;av/=d;
+        for(let dy=-1;dy<=1&&stable;dy++)for(let dx=-1;dx<=1;dx++){
+          const j=(p+dy*gw+dx)*3,u=(rgb[j]-rgb[j+1])/SQRT2,v=(rgb[j]+rgb[j+1]-2*rgb[j+2])/SQRT6;
+          if(Math.abs(u*av-v*au)>3||u*au+v*av< -3){stable=false;break;}
+        }
+      }
+      if(stable)flatOrAxisMass+=mass[p];
+    }
   }
   if(coarse){
     // A heavily resampled photo may have very smooth adjacent block means.
@@ -154,7 +268,7 @@ function plane(data:Pixels,w:number,h:number,b:number,coarse:boolean):Plane{
       if(ok&&range>=12&&range<=100)slow[p]=1;
     }
   }
-  return {w:gw,h:gh,rgb,span,mass,valid,varied,slow,flat,visible,continuous,flatMass};
+  return {w:gw,h:gh,rgb,span,mass,valid,varied,broad,anchored,slow,flat,visible,continuous,flatMass,flatOrAxisMass};
 }
 interface SurfaceEvidence {windows:number;coverage:number;strong:boolean;}
 /** Use connected broad interior blocks in overlapping windows. A component
@@ -164,12 +278,17 @@ interface SurfaceEvidence {windows:number;coverage:number;strong:boolean;}
  * low-frequency JPEG halo or thin antialias fringe cannot establish that.
  * Overlapping windows only contribute to unique area, never double-count
  * 'independent' corroboration across the two offsets. */
-function surfaces(pl:Plane,coarse:boolean,slow=false):SurfaceEvidence{
-  const {w,h,rgb,mass}=pl,n=w*h,varied=slow?pl.slow:pl.varied;
+function surfaces(pl:Plane,coarse:boolean,slow=false,subtle=false,wide=false):SurfaceEvidence{
+  const {w,h,rgb,mass}=pl,n=w*h;
+  // Only low-chroma covariance needs this stronger distinction: exclude
+  // stable, directly supported local cores, not the rest of the image.
+  // Real embedded photos remain eligible regardless of global flat area.
+  const varied=subtle?pl.broad.map((v,i)=>v&&!pl.anchored[i]?1:0):slow?pl.slow:pl.varied;
   if(w<7||h<7)return {windows:0,coverage:0,strong:false};
-  const seen=new Int32Array(n),flagged=new Uint8Array(n),stack=new Int32Array(576),members=new Int32Array(576);
-  let gen=0,maxWindows=0,strong=false;
-  for(const size of slow?[16,24]:[10,16])for(const offset of [0,size/2]){
+  const seen=new Int32Array(n),flagged=new Uint8Array(n),stack=new Int32Array(wide?1600:576),members=new Int32Array(wide?1600:576);
+  const componentMark=subtle?new Int32Array(n):undefined;
+  let gen=0,maxWindows=0,strong=false,component=0;
+  for(const size of wide?[24,40]:slow?[16,24]:[10,16])for(const offset of [0,size/2]){
     let windows=0;
     for(let yy=-offset;yy<h;yy+=size)for(let xx=-offset;xx<w;xx+=size){
       const y0=Math.max(0,yy),y1=Math.min(h,yy+size),x0=Math.max(0,xx),x1=Math.min(w,xx+size);
@@ -179,21 +298,75 @@ function surfaces(pl:Plane,coarse:boolean,slow=false):SurfaceEvidence{
       for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
         const start=y*w+x;if(!varied[start]||seen[start]===gen)continue;
         let length=1,count=0,su=0,sv=0,sl=0,suu=0,svv=0,suv=0,sll=0,xmin=x,xmax=x,ymin=y,ymax=y;
-        const colors=new Set<number>();seen[start]=gen;stack[0]=start;
+        const colors=new Set<number>(),lightLevels=wide?new Set<number>():undefined;seen[start]=gen;stack[0]=start;component++;
         while(length){
           const p=stack[--length],px=p%w,py=Math.floor(p/w),j=p*3;
           const r=rgb[j],g=rgb[j+1],b=rgb[j+2],u=(r-g)/SQRT2,v=(r+g-2*b)/SQRT6,l=(r+g+b)/SQRT3;
-          members[count++]=p;su+=u;sv+=v;sl+=l;suu+=u*u;svv+=v*v;suv+=u*v;sll+=l*l;
-          colors.add((r>>2)*4096+(g>>2)*64+(b>>2));xmin=Math.min(xmin,px);xmax=Math.max(xmax,px);ymin=Math.min(ymin,py);ymax=Math.max(ymax,py);
+          members[count++]=p;if(componentMark)componentMark[p]=component;su+=u;sv+=v;sl+=l;suu+=u*u;svv+=v*v;suv+=u*v;sll+=l*l;
+          colors.add((r>>2)*4096+(g>>2)*64+(b>>2));lightLevels?.add(Math.round(l/2));xmin=Math.min(xmin,px);xmax=Math.max(xmax,px);ymin=Math.min(ymin,py);ymax=Math.max(ymax,py);
           // Adjacent means must remain genuinely smooth; disconnected
           // pigment regions never combine merely via matching window bounds.
           const push=(q:number)=>{if(varied[q]&&seen[q]!==gen&&Math.max(Math.abs(r-rgb[q*3]),Math.abs(g-rgb[q*3+1]),Math.abs(b-rgb[q*3+2]))<=(coarse?35:26)){seen[q]=gen;stack[length++]=q;}};
           if(px>x0)push(p-1);if(px<x1-1)push(p+1);if(py>y0)push(p-w);if(py<y1-1)push(p+w);
         }
         const bw=xmax-xmin+1,bh=ymax-ymin+1,density=count/(bw*bh),fraction=count/area;
-        if(count<(slow?80:48)||bw<(slow?8:5)||bh<(slow?8:5)||density<.48||fraction<.20||colors.size<(slow?25:18))continue;
+        if(count<(wide?128:slow?80:48)||bw<(wide?12:slow?8:5)||bh<(wide?12:slow?8:5)||
+          density<(wide?.55:.48)||fraction<.20||colors.size<(wide?12:subtle?18:slow?25:18)||
+          wide&&lightLevels!.size<10)continue;
         const cuu=suu/count-sq(su/count),cvv=svv/count-sq(sv/count),cuv=suv/count-su*sv/(count*count);
         const rad=Math.hypot(cuu-cvv,2*cuv),major=Math.sqrt(Math.max(0,(cuu+cvv+rad)/2)),minor=Math.sqrt(Math.max(0,(cuu+cvv-rad)/2)),dl=Math.sqrt(Math.max(0,sll/count-sq(sl/count)));
+        if(subtle){
+          // A narrow hue range does not make a smoothly varying surface
+          // a single ink. Conversely, lowering the covariance threshold
+          // alone would label neutral JPEG ringing as a photograph.
+          // Require a coherent change even along the weaker eigenaxis,
+          // i.e. neighboring chromatic differences much smaller than the
+          // broad component's variation. This uses actual averaged local
+          // colors, not the palette or claimed reconstruction. Continuous
+          // two-axis variation survives scale-normalized block averaging;
+          // isolated quantization/codec noise generally does not.
+          if(dl<6||major<(wide?1.2:1.6)||minor<(wide?.50:.65)||minor<major*(wide?.025:.04))continue;
+          const ang=.5*Math.atan2(2*cuv,cuu-cvv),mu=-Math.sin(ang),mv=Math.cos(ang);
+          let chromaDiff=0,lightDiff=0,pairs=0,farChromaDiff=0,farPairs=0,driftCells=0,interiorCells=0;
+          for(let k=0;k<count;k++){
+            const p=members[k],j=p*3,px=p%w,py=Math.floor(p/w),r=rgb[j],g=rgb[j+1],b=rgb[j+2];
+            const pair=(q:number)=>{
+              if(componentMark![q]!==component)return;
+              const rr=r-rgb[q*3],gg=g-rgb[q*3+1],bb=b-rgb[q*3+2];
+              chromaDiff+=sq(mu*(rr-gg)/SQRT2+mv*(rr+gg-2*bb)/SQRT6);
+              lightDiff+=sq((rr+gg+bb)/SQRT3);pairs++;
+            };
+            if(px<x1-1)pair(p+1);if(py<y1-1)pair(p+w);
+            if(wide&&px>=x0+2&&px<x1-2&&py>=y0+2&&py<y1-2){
+              // A farther interior stencil distinguishes broad smooth
+              // illumination (including nearest-neighbor stair steps)
+              // from nearly flat fills joined at a small boundary.
+              // Noise/one-pixel ringing does not coherently increase with
+              // spatial lag. Examine only complete same-component stencils.
+              let complete=true,lo=(r+g+b)/SQRT3,hi=lo;
+              for(const [q,mid] of [[p-2,p-1],[p+2,p+1],[p-2*w,p-w],[p+2*w,p+w]]){
+                if(componentMark![q]!==component||componentMark![mid]!==component){complete=false;break;}
+                const j=q*3,l=(rgb[j]+rgb[j+1]+rgb[j+2])/SQRT3;lo=Math.min(lo,l);hi=Math.max(hi,l);
+              }
+              if(complete){
+                interiorCells++;if(hi-lo>=3&&hi-lo<=36)driftCells++;
+                for(const q of [p+2,p+2*w]){
+                  const rr=r-rgb[q*3],gg=g-rgb[q*3+1],bb=b-rgb[q*3+2];
+                  farChromaDiff+=sq(mu*(rr-gg)/SQRT2+mv*(rr+gg-2*bb)/SQRT6);farPairs++;
+                }
+              }
+            }
+          }
+          if(pairs<count||chromaDiff/pairs>minor*minor*.45||lightDiff/pairs>dl*dl*.45)continue;
+          if(wide&&(interiorCells<count*.45||driftCells<interiorCells*.45||
+            !farPairs||farChromaDiff/farPairs<chromaDiff/pairs*1.35||farChromaDiff/farPairs>minor*minor*.85))continue;
+          // A single suspicious local patch is not a broad photo by itself.
+          // Still veto automatic pricing; genuine broad cases are reported
+          // as photo after independent spatial area corroboration below.
+          windows++;for(let k=0;k<count;k++)flagged[members[k]]=1;
+          if(wide?density>=.7&&count>=200:minor>=1.2&&density>=.65&&count>=120&&colors.size>=24)strong=true;
+          continue;
+        }
         if(dl<(slow?5:4)||major<(slow?5:4)||minor<(slow?1.7:1.5)||minor<major*.04)continue;
         windows++;for(let k=0;k<count;k++)flagged[members[k]]=1;
         if(minor>=2.6&&density>=.56&&count>=(slow?100:55)&&colors.size>=24)strong=true;
@@ -204,6 +377,68 @@ function surfaces(pl:Plane,coarse:boolean,slow=false):SurfaceEvidence{
   let coverage=0;for(let i=0;i<n;i++)if(flagged[i])coverage+=mass[i];
   return {windows:maxWindows,coverage,strong};
 }
+/** Strong tonal artwork need not contain broad smooth/flat patches (e.g.
+ * raster shading and fine texture). Use the angular support of actual
+ * protected colors, then check every visible RGB against that narrow union.
+ * This is a geometric test of hue diversity -- NOT a limit on independent
+ * plate count. At a moderately chromatic reference of 24 RGB opponent
+ * units, supported directional bands must occupy under a quarter of the
+ * hue circle. Nearly neutral values and several tones along a ray remain
+ * eligible, while an overcomplete set of directions cannot explain away
+ * an arbitrary continuous-color field.
+ */
+function narrowSupportedTone(data:Pixels,palette:readonly V2Rgb[]):number {
+  const vectors=palette.map(([r,g,b])=>[(r-g)/SQRT2,(r+g-2*b)/SQRT6])
+    .filter(([u,v])=>u*u+v*v>=100)
+    .map(([u,v])=>{const m=Math.hypot(u,v);return [u/m,v/m];});
+  if(!vectors.length)return 0;
+  let directionalSpan=0;
+  for(let k=0;k<72;k++){
+    const angle=(k+.5)*Math.PI*2/72,u=Math.cos(angle),v=Math.sin(angle);
+    if(vectors.some(([x,y])=>u*x+v*y>=0&&Math.abs(u*y-v*x)<=.25))directionalSpan++;
+  }
+  if(directionalSpan>18)return 0;
+  let total=0,supported=0;
+  for(let i=0;i<data.length;i+=4){
+    const alpha=data[i+3]/255;if(!alpha)continue;
+    total+=alpha;
+    const u=(data[i]-data[i+1])/SQRT2,v=(data[i]+data[i+1]-2*data[i+2])/SQRT6;
+    if(u*u+v*v<=81||vectors.some(([x,y])=>u*x+v*y>=0&&Math.abs(u*y-v*x)<=6))supported+=alpha;
+  }
+  return pct(supported,total);
+}
+
+/** Compare the fixed-pixel legacy heuristic at its ordinary bounded
+ * analysis scale. Native-proxy 32px tiles have a different physical size at
+ * different resolutions: disagreement alone is not photo or graphic proof.
+ * Area-average premultiplied samples (not point/nearest sampling and not
+ * RGB from transparent pixels). Used only after positive spatial evidence,
+ * and only to keep a scale-sensitive *photo label* unconfirmed.
+ */
+function referencePhotoRisk(data:Pixels,w:number,h:number,palette:readonly {sourceHex:string}[],nativeRisk:boolean):boolean {
+  const scale=512/Math.max(w,h);
+  if(!nativeRisk||scale>=1)return nativeRisk;
+  const rw=Math.max(1,Math.round(w*scale)),rh=Math.max(1,Math.round(h*scale));
+  const result=new Uint8Array(rw*rh*4);
+  const sx=w/rw,sy=h/rh;
+  for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){
+    const x0=x*sx,x1=(x+1)*sx,y0=y*sy,y1=(y+1)*sy;
+    let r=0,g=0,b=0,a=0;
+    for(let iy=Math.floor(y0);iy<Math.min(h,Math.ceil(y1));iy++){
+      const wy=Math.min(y1,iy+1)-Math.max(y0,iy);
+      for(let ix=Math.floor(x0);ix<Math.min(w,Math.ceil(x1));ix++){
+        const weight=wy*(Math.min(x1,ix+1)-Math.max(x0,ix));
+        const i=(iy*w+ix)*4,alpha=data[i+3]*weight;
+        a+=alpha;r+=data[i]*alpha;g+=data[i+1]*alpha;b+=data[i+2]*alpha;
+      }
+    }
+    const j=(y*rw+x)*4;
+    if(a){result[j]=Math.round(r/a);result[j+1]=Math.round(g/a);result[j+2]=Math.round(b/a);}
+    result[j+3]=Math.min(255,Math.round(a/(sx*sy)));
+  }
+  return screenPhotographicRisk(result,rw,rh,palette);
+}
+
 /** Positive physical evidence and independent photographic risk are distinct.
  * Do not turn unavailable or rejected reconstruction into a graphic
  * certificate. Explicit analytical single-axis proof is also distinct from
@@ -220,31 +455,61 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
   if(raw.provenSingleAxis){
     // A mathematically one-axis grayscale or tint can be represented as
     // tonal coverage, not arbitrary independently varying surface colours.
-    return {...result,graphicEvidence:raw.exactLimited,kind:'tonal',
+    return {...result,graphicEvidence:raw.exactLimited,singleAxisProof:exactSingleRay(data),kind:'tonal',
       reason:'Исходные цвета меняются вдоль одной тональной оси.'};
   }
-  const fine=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/256)),false);
-  const coarse=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/128)),true);
+  const fine=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/256)),false,regions);
+  const coarse=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/128)),true,regions);
   const a=surfaces(fine,false),b=surfaces(coarse,true),c=surfaces(coarse,true,true);
   const continuousCoverage=Math.max(pct(fine.continuous,raw.total),pct(coarse.continuous,raw.total));
   const flatMass=Math.max(pct(fine.flatMass,raw.total),pct(coarse.flatMass,raw.total));
+  const flatOrAxisCoverage=Math.max(pct(fine.flatOrAxisMass,raw.total),pct(coarse.flatOrAxisMass,raw.total));
   const photoWindows=Math.max(a.windows,b.windows,c.windows),photoCoverage=Math.max(pct(a.coverage,raw.total),pct(b.coverage,raw.total),pct(c.coverage,raw.total));
   const broadPhoto=a.strong||b.strong||c.strong||photoWindows>=2||photoWindows>=1&&continuousCoverage>=32&&flatMass<30;
+  // Only when the ordinary chromatic gate is not conclusive. The broad
+  // patch detector deliberately requires stronger spatial coherence for
+  // weaker chroma components. Tiny isolated uncertain patches remain review.
+  const subtle=broadPhoto?{windows:0,coverage:0,strong:false}:surfaces(coarse,true,true,true);
+  // Very smooth or reduced images may not change enough within ordinary
+  // windows. Use larger connected windows at normalized physical scale
+  // with independent multi-lag chromatic coherence AND widespread local
+  // luminance drift. Do not merely lower the original threshold.
+  const wide=!broadPhoto&&subtle.windows===0?surfaces(coarse,true,true,true,true):{windows:0,coverage:0,strong:false};
+  const subtleCoverage=pct(subtle.coverage,raw.total),wideCoverage=pct(wide.coverage,raw.total);
+  const lowChromaCoverage=Math.max(subtleCoverage,wideCoverage);
+  const lowChromaConflict=subtle.windows>0||wide.windows>=2&&wideCoverage>=3||wide.strong&&wideCoverage>=8;
+  // Weak extended-window proof warrants manual review, not a confident
+  // photo label by itself. Existing strong evidence remains unchanged.
+  const broadLowChroma=subtle.windows>=2&&subtleCoverage>=12||subtle.strong&&subtleCoverage>=20;
   const strongRegionMass=protectedCoverage;
   const strongGraphicEvidence=raw.exactLimited||coherentCoverage>=80&&strongRegionMass>=40&&
     // Dense flat-region proof is required to override a historic photo risk;
     // a large flat logo beside a suspected local photo cannot pass.
-    photoWindows===0&&continuousCoverage<18&&(flatMass>=45||strongRegionMass>=83);
+    photoWindows===0&&!lowChromaConflict&&continuousCoverage<18&&(flatMass>=45||strongRegionMass>=83);
   // Large coherent surface evidence can justify reviewing an apparently
   // contradictory legacy count, even when no mask reconstruction exists.
   // This includes distressed alpha art for which opaque block erosion
   // leaves very few fully valid cells; never treat it as a certificate.
-  const graphicEvidence=strongGraphicEvidence||raw.palette.length>=3&&coherentCoverage>=60&&strongRegionMass>=35&&photoWindows===0&&continuousCoverage<=6;
+  const graphicEvidence=strongGraphicEvidence||raw.palette.length>=3&&coherentCoverage>=60&&strongRegionMass>=35&&photoWindows===0&&!lowChromaConflict&&continuousCoverage<=6;
   const regionCertificate=reconstructed&&strongGraphicEvidence;
   // The earlier guard is only a safety cross-check, not the current
   // candidate count. With no affirmative flat certificate, preserve its
   // positive result; "not detected" is insufficient to approve printing.
-  const legacyRisk=screenPhotographicRisk(data,w,h,(raw.palette.length?raw.palette:[[0,0,0] as V2Rgb]).map(rgb=>({sourceHex:hex(rgb)})));
+  const legacyPalette=(raw.palette.length?raw.palette:[[0,0,0] as V2Rgb]).map(rgb=>({sourceHex:hex(rgb)}));
+  const legacyRisk=screenPhotographicRisk(data,w,h,legacyPalette);
+  // A majority of actual compact flat/axis-supported neighborhoods plus
+  // protected anchors is affirmative evidence of tonal graphic structure,
+  // even where a prospective mask fails to reconstruct all fine details.
+  // Never confuse this with the stronger reconstruction certificate.
+  const narrowToneCoverage=legacyRisk&&!broadPhoto&&!lowChromaConflict&&photoWindows===0&&
+    tonalCoverage>=96&&strongRegionMass>=35&&continuousCoverage<18?narrowSupportedTone(data,raw.palette):0;
+  const spatialConflictEvidence=graphicEvidence||
+    (flatOrAxisCoverage>=50||narrowToneCoverage>=95)&&tonalCoverage>=96&&strongRegionMass>=35&&continuousCoverage<18;
+  const mayContradictLegacy=spatialConflictEvidence&&!broadPhoto&&!lowChromaConflict&&photoWindows===0;
+  // A small/mixed photo can produce local windows even when the remaining
+  // image is flat; any such window vetoes this override.
+  const referenceLegacyRisk=mayContradictLegacy?referencePhotoRisk(data,w,h,legacyPalette,legacyRisk):legacyRisk;
+  const legacyPhotoConflict=mayContradictLegacy&&!referenceLegacyRisk;
   // A tiny contradictory smooth patch on an otherwise densely certified
   // graphic might be a compression fringe. Do not silently approve it,
   // but do not label it a full-color photograph on weak local evidence.
@@ -258,10 +523,13 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
     // support is demoted, and the decision remains uncertain, never safe.
     photoCoverage<1.5&&continuousCoverage<18&&coherentCoverage>=92&&strongRegionMass>=60
   );
-  const metrics={...result,continuousCoverage,photoWindows,photoCoverage,broadPhoto:broadPhoto&&!tinyConflict,localPhotoConflict:tinyConflict,graphicEvidence,legacyRisk};
+  const metrics={...result,continuousCoverage,photoWindows,photoCoverage,broadPhoto:broadPhoto&&!tinyConflict||broadLowChroma,localPhotoConflict:tinyConflict||lowChromaConflict&&!broadLowChroma,
+    graphicEvidence,legacyRisk,legacyPhotoConflict,flatOrAxisCoverage,referenceLegacyRisk,lowChromaConflict,lowChromaCoverage,narrowToneCoverage};
+  if(broadLowChroma)return {...metrics,kind:'photo',reason:SCREEN_PHOTOGRAPHIC_REASON};
   if(tinyConflict&&photoWindows>0)return metrics;
   if(broadPhoto||legacyRisk&&!strongGraphicEvidence&&(photoWindows>0||continuousCoverage>=22))
     return {...metrics,kind:'photo',reason:SCREEN_PHOTOGRAPHIC_REASON};
+  if(lowChromaConflict)return metrics;
   // Legacy positive evidence with no broad varying surface is a conflict,
   // not proof of a photograph. A verified graphic can overrule it; when
   // reconstruction fails, remain uncertain and let the caller handle the

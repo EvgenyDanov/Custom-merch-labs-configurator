@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyV2Palette} from '../../shared/screenV2Reconstruction';
+import {verifyV2Palette,v2LocalSeedMasks} from '../../shared/screenV2Reconstruction';
 import type {V2Rgb,V2Candidate,V2Regions} from '../../shared/screenV2Regions';
 
 const candidate=(rgb:V2Rgb,weight=1,kind:V2Candidate['kind']='region',independent=true):V2Candidate=>({rgb,corePixels:Math.round(weight),largestComponent:Math.round(weight),weight,protected:independent,kind});
@@ -108,4 +108,20 @@ test('v2 reconstruction certifies alpha-linked pigment density without inventing
   const rejected=verifyV2Palette(marked.rgba,w,h,marked.regions,'#ffffff');assert.equal(rejected.accepted,false);assert.equal(rejected.unexplainedAccent,true);
   const retained=fixture(w,h,(x,y)=>x===20&&y===35?{rgb:dark,alpha:255,label:3}:base(x,y),[...candidates,candidate(dark,1,'accent')]);
   const safe=verifyV2Palette(retained.rgba,w,h,retained.regions,'#ffffff');assert.equal(safe.accepted,true,safe.reason);assert.equal(safe.palette.length,4);assert.equal(safe.masks!.primary[35*w+20],3);
+});
+
+test('v2 fast bitmask dilation matches direct rectangular neighborhood at all clipped edges and 32-bit mask indices',()=>{
+  let rng=0x9387ba1;
+  for(let w=1;w<=25;w++)for(let h=1;h<=25;h++){
+    const seeds=new Uint32Array(w*h),expected=new Uint32Array(w*h);
+    for(let p=0;p<seeds.length;p++){
+      rng=(Math.imul(rng,1664525)+1013904223)|0;
+      // Sparse so edge leaks are observable rather than hidden by saturation.
+      if((rng>>>24)%7===0)seeds[p]=1<<((rng>>>12)%32);
+    }
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      for(let yy=Math.max(0,y-5);yy<=Math.min(h-1,y+5);yy++)for(let xx=Math.max(0,x-5);xx<=Math.min(w-1,x+5);xx++)expected[y*w+x]|=seeds[yy*w+xx];
+    }
+    assert.deepEqual(v2LocalSeedMasks(seeds,w,h),expected,`dimensions ${w} x ${h}`);
+  }
 });

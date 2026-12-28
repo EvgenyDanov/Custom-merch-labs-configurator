@@ -74,6 +74,7 @@ test('screen v2 suitability / a true one-axis grayscale or chromatic tint is ton
     });
     const s=claimed(d,w,h,palette);
     assert.equal(s.kind,'tonal',JSON.stringify(s));
+    assert.equal(s.singleAxisProof,true,JSON.stringify(s));
   }
 });
 
@@ -143,5 +144,118 @@ test('screen v2 suitability / JPEG fringing around several overlapping flat shap
       const s=claimed(d,dst.width,dst.height,palette);
       assert.notEqual(s.kind,'photo',JSON.stringify({quality,scale,...s}));
     }
+  }
+});
+
+// A continuous field can contain only a few degrees of chromatic
+// variation. Its spatially varying color directions are nevertheless not
+// a verified tint of one pigment.
+function subduedField(x:number,y:number,w:number,h:number):readonly [number,number,number,number]{
+  const u=x/w,v=y/h;
+  const light=108+42*Math.sin(u*5.2+v*.9)+31*Math.cos(v*6.8);
+  const a=4.2*Math.sin(u*8.4+v*1.1),b=3.8*Math.cos(v*8.7-u*.7);
+  return [light+9+a+b,light+3-a+b,light-3-2*b,255];
+}
+test('screen v2 suitability / subdued continuous multiaxis field is never certified from a matching tonal palette',()=>{
+  const palette:V2Rgb[]=[[45,39,33],[85,78,71],[120,114,108],[168,162,155],[205,199,192]];
+  for(const size of [192,384,768]){
+    const w=size,h=Math.round(size*.8),d=rgba(w,h,(x,y)=>subduedField(x,y,w,h));
+    const s=claimed(d,w,h,palette);
+    assert.ok(s.kind==='photo'||s.lowChromaConflict,JSON.stringify({size,...s}));
+    assert.equal(s.legacyPhotoConflict,false,JSON.stringify(s));
+  }
+});
+test('screen v2 suitability / a localized subdued multiaxis field vetoes certainty inside flat artwork',()=>{
+  const w=512,h=384;
+  const d=rgba(w,h,(x,y)=>x>=100&&x<260&&y>=88&&y<248?subduedField(x-100,y-88,160,160):[
+    ...colors[Math.floor(x/128)%4],255] as readonly [number,number,number,number]);
+  const s=claimed(d,w,h,[...colors,[45,39,33],[85,78,71],[120,114,108],[168,162,155],[205,199,192]]);
+  assert.ok(s.kind==='photo'||s.lowChromaConflict||s.localPhotoConflict,JSON.stringify(s));
+  assert.equal(s.legacyPhotoConflict,false);
+});
+test('screen v2 suitability / stationary low-chroma jitter is not spatially coherent photo variation',()=>{
+  const w=448,h=384,palette:V2Rgb[]=[[105,101,96],[125,122,116],[143,140,135],[200,197,192]];
+  const d=rgba(w,h,(x,y)=>{
+    const c=palette[(Math.floor(x/112)+Math.floor(y/192))%palette.length];
+    return [c[0]+jitter(x,y,0),c[1]+jitter(x,y,1),c[2]+jitter(x,y,2),255];
+  });
+  const s=claimed(d,w,h,palette);
+  assert.equal(s.lowChromaConflict,false,JSON.stringify(s));
+  assert.equal(s.kind,'graphic',JSON.stringify(s));
+});
+
+test('screen v2 suitability / native-only legacy photo flag in narrow boundary bands is unresolved, never certified',()=>{
+  const w=1024,h=256,palette:V2Rgb[]=[[18,33,81],[192,38,53],[51,139,92],[233,222,194]];
+  const d=rgba(w,h,(x,y)=>{
+    const anchor=palette[Math.floor(x/256)];
+    // Two narrow cross-channel edge-transition bands; their full width is
+    // less than a broad connected surface at the reference analysis scale.
+    // The gradients are continuous through the long edge, but the
+    // surrounding solid fields dominate the independent region evidence.
+    const edge=x>=244&&x<268?244:x>=756&&x<780?756:-1;
+    if(edge>=0){
+      const u=(x-edge)/24,v=(y%64)/64;
+      const light=50*Math.sin(v*2*Math.PI)+36*u;
+      return [85+light+32*u,110+light-25*u+30*Math.sin(v*2*Math.PI),82+light*.6+20*Math.cos(v*2*Math.PI),255];
+    }
+    return [...anchor,255] as const;
+  });
+  const result=claimed(d,w,h,palette,false);
+  assert.equal(result.legacyRisk,true,JSON.stringify(result));
+  assert.equal(result.referenceLegacyRisk,false,JSON.stringify(result));
+  assert.equal(result.legacyPhotoConflict,true,JSON.stringify(result));
+  assert.equal(result.kind,'uncertain',JSON.stringify(result));
+});
+
+test('screen v2 suitability / quiet low-saturation gradients survive reduction and nearest-neighbor replication',async()=>{
+  const palette:V2Rgb[]=[[45,39,33],[85,78,71],[120,114,108],[168,162,155],[205,199,192]];
+  // A deliberately smoother, narrower chromatic field than the preceding
+  // strong examples. Resample a small source to probe both coarse and
+  // staircase-like nearest interpolation without relying on fixed pixels.
+  const sw=64,sh=48,source=createCanvas(sw,sh),ctx=source.getContext('2d');
+  const raw=rgba(sw,sh,(x,y)=>{
+    const u=x/sw,v=y/sh,light=58+94*u+42*v,aa=2.3*Math.sin(u*4.4+v*.45),bb=1.8*Math.sin(v*4.7-u*.35);
+    return [light+9+aa+bb,light+3-aa+bb,light-3-2*bb,255];
+  });
+  const image=ctx.createImageData(sw,sh);image.data.set(raw);ctx.putImageData(image,0,0);
+  for(const [w,h,smooth] of [[64,48,false],[128,96,false],[128,96,true],[192,144,false]] as const){
+    const c=createCanvas(w,h),g=c.getContext('2d');g.imageSmoothingEnabled=smooth;g.drawImage(source,0,0,w,h);
+    const d=new Uint8Array(g.getImageData(0,0,w,h).data);
+    const s=claimed(d,w,h,palette);
+    assert.ok(s.kind==='photo'||s.lowChromaConflict,JSON.stringify({w,h,smooth,...s}));
+  }
+});
+
+test('screen v2 suitability / strict single-axis authorization rejects a single authored accent and opposite ray',()=>{
+  const w=120,h=80,neutral:V2Rgb[]=[[45,45,45],[100,100,100],[180,180,180],[240,240,240]];
+  const gray=rgba(w,h,(x,y)=>{const a=40+Math.floor((x+y)*.9);return [a,a,a,255];});
+  assert.equal(claimed(gray,w,h,neutral).singleAxisProof,true);
+  for(const alpha of [255,32]){
+    const withAccent=gray.slice(),i=(23*w+35)*4;withAccent.set([255,30,18,alpha],i);
+    assert.equal(claimed(withAccent,w,h,[...neutral,[255,30,18]]).singleAxisProof,false);
+  }
+  const reversed=rgba(w,h,(x,y)=>{
+    const a=80+Math.floor(y*.8),t=x<w/2?x+1:-(x-w/2+1);
+    return [a+t,a,a-t,255];
+  });
+  assert.equal(claimed(reversed,w,h,[[140,80,20],[20,80,140]]).singleAxisProof,false);
+});
+
+test('screen v2 suitability / contiguous supported low-difference spot cores do not become a subtle photo field',()=>{
+  const palette:V2Rgb[]=[[45,105,173],[54,112,178],[52,108,170],[61,117,181],[51,114,169]];
+  for(const size of [256,512]){
+    const w=size,h=Math.round(size*.8),tile=size/8;
+    const d=rgba(w,h,(x,y)=>{
+      const index=(Math.floor(x/tile)+2*Math.floor(y/tile))%palette.length;
+      const t=x%tile;
+      const p=palette[index],q=palette[(index+palette.length-1)%palette.length];
+      // The slight variations are actual separate flat plateaus with a
+      // narrow smooth join and deterministic one-unit source texture.
+      const a=t<3?t/3:1;
+      return [p[0]*a+q[0]*(1-a)+jitter(x,y,0)/3,p[1]*a+q[1]*(1-a)+jitter(x,y,1)/3,p[2]*a+q[2]*(1-a)+jitter(x,y,2)/3,255];
+    });
+    const s=claimed(d,w,h,palette);
+    assert.equal(s.lowChromaConflict,false,JSON.stringify({size,...s}));
+    assert.notEqual(s.kind,'photo',JSON.stringify({size,...s}));
   }
 });

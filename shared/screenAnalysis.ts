@@ -18,7 +18,7 @@ export type ScreenInk = {
    * Coverage here describes only the original white region, not the base. */
   whiteArtwork?:{sourceHex:string;coverage:number};
 };
-export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean;/** Source colour references only; no physical form count is confirmed. */formCountsUnconfirmed?:true;inference?:{method:'regional-v2';modeledCoverage:number;p95Error:number;coherentCoverage:number}};
+export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean;/** Source colour references only; no physical form count is confirmed. */formCountsUnconfirmed?:true;/** Spatial continuous-tone conflict without a confident photo label. */continuousToneUnconfirmed?:true;/** An established continuous white-to-ink ramp with no separate residual. */singleTintRamp?:true;inference?:{method:'regional-v2';modeledCoverage:number;p95Error:number;coherentCoverage:number}};
 export interface ScreenAnalysisOptions {
   fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge';
 }
@@ -1223,6 +1223,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   let active:Uint8Array|Uint8ClampedArray=rgba,activeExact=exactMode;
   let retained:TonalContextSpot[]=[];
   let tonal:ReturnType<typeof tonalPlan>;
+  let singleTintRamp=false;
   if(context&&!context.overflow&&!graphic){
     const sample=collect(context.rgba,width,height);
     if(sample.total){
@@ -1265,7 +1266,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
     // Even when a smooth ramp lacks the texture needed by tonalPlan, the
     // original continuous-axis evidence remains valid. Analyze only its
     // materially distinct residual colors, not dozens of on-axis shades.
-    clusters=[rawRamp.cluster];complex=false;
+    clusters=[rawRamp.cluster];complex=false;singleTintRamp=rawRamp.remaining.length===0;
     if(rawRamp.remaining.length){
       const ids=new Set(rawRamp.remaining.map(b=>b.id)),masked=new Uint8ClampedArray(rgba);
       for(let i=0;i<masked.length;i+=4){if(!ids.has(exactMode?masked[i]*65536+masked[i+1]*256+masked[i+2]:(masked[i]>>3)*1024+(masked[i+1]>>3)*32+(masked[i+2]>>3)))masked[i+3]=0;}
@@ -1348,7 +1349,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
     inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total),...(c.tonalRole?{tonalRole:c.tonalRole}:{})});
   }
   if(inks.length>options.maxForms)issue('form-limit',`Предварительно выделено ${inks.length} ${complex?'или более ':''}кандидатов на формы, лимит оборудования — ${options.maxForms}. Число красок требует согласования.`);
-  return issues.length?{...manual([...issues,...warnings].join(' '),inks),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),reviewCodes,resampleEligible:!independentOverLimit&&reviewCodes.length>0&&reviewCodes.every(c=>c==='complex'||c==='form-limit')}:{status:'ok',inks,...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),...(warnings.length?{reason:warnings.join(' ')}:{})};
+  return issues.length?{...manual([...issues,...warnings].join(' '),inks),...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),reviewCodes,resampleEligible:!independentOverLimit&&reviewCodes.length>0&&reviewCodes.every(c=>c==='complex'||c==='form-limit')}:{status:'ok',inks,...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),...(warnings.length?{reason:warnings.join(' ')}:{})};
 }
 
 /** The established spot/tonal path remains the fast path for uncomplicated

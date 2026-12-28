@@ -98,3 +98,15 @@ test('Independent ink proposals are not capped at equipment capacity; overflow a
   assert.ok(empty.labels.every(l=>l===-1));
   assert.equal(extractV2Regions(new Uint8Array(1),8,8).overflow,true);
 });
+test('Packed exact-positive interiors preserve generic results for unaligned buffers and scaled neighborhoods',()=>{
+  for(const [w,h] of [[37,29],[1025,41]]){
+    const rgba=make(w,h,(x,y)=>{
+      if(x<3||y<3)return [18,170,215,0];
+      if((x+y)%23===0)return [65,110,133,250];
+      return x<Math.floor(w*.4)?[54,98,133,255]:y<14?[66,110,145,210]:[174,29,60,255];
+    });
+    const data=new Uint8ClampedArray(rgba.length+1),unaligned=data.subarray(1);
+    unaligned.set(rgba);
+    assert.deepEqual(extractV2Regions(rgba,w,h),extractV2Regions(unaligned,w,h));
+  }
+});

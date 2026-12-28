@@ -8,7 +8,8 @@ import { renderScreenProxy } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
 import { analyzeScreenRgba } from '../../shared/screenAnalysis';
-import { analyzeScreenRgbaV2 } from '../../shared/screenAnalysisV2';
+import { ScreenProxyInference } from './screenProxyInference';
+import {canTryExactSourceSampling,exactSourceSamplingProof} from './screenExactSampling';
 import { SCREEN_PHOTOGRAPHIC_REASON } from '../../shared/screenPhotoSuitability';
 import { layerExtent } from '../../shared/prints';
 import type { ScreenJob, ScreenJobResult } from './screenQuote';
@@ -18,7 +19,8 @@ import type { ScreenJob, ScreenJobResult } from './screenQuote';
 const hashes=new Map<string,string>();
 // The v2 feature branch is testable through the normal constructor. Keep an
 // explicit rollback switch for comparative tests and staging.
-const analyze=process.env.SCREEN_SEPARATION_V2==='0'?analyzeScreenRgba:analyzeScreenRgbaV2;
+const v2Inference=new ScreenProxyInference();
+const analyze=process.env.SCREEN_SEPARATION_V2==='0'?analyzeScreenRgba:v2Inference.analyze.bind(v2Inference);
 function sourceIdentity(job:ScreenJob,file:string) {
   if(!/^[a-f0-9-]{36}\.(?:png|jpg|svg)$/i.test(file))throw new Error('Invalid source');
   const full=path.join(job.uploadsDir,file);
@@ -47,6 +49,16 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
+  // A small original scaled UP can show several interpolated RGB bands on
+  // the smooth proxy. If the two analyses corroborate the exact source
+  // swatches at native-or-higher resolution, use the unfiltered result.
+  // Never apply to a continuous-tone conflict or a potentially lost texel.
+  if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&canTryExactSourceSampling(job,proxy.width,proxy.height,analysis)){
+    const nearest=await sample(512,false);
+    const near=analyze(nearest.rgba,nearest.width,nearest.height,job.options);
+    if(exactSourceSamplingProof(analysis,near,nearest.rgba))analysis={...near,
+      reason:[near.reason,'Исходные плашечные цвета подтверждены второй выборкой без интерполяции.'].filter(Boolean).join(' ')};
+  }
   // A resampled preview can create RGB shades that are not independent inks.
   // Ordinary accepted spot/raster estimates keep the existing fast path. For
   // a color-count-only abstention, require agreement of two different actual
@@ -90,9 +102,17 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
       const sub=await sample(384,true,region);
       const check=analyze(sub.rgba,sub.width,sub.height,job.options);
       if(check.reviewCodes?.includes('photo')){
-        analysis={...analysis,status:'manual',reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'photo' as const])],
+        analysis={...analysis,status:'manual',formCountsUnconfirmed:true,inference:undefined,reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'photo' as const])],
           reason:[SCREEN_PHOTOGRAPHIC_REASON,analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
         break;
+      }
+      if(check.continuousToneUnconfirmed&&!analysis.continuousToneUnconfirmed){
+        // A smaller independent continuous field can survive only in the
+        // actual composition subregion. Treat it as unconfirmed even without
+        // a confident photo label; continue looking for a definite photo.
+        analysis={...analysis,status:'manual',formCountsUnconfirmed:true,continuousToneUnconfirmed:true,inference:undefined,
+          reviewCodes:[...new Set([...(analysis.reviewCodes??[]).filter(code=>code!=='form-limit'),'complex' as const])],
+          reason:['В отдельной области макета не подтверждено воспроизведение непрерывных цветовых переходов; требуется проверка технологом.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
       }
     }
     if(unique.length>MAX_REGIONS&&!analysis.reviewCodes?.includes('photo')&&(analysis.status==='ok'||analysis.reviewCodes?.every(c=>c==='form-limit'))){
