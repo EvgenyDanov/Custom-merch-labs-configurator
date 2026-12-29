@@ -14,7 +14,7 @@ import {proposeV4AlphaComposite,type V4AlphaCompositeProposal} from '../../share
 import {validateV4Spatial} from '../../shared/screenV4SpatialValidation';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {decodeScreenNativeDensityWebp} from './screenNativeDensityWebp';
-import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
+import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,screenWrapperAlphaBounds,type ScreenPngWrapperDescriptor,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
 import {renderScreenProxy,screenGroupCrop,screenGroupIsUnclippedForProof,uploadPath} from './export';
 
 const FILE=/^[a-f0-9-]{36}\.(?:png|webp|svg)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
@@ -78,9 +78,9 @@ export interface V4NativeGroupDiagnostic {
  hypotheses:V4NativeGroupHypothesis[];
 }
 function sameDimensions(a:Proxy,b:Proxy){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
-async function pixelsImage(data:Uint8Array|Uint8ClampedArray,w:number,h:number,wrapper=false):Promise<Image>{
+async function pixelsImage(data:Uint8Array|Uint8ClampedArray,w:number,h:number,wrapper?:ScreenPngWrapperDescriptor):Promise<Image>{
  const cv=createCanvas(w,h),ctx=cv.getContext('2d'),im=ctx.createImageData(w,h);im.data.set(data);ctx.putImageData(im,0,0);
- const png=cv.toBuffer('image/png');return loadImage(wrapper?screenPngWrapper(png,w,h):png);
+ const png=cv.toBuffer('image/png');return loadImage(wrapper?screenPngWrapper(png,w,h,wrapper.crop):png);
 }
 function alphaDiff(a:Proxy,b:Proxy){
  let maxAlphaError=0,maxPremultipliedError=0,total=0,n=0;
@@ -280,7 +280,9 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  }
  const {data,width:w,height:h}=raster;
  out.nativeDimensions=[w,h];
- if((l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h)){
+ if(wrapper&&!screenWrapperAlphaBounds(wrapper,data,w,h)){out.reason='clip-or-crop';return out;}
+ const imageW=wrapper?.crop?.width??w,imageH=wrapper?.crop?.height??h;
+ if((l.srcWidthPx!==undefined&&l.srcWidthPx!==imageW)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==imageH)){
   out.reason='dimension-mismatch';return out;
  }
  // Geometry is checked on original texels, not a resampled thumbnail.
@@ -347,9 +349,9 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  const render=async(img:Image):Promise<Proxy>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.path,img]]),imageSmoothingEnabled:true});
  try {
   const img=await loadImage(source.bytes);
-  if(img.width!==w||img.height!==h){out.reason='dimension-mismatch';return out;}
+  if(img.width!==imageW||img.height!==imageH){out.reason='dimension-mismatch';return out;}
   const original=await render(img);out.proxyDimensions=[original.width,original.height];
-  if(wrapper&&!await screenWrapperIntrinsicMatches(img,wrapper.bytes,w,h)){out.reason='reconstruction-mismatch';return out;}
+  if(wrapper&&!await screenWrapperIntrinsicMatches(img,wrapper.bytes,w,h,wrapper.crop)){out.reason='reconstruction-mismatch';return out;}
   if(!alphaOnly)out.proxyReasons={family:proposeV4AlphaFamily(original.rgba,original.width,original.height,work).reason,
    composite:proposeV4AlphaComposite(original.rgba,original.width,original.height,work).reason};
   out.reason='reconstruction-mismatch';
@@ -359,7 +361,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
    if(p.predicted.length!==data.length||p.predicted.some((v,i)=>i%4===3&&v!==data[i])){
     out.trials.push({method,reason:'native-alpha-mismatch'});continue;
    }
-   const replay=await render(await pixelsImage(p.predicted,w,h,!!wrapper));
+   const replay=await render(await pixelsImage(p.predicted,w,h,wrapper));
    if(!sameDimensions(original,replay)){out.trials.push({method,reason:'proxy-dimension-mismatch'});continue;}
    const errors=alphaDiff(original,replay);
    if(errors.maxAlphaError>1||errors.maxPremultipliedError>5||errors.meanPremultipliedError>2){
@@ -386,7 +388,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
       pure.set([255,255,255,data[q+3]],q);nativePurePixels++;
      }
     }
-    const a=await render(await pixelsImage(contribution,w,h,!!wrapper)),b=await render(await pixelsImage(pure,w,h,!!wrapper));
+    const a=await render(await pixelsImage(contribution,w,h,wrapper)),b=await render(await pixelsImage(pure,w,h,wrapper));
     if(!sameDimensions(original,a)||!sameDimensions(original,b)){failed=true;break;}
     let proxyContributionPixels=0,proxyPurePixels=0,proxyContributionMass=0,proxyPureMass=0;
     for(let i=3;i<a.rgba.length;i+=4){const x=a.rgba[i],y=b.rgba[i];sumAlpha[(i-3)/4]+=x;

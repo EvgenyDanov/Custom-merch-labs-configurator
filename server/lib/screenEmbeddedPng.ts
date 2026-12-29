@@ -1,5 +1,5 @@
 /** A deliberately tiny SVG raster-wrapper recognizer, not an SVG sanitizer.
- * No XML entities, CSS, transforms, nested SVG, crop, arbitrary namespaces,
+ * No XML entities, CSS, transforms, arbitrary nested SVG, arbitrary crop, namespaces,
  * other elements, data formats, relative/external hrefs or duplicate attrs.
  * The caller still decodes bounded native PNG and verifies the ACTUAL
  * original wrapper composition against the direct embedded raster proxy.
@@ -9,7 +9,7 @@ export const MAX_EMBEDDED_PNG_WRAPPER=4*1024*1024;
 const MAX_WRAPPER=MAX_EMBEDDED_PNG_WRAPPER,MAX_SIDE=2048,MAX_PIXELS=262144;
 const ws=(c:string|undefined)=>c===' '||c==='\t'||c==='\r'||c==='\n';
 const keysEqual=(a:Map<string,string>,b:string[])=>a.size===b.length&&b.every(k=>a.has(k));
-export function embeddedScreenPng(bytes:Buffer,maxPixels:number):{bytes:Buffer;width:number;height:number}|undefined{
+function singleScreenPng(bytes:Buffer,maxPixels:number):{bytes:Buffer;width:number;height:number}|undefined{
  if(!Number.isSafeInteger(maxPixels)||maxPixels<1||bytes.length<100||bytes.length>MAX_WRAPPER)return;
  const s=bytes.toString('latin1');let i=0;
  const space=()=>{while(ws(s[i]))i++;};
@@ -45,21 +45,64 @@ export function embeddedScreenPng(bytes:Buffer,maxPixels:number):{bytes:Buffer;w
  return {bytes:png,width,height};
 }
 
+export interface ScreenWrapperCrop {left:number;top:number;width:number;height:number}
+export interface ScreenPngWrapperDescriptor {bytes:Buffer;width:number;height:number;crop?:ScreenWrapperCrop}
+interface NormalizedCropEnvelope {inner:Buffer;sourceWidth:number;sourceHeight:number;crop:ScreenWrapperCrop}
+/** Exactly the fixed trimPrint SVG envelope; not an XML parser, not a
+ * statement of upload provenance or proof that anything was transparent.
+ * No recursive recognition; the caller must independently verify the inner
+ * content/dimensions, true alpha bounds and original renderer replay. */
+export function normalizedScreenCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined{
+ if(bytes.length<150||bytes.length>MAX_WRAPPER)return;
+ const head=bytes.subarray(0,512).toString('latin1');
+ const m=/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="([1-9][0-9]{0,3})" height="([1-9][0-9]{0,3})" viewBox="(0|[1-9][0-9]{0,3}) (0|[1-9][0-9]{0,3}) ([1-9][0-9]{0,3}) ([1-9][0-9]{0,3})"><svg width="([1-9][0-9]{0,3})" height="([1-9][0-9]{0,3})">/.exec(head);
+ if(!m||bytes.subarray(-12).toString('latin1')!=='</svg></svg>')return;
+ const [width,height,left,top,vw,vh,sourceWidth,sourceHeight]=m.slice(1).map(Number);
+ if(vw!==width||vh!==height||sourceWidth>MAX_SIDE||sourceHeight>MAX_SIDE||sourceWidth*sourceHeight>MAX_PIXELS||
+  left+width>sourceWidth||top+height>sourceHeight||width===sourceWidth&&height===sourceHeight)return;
+ const inner=bytes.subarray(m[0].length,bytes.length-12);
+ if(inner.length<100)return;
+ return {inner,sourceWidth,sourceHeight,crop:{left,top,width,height}};
+}
+export function embeddedScreenPng(bytes:Buffer,maxPixels:number):ScreenPngWrapperDescriptor|undefined{
+ const direct=singleScreenPng(bytes,maxPixels);if(direct)return direct;
+ const env=normalizedScreenCropEnvelope(bytes);if(!env)return;
+ const inner=singleScreenPng(env.inner,maxPixels);
+ if(!inner||inner.width!==env.sourceWidth||inner.height!==env.sourceHeight)return;
+ return {...inner,crop:env.crop};
+}
+/** The normalized viewport must be precisely the full visible-alpha bbox
+ * of the *validated original embedded PNG*, not merely some rectangle
+ * which happens to render. An omitted independent source ink is unsafe. */
+export function screenWrapperAlphaBounds(wrapper:ScreenPngWrapperDescriptor,data:Uint8Array|Uint8ClampedArray,w:number,h:number):boolean{
+ if(w!==wrapper.width||h!==wrapper.height||data.length!==w*h*4)return false;
+ const crop=wrapper.crop;if(!crop)return true;
+ let x0=w,y0=h,x1=-1,y1=-1;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(data[(y*w+x)*4+3]){
+  x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);
+ }
+ return x0===crop.left&&y0===crop.top&&x1-x0+1===crop.width&&y1-y0+1===crop.height;
+}
 /** In-memory identity wrapper for generated witness rasters. Never accepts
  * source markup; only fixed validated geometry and generated PNG bytes. */
-export function screenPngWrapper(png:Buffer,width:number,height:number):Buffer{
+export function screenPngWrapper(png:Buffer,width:number,height:number,crop?:ScreenWrapperCrop):Buffer{
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>MAX_SIDE||height>MAX_SIDE||width*height>MAX_PIXELS||png.length>MAX_WRAPPER)throw Error('resource');
- return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image x="0" y="0" width="${width}" height="${height}" href="data:image/png;base64,${png.toString('base64')}"/></svg>`);
+ const inner=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image x="0" y="0" width="${width}" height="${height}" href="data:image/png;base64,${png.toString('base64')}"/></svg>`;
+ if(!crop)return Buffer.from(inner);
+ const {left,top,width:cw,height:ch}=crop;
+ if(![left,top,cw,ch].every(Number.isInteger)||left<0||top<0||cw<1||ch<1||left+cw>width||top+ch>height)throw Error('resource');
+ return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${cw}" height="${ch}" viewBox="${left} ${top} ${cw} ${ch}"><svg width="${width}" height="${height}">${inner}</svg></svg>`);
 }
 
 /** The native decoded wrapper must be identical to its embedded PNG before
  * the same-wrapper contribution replay can establish physical visibility.
  * The 262k-pixel grammar bound also bounds both canvas readbacks. */
-export async function screenWrapperIntrinsicMatches(original:Image,png:Buffer,w:number,h:number):Promise<boolean>{
+export async function screenWrapperIntrinsicMatches(original:Image,png:Buffer,w:number,h:number,crop?:ScreenWrapperCrop):Promise<boolean>{
  try{
   const direct=await loadImage(png);
-  if(direct.width!==w||direct.height!==h||original.width!==w||original.height!==h)return false;
-  const pixels=(im:Image)=>{const cv=createCanvas(w,h),ctx=cv.getContext('2d');ctx.drawImage(im,0,0);return Buffer.from(ctx.getImageData(0,0,w,h).data);};
-  return pixels(original).equals(pixels(direct));
+  const cw=crop?.width??w,ch=crop?.height??h;
+  if(direct.width!==w||direct.height!==h||original.width!==cw||original.height!==ch)return false;
+  const pixels=(im:Image,source=false)=>{const cv=createCanvas(cw,ch),ctx=cv.getContext('2d');if(source&&crop)ctx.drawImage(im,crop.left,crop.top,cw,ch,0,0,cw,ch);else ctx.drawImage(im,0,0);const rgba=ctx.getImageData(0,0,cw,ch).data;return Buffer.from(rgba.buffer,rgba.byteOffset,rgba.byteLength);};
+  return pixels(original).equals(pixels(direct,true));
  }catch{return false;}
 }

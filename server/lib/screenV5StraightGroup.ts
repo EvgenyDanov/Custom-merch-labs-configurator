@@ -14,7 +14,7 @@ import {layerExtent,sizeScale} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {webpPrintDimensions} from './printUpload';
-import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
+import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,screenWrapperAlphaBounds,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
 import {renderScreenProxy,screenGroupIsUnclippedForProof} from './export';
 
 const FILE=/^[a-f0-9-]{36}\.(?:png|webp|svg)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
@@ -128,7 +128,10 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  }
  if(raster.emptyVisible)return finish('empty-source');
  const {data,width:w,height:h}=raster;out.nativeDimensions=[w,h];
- if((l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h))return finish('dimension-mismatch');
+ if(wrapper&&!screenWrapperAlphaBounds(wrapper,data,w,h))return finish('clip-or-crop');
+ if(wrapper?.crop&&options.coherentSourceKeys)return finish('invalid-options');
+ const imageW=wrapper?.crop?.width??w,imageH=wrapper?.crop?.height??h;
+ if((l.srcWidthPx!==undefined&&l.srcWidthPx!==imageW)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==imageH))return finish('dimension-mismatch');
  const lookup=new Map<number,number>(),stats:Witness[]=[];
  for(let i=0;i<data.length;i+=4){
   const a=data[i+3];if(!a)continue;if(options.binaryAlphaOnly&&a!==255)return finish('partial-only-color');const k=key(data,i);let j=lookup.get(k);
@@ -230,11 +233,14 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
   if(!inMemory)temp=fs.mkdtempSync(path.join(os.tmpdir(),'cml-screen-v5-straight-'));
   const render=async(bytes:Buffer)=>{
    if(bytes.length>MAX_BYTES)throw Error('resource');out.renderPasses++;
-   if(inMemory){const image=bytes===source.bytes&&nativeImage?nativeImage:await loadImage(wrapper&&bytes!==source.bytes?screenPngWrapper(bytes,w,h):bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
+   if(inMemory){const image=bytes===source.bytes&&nativeImage?nativeImage:await loadImage(wrapper&&bytes!==source.bytes?screenPngWrapper(bytes,w,h,wrapper.crop):bytes);if(image.width!==imageW||image.height!==imageH)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
    fs.writeFileSync(path.join(temp!,file),bytes,{mode:0o600});return renderScreenProxy(product,project,plan,temp!,undefined,maxSide,{imageSmoothingEnabled:true});
   };
+  // Reuse the exact same decoded wrapper for actual rendering and intrinsic
+  // comparison, avoiding a second SVG rasterization for crop proofs.
+  if(wrapper?.crop)nativeImage=await loadImage(source.bytes);
   const raw=await render(source.bytes);out.proxyDimensions=[raw.width,raw.height];
-  if(wrapper&&!await screenWrapperIntrinsicMatches(await loadImage(source.bytes),wrapper.bytes,w,h))return finish('reconstruction-mismatch');
+  if(wrapper&&!await screenWrapperIntrinsicMatches(nativeImage??await loadImage(source.bytes),wrapper.bytes,w,h,wrapper.crop))return finish('reconstruction-mismatch');
   // Three exact 1-hot plane contributions per pass. The original source-alpha
   // is preserved in each pass; non-target pure pixels are black, not transparent.
   const row=4*w,scan=Buffer.alloc(h*(row+1)),header=Buffer.alloc(13);header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=6;
