@@ -3,10 +3,11 @@ import type { ColorOption, GlbBinding, Layer, MeshRole, Piece, Pricing, Product,
 import { gridProblem, sizedProduct } from '../../shared/sizing';
 import { printSafeZone } from '../../shared/printSafeZone';
 import { isDarkColor } from '../../shared/colors';
-import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin } from '../../shared/productMode';
+import { FIXED_SIZE, isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, quotePriceIncludesPrint } from '../../shared/productMode';
 import { scopedEffectCompatibility, screenEffectChoice, type ScreenPrintingSettings, type ScreenTechnology } from '../../shared/screenSettings';
 import { normalizedColorEffects, type ScreenColorEffect } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
+import { normalizedMeshLabel } from '../../shared/meshDisplayName';
 import { optionVisualProblems, validGarmentTierStarts, validRow, optionProblem } from '../../shared/productOptions';
 
 export const HEX = /^#[0-9a-f]{6}$/i;
@@ -108,6 +109,7 @@ export function productModeProblem(raw: Record<string, unknown>): string | undef
   if (raw.productMode !== undefined && !['apparel','flat','volume'].includes(raw.productMode as string)) return 'Проверьте тип изделия.';
   if (raw.sizeMode !== undefined && !['apparel','dimensions','fixed'].includes(raw.sizeMode as string)) return 'Проверьте режим размеров.';
   if (raw.printPricing !== undefined && !['dtf','quote'].includes(raw.printPricing as string)) return 'Проверьте режим расчёта нанесения.';
+  if (raw.quotePriceIncludesPrint !== undefined && typeof raw.quotePriceIncludesPrint!=='boolean') return 'Проверьте настройку цены с нанесением.';
   if (raw.printTechnique !== undefined && (typeof raw.printTechnique !== 'string' || raw.printTechnique.trim().length > 60 || /[\x00-\x1f\x7f]/.test(raw.printTechnique))) return 'Название технологии должно содержать не более 60 символов без управляющих символов.';
   if (raw.screenPrinting !== undefined) {
     const screen=raw.screenPrinting;
@@ -120,6 +122,8 @@ export function productModeProblem(raw: Record<string, unknown>): string | undef
 /** Что мешает опубликовать изделие. Пустой список — можно. */
 export function publishProblems(p: Product, pricing: Pricing, publishing=false): string[] {
   const out: string[] = optionVisualProblems(p);
+  if(p.quotePriceIncludesPrint!==undefined && (typeof p.quotePriceIncludesPrint!=='boolean'||p.quotePriceIncludesPrint===true&&!quotePriceIncludesPrint(p)))
+    out.push('Цена с нанесением доступна для изделий, кроме одежды, в режиме расчёта нанесения по запросу.');
   if(p.garmentTierStarts!==undefined){
     if(!validGarmentTierStarts(p.garmentTierStarts))out.push('Проверьте границы тиражных диапазонов.');
     else if((p.garmentRates!==undefined&&!validRow(p.garmentRates,p.garmentTierStarts))||optionProblem(p.options??[],p.garmentTierStarts))
@@ -167,7 +171,7 @@ export function publishProblems(p: Product, pricing: Pricing, publishing=false):
 }
 
 /** Содержимое, которое видит клиент: по нему понимаем, есть ли у рабочей копии неопубликованные правки. */
-export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0,p.screenPrinting??undefined,p.garmentTierStarts??undefined]);
+export const contentKey = (p: Product) => JSON.stringify([p.name, p.kind, p.baseSize, p.garmentRates, p.options, p.sewingMinimum, p.description ?? '', p.pieces, p.colors, p.sizes, p.techniques, p.fabric, p.glbUrl, p.glbBindings ?? [], p.glbRotateY ?? 0,p.textile,p.meshTextiles??[],productMode(p),sizeMode(p),printPricingMode(p),printTechniqueName(p),isApparel(p)?undefined:p.printMarginMm??0,p.screenPrinting??undefined,p.garmentTierStarts??undefined,quotePriceIncludesPrint(p)]);
 
 const ROLES: MeshRole[] = ['print', 'fabric', 'static', 'hidden'];
 
@@ -184,6 +188,8 @@ export function sanitizeBindings(raw: unknown, pieces: Piece[]): GlbBinding[] {
     const pieceId = pieces.some((p) => p.id === b?.pieceId) ? String(b.pieceId) : undefined;
     if (role === 'print' && !pieceId) role = 'fabric';
     const item: GlbBinding = { mesh, role };
+    const label = normalizedMeshLabel(b.label);
+    if (label) item.label = label;
     if (role === 'print') {
       item.pieceId = pieceId;
       if (b.flipU === true) item.flipU = true;

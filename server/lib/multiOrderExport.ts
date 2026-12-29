@@ -7,7 +7,7 @@ import fontkit from '@pdf-lib/fontkit';
 import JSZip from 'jszip';
 import type { MultiOrderLine, MultiOrderSnapshot, Pricing } from '../../shared/types';
 import type { TypographyFontId } from '../../shared/textTypography';
-import { MAX_ORDER_DRAFT_ITEMS } from '../../shared/multiOrder';
+import { MAX_ORDER_DRAFT_ITEMS, bundledPrintSubtotal } from '../../shared/multiOrder';
 import { optionLabel, optionVisual } from '../../shared/productOptions';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { variants } from '../../shared/sizing';
@@ -62,7 +62,7 @@ function itemCost(line:MultiOrderLine) {
   if (!result) return line.price.knownGarmentTotal!==undefined
     ? {main:'Изделия '+rub(line.price.knownGarmentTotal),sub:'Печать по запросу'}
     : {main:'По запросу',sub:''};
-  return result.garmentTotal===null ? {main:rub(result.total),sub:'Изделие по запросу'} : {main:rub(result.total),sub:''};
+  return result.includesPrint ? {main:rub(result.total),sub:'Нанесение включено'} : result.garmentTotal===null ? {main:rub(result.total),sub:'Изделие по запросу'} : {main:rub(result.total),sub:''};
 }
 function itemDetail(line:MultiOrderLine) {
   const {product,project}=line;
@@ -102,6 +102,8 @@ async function createCover(opts:MultiOrderExportOptions) {
   let logo:PDFImage|undefined;
   if(opts.pdfLogo) logo=await document.embedPng(opts.pdfLogo);
   const {totals,items}=opts.snapshot;
+  const bundled=bundledPrintSubtotal(items);
+  const blank=Math.max(0,Math.round((totals.knownGarmentTotal-bundled)*100)/100);
   const coverCount=Math.ceil(items.length/ROWS);
   const covers:PDFPage[]=[];
   for(let i=0;i<coverCount;i++) {
@@ -116,11 +118,15 @@ async function createCover(opts:MultiOrderExportOptions) {
     pg.drawLine({start:{x:M,y:H-73},end:{x:W-M,y:H-73},color:border,thickness:1});
     const cards=[
       {label:'Позиций / изделий',value:items.length+' / '+totals.quantity+' шт.'},
-      {label:'Известная стоимость печати',value:rub(totals.knownPrintTotal)},
-      {label:'Известная стоимость изделий',value:rub(totals.knownGarmentTotal)},
+      ...(!bundled?[{label:'Известная стоимость печати',value:rub(totals.knownPrintTotal)},
+        {label:'Известная стоимость изделий',value:rub(totals.knownGarmentTotal)}]:[
+        ...(totals.knownPrintTotal>0?[{label:'Печать отдельно',value:rub(totals.knownPrintTotal)}]:[]),
+        ...(blank>0?[{label:'Изделия без нанесения',value:rub(blank)}]:[]),
+        {label:'Изделия с нанесением',value:rub(bundled)},
+      ]),
       {label:totals.total===null?'Известная часть суммы':'Итого за заказ',value:rub(totals.total??totals.knownTotal)},
     ];
-    const cardW=(W-2*M-21)/cards.length;
+    const cardW=(W-2*M-(cards.length-1)*7)/cards.length;
     cards.forEach((card,j)=>{
       const x=M+j*(cardW+7);
       rect(pg,x,84,cardW,57);
@@ -179,6 +185,7 @@ async function createPreview(opts:MultiOrderExportOptions) {
       (optionVisual(line.product,line.project.optionId)?' · '+(line.product.options?.find(o=>o.id===line.project.optionId)?.name??''):''),x+13,y+30,tileW-26);
     ctx.fillStyle='#526071';ctx.font='19px "DejaVu Sans"';
     ctx.fillText(line.project.quantity+' шт. · '+itemCost(line).main+
+      (line.price.price?.includesPrint?' · с нанесением':'')+
       (hasMixedPrintPlans(line.price)?' · '+snapshotTechniqueLabel(line.project,line.price):''),x+13,y+57,tileW-26);
     if(preview) {
       try {

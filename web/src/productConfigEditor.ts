@@ -1,6 +1,6 @@
 import type { Product, ProductMode, SizeMode, PrintPricingMode } from '../../shared/types';
 import { DTF_NAME } from '../../shared/dtf';
-import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName } from '../../shared/productMode';
+import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, quotePriceIncludesPrint } from '../../shared/productMode';
 import { ApiError, h } from './api';
 
 const modeNames: Record<ProductMode,string> = {
@@ -11,7 +11,7 @@ const sizeNames: Record<SizeMode,string> = {
 };
 export const productModeLabel=(p:Pick<Product,'productMode'>)=>modeNames[productMode(p)];
 
-export function productConfigEditor(p:Product, changed:()=>void) {
+export function productConfigEditor(p:Product, changed:()=>void, pricingChanged:()=>void=changed) {
   const panel=h('div',{class:'product-config-editor',style:{display:'grid',gap:'10px'}});
   const field=(title:string,input:HTMLElement)=>h('label',{class:'f'},h('span',{},title),input);
   function confirmFixed(mode:SizeMode) {
@@ -30,6 +30,7 @@ export function productConfigEditor(p:Product, changed:()=>void) {
       p.productMode=next;
       p.sizeMode=nextSize;
       p.printPricing=printPricingMode({productMode:next});
+      if(isApparel(p)||printPricingMode(p)!=='quote')p.quotePriceIncludesPrint=false;
       if(next==='volume' && p.screenPrinting) p.screenPrinting={enabled:false};
       p.techniques=[printTechniqueName(p)];
       render();
@@ -45,9 +46,11 @@ export function productConfigEditor(p:Product, changed:()=>void) {
       render();
       changed();
     };
-    const price=h('select',{'aria-label':'Расчёт нанесения'},h('option',{value:'dtf',selected:pricing==='dtf'},'По формату ДТФ'),h('option',{value:'quote',selected:pricing==='quote'},'Стоимость по запросу'));
+    const quoteOption=h('option',{value:'quote',selected:pricing==='quote'},quotePriceIncludesPrint(p)?'По тарифам с нанесением':'Стоимость по запросу');
+    const price=h('select',{'aria-label':'Расчёт нанесения'},h('option',{value:'dtf',selected:pricing==='dtf'},'По формату ДТФ'),quoteOption);
     price.onchange=()=>{
       p.printPricing=price.value as PrintPricingMode;
+      if(isApparel(p)||p.printPricing!=='quote')p.quotePriceIncludesPrint=false;
       if(p.printPricing==='quote' && p.screenPrinting) p.screenPrinting={enabled:false};
       p.techniques=[printTechniqueName(p)];
       render();
@@ -57,7 +60,23 @@ export function productConfigEditor(p:Product, changed:()=>void) {
     if(pricing==='quote') {
       const technique=h('input',{type:'text',maxLength:60,value:p.printTechnique??'',placeholder:'Например, Сублимация','aria-label':'Технология нанесения'});
       technique.oninput=()=>{p.printTechnique=technique.value;p.techniques=[printTechniqueName(p)];};
-      extra.append(field('Название технологии для ТЗ',technique),h('div',{class:'muted small-t'},'Менеджер рассчитает стоимость вручную. Прайс ДТФ не используется.'));
+      extra.append(field('Название технологии для ТЗ',technique));
+      const priceNote=h('div',{class:'muted small-t'});
+      const updatePriceNote=()=>priceNote.textContent=quotePriceIncludesPrint(p)
+        ?'Указывайте в тарифах изделия и вариантов цену за штуку с нанесением. Отдельная стоимость нанесения не рассчитывается, прайс ДТФ не используется.'
+        :'Менеджер рассчитает стоимость вручную. Прайс ДТФ не используется.';
+      if(!isApparel(p)) {
+        const included=h('input',{type:'checkbox',checked:quotePriceIncludesPrint(p),'aria-label':'Цена включает нанесение'});
+        included.onchange=()=>{
+          p.quotePriceIncludesPrint=included.checked;
+          updatePriceNote();
+          quoteOption.textContent=included.checked?'По тарифам с нанесением':'Стоимость по запросу';
+          pricingChanged();
+        };
+        extra.append(h('label',{class:'row'},included,'Цена включает нанесение'));
+      }
+      updatePriceNote();
+      extra.append(priceNote);
     } else if(isApparel(p)) {
       const checkbox=h('input',{type:'checkbox',checked:p.techniques.length>0,onchange:(e:Event)=>{p.techniques=(e.target as HTMLInputElement).checked?[DTF_NAME]:[];}});
       extra.append(h('label',{class:'row'},checkbox,DTF_NAME));

@@ -4,7 +4,7 @@ import { PDFDocument, rgb, type PDFImage, type PDFPage, pushGraphicsState, popGr
 import fontkit from '@pdf-lib/fontkit';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import type { Piece, PriceResponse, Product, Project } from '../../shared/types';
-import { isApparel, productMode, sizeMode } from '../../shared/productMode';
+import { isApparel, productMode, sizeMode, quotePriceIncludesPrint } from '../../shared/productMode';
 import { hexToRgb } from '../../shared/colors';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import {screenInkColors} from '../../shared/screenColorEffects';
@@ -672,9 +672,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     }
     {
       const rub = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '\u00a0руб.';
-      paragraph(priceResp.knownGarmentTotal!==undefined?'Расчёт стоимости изделий':price?.garmentTotal != null ? 'Расчёт стоимости заказа' : 'Расчёт стоимости печати', true);
+      paragraph(priceResp.knownGarmentTotal!==undefined?'Расчёт стоимости изделий':price?.garmentTotal != null || quotePriceIncludesPrint(product) ? 'Расчёт стоимости заказа' : 'Расчёт стоимости печати', true);
       if (price) {
-        if (price.garmentTotal === null) paragraph('Стоимость изделий не включена и уточняется отдельно.');
+        if (price.includesPrint) paragraph('Нанесение включено в стоимость изделий.');
+        else if (price.garmentTotal === null) paragraph('Стоимость изделий не включена и уточняется отдельно.');
         else if (price.garmentTotal !== undefined && price.printTotal !== undefined)
           paragraph('Изделия — ' + rub(price.garmentTotal) + ' · Печать — ' + rub(price.printTotal));
         paragraph(`${rub(price.total)} за тираж · ${rub(price.perItem)}/шт.`);
@@ -686,13 +687,13 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
           rates.set(rate,names);
         }
         for (const [rate,names] of rates) paragraph(rate+' — '+names.join(', '),false,muted);
-        for (const n of price.notes) paragraph(n, false, muted);
+        for (const n of price.notes) if (!price.includesPrint || n!=='Нанесение включено в стоимость изделия.') paragraph(n, false, muted);
       } else {
         if(priceResp.knownGarmentTotal!==undefined) {
           paragraph('Изделия — '+rub(priceResp.knownGarmentTotal)+' за тираж.');
           paragraph('Печать и итоговая стоимость уточняются.');
           if(priceResp.problems.length)paragraph(priceResp.problems.join(' '));
-        } else paragraph('Стоимость уточняется. ' + priceResp.problems.join(' '));
+        } else paragraph((quotePriceIncludesPrint(product)?'Стоимость изделия с нанесением уточняется. ':'Стоимость уточняется. ') + priceResp.problems.join(' '));
       }
     }
     const summaryTop = 113 + sorted.length * 34;

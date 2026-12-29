@@ -238,3 +238,43 @@ test('Ограничение байтов позиции прекращает р
   const ordinary=await buildExport(options);
   assert.ok(ordinary.zip.length>1);
 });
+
+test('ТЗ и архив для включённой сублимации: отдельной цены печати нет, план и файлы неизменны',async t=>{
+  const {opts,snapshot,dir,sources}=fixture(t);
+  const old=snapshot.items[2];
+  const product:Product={...old.product,quotePriceIncludesPrint:true,garmentRates:[660,660,660,660]};
+  const bundled:MultiOrderLine={...old,product,price:calcPrice({product,project:old.project,pricing:DEFAULT_PRICING})};
+  assert.equal(bundled.price.price?.includesPrint,true);
+  assert.equal(bundled.price.price?.total,2640);
+  assert.deepEqual(bundled.price.dtfGroups,old.price.dtfGroups);
+  const items=[snapshot.items[0],bundled];
+  const together={...snapshot,items,totals:aggregateMultiOrder(items)};
+  const result=await buildMultiOrderExport({...opts,snapshot:together});
+  const doc=await PDFDocument.load(result.pdf),cover=coverText(doc);
+  assert.match(cover,/Печать отдельно/);
+  assert.match(cover,/Изделия без нанесения/);
+  assert.match(cover,/Изделия с нанесением/);
+  assert.match(cover,/Нанесение включено/);
+  const zip=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await zip.file('manifest.json')!.async('string'));
+  assert.deepEqual(manifest.items[1].price,bundled.price);
+  const folder=multiOrderFolder(1,product.name);
+  const singleManifest=JSON.parse(await zip.file(folder+'/originals/manifest.json')!.async('string'));
+  assert.deepEqual(singleManifest.price,bundled.price.price);
+  assert.deepEqual(singleManifest.groups,old.price.dtfGroups);
+  const itemPdf=await PDFDocument.load(await zip.file(folder+'/techcard.pdf')!.async('uint8array'));
+  const itemText=itemPdf.getPages().map((_,i)=>coverText(itemPdf,i)).join('\n');
+  assert.match(itemText,/Нанесение включено в стоимость изделий/);
+  assert.doesNotMatch(itemText,/Печать — 0|Печать и итоговая стоимость уточняются|Стоимость нанесения уточнит менеджер/);
+  // The trusted prior quote planning remains the production source of truth.
+  const legacy=await buildExport({product:old.product,project:old.project,price:old.price,
+    pricing:opts.pricing,uploadsDir:dir,order:opts.order});
+  assert.deepEqual(await zip.file(folder+'/prints/'+legacy.prints[0].name)!.async('nodebuffer'),legacy.prints[0].png);
+  const original=old.project.layers[0].file!;
+  assert.deepEqual(await zip.file(folder+'/originals/uploads/'+original)!.async('nodebuffer'),sources.get(original));
+  const allBundled={...snapshot,items:[bundled],totals:aggregateMultiOrder([bundled])};
+  const justBundled=await buildMultiOrderPdf({...opts,snapshot:allBundled});
+  const justCover=coverText(await PDFDocument.load(justBundled.pdf));
+  assert.match(justCover,/Изделия с нанесением/);
+  assert.doesNotMatch(justCover,/Печать отдельно|Известная стоимость печати|Изделия без нанесения/);
+});

@@ -613,6 +613,7 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
     }
   }
   const manifest=JSON.stringify({version:1,layers,groups:opts.price?combinedPrintPlans(opts.price):undefined,
+    ...(opts.price?.price?.includesPrint?{price:opts.price.price}:{}),
     ...(optionVisual(opts.product,opts.project.optionId)?{productOption:{id:opts.project.optionId,
       label:optionLabel(opts.product,opts.project.optionId),color:opts.project.color,visual:optionVisual(opts.product,opts.project.optionId),
       knownGarmentTotal:opts.price?.knownGarmentTotal,

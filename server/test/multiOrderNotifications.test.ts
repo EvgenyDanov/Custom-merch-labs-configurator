@@ -151,3 +151,34 @@ test('Telegram передаёт один комплект документов �
 });
 
 function copyableForTest(value:string){return '<code>'+html(value)+'</code>';}
+test('Включённая сублимация: одно и смешанное уведомления различают пакетную и отдельную цену печати',async t=>{
+  const bundledPrice:PriceResponse={price:{qty:1,perItem:660,total:660,garmentTotal:660,printTotal:0,
+    includesPrint:true,lines:[],notes:['Нанесение включено в стоимость изделия.']},problems:[],warnings:[]};
+  const bundledItem={...items[1],price:bundledPrice};
+  const single:Order={...legacy,productName:'Кружка',productMode:'volume',sizeMode:'fixed',quantity:1,price:bundledPrice.price,technique:'Сублимация'};
+  const one=plain(orderCaption(single));
+  assert.match(one,/Изделия с нанесением · <b>660 ₽<\/b>/);
+  assert.doesNotMatch(one,/Печать · 0 ₽|Печать и итоговая стоимость по запросу/);
+  const cart:Order={...multi,items:[bundledItem,items[2]],multiTotals:{quantity:4,knownTotal:2160,knownPrintTotal:900,
+    knownGarmentTotal:1260,total:2160,unpricedItems:0}};
+  const combined=plain(orderCaption(cart,'text'));
+  assert.match(combined,/Печать отдельно · 900 ₽/);
+  assert.match(combined,/Изделия без нанесения · 600 ₽/);
+  assert.match(combined,/Изделия с нанесением · 660 ₽/);
+  assert.match(combined,/С нанесением 660 ₽/);
+  const allBundled:Order={...cart,items:[bundledItem],multiTotals:{quantity:1,knownTotal:660,knownPrintTotal:0,knownGarmentTotal:660,total:660,unpricedItems:0}};
+  const all=plain(orderCaption(allBundled,'text'));
+  assert.match(all,/Изделия с нанесением · 660 ₽/);
+  assert.doesNotMatch(all,/Печать отдельно|Изделия без нанесения/);
+  const received:any[]=[];
+  const server=createServer((req,res)=>{let body='';req.on('data',c=>body+=c);req.on('end',()=>{received.push(JSON.parse(body));res.writeHead(204);res.end();});}).listen(0,'127.0.0.1');
+  t.after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+  await new Promise<void>(resolve=>server.once('listening',resolve));
+  const cfg={url:'http://127.0.0.1:'+(server.address() as AddressInfo).port};
+  assert.equal(await sendOrderWebhook(cfg,single),null);
+  assert.equal(received[0].includesPrint,true);
+  assert.equal(received[0].total,660);
+  assert.equal(await sendOrderWebhook(cfg,cart),null);
+  assert.equal(received[1].items[0].price.price.includesPrint,true);
+  assert.equal(received[1].total,2160);
+});

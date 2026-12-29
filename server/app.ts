@@ -1006,6 +1006,12 @@ export function createApp(opts: AppOptions) {
     if (b.productMode!==undefined) product.productMode=b.productMode;
     if (b.sizeMode!==undefined || changed) product.sizeMode=b.sizeMode;
     if (b.printPricing!==undefined || changed) product.printPricing=b.printPricing;
+    // The checkbox is only meaningful in the non-apparel manual-print mode.
+    const canIncludePrint=!isApparel(product)&&printPricingMode(product)==='quote';
+    if(b.quotePriceIncludesPrint===true&&!canIncludePrint)
+      throw new HttpError(400,'Цена с нанесением доступна для изделий, кроме одежды, в режиме расчёта нанесения по запросу.');
+    if(!canIncludePrint||b.quotePriceIncludesPrint===false)delete product.quotePriceIncludesPrint;
+    else if(b.quotePriceIncludesPrint===true)product.quotePriceIncludesPrint=true;
     if (b.printTechnique!==undefined) product.printTechnique=b.printTechnique.trim() || undefined;
     if (b.printMarginMm!==undefined) product.printMarginMm=b.printMarginMm;
     if(b.screenPrinting!==undefined)product.screenPrinting={...b.screenPrinting};

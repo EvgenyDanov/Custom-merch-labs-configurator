@@ -1,6 +1,8 @@
 import type { MultiOrderItemSummary, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
 import './multiOrderAdmin.css';
 import { sewingLabel, optionVisualProblems } from '../../shared/productOptions';
+import { bundledPrintSubtotal } from '../../shared/multiOrder';
+import { MAX_MESH_LABEL_LENGTH, meshDisplayName, normalizedMeshLabel } from '../../shared/meshDisplayName';
 import { DTF_NAME } from '../../shared/dtf';
 import { isSleeve, sleeveAxis } from '../../shared/sizing';
 import { productGrid } from './productGrid';
@@ -324,7 +326,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
   const layout = ed.pieces.length ? layoutEditor(ed, selectPiece) : null;
 
   // --- общие свойства ---
-  const configuration=productConfigEditor(ed,refreshProductMode);
+  const configuration=productConfigEditor(ed,refreshProductMode,()=>refreshMeshes());
   const fabricField=field('Ткань', (() => {
     const s = h('select', { 'aria-label':'Ткань' }, ...pricing.fabrics.map(f=>h('option',{value:f.name,selected:f.name===ed.fabric},f.name)));
     s.addEventListener('change',()=>ed.fabric=s.value);
@@ -478,7 +480,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     const grid = mode===2 && calibration;
     preview?.highlightMeshes(grid ? [] : visible);
     caption.textContent = !report ? '' : grid ? 'Калибровка · красная полоса сверху детали' :
-      visible.length ? 'Подсвечено · '+selected.map(m=>m.name).join(', ') :
+      visible.length ? 'Подсвечено · '+selected.map(m=>meshDisplayName(ed,m.key)).join(', ') :
       selected.length ? 'Эта часть модели скрыта' : apparel()?'У лекала нет привязки к 3D':'У зоны нет привязки к 3D';
     bindBox.querySelectorAll<HTMLElement>('[data-mesh]').forEach(row=>{
       row.classList.toggle('selected',selected.some(m=>m.key===row.dataset.mesh));
@@ -711,7 +713,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     if (ed.pieces.length <= 1) return;
     ed.pieces = ed.pieces.filter((x) => x.id !== pc.id);
     layout?.reset();
-    ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const } : b));
+    ed.glbBindings = (ed.glbBindings ?? []).map((b) => (b.pieceId === pc.id ? { mesh: b.mesh, role: 'fabric' as const, ...(b.label ? { label: b.label } : {}) } : b));
     activeMesh = null;
     cur = ed.pieces[0].id;
     renderPiece();
@@ -731,7 +733,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     try {
       const r = await api<{ bindings: NonNullable<Product['glbBindings']>; matches: Array<{ mesh: string; pieceId: string; score: number }>; scale?: { factor: number }; suggestions: Array<{ pieceId: string; name?: string; side?: Piece['side'] }> }>(`/api/admin/products/${ed.id}/automatch`, { method: 'POST', admin: true, json: { glbUrl: ed.glbUrl } });
       const list = ed.glbBindings ?? [];
-      if (!onlyFree) ed.glbBindings = r.bindings.map((b) => ({ ...b }));
+      if (!onlyFree) ed.glbBindings = r.bindings.map((b) => {
+        const label = list.find(old => old.mesh===b.mesh)?.label;
+        return { ...b, ...(label ? {label} : {}) };
+      });
       else {
         for (const b of r.bindings) {
           if (b.role !== 'print') continue;
@@ -781,6 +786,25 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     const rows = (report?.meshes ?? []).map((m) => {
       const b = m.binding;
       const chooseMesh = () => focusMesh(m);
+      const displayName = h('span',{},meshDisplayName(ed,m.key));
+      const nameInput = h('input',{type:'text', maxLength:MAX_MESH_LABEL_LENGTH,
+        value:ed.glbBindings?.find(saved=>saved.mesh===m.key)?.label??'',
+        placeholder:meshDisplayName({},m.key), 'aria-label':'Название детали '+m.key,
+        title:'Техническое имя меша: '+m.key});
+      // A caption is purely display metadata. Commit once on change without
+      // reloading the GLB or changing the selected mesh, role, or UV mapping.
+      nameInput.onchange=()=>{
+        const bindings=ed.glbBindings??=[];
+        let saved=bindings.find(binding=>binding.mesh===m.key);
+        if(!saved){saved={...b};bindings.push(saved);}
+        const label=normalizedMeshLabel(nameInput.value);
+        if(label) saved.label=label; else delete saved.label;
+        nameInput.value=label??'';
+        displayName.textContent=meshDisplayName(ed,m.key);
+        highlightSelection();
+        if(!apparel())refreshMeshes();
+        material.refreshMode();
+      };
       const choices = [
         ['fabric',apparel()?'Только цвет ткани':'Только цвет изделия'],['static',apparel()?'Сохранить материал (фурнитура)':'Сохранить исходный материал'],['hidden',apparel()?'Скрыть (манекен)':'Скрыть часть модели']
       ] as const;
@@ -806,8 +830,10 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
         h('summary',{class:'small-t'},'Поворот и отражение'),
         h('div',{class:'row'},flip('зеркало ↔','flipU'),flip('зеркало ↕','flipV'),rotate));
       return h('div',{class:'mesh-row','data-mesh':m.key,onpointerdown:chooseMesh,onfocusin:chooseMesh},
-        h('button',{class:'mesh-show small',onclick:chooseMesh,title:'Показать на модели · '+m.materialName+' · '+m.triangles+' треуг.'},
-          m.thumb ? h('img',{src:m.thumb,alt:'',width:36,height:36}) : null,m.name),
+        h('div',{class:'mesh-name'},
+          h('button',{type:'button',class:'mesh-show small',onclick:chooseMesh,title:'Показать на модели · '+m.key+' · '+m.materialName+' · '+m.triangles+' треуг.'},
+            m.thumb ? h('img',{src:m.thumb,alt:'',width:36,height:36}) : null,displayName),
+          field('Название детали',nameInput)),
         h('div',{},piece,b.role==='print' && orientation),
         !m.hasUv && h('span',{class:'warn small-t'},'Нет UV-развёртки для печати'),
         m.warning && h('span',{class:'warn small-t'},m.warning));
@@ -827,7 +853,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
 
   // --- сохранение и публикация ---
   const payload = () => ({
-    kind: ed.kind, productMode:ed.productMode, sizeMode:ed.sizeMode, printPricing:ed.printPricing,
+    kind: ed.kind, productMode:ed.productMode, sizeMode:ed.sizeMode, printPricing:ed.printPricing, quotePriceIncludesPrint:ed.quotePriceIncludesPrint===true,
     printTechnique:ed.printTechnique, printMarginMm:apparel()?undefined:ed.printMarginMm, screenPrinting:ed.screenPrinting,
     options:ed.options, sewingMinimum:ed.sewingMinimum ?? null, garmentRates: ed.garmentRates, garmentTierStarts:ed.garmentTierStarts??null, baseSize: ed.baseSize,
     description: ed.description ?? '',
@@ -856,7 +882,7 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     configuration.validate();
     validateGrid();
     if (!ed.id) {
-      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name,productMode:ed.productMode,sizeMode:ed.sizeMode,printPricing:ed.printPricing,printTechnique:ed.printTechnique,printMarginMm:apparel()?undefined:ed.printMarginMm,screenPrinting:ed.screenPrinting}});
+      const blank = await api<AdminProduct>('/api/admin/products',{admin:true,method:'POST',json:{blank:true,name:ed.name,productMode:ed.productMode,sizeMode:ed.sizeMode,printPricing:ed.printPricing,quotePriceIncludesPrint:ed.quotePriceIncludesPrint===true,printTechnique:ed.printTechnique,printMarginMm:apparel()?undefined:ed.printMarginMm,screenPrinting:ed.screenPrinting}});
       ed.id = blank.id;
     }
     return api<AdminProduct>('/api/admin/products/'+ed.id,{method:'PUT',admin:true,json:{...payload(),...extra}});
@@ -1206,7 +1232,7 @@ function orderItemRow(item:MultiOrderItemSummary,index:number) {
     item.madeToOrder?h('div',{class:'warn small-t'},sewingLabel(item)):item.needsApproval?h('div',{class:'warn small-t'},'Нужно согласование'):null,
     result?h('div',{class:'multi-order-item-price'},
       h('b',{},rub(result.total)),
-      result.garmentTotal===null?h('span',{class:'warn small-t'},'Только печать · стоимость изделия по запросу'):null)
+      result.includesPrint?h('span',{class:'small-t muted'},'С нанесением'):result.garmentTotal===null?h('span',{class:'warn small-t'},'Только печать · стоимость изделия по запросу'):null)
       :h('div',{class:'warn small-t'},item.price.knownGarmentTotal!=null?'Изделия: '+rub(item.price.knownGarmentTotal)+' · нанесение по запросу':'Стоимость позиции по запросу'),
     diagnostics.length?h('details',{class:'multi-order-diagnostics'},h('summary',{class:'warn small-t'},
       'Замечаний: '+diagnostics.length),h('ul',{class:'small-t'},...diagnostics)):null);
@@ -1227,11 +1253,14 @@ function multiOrderProduct(o:Order,focused:boolean,expanded?:boolean) {
 function multiOrderPrice(o:Order) {
   const totals=o.multiTotals;
   const complete=totals?.total!==null&&totals?.total!==undefined;
+  const included=bundledPrintSubtotal(o.items??[]);
+  const blank=totals?Math.max(0,Math.round((totals.knownGarmentTotal-included)*100)/100):0;
   return h('td',{class:'multi-order-total'},
     complete?h('strong',{},rub(totals!.total!)):h('strong',{class:'warn'},'Стоимость по запросу'),
     !complete&&totals&&totals.knownTotal>0?h('div',{class:'small-t'},'Известная часть: '+rub(totals.knownTotal)):null,
-    totals&&totals.knownPrintTotal>0?h('div',{class:'muted small-t'},'Печать: '+rub(totals.knownPrintTotal)):null,
-    totals&&totals.knownGarmentTotal>0?h('div',{class:'muted small-t'},'Изделия: '+rub(totals.knownGarmentTotal)):null,
+    totals&&totals.knownPrintTotal>0?h('div',{class:'muted small-t'},(included?'Печать отдельно: ':'Печать: ')+rub(totals.knownPrintTotal)):null,
+    blank>0?h('div',{class:'muted small-t'},(included?'Изделия без нанесения: ':'Изделия: ')+rub(blank)):null,
+    included>0?h('div',{class:'muted small-t'},'Изделия с нанесением: '+rub(included)):null,
     !complete&&totals?h('div',{class:'warn small-t'},'Нужен расчёт позиций: '+totals.unpricedItems):null,
     o.warnings.length?h('div',{class:'warn small-t'},'Предупреждений: '+o.warnings.length):null);
 }
@@ -1279,6 +1308,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
       o.supplierColor && h('div',{class:'small-t supplier-color-name'},'Палитра: '+supplierColorLabel(o.supplierColor)+' · '+o.supplierColor.hex.toUpperCase()),
       h('div', { class: 'muted small-t' }, `${o.technique}, ${o.quantity} шт.${sizeMode(o)==='fixed'?'':' · '+(o.sizeQuantities ? Object.entries(o.sizeQuantities).filter(([,n])=>n).map(([s,n])=>s+' × '+n).join(', ') : o.size)}`)),
     o.items?.length?multiOrderPrice(o):h('td', {}, o.price ? rub(o.price.total) : h('span', { class: 'warn', title: o.problems.join(' ') }, 'уточнить'),
+      o.price?.includesPrint && h('div',{class:'small-t muted'},'С нанесением'),
       o.price?.garmentTotal === null && h('div',{class:'small-t muted'},'Только печать'),
       o.knownGarmentTotal!=null&&h('div',{class:'small-t'},'Изделия: '+rub(o.knownGarmentTotal)),
       ...(o.warnings.length ? [h('div', { class: 'warn small-t' }, `предупреждений: ${o.warnings.length}`)] : [])),
