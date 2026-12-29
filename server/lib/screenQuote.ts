@@ -1,3 +1,4 @@
+import { MAX_PRINT_UPLOAD_BYTES } from '../../shared/printUpload';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -291,7 +292,7 @@ export class ScreenQuoteEngine {
       try {
         const full=path.join(this.db.uploadsDir,l.file);
         const stat=fs.lstatSync(full);
-        if(!stat.isFile()||stat.size>20*1024*1024)return manual('Исходное изображение недоступно для анализа.');
+        if(!stat.isFile()||stat.size>MAX_PRINT_UPLOAD_BYTES)return manual('Исходное изображение недоступно для анализа.');
         // Strict proxy keeps only a bounded decoded image cache. Count repeat
         // decodes conservatively even when the file is referenced by many layers.
         totalPx+=l.srcWidthPx*l.srcHeightPx;

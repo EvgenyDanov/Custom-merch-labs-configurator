@@ -1,3 +1,4 @@
+import { MAX_PRINT_UPLOAD_BYTES,PRINT_UPLOAD_NAME } from '../../shared/printUpload';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -28,17 +29,29 @@ const hashes=new Map<string,string>();
 const v2Inference=new ScreenProxyInference();
 const analyze=process.env.SCREEN_SEPARATION_V2==='0'?analyzeScreenRgba:v2Inference.analyze.bind(v2Inference);
 function sourceIdentity(job:ScreenJob,file:string) {
-  if(!/^[a-f0-9-]{36}\.(?:png|jpg|svg)$/i.test(file))throw new Error('Invalid source');
+  if(!PRINT_UPLOAD_NAME.test(file))throw new Error('Invalid source');
   const full=path.join(job.uploadsDir,file);
   const stat=fs.lstatSync(full);
-  if(!stat.isFile()||stat.size<1||stat.size>20*1024*1024)throw new Error('Invalid source bytes');
+  if(!stat.isFile()||stat.size<1||stat.size>MAX_PRINT_UPLOAD_BYTES)throw new Error('Invalid source bytes');
   const key=JSON.stringify([full,stat.size,stat.mtimeMs,stat.ctimeMs]);
-  return {full,key};
+  return {full,key,size:stat.size};
 }
 function sourceDigest(job:ScreenJob,file:string) {
-  const {full,key}=sourceIdentity(job,file);
+  const {full,key,size}=sourceIdentity(job,file);
   const old=hashes.get(key);if(old)return {key,hash:old};
-  const hash=crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+  // Keep the worker's digest buffer bounded independently of the upload
+  // ceiling; hash the exact bytes without retaining a full 40 MiB file.
+  const digest=crypto.createHash('sha256'),buf=Buffer.allocUnsafe(Math.min(size,256*1024));
+  const fd=fs.openSync(full,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));
+  try{
+    let pos=0;
+    while(pos<size){
+      const read=fs.readSync(fd,buf,0,Math.min(buf.length,size-pos),pos);
+      if(!read)throw new Error('Source changed');
+      digest.update(buf.subarray(0,read));pos+=read;
+    }
+  }finally{fs.closeSync(fd);}
+  const hash=digest.digest('hex');
   if(sourceIdentity(job,file).key!==key)throw new Error('Source changed');
   hashes.set(key,hash);
   if(hashes.size>256)hashes.delete(hashes.keys().next().value!);

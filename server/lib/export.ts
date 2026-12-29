@@ -1,3 +1,4 @@
+import { MAX_PRINT_UPLOAD_BYTES,MAX_PRINT_UPLOAD_SIDE,MAX_PRINT_UPLOAD_PIXELS,PRINT_UPLOAD_NAME } from '../../shared/printUpload';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,11 +102,9 @@ export function withDpi(png: Buffer, dpi: number): Buffer {
   return Buffer.concat([png.subarray(0, IHDR_END), chunk, png.subarray(IHDR_END)]);
 }
 
-const UPLOAD_NAME = /^[a-f0-9-]{36}\.(png|jpg|svg)$/;
-
 export function uploadPath(uploadsDir: string, file: string): string | null {
   const base = path.basename(file);
-  return UPLOAD_NAME.test(base) ? path.join(uploadsDir, base) : null;
+  return PRINT_UPLOAD_NAME.test(base) ? path.join(uploadsDir, base) : null;
 }
 
 export interface PrintFile {
@@ -194,12 +193,12 @@ function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:nu
           if (strict) throw new Error('Файл слоя для анализа цвета не найден.');
           if (diagnostics) warnings.push(`Файл слоя на детали «${g.piece.name}» не найден, слой пропущен.`);
         } else {
-          if(strict && ((l.srcWidthPx??0)*(l.srcHeightPx??0)>40_000_000 ||
-              fs.statSync(p).size>20*1024*1024)) throw new Error('Слишком большое изображение для автоматического анализа красок.');
+          if(strict && ((l.srcWidthPx??0)*(l.srcHeightPx??0)>MAX_PRINT_UPLOAD_PIXELS ||
+              fs.statSync(p).size>MAX_PRINT_UPLOAD_BYTES)) throw new Error('Слишком большое изображение для автоматического анализа красок.');
           let img = imgCache.get(p);
           if (!img) {
             img = await loadImage(p);
-            if(strict && (img.width>MAX_SIDE_PX || img.height>MAX_SIDE_PX || img.width*img.height>40_000_000))
+            if(strict && (img.width>MAX_PRINT_UPLOAD_SIDE || img.height>MAX_PRINT_UPLOAD_SIDE || img.width*img.height>MAX_PRINT_UPLOAD_PIXELS))
               throw new Error('Слишком большое изображение для автоматического анализа красок.');
             // При анализе держим небольшой кэш декодированных изображений; иначе несколько
             // больших загруженных слоёв удерживали бы в памяти все растры одновременно.
@@ -207,7 +206,7 @@ function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:nu
               imgCache.set(p,img);
               cachePixels+=img.width*img.height;
             }
-          } else if(strict && (img.width>MAX_SIDE_PX || img.height>MAX_SIDE_PX || img.width*img.height>40_000_000)) {
+          } else if(strict && (img.width>MAX_PRINT_UPLOAD_SIDE || img.height>MAX_PRINT_UPLOAD_SIDE || img.width*img.height>MAX_PRINT_UPLOAD_PIXELS)) {
             throw new Error('Слишком большое изображение для автоматического анализа красок.');
           }
           ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);

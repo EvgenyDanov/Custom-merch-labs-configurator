@@ -435,7 +435,7 @@ export class Db {
   /** Имена файлов, на которые ещё ссылаются проекты или заявки. */
   referencedUploads(): Set<string> {
     const used = new Set<string>();
-    const re = /[a-f0-9-]{36}\.(?:png|jpg|svg|glb)/gi;
+    const re = /[a-f0-9-]{36}\.(?:png|jpg|svg|webp|glb)/gi;
     for (const table of ['projects', 'order_drafts', 'orders', 'products', 'product_versions'] as const) {
       const col = table === 'orders' ? 'snapshot' : 'data';
       for (const r of this.db.prepare(`SELECT ${col} AS t FROM ${table}`).iterate() as Iterable<{ t: string }>) {

@@ -14,7 +14,7 @@ import { showNotice } from './notice';
 import { watchBranding } from './branding';
 import { defaultBranding, parsePrivacyPolicyUrl } from '../../shared/branding';
 import { feedbackLink, panelControls } from './panels';
-import { cropPng, uploadPrint } from './printUpload';
+import { cropPng, uploadPrint, PRINT_UPLOAD_ACCEPT, PRINT_UPLOAD_FORMATS } from './printUpload';
 import { croppedPlacement } from '../../shared/printBounds';
 import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
@@ -1825,14 +1825,14 @@ function layersSection() {
   const textIn = h('textarea', { class: 'new-print-text ym-hide-content ym-disable-keys', rows: 2, placeholder: 'Введите текст', maxLength: 100, 'aria-label': 'Текст надписи' });
   const garment = state.color;
   const colorIn = h('input', { type: 'color', value: isDarkColor(garment) ? '#ffffff' : '#111111', 'aria-label': 'Цвет надписи' });
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml', class: 'hidden ym-disable-keys ym-hide-content', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
+  const file = h('input', { type: 'file', accept: PRINT_UPLOAD_ACCEPT, class: 'hidden ym-disable-keys ym-hide-content', onchange: () => { const f = file.files?.[0]; file.value = ''; if (f) addImage(f); } });
   const addTextButton=h('button',{type:'button',class:'print-text-add',disabled:true,onclick:()=>{
     if(addText(textIn.value,colorIn.value)){textIn.value='';addTextButton.disabled=true;}
   }},'Добавить надпись');
   textIn.addEventListener('input',()=>{addTextButton.disabled=!textIn.value.trim();});
   return section('Принты',
     h('button', { type:'button', class: 'primary print-image-upload', onclick: () => file.click() }, '＋ Загрузить изображение'), file,
-    h('div', { class: 'muted small-t' }, product && !isApparel(product) ? 'PNG, JPG или SVG, до 20 МБ. Нажмите на зону в рабочей области или перетащите на неё файл. Для чёткой печати нужно 300 dpi.' : 'PNG, JPG или SVG, до 20 МБ. Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.'),
+    h('div', { class: 'muted small-t' }, product && !isApparel(product) ? `${PRINT_UPLOAD_FORMATS} Нажмите на зону в рабочей области или перетащите на неё файл. Для чёткой печати нужно 300 dpi.` : `${PRINT_UPLOAD_FORMATS} Можно перетащить файл на выкройку. Для чёткой печати нужно 300 dpi.`),
     h('div', { class: 'new-text-print' }, h('label',{class:'f new-text-print-field'},h('span',{},'Надпись'),textIn), h('div', { class: 'row' }, colorIn, addTextButton)),
     modernApplicationProduct(product)?h('p',{class:'application-layer-hint muted small-t'},'У каждого принта свой способ печати. Нажмите на метку ДТФ или Шелкография, чтобы изменить нанесение.'):null,
     h('div', { class: 'layers', id: 'layers', role: 'listbox', 'aria-label': 'Слои' }));
@@ -2023,7 +2023,7 @@ function renderProps() {
   box.append(h('div', { class: 'props', onchange: rememberDesign },
     h('div', { class: 'row' }, title, dpiBadge = h('span', { class: 'badge' })),
     printApplicationPanel(l),
-    l.file?.endsWith('.png') ? h('button',{class:'small',type:'button',
+    /\.(?:png|webp)$/i.test(l.file??'') ? h('button',{class:'small',type:'button',
       onclick:(event:Event)=>trimLayer(l,event.currentTarget as HTMLButtonElement)},'Обрезать прозрачные поля') : null,
     h('label', { class: 'f' }, h('span', {}, 'Единицы отображения'), unitSelect),
     h('div', { class: 'muted small-t' }, 'Тяните за угол рамки, чтобы изменить размер, за оранжевый круг — чтобы повернуть принт. Alt отключает привязку к центру. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.'),
