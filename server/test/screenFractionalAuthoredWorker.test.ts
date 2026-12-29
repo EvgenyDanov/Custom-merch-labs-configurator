@@ -28,6 +28,8 @@ test('fractional SVG proof is opt-in, bounded to literal leaf paint and refuses 
   '<rect width="100" height="100" fill="#702b19" stroke="#74311d" stroke-opacity="0.4"/>',
   '<rect width="100" height="100" fill="#702b19" opacity="80%"/>',
  ])assert.throws(()=>inspectV5VectorDocument(raw(b),{fractionalPaintOpacity:true}),/fractional-opacity/);
+ const hiddenFraction=inspectV5VectorDocument(raw('<rect width="100" height="100" fill="#702b19"/><rect display="none" width="100" height="100" fill="#74311d" opacity="0.85"/>'),{fractionalPaintOpacity:true});
+ assert.equal(hiddenFraction.fractionalPaintOpacity,undefined);assert.deepEqual(hiddenFraction.paints.map(p=>p.sourceHex),['#702b19']);
  const translucentOccluder=inspectV5VectorDocument(raw('<rect x="20" y="20" width="100" height="100" fill="#702b19"/><rect width="200" height="200" fill="#74311d" opacity="0.85"/>'),{fractionalPaintOpacity:true});
  assert.equal(translucentOccluder.paints.find(p=>p.sourceHex==='#702b19')?.allCommandsCovered,false);
 });

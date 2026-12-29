@@ -108,7 +108,7 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
  function paintOpacity(v:string,leaf:boolean,previous?:number){
   try{return binaryOpacity(v,previous);}catch(e){
    if(!options.fractionalPaintOpacity||!leaf||!/^0?\.\d{1,8}$/.test(v))throw e;
-   const n=Number(v);if(!(n>.5&&n<1))throw e;fractionalPaintOpacity=true;return n;
+   const n=Number(v);if(!(n>.5&&n<1))throw e;return n;
   }
  }
  function walk(node:Node,s:State,depth=0){
@@ -134,7 +134,10 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
   assert(gain*Math.max(1,...st.matrix.slice(0,4).map(Math.abs))<=10000,'viewport-transform-budget');
   if(SHAPES.has(n)&&!st.hidden&&st.visibility==='visible'){
    const fill=st.fillOpacity&&n!=='line'?st.fill:null,stroke=st.strokeOpacity&&st.strokeWidth?st.stroke:null;
-   if(fill||stroke)paints.push({node,fill,stroke,rect:n==='rect'&&!st.transformed&&!stroke&&fill&&st.fillOpacity===1&&objectOpacity===1?rectOf(a):undefined,fullyCovered:false,directRoot:depth===1});
+   if(fill||stroke){
+    fractionalPaintOpacity ||= objectOpacity<1||!!fill&&st.fillOpacity<1||!!stroke&&st.strokeOpacity<1;
+    paints.push({node,fill,stroke,rect:n==='rect'&&!st.transformed&&!stroke&&fill&&st.fillOpacity===1&&objectOpacity===1?rectOf(a):undefined,fullyCovered:false,directRoot:depth===1});
+   }
   }
   for(const child of node.children)walk(child,st,depth+1);
  }
