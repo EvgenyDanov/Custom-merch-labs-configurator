@@ -195,6 +195,34 @@ function legacyTonalCompatible(legacy:ScreenAnalysis,protectedColors:readonly st
     });
   });
 }
+/** A white-to-neutral halftone cannot reproduce a positively supported
+ * source endpoint substantially darker than all selected neutral inks.
+ * Detect contradiction, never fabricate K or reduce an independent palette.
+ * Strong source region/line support + actual opaque samples are required;
+ * a dark pixel or tiny compression speck alone is not a new ink role. */
+function unreachableNeutralEndpoint(data:Uint8Array|Uint8ClampedArray,regions:V2Regions,legacy:ScreenAnalysis,o:ScreenAnalysisOptions):{id:number;rgb:V2Rgb}|undefined {
+  if(o.fabricHex.toLowerCase()!=='#ffffff'||o.technology!=='plastisol'||legacy.mode!=='tonal'||regions.overflow)return;
+  const inks=screenSourceInks(legacy.inks),labs=inks.map(i=>screenRgbToLab(rgb(i.sourceHex)));
+  // Only a neutral-dominant plan; this is not a decomposition of chromatic
+  // ink mixtures. A supported light warm paper may be a separate source
+  // color, but it does not supply a darker neutral endpoint.
+  if(!inks.some((i,j)=>(i.tonalRole==='neutral'||i.tonalRole==='black')&&Math.hypot(labs[j][1],labs[j][2])<=8)||
+     labs.some(l=>Math.hypot(l[1],l[2])>8&&!(l[0]>=85&&Math.hypot(l[1],l[2])<=20)))return;
+  const darkest=Math.min(...labs.map(l=>l[0]));
+  const strong=regions.candidates.map((c,id)=>({c,id,lab:screenRgbToLab(c.rgb)})).filter(({c,lab})=>
+    c.protected&&Math.max(...c.rgb)<=55&&Math.hypot(lab[1],lab[2])<=8&&lab[0]+10<darkest&&
+    (c.kind==='region'&&c.corePixels>=9&&c.largestComponent>=25||c.kind==='line'&&c.largestComponent>=8&&c.weight>=16));
+  if(!strong.length)return;
+  // Actual opaque labelled core population, not just inferred representative
+  // or alpha-darkened fringe. Use existing source labels, one bounded pass.
+  const ids=new Map(strong.map(({c,id})=>[id,{c,count:0}]));
+  for(let p=0;p<regions.labels.length;p++){
+    const v=ids.get(regions.labels[p]);if(!v)continue;
+    const i=p*4;if(data[i+3]>=240&&Math.max(Math.abs(data[i]-v.c.rgb[0]),Math.abs(data[i+1]-v.c.rgb[1]),Math.abs(data[i+2]-v.c.rgb[2]))<=6)v.count++;
+  }
+  const found=strong.filter(({id})=>ids.get(id)!.count>=8).sort((a,b)=>a.lab[0]-b.lab[0])[0];
+  return found?{id:found.id,rgb:found.c.rgb}:undefined;
+}
 function samePalette(a:ScreenAnalysis,b:ScreenAnalysis){
   const aa=screenSourceInks(a.inks),bb=screenSourceInks(b.inks);
   return aa.length===bb.length&&screenProtectedSpotsFit(a,bb.map(p=>p.sourceHex))&&screenProtectedSpotsFit(b,aa.map(p=>p.sourceHex));
@@ -288,6 +316,15 @@ function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number
   if((suitability.legacyRisk&&suitability.photoWindows>0||suitability.localPhotoConflict)&&!reconstruction.accepted)
     return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
   if(reliable(legacy)){
+    // The earlier spatial certificate is the positive route. If it did
+    // not certify a different full palette, a legacy tonal shortcut must
+    // not price a dark source region outside its actual ink reachability.
+    const unreachable=unreachableNeutralEndpoint(data,regions,legacy,options);
+    if(unreachable){
+      const unknown=manualUnknown(legacy,regional),key=hex(unreachable.rgb);
+      const source=unknown.inks.some(i=>i.sourceHex===key)?unknown:manualUnknown(legacy,undefined);
+      return {...diagnostic,analysis:{...source,reason:'В исходном изображении есть самостоятельные тёмные области, которые светлая краска не воспроизводит. '+(source.reason??'')},decision:'uncertain-review'};
+    }
     // Absence of a photo classification is not positive proof of a palette.
     // A failed regional model may still have the explicitly evidenced old
     // limited-tone route (e.g. intentional raster shading); preserve it only
