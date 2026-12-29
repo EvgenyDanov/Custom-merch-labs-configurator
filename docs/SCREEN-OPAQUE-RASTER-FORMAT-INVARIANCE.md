@@ -64,3 +64,17 @@ Private aggregate fingerprints: 54 worker matrix `efd9430a…`, frozen safety
 comparison `2031b264…`. Runtime SHA256
 `6e2c4a9a826cccaf55eec300e1b54200891fdde9fe6b4cdcc78111b51154fb48`,
 test `ab54962fbef3d034fc4896d4410049860730c442b3023f456c7e8b32088e11c2`.
+
+## Final integrated regression
+
+Typecheck, web build, deployment smoke check and full test suite including
+both restored private reference fixture tests: **911/911 passes, no
+failures or skips** (283943.4 ms). All 78 actual workers from the previously
+recovered cohorts and 14 direct user images again matched the prior matte
+checkpoint's full normalized source results on the same persisted bytes
+and settings. No source modifications, missing cases or timeouts. This
+compares the same reconstructed prior corpus, not the original lost
+pre-restart manifests, and is not physical plate calibration.
+
+Full-suite log SHA256 `9d708e893141b6a2e4f017e1e3a69a6469779e587063c6b3ffb35b5693011aae`;
+paired-regression aggregate SHA256 `9a3d9a5ecebc55bf6cbf4f9ab28aab240de08f07fe9be16f7ea51e0342880573`.
