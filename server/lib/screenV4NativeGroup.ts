@@ -14,7 +14,7 @@ import {proposeV4AlphaComposite,type V4AlphaCompositeProposal} from '../../share
 import {validateV4Spatial} from '../../shared/screenV4SpatialValidation';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {decodeScreenNativeDensityWebp} from './screenNativeDensityWebp';
-import {renderScreenProxy,screenGroupCrop,uploadPath} from './export';
+import {renderScreenProxy,screenGroupCrop,screenGroupIsUnclippedForProof,uploadPath} from './export';
 
 const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
 const digest=(data:Uint8Array)=>createHash('sha256').update(data).digest('hex');
@@ -249,7 +249,12 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   crop=screenGroupCrop(product,project,plan);
   if(!crop&&!rectInsideContour(l,piece.contour)){out.reason='clip-or-crop';return out;}
   const b=layerExtent(l);
-  fullyPlaced=!crop&&plan.x0<=b.x0+1e-7&&plan.y0<=b.y0+1e-7&&plan.x1>=b.x1-1e-7&&plan.y1>=b.y1-1e-7;
+  // Flat products install the production clip even for wholly interior
+  // groups. Only the new alpha-only WebP route can use the stronger
+  // buffered whole-frame witness to regard that clip as non-intersecting.
+  // PNG visibility semantics and the actual painter stay unchanged.
+  const uncutWebp=!!crop&&file.endsWith('.webp')&&alphaOnly&&screenGroupIsUnclippedForProof(product,project,plan,side);
+  fullyPlaced=(!crop||uncutWebp)&&plan.x0<=b.x0+1e-7&&plan.y0<=b.y0+1e-7&&plan.x1>=b.x1-1e-7&&plan.y1>=b.y1-1e-7;
  }catch{out.reason='clip-or-crop';return out;}
  let source:SourceRead;
  try{source=readBoundedSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}

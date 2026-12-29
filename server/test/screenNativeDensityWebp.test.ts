@@ -9,12 +9,13 @@ import {once} from 'node:events';
 import type {AddressInfo} from 'node:net';
 import {createApp} from '../app';
 import {DTF_NAME} from '../../shared/dtf';
+import {FIXED_SIZE} from '../../shared/productMode';
 import {defaultScreenSettings} from '../../shared/screenSettings';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {inspectScreenV4NativeGroup} from '../lib/screenV4NativeGroup';
 import {decodeScreenNativeDensityWebp} from '../lib/screenNativeDensityWebp';
 import {decodeScreenV4NativePng} from '../lib/screenV4NativePng';
-import {renderScreenProxy} from '../lib/export';
+import {renderScreenProxy,screenGroupIsUnclippedForProof,screenGroupCrop} from '../lib/export';
 import {webpPrintDimensions} from '../lib/printUpload';
 import {DEFAULT_PRICING} from '../lib/defaultPricing';
 import {SCREEN_NAME} from '../../shared/screenSettings';
@@ -132,6 +133,30 @@ test('actual worker retains tiny opaque WebP spot, shared white and press cap wi
   assert.deepEqual(fs.readFileSync(path.join(s.dir,j.project.layers[0].file!)),tinyOpaque);
  }
 });
+test('flat WebP density retains the buffered whole-frame witness, identical composition and ink visibility',async t=>{
+ const s=setup(t),j=s.job(tinyOpaque,'webp',333,251,11,'#191919'),flat=structuredClone(j);flat.product.productMode='flat';
+ const proxy=(q:ScreenJob)=>renderScreenProxy(q.product,q.project,q.plan,q.uploadsDir,undefined,512,{imageSmoothingEnabled:true});
+ assert.ok(screenGroupCrop(flat.product,flat.project,flat.plan));
+ assert.ok(screenGroupIsUnclippedForProof(flat.product,flat.project,flat.plan));
+ assert.deepEqual(await proxy(j),await proxy(flat));
+ const q=await s.direct(flat);assert.equal(q.reason,'accepted',JSON.stringify(q));
+ assert.ok(q.hypotheses[0].inkWitnesses.every(v=>v.nativePurePixels>0&&v.proxyPurePixels>0&&v.proxyContributionMass>0));
+ if(process.env.SCREEN_SEPARATION_V2!=='0'){
+  const run=actualRun(t);assert.deepEqual(signature((await run(j)).analysis),signature((await run(flat)).analysis));
+ }
+ for(const offset of [0,.1,-10]){
+  const cut=structuredClone(flat),l=cut.project.layers[0];l.rotation=0;l.cx=5+l.width/2+offset;Object.assign(cut.plan,layerExtent(l));
+  assert.equal(screenGroupIsUnclippedForProof(cut.product,cut.project,cut.plan),false);
+  assert.equal((await s.direct(cut)).reason,'clip-or-crop');
+ }
+ const notch=structuredClone(flat);notch.product.pieces[0].contour=[[0,0],[400,0],[400,400],[223,400],[223,160],[177,160],[177,400],[0,400]];
+ assert.equal((await s.direct(notch)).reason,'clip-or-crop');
+ const hole=structuredClone(flat);hole.product.pieces[0].contour=[[0,0],[400,0],[400,400],[0,400],[0,0],[170,170],[170,230],[230,230],[230,170],[170,170],[0,0]];
+ assert.equal(screenGroupCrop(hole.product,hole.project,hole.plan)?.inner.length,2);
+ assert.equal((await s.direct(hole)).reason,'clip-or-crop');
+ const occluded=structuredClone(flat);occluded.project.layers.push({...occluded.project.layers[0],id:'cover'});assert.equal((await s.direct(occluded)).reason,'multi-layer');
+ const clipped=structuredClone(flat);clipped.plan.x1-=1;assert.equal((await s.direct(clipped)).reason,'clip-or-crop');
+});
 test('actual upload and price use the same confirmed native density in PNG and fractional VP8L without changing originals',async t=>{
  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
  const s=setup(t),adminToken='webp-density-api-test-token',app=createApp({dataDir:s.dir,adminToken});const server=app.app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.close();app.close();});
@@ -141,16 +166,16 @@ test('actual upload and price use the same confirmed native density in PNG and f
  const j=s.job(densityWebp,'webp',309,241,0,'#191919');
  const product={...j.product,id:crypto.randomUUID(),status:'draft' as const,version:0,patternId:'',productMode:'apparel' as const,sizeMode:'apparel' as const,printPricing:'dtf' as const,screenPrinting:{enabled:true},techniques:[DTF_NAME],garmentRates:[100,90,80,70]};
  app.db.insertProduct(product);const pub=app.db.publishProduct(product,product.createdAt);
+ const flatProduct={...product,id:crypto.randomUUID(),productMode:'flat' as const,sizeMode:'fixed' as const,baseSize:FIXED_SIZE,sizes:[{name:FIXED_SIZE,scale:1}],printMarginMm:5};app.db.insertProduct(flatProduct);const flatPub=app.db.publishProduct(flatProduct,flatProduct.createdAt);
  const results:PriceResponse[]=[];
- for(const [b,kind] of [[densityPng,'png'],[densityWebp,'webp']] as const){
+ for(const p of [pub,flatPub])for(const [b,kind] of [[densityPng,'png'],[densityWebp,'webp']] as const){
   const form=new FormData();form.set('file',new Blob([new Uint8Array(b)],{type:'image/'+kind}),'art.'+kind);
   const r=await fetch(url+'/api/uploads',{method:'POST',body:form}),u=await r.json();assert.equal(r.status,200,JSON.stringify(u));assert.equal(u.kind,kind);assert.equal(u.trimmed,false);assert.deepEqual(fs.readFileSync(path.join(app.db.uploadsDir,u.file)),b);
   const l={...j.project.layers[0],file:u.file,id:crypto.randomUUID(),application:{technique:'screen',technology:'plastisol'}};
-  const d={productId:product.id,productVersion:pub.version,size:'M',quantity:55,color:'#191919',technique:SCREEN_NAME,layers:[l]};
+  const d={productId:p.id,productVersion:p.version,size:p.baseSize,quantity:55,color:'#191919',technique:SCREEN_NAME,layers:[l]};
   const quote=await send<PriceResponse>('/api/price',d);assert.ok(quote.price,JSON.stringify(quote));assert.equal(quote.screenGroups?.[0]?.forms,2);assert.ok(quote.screenGroups?.[0].analysis);
   assert.deepEqual(screenSourceInks(quote.screenGroups![0].analysis!.inks).map(c=>c.sourceHex),['#cf4b88']);
   results.push(quote);
  }
- assert.equal(results[0].price?.total,results[1].price?.total);
- assert.deepEqual(signature(results[0].screenGroups![0].analysis!),signature(results[1].screenGroups![0].analysis!));
+ for(const q of results.slice(1)){assert.equal(q.price?.total,results[0].price?.total);assert.deepEqual(signature(q.screenGroups![0].analysis!),signature(results[0].screenGroups![0].analysis!));}
 });
