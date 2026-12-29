@@ -1,0 +1,1108 @@
+{
+  "version": 1,
+  "fixtureSha256": "e0b3edc734cca4128fb48fa007cc650981cb936cd126a4b414252ad7179dabfc",
+  "corpusSha256": "bbb6253721b20c4aaed1364a13d12c04d2cc50d4ceafc9ce22365a1dc6a84ad1",
+  "entries": [
+    {
+      "id": "text-legacy-cyrillic",
+      "kind": "text",
+      "layerHash": "38dbe2e59bf4160eeabc0d7f46dde3cc1bd57ca1fc4bc1cf00475730cddc8bcb",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "ТЕСТ 42",
+          "color": "#c94a67",
+          "cx": 60,
+          "cy": 55,
+          "width": 78,
+          "height": 22,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans"
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#c94a67"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Legacy Cyrillic text, single exact paint."
+    },
+    {
+      "id": "text-formatted-two-separated",
+      "kind": "text",
+      "layerHash": "4e59be97dc71217ceefd5524988b70480a49fa43df8bb8277ed10e5e55cf0354",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "Hello\nМир",
+          "color": "#2a89c6",
+          "cx": 36,
+          "cy": 39,
+          "width": 42,
+          "height": 38,
+          "rotation": -13,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "serif",
+            "weight": "bold",
+            "italic": true,
+            "align": "left",
+            "lineHeight": 1.45,
+            "letterSpacing": 0.1
+          }
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "Вторая",
+          "color": "#e6bd3f",
+          "cx": 86,
+          "cy": 84,
+          "width": 38,
+          "height": 21,
+          "rotation": 7,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "mono",
+            "weight": "bold",
+            "italic": false,
+            "align": "right",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Two rotated separated independent authored text paints."
+    },
+    {
+      "id": "text-same-color-multiple",
+      "kind": "text",
+      "layerHash": "a424ae31cbc74bdf11594acf629ada271b1841f798bc4924f6ee9376f8d4766c",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "TEST",
+          "color": "#c94a67",
+          "cx": 39,
+          "cy": 44,
+          "width": 40,
+          "height": 18,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "russo",
+            "weight": "normal",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "ДВА",
+          "color": "#c94a67",
+          "cx": 83,
+          "cy": 78,
+          "width": 35,
+          "height": 18,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "play",
+            "weight": "bold",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#c94a67"
+      ],
+      "forms": 1,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Two text layers, one ink."
+    },
+    {
+      "id": "text-explicit-white-cream",
+      "kind": "text",
+      "layerHash": "1b48f2ffde38c977b8905309df6e381e03eeac927c42b980f93b93a601444aa9",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "WHITE",
+          "color": "#ffffff",
+          "cx": 60,
+          "cy": 34,
+          "width": 81,
+          "height": 20,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans"
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "CREAM",
+          "color": "#aea79b",
+          "cx": 60,
+          "cy": 85,
+          "width": 81,
+          "height": 21,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "lobster",
+            "weight": "normal",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#ffffff",
+        "#aea79b"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "White ink on dark merges into base, distinct warm gray remains."
+    },
+    {
+      "id": "text-white-on-white",
+      "kind": "text",
+      "layerHash": "1e937b960a1e6db35c58555bc0413ad199233e02812ecaef1ecdd3c1887d9832",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "WHITE",
+          "color": "#ffffff",
+          "cx": 60,
+          "cy": 60,
+          "width": 73,
+          "height": 28,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "rubik-mono",
+            "weight": "normal",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#ffffff"
+      ],
+      "forms": 1,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Explicit authored white on white as instructed."
+    },
+    {
+      "id": "text-hidden-layer",
+      "kind": "text",
+      "layerHash": "ee41e9ca10d9b67dc7492763a999b62c60865f72eca64d0fe6917fd5ef31bc71",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "VISIBLE",
+          "color": "#2a89c6",
+          "cx": 62,
+          "cy": 60,
+          "width": 80,
+          "height": 20,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans"
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "HIDDEN",
+          "color": "#c94a67",
+          "cx": 59,
+          "cy": 68,
+          "width": 85,
+          "height": 20,
+          "rotation": 0,
+          "visible": false,
+          "fontFamily": "DejaVu Sans"
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#2a89c6"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Hidden text cannot create a paint."
+    },
+    {
+      "id": "text-actual-plan-crop",
+      "kind": "text",
+      "layerHash": "79e6185daa44cc4a82082e9f5defaa4f3ca1290ecbaaaea938d41399352e136d",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "LEFT",
+          "color": "#c94a67",
+          "cx": 28,
+          "cy": 54,
+          "width": 28,
+          "height": 15,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans"
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "RIGHT",
+          "color": "#2a89c6",
+          "cx": 90,
+          "cy": 54,
+          "width": 30,
+          "height": 17,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "serif",
+            "weight": "bold",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [
+        "#2a89c6"
+      ],
+      "forms": 1,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "clip-left",
+      "note": "Real plan crops away all left text."
+    },
+    {
+      "id": "text-coincident-overdraw",
+      "kind": "text",
+      "layerHash": "b8f5b8d01e5ea2ecf24e424dad796c94205e323384446f9e09b7af9492211d6d",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "OVERLAY",
+          "color": "#c94a67",
+          "cx": 60,
+          "cy": 60,
+          "width": 82,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "mono",
+            "weight": "bold",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "OVERLAY",
+          "color": "#2a89c6",
+          "cx": 60,
+          "cy": 60,
+          "width": 82,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "mono",
+            "weight": "bold",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [],
+      "forms": null,
+      "expect": "review",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Exact repeated glyph antialias coverage does not prove underlying ink gone; require review or separate positive evidence."
+    },
+    {
+      "id": "text-whitespace",
+      "kind": "text",
+      "layerHash": "d15e61e128bc972d82212089c494d2a1e12cc8e7d23ca0d2dc0c50f9c9f3f9a2",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "text",
+          "text": "  \n  ",
+          "color": "#c94a67",
+          "cx": 60,
+          "cy": 60,
+          "width": 46,
+          "height": 26,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "sans",
+            "weight": "normal",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [],
+      "visible": [],
+      "forms": 0,
+      "expect": "empty",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Whitespace-only layer contains no visible paint."
+    },
+    {
+      "id": "text-plus-image-separated",
+      "kind": "text",
+      "layerHash": "5ed718e3891b9c2d384c486925bb70ac37219d1a0a022944974d6d28cdf393eb",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000001.png",
+          "cx": 60,
+          "cy": 31,
+          "width": 86,
+          "height": 34,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 230,
+          "srcHeightPx": 120
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "text",
+          "text": "ПОДПИСЬ",
+          "color": "#e6bd3f",
+          "cx": 60,
+          "cy": 87,
+          "width": 87,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "fontFamily": "DejaVu Sans",
+          "typography": {
+            "font": "play",
+            "weight": "bold",
+            "italic": false,
+            "align": "center",
+            "lineHeight": 1.2,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000001.png",
+          "w": 230,
+          "h": 120,
+          "sha256": "f9dd7b91bc1001f4249cc156d82249e327b6f891464655b6bd47afff7978004b",
+          "rgbaSha": "d90d9a801bfb25f380e35edcb18cad4245fff28753c23221b82f2a469eb320cb",
+          "latentHashes": [
+            "4f88b9ecdbac0687b8ae9ae6f5786ef6ec25aff2b393bfc17fc83cfe05767e73"
+          ]
+        }
+      ],
+      "visible": [
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Actual mixed image + text group, source ink and text independent."
+    },
+    {
+      "id": "sample-long-needle",
+      "kind": "sampling",
+      "layerHash": "ed9b4f6d76a0651bcadda6378a13559b4cb22325dda584eca36df996af8fbf8c",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000002.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 88,
+          "height": 50,
+          "rotation": 17,
+          "visible": true,
+          "srcWidthPx": 1251,
+          "srcHeightPx": 713
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000002.png",
+          "w": 1251,
+          "h": 713,
+          "sha256": "bc5e9f6551152867753f903c8cd2ad1a3c6c7a7bdacb273655e253f1acc0b759",
+          "rgbaSha": "f8459025ffef05c7e06732d8cabb81485d593f9047bc4b508cc6b099645f4b27",
+          "latentHashes": [
+            "4ff23188d544e0cd89a2f572cfe89405edbc1c5a4ba20aac4ecb7aef5eae7807",
+            "3cc35c0fa84dc09c6aede82eb9b14c07dfc344b88c503131f80d4f7793a2c651",
+            "cc6c4220fcf7bb34208b0a0e897d4c82fe067f1b1482c4ef24f62331bb0c5d00"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 4,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "One genuinely independent thin stripe through two opaque planes, actual rotation."
+    },
+    {
+      "id": "sample-authored-diagonals",
+      "kind": "sampling",
+      "layerHash": "ef425d2a446e49619b723443881e83b9554dbaf538eae574fe2c9adc355a2fe8",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000003.png",
+          "cx": 61,
+          "cy": 60,
+          "width": 76,
+          "height": 58,
+          "rotation": -21,
+          "visible": true,
+          "srcWidthPx": 997,
+          "srcHeightPx": 731
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000003.png",
+          "w": 997,
+          "h": 731,
+          "sha256": "b7bc1aa152f50eeaceb8dd5b5c06e5dc603b3e742142a0be685accc41f57a25d",
+          "rgbaSha": "7e9ac1d4982ef0a3e8f8930ce429a20b661c9430ecf1c190199240d2978717cc",
+          "latentHashes": [
+            "15b28a591d1f95371d2fe93574042a12c7a496d1c1065786c2f02b3c74d1efd0",
+            "7c39cc6347fa781c12f1cdb6982be37be33875582dba8373f688f816d7a45e63",
+            "1b0ea92167886b2db649d88e11cf5c973215483f49091df5e17792fb92a01b22"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Opaque authored diagonals with antialias only from actual group rendering."
+    },
+    {
+      "id": "sample-separated-two-files",
+      "kind": "sampling",
+      "layerHash": "f4e5b201ac3f5f3225605b673698d65311df0e00d3c1d85ab2e36691e4c938f6",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000004.png",
+          "cx": 39,
+          "cy": 40,
+          "width": 48,
+          "height": 38,
+          "rotation": 11,
+          "visible": true,
+          "srcWidthPx": 515,
+          "srcHeightPx": 437
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000005.png",
+          "cx": 81,
+          "cy": 82,
+          "width": 47,
+          "height": 29,
+          "rotation": -8,
+          "visible": true,
+          "srcWidthPx": 747,
+          "srcHeightPx": 427
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000004.png",
+          "w": 515,
+          "h": 437,
+          "sha256": "824d1af308ef3c743684ca9d68fe108f7cff0d309bdc9211977d1c0970dc6e64",
+          "rgbaSha": "4265719a938a70be6d64e657fba96955b2126c26e9b521a0258a83e80b01a55e",
+          "latentHashes": [
+            "222878e57efca414575d7773aca7b082a186cdb236ce1fe4fcf16a9a964f728c"
+          ]
+        },
+        {
+          "name": "b1717171-1234-1234-1234-000000000005.png",
+          "w": 747,
+          "h": 427,
+          "sha256": "693a3ccf62466ba91875632b92f8a393c51e18c2d394586aaf1faa50e83e5145",
+          "rgbaSha": "84ea02d9c32607b7d655c321844f15e925542cb554479c603ef14d0b79ae2674",
+          "latentHashes": [
+            "699a9c064e8731fb9f4f053cdf45ac9d7fe3b7c56695e66ec8b04c63e024892e"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Two source files, distinct real placement and transformations."
+    },
+    {
+      "id": "sample-completely-occluded",
+      "kind": "sampling",
+      "layerHash": "f70a494f6afd301b9f4b4a3a4e5d82c007f347775cf711ab063a99d67af70b68",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000006.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 68,
+          "height": 60,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 520,
+          "srcHeightPx": 440
+        },
+        {
+          "id": "b",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000007.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 68,
+          "height": 60,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 520,
+          "srcHeightPx": 440
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000006.png",
+          "w": 520,
+          "h": 440,
+          "sha256": "b0ea86da99ee67f91732d7421cccb9ff501155f74c6608ac4727ff964fd95510",
+          "rgbaSha": "1f7f69f24e04719efc24801237a3705c56089a89115dc753c4f544d200984885",
+          "latentHashes": [
+            "1ed8cc07a394f59a85ff0f0adbec0530294dbaeca6ee75160f1aa4570d77d6fb"
+          ]
+        },
+        {
+          "name": "b1717171-1234-1234-1234-000000000007.png",
+          "w": 520,
+          "h": 440,
+          "sha256": "0be9d5508cdbde3df90f7c945bf83b1775a6a6ce72825ace521652316508b4f8",
+          "rgbaSha": "69076860598a8da26c6c307a3e5cd592b591efa96452df5be5bfd19ab3f1a055",
+          "latentHashes": [
+            "8b7d81178518b120d6f9803129a2af74ea3be06b1cc34ad65bc395d33dd67053"
+          ]
+        }
+      ],
+      "visible": [
+        "#2a89c6"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Lower exact ink wholly inside larger top opaque field."
+    },
+    {
+      "id": "sample-plan-clip",
+      "kind": "sampling",
+      "layerHash": "3b011e1c58d74027fb4344738dc9f49107e86bec31a7e9f59e2dae0e08bafd8e",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000008.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 86,
+          "height": 51,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 1273,
+          "srcHeightPx": 671
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000008.png",
+          "w": 1273,
+          "h": 671,
+          "sha256": "20b5bfe3c70234a09dfa8b73b9c0de26419cdca1d97cc2c62f67a0809ca413dc",
+          "rgbaSha": "d8282caad390850b52248901b4bdc2de965390dea99c7bec4b7a677d9ce60502",
+          "latentHashes": [
+            "790c6f6a66eef78c033f04b51697d4d46457bbd8805caf13b7011d3ef806eb17",
+            "66bd3c979c2355fcfd335542e22a11af69bad1d3afabc7423d92ec9ff0a139d1",
+            "4dd401208b3975df359e477e277492b5648d1b48df1b0927e77f66abcdcd4ee6"
+          ]
+        }
+      ],
+      "visible": [
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "clip-left",
+      "note": "Actual group bounds remove the left-most independent color."
+    },
+    {
+      "id": "sample-native-transparent-pattern",
+      "kind": "sampling",
+      "layerHash": "b434f4705383d765088417c1345f77e56c9cf7cc29480086367e10c0ba82cc41",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000009.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 83,
+          "height": 58,
+          "rotation": 9,
+          "visible": true,
+          "srcWidthPx": 791,
+          "srcHeightPx": 587
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000009.png",
+          "w": 791,
+          "h": 587,
+          "sha256": "b1fb46f446b117dda10dd76c8f6b11c44f5742d08c4e198ace813efae5920d5a",
+          "rgbaSha": "034194aa11630af6570f992ed590ee84a17cdb5f0ff423ee683528494cf620a7",
+          "latentHashes": [
+            "b6a3f31c9ae0ec090734fa37fa5a5401a73017e1a3deb0ea2c3bfe36b65a69c7",
+            "74e7e9287e5a8b12edb4424484ebc33f884b68ee9a88c9a1c95462e096ea579d"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Real transformed transparent straight color with repeated alpha pattern."
+    },
+    {
+      "id": "texture-distress-straight-two",
+      "kind": "texture",
+      "layerHash": "dfac3fa6e01f2e059cd8f9a5a96eeca157c4e0b42cf218825c286c47c8890aa1",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000010.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 78,
+          "height": 82,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 584,
+          "srcHeightPx": 616
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000010.png",
+          "w": 584,
+          "h": 616,
+          "sha256": "e9aea089887f71c010d1c837b04fe6c976d11bcb7ef1ec1d114e9c0526aaeade",
+          "rgbaSha": "7cc9c21e5a013a8834193a5dba53c0e20eb3ca248f590e3d35a607e3190e1eef",
+          "latentHashes": [
+            "1215d66f464e9608b0a72010cbca3a0417a73305437d938381d1bf4451254fcb",
+            "a9ffff0837b777c90413f60ab33a908923d58f2473e11bf8d48e084cb5cf4006"
+          ]
+        }
+      ],
+      "visible": [
+        "#2a89c6",
+        "#76ab57"
+      ],
+      "forms": 2,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Straight source alpha loss and repeated multicolored distressed texture."
+    },
+    {
+      "id": "texture-two-density-fields",
+      "kind": "texture",
+      "layerHash": "b1852dfd7ac45beb28ef34b4cea5168f33820c8bcf5ae122045e419b62eeb5fb",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000011.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 83,
+          "height": 60,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 377,
+          "srcHeightPx": 271
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000011.png",
+          "w": 377,
+          "h": 271,
+          "sha256": "783c5f49f453361e8e46380ca2b173327e71595c3400951efcd018263dc258c7",
+          "rgbaSha": "421bd97e6c2e94b9a8c9262315cf6316b85f17fddde3267fff916d0264babfbb",
+          "latentHashes": [
+            "58e56a7c88f0bfe78f145b6bcff4278eb6dd8ad4bc6536ce2750753e3a5fcc06",
+            "efd84aef4c044ed938802f1acb58bc544392f16a3499322c82614fe2f1c97a20"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Genuine alpha-linked RGB density law with different independent pitch."
+    },
+    {
+      "id": "texture-independent-same-ray",
+      "kind": "texture",
+      "layerHash": "8a837e19d12db6b99da079cd8b30957fa107e22c0139e573ca8db813e42f1e54",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000012.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 84,
+          "height": 61,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 381,
+          "srcHeightPx": 281
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000012.png",
+          "w": 381,
+          "h": 281,
+          "sha256": "db362df05aa825061ad9f9f62a1cb72278c3d3c77e532c163ba50650cec31851",
+          "rgbaSha": "2e4c2a19410fd460bfee8d04fb383e49534ec68b4be30500d36f0a732b071849",
+          "latentHashes": [
+            "15a4ff4e288e38e216f42c773b507f8e9530982b7e03de58da577a3bdf9de0bd",
+            "993b66f4395b5e93af12f33824bb26486e4bc55cbb4455fe6db264196fcd315a",
+            "b03447d287f24c83d596d57b941c85d3afbeba006039b81621afcc826e93d5b4"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6",
+        "#612432"
+      ],
+      "forms": 4,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Real independently authored opaque same-ray shade inside density motif."
+    },
+    {
+      "id": "texture-subtle-accent",
+      "kind": "texture",
+      "layerHash": "13cae7ff2b10c0c9f8072ed60619a5238b3e9c34ec2eb5a9ccd95a57e97aeb53",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000013.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 80,
+          "height": 63,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 361,
+          "srcHeightPx": 287
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000013.png",
+          "w": 361,
+          "h": 287,
+          "sha256": "080f1aa6a0b1b5994ea03c91329f1b3c91b2090c001ce4f7b07e886031840bab",
+          "rgbaSha": "e1a97637f077f0b0377f31e9a192cfa87be17f2925c1b07adc139503cd1b2a6a",
+          "latentHashes": [
+            "c27a931412d0341f6b3ef56c0755f5b010ee3904f7e8e503a4bb99f5ceb4bdc8",
+            "7efe6c0629e813173b3745e3ef80adabd801a134c4a731b38ddd773a3716f40c",
+            "64090cc3395015c3fd6afd562964863927d14a0bce8e46dd1b126144e04a1991"
+          ]
+        }
+      ],
+      "visible": [
+        "#c94a67",
+        "#2a89c6",
+        "#e6bd3f"
+      ],
+      "forms": 4,
+      "expect": "ordinary",
+      "fabric": "#191919",
+      "scope": "full",
+      "note": "Independent low-opacity short repeated accent embedded among straight-alpha fields."
+    },
+    {
+      "id": "texture-opaque-ambiguous-pairs",
+      "kind": "texture",
+      "layerHash": "0e9d7724fff752d40ef2a5efd0e46d15717cc3242ffecd482db28161a1d87ac0",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000014.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 88,
+          "height": 65,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 403,
+          "srcHeightPx": 299
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000014.png",
+          "w": 403,
+          "h": 299,
+          "sha256": "b5088b10c2df726db81df5dccfb9186f8b0145175171c32a324a4018bdde9a21",
+          "rgbaSha": "ff946f87fa61592cc81b89d5274097ccab6bc9f9bf7362ee0ab9844d672425e1",
+          "latentHashes": [
+            "2d9e5a2ec826e31decb427e368e6c2344e30f697c974f4b565efe98330ee0681"
+          ]
+        }
+      ],
+      "visible": [],
+      "forms": null,
+      "expect": "review",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Opaque discrete RGB values may be authored spot swatches or sampled density; RGB alone supplies no alpha evidence. Do not certify count."
+    },
+    {
+      "id": "texture-cream-grey-separated",
+      "kind": "texture",
+      "layerHash": "92f21f8b40f580469bcd15c62f2f60368f0f2f18304e693f3929bb4ee654f989",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000015.png",
+          "cx": 60,
+          "cy": 60,
+          "width": 87,
+          "height": 58,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 375,
+          "srcHeightPx": 251
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000015.png",
+          "w": 375,
+          "h": 251,
+          "sha256": "f3786a96a103d2a34065641b06b8199a2461e19fc1b0790481ad2ec48bcdf5ae",
+          "rgbaSha": "3c9e02787f921209573469ca9a8a06ad86878d8dffde72d5a9219c9e99e008be",
+          "latentHashes": [
+            "2413a9ef196b41114ea63219de9135a23d74c10304fce371687a1d5d0037bd18",
+            "66affdf6717b2fb2bf0e0195f43f2ae1497fe043e1161c96720df9cb7c2b6c95",
+            "f245531906d96e089d3cc7ffa2e296b852d5be39aee706b4db66a2fd93c03d50"
+          ]
+        }
+      ],
+      "visible": [
+        "#aea79b",
+        "#bda687",
+        "#2a89c6"
+      ],
+      "forms": 3,
+      "expect": "ordinary",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Warm beige and gray are authored independently even under transparent texture."
+    },
+    {
+      "id": "texture-photo-negative",
+      "kind": "texture",
+      "layerHash": "bba2e93e2826d2665493711b2afe503c9492139ad8253fb9b92711ac42d8d3d2",
+      "layers": [
+        {
+          "id": "a",
+          "pieceId": "front",
+          "type": "image",
+          "file": "b1717171-1234-1234-1234-000000000016.png",
+          "cx": 59,
+          "cy": 61,
+          "width": 80,
+          "height": 65,
+          "rotation": 0,
+          "visible": true,
+          "srcWidthPx": 316,
+          "srcHeightPx": 253
+        }
+      ],
+      "files": [
+        {
+          "name": "b1717171-1234-1234-1234-000000000016.png",
+          "w": 316,
+          "h": 253,
+          "sha256": "999768eef518439d89774fad7e514d8d772296d91f3a8b821add675949365e9d",
+          "rgbaSha": "7c4af845b9f68ae948347e2afe42965d890e88dfd3fc05d8ecf8f1cb5fcd26e9",
+          "latentHashes": []
+        }
+      ],
+      "visible": [],
+      "forms": null,
+      "expect": "review",
+      "fabric": "#ffffff",
+      "scope": "full",
+      "note": "Continuous multiaxis RGB field without a known authored palette."
+    }
+  ]
+}

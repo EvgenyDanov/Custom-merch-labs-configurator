@@ -1,0 +1,739 @@
+{
+  "version": 1,
+  "fixtureSha256": "36fac4094fa508617c09f9f310a6c9eb1e47c17145bd26bd09d8abdc6fada97a",
+  "corpusSha256": "eded62350a372fb0873e078b3064e2fe6b06a9dcdb5dd43122f462d9b4785384",
+  "entries": [
+    {
+      "id": "png-native-odd-stripes",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1163,
+      "h": 937,
+      "sha256": "30cb061709630a1c06e1fd43ae72f81853b4e7ff9601b52d22649be879d18923",
+      "rgbaSha": "a1f1ed15deb58240acad74e3a4253636d91cccec7790853e5b8357f1c9acde57",
+      "maskHashes": [
+        "e2b06c68f6167c097251673f15e89f9f015f5e6b1d3f9be3a9c2f3f1b83b47b4",
+        "7fcfaa62324addda788efa996b4ee4e5d1c42260d0e9c371caf3471c7a36be33"
+      ],
+      "source": [
+        "#2f6cc5",
+        "#dd752b"
+      ],
+      "visible": [
+        "#2f6cc5",
+        "#dd752b"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Large odd-sized two ink density bands spanning tile boundaries."
+    },
+    {
+      "id": "png-native-mosaic-white",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1192,
+      "h": 949,
+      "sha256": "c759b7268eb1785781003c5cb19331a48d6aa3ea236c37ad498b00ba604e7cc0",
+      "rgbaSha": "0c62c43248ac640bc3353abd30d614018e4e2188b10bf70f4279fb931b229caa",
+      "maskHashes": [
+        "1e62f9b893aebccf3b3fdf537dd94df165a002743160f16efa43f16d7728219e",
+        "a602e4b358f82e4c06e6fe0b32463c45a989051ed0fefa8f5563af03ab7bc7f9",
+        "f5f931af70e9264dbd6bb5644a7379c76520c82d89c218e78400f998a10bd838"
+      ],
+      "source": [
+        "#2e9c62",
+        "#ffffff",
+        "#c0355c"
+      ],
+      "visible": [
+        "#2e9c62",
+        "#ffffff",
+        "#c0355c"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#242934",
+      "technology": "plastisol",
+      "note": "Colored fabric; white source artwork plus two separate hue families."
+    },
+    {
+      "id": "png-native-rings-cream",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1249,
+      "h": 861,
+      "sha256": "72e9ac8b55dfc16b33a889dca1c9ecf216c98f55c74ed37ad97a42ceb452cc36",
+      "rgbaSha": "88bb87773af09871672e183147899f967067d5cb6cfa2f06f852622db7949278",
+      "maskHashes": [
+        "2cb1dc46920662b40460ad3f2f2d88205ba361cf80a167083fb3ee0ee5b51e6e",
+        "d2342c9d7e36a9f058bad08c16a820d1e6de4e3598edb8067d86eeff126dc4c4",
+        "f80fcd433fc18b94a72dbb8a7def47ee51ef381506d3bf2925f603c573597ac5"
+      ],
+      "source": [
+        "#e6c59e",
+        "#a3aab5",
+        "#38868b"
+      ],
+      "visible": [
+        "#e6c59e",
+        "#a3aab5",
+        "#38868b"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Large cream versus cool gray; same-hue density is not a reason to merge anchors."
+    },
+    {
+      "id": "png-native-rare-seam-ink",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1121,
+      "h": 1035,
+      "sha256": "797b59f7f351909ab63d5d89d26776ac5b83df0e8e37e4e3c7b2523b6f16dc02",
+      "rgbaSha": "d1f136e82f29f000408650c094636b4e12acda61e363ad6d13ab65443c0c6548",
+      "maskHashes": [
+        "0a63cb02f50f192e006fa7e80b581f7cb323f581f6af18929125a9ba336111e2",
+        "ac3b43ef4893be07b59fa38a38b17018229f2e515c2ccfbe0308514227698f06",
+        "07ef2209337b50ceb3f60fcef849ffa8c5877d8a33a37f45bd79b85169894100"
+      ],
+      "source": [
+        "#c83f5a",
+        "#2770ab",
+        "#f5cf42"
+      ],
+      "visible": [
+        "#c83f5a",
+        "#2770ab",
+        "#f5cf42"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 4,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Large two density inks with separately authored one-pixel yellow line across a seam."
+    },
+    {
+      "id": "png-native-crop-loses-anchor",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1186,
+      "h": 947,
+      "sha256": "a4e516de989eb6a0e5374cf712ef126d2c71dbe27660b0142e0fe14c1ca3e5d7",
+      "rgbaSha": "6d01303818254267486c665dbe13d6ef334d0857a7f179e997648726101f92f0",
+      "maskHashes": [
+        "8ec7489c3ad47b0975f6e7b48c5f8a4f5647c4378754b0cc71add9571df4ab55",
+        "c200688c767d4f42bde4ee9463b285efe45af15f690de0de2da11a3253cbf9d5"
+      ],
+      "source": [
+        "#aa3b84",
+        "#399371"
+      ],
+      "visible": [
+        "#399371"
+      ],
+      "expected": "ordinary",
+      "scope": "clip-left",
+      "forms": 1,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Real group plan crops left half; never report fully invisible ink."
+    },
+    {
+      "id": "png-native-crop-keeps-both",
+      "kind": "native-large",
+      "extension": "png",
+      "w": 1183,
+      "h": 942,
+      "sha256": "60412a7f10ba4e4ea49f585e3227c9721a47e5ca91fd246978fc88197f31f0a4",
+      "rgbaSha": "2e5420c1db71dc0aaa93ab4bdb46f765f0b448382a089a3c806400c5c4bf51e2",
+      "maskHashes": [
+        "e9f2912a1915d4a66fc24fef176d145ab0807925966d5c0c9857c20533334491",
+        "ef7c3da0c512c0e7bc41f0e4664aa2752eeaa5cc8aad4f860e9dcd29fb05e5cb"
+      ],
+      "source": [
+        "#dc642e",
+        "#2e86be"
+      ],
+      "visible": [
+        "#dc642e",
+        "#2e86be"
+      ],
+      "expected": "ordinary",
+      "scope": "clip-left",
+      "forms": 3,
+      "fabric": "#202020",
+      "technology": "plastisol",
+      "note": "Real group plan clips part of both source inks; both should still survive."
+    },
+    {
+      "id": "png-small-density-shift",
+      "kind": "native-small",
+      "extension": "png",
+      "w": 283,
+      "h": 201,
+      "sha256": "49e3e8c3a9149f53f60072bfbc6b721ad51df5e72813b650cdea6391b0209257",
+      "rgbaSha": "86a64e99bfc3794277b0eb7216e69e5170d962efb511d76f0fda0e00bbfe4879",
+      "maskHashes": [
+        "85c4f9b49753ec022f184919aaea9bea1da8cd94d6478bc7f0051cdc744251fd",
+        "f9e5ec2207803a3cff8866a35ce63c55699013c83dfa40e006362698fdf455e8"
+      ],
+      "source": [
+        "#b24c97",
+        "#27a077"
+      ],
+      "visible": [
+        "#b24c97",
+        "#27a077"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Native small control."
+    },
+    {
+      "id": "png-two-translucent-wordmarks",
+      "kind": "native-small",
+      "extension": "png",
+      "w": 297,
+      "h": 186,
+      "sha256": "85dae1c968e92ebac5b2baad75362af1d313ae42ccbd1ae5ec622405ad57bd6d",
+      "rgbaSha": "9adb334d0c0d7466825eee01f63e76c505e06df237c172606434f48055582069",
+      "maskHashes": [
+        "4d8293304d3f51ba8742a3507dc1870cfb62ea076bce0e528c5ff854aa76ce82",
+        "d68f96a4bd6b16d3c62209dede8cb3065a407902a259a9290c82eab288ea51a6"
+      ],
+      "source": [
+        "#5695c9",
+        "#c03a42"
+      ],
+      "visible": [
+        "#5695c9",
+        "#c03a42"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Two authored exact RGB marks, no opaque pixels."
+    },
+    {
+      "id": "png-opaque-same-ray-plateau",
+      "kind": "native-small",
+      "extension": "png",
+      "w": 297,
+      "h": 217,
+      "sha256": "1b55691ef2e9db3b5a7b373974ab46eb8231c4d0610a35da7080f1b2e68b6b85",
+      "rgbaSha": "012b4ae33eb4bc7d7c0d627a76e1fd168d95119b574777fd991a651d10d62edf",
+      "maskHashes": [
+        "4ca867ee131fb4a362c471dfb470b4e7e9ebbf514f23523d1f4f381736f1f679",
+        "d1aaa504fc46501f5b27a749fb24a1728cbfe44b7f5519a5f9da47e9e5f84b18",
+        "fa6853e54aa6936bb8e18e89f17d27d20e1ffc9c32b6b88ef56ffd8172ba117a"
+      ],
+      "source": [
+        "#ce682d",
+        "#35969c",
+        "#703918"
+      ],
+      "visible": [
+        "#ce682d",
+        "#35969c",
+        "#703918"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Third authored opaque same-ray color rather than tone derived from first."
+    },
+    {
+      "id": "png-hidden-rgb-with-white",
+      "kind": "native-small",
+      "extension": "png",
+      "w": 301,
+      "h": 237,
+      "sha256": "1ee34f12fb5afe7c54005ce66a19b4d2003b4ada22e8b52347dffb8dd517ad61",
+      "rgbaSha": "1bd49ea38376cbf474bf08035cff9d99e9bac90cc2d6c799dc852f0a95b0fa03",
+      "maskHashes": [
+        "df982cc014aab8f6490f3e827afb1a91fff0c7b84c0ce82c4d8326ec06644bf8",
+        "e888f162a3dd63f805e190b52f7c0bb07d848e4e2ffab2be01a9e8f4fb86b945"
+      ],
+      "source": [
+        "#ffffff",
+        "#3782bf"
+      ],
+      "visible": [
+        "#ffffff",
+        "#3782bf"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Hidden RGB must not add inks; explicit white on white counts."
+    },
+    {
+      "id": "png-independent-low-alpha-mark",
+      "kind": "native-small",
+      "extension": "png",
+      "w": 358,
+      "h": 244,
+      "sha256": "6c902bdb9a1312f9c1dca6024951926e1fd3436c9bbfdd7fb15fe947bad69360",
+      "rgbaSha": "f8b01ee4992c77b26add0eb2537bc6af5a64d6609b8af9ee946480d23decb202",
+      "maskHashes": [
+        "004f6d3330a3a7bc6fd1e929745357375830417b2dde6d47726b292740d6071a",
+        "97689257277a96914a6f83eab5a1197e5432ff45dd59f3886128fe8c6a418ed0",
+        "ce05fc001ce719afdd20a82901a050e19ebf2ee805b80f01f31c624556337c6c"
+      ],
+      "source": [
+        "#d8702e",
+        "#2b85aa",
+        "#65b04d"
+      ],
+      "visible": [
+        "#d8702e",
+        "#2b85aa",
+        "#65b04d"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "True low-alpha third color, longer than aliasing fringe."
+    },
+    {
+      "id": "png-overlap-curved-two",
+      "kind": "overlap",
+      "extension": "png",
+      "w": 263,
+      "h": 229,
+      "sha256": "bfcd494dc0c8c4306dbc3c5f27f19611b83aaf14110189a09d2e0863436e9d84",
+      "rgbaSha": "ec568795d15a781229f521180afd4a9c9833a1b4b4ee82bb8d067735691e338c",
+      "maskHashes": [
+        "4b9b1aa6b28b619a94f5bd215eb3526e23f7007c8efab77bf905626f8750fc4a",
+        "c41502a9108f0bb1b3399554f78d16e12d41e01f757bd68a227b6aef7abf3d0f"
+      ],
+      "source": [
+        "#c83d48",
+        "#2680bb"
+      ],
+      "visible": [
+        "#c83d48",
+        "#2680bb"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Independent curved translucent masks with true source-over, no opaque matte."
+    },
+    {
+      "id": "png-overlap-cross-two",
+      "kind": "overlap",
+      "extension": "png",
+      "w": 281,
+      "h": 237,
+      "sha256": "e3ad43071c7a46b67565160370e48c50a7ac18b60ac33710cbef75166dc50cfa",
+      "rgbaSha": "7cf688e4669e2dcd9f15f6202f506f1ea764daffb43d495a045f692d69088adb",
+      "maskHashes": [
+        "1b1e0261895bb0050c30077d65ba2ab5fede7fb9f5d9cb0887af7fffe919540d",
+        "c8b8a2047dfe3bf1261ceeeaaa1432f5e8849261d135b2448bf37c6ac4889080"
+      ],
+      "source": [
+        "#3d9b79",
+        "#a336a4"
+      ],
+      "visible": [
+        "#3d9b79",
+        "#a336a4"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#192234",
+      "technology": "plastisol",
+      "note": "Crossed stripes with independently varying transmissive density."
+    },
+    {
+      "id": "png-overlap-curved-three",
+      "kind": "overlap",
+      "extension": "png",
+      "w": 293,
+      "h": 253,
+      "sha256": "2cfbcab5061b16ef7ca22f7a8e50ba1441e67f81989dc2f5930b7a70b88ab785",
+      "rgbaSha": "1f474b4faa03877b54c6b4448a4ca153a083f831852ca16f27a3d9eadf54ae85",
+      "maskHashes": [
+        "713a0b9344a709af52fb35665fb594d5f13f857c9b5503311427e3936a051691",
+        "f5c5c9285cc6d8e268ca4fb8eaae3a351215c7977e2a2857c11196a0740f527a",
+        "6c031c531ee3b4892cbbcdcde4f2348d1feb4e2d22962de647cd2e3b1682a428"
+      ],
+      "source": [
+        "#dd9929",
+        "#3277b9",
+        "#aa3a77"
+      ],
+      "visible": [
+        "#dd9929",
+        "#3277b9",
+        "#aa3a77"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Three independently overlapping source-over layers."
+    },
+    {
+      "id": "png-overlap-white-matte",
+      "kind": "overlap",
+      "extension": "png",
+      "w": 287,
+      "h": 239,
+      "sha256": "f794bb57223830c2d06e9ebc8a86eebd930e8eb8504708b4f80a2eba0d9be334",
+      "rgbaSha": "82a651bb3b91b8401daf541a692b826743393f8249bb72b71d9b6e728d1fdc0b",
+      "maskHashes": [
+        "0a6cada738b6edd6a7889e5934218ca1635cb32e5dd26492b57e9ea85a69b67c",
+        "0d40eacbf936a868a5e83f76760f9f04e71dd4d7b8ba74c33fb42a228be99f36"
+      ],
+      "source": [
+        "#bf3f57",
+        "#319775"
+      ],
+      "visible": [
+        "#bf3f57",
+        "#319775"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Independent alpha fields composited onto opaque digital white, not a physical reflectance model."
+    },
+    {
+      "id": "png-photo-varying",
+      "kind": "photo",
+      "extension": "png",
+      "w": 284,
+      "h": 228,
+      "sha256": "e1b07c48b423b28c1578d71fa85c325a800cc50170eaa6e1a0aa5e789db696c7",
+      "rgbaSha": "728b7dfdc338a9cc70da8a74755a0f91a6da2b87e9284ff7b57437ddbc664054",
+      "maskHashes": [],
+      "source": [],
+      "visible": [],
+      "expected": "review",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Multidimensional continuous synthetic scene, not authored spot inks."
+    },
+    {
+      "id": "png-photo-muted-with-white-logo",
+      "kind": "photo",
+      "extension": "png",
+      "w": 307,
+      "h": 254,
+      "sha256": "5276d047dd69c729bfabc606cdf99c0a1e82e2fa7ac8098726edea8b89fd0e25",
+      "rgbaSha": "8ec03be0e004566520f5a6653aa8127be133a5445afd84fc1b430cca4d314b61",
+      "maskHashes": [],
+      "source": [],
+      "visible": [],
+      "expected": "review",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Multidimensional continuous synthetic scene, not authored spot inks."
+    },
+    {
+      "id": "svg-distinct-fill-stroke",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "00c56e1535b6f4431f4d5f65708fa56628887abea606e75f621973bf6c0904e0",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae",
+        "#e8c133"
+      ],
+      "visible": [
+        "#be374e",
+        "#228dae",
+        "#e8c133"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 4,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Two distinct fills and an independent wider stroke."
+    },
+    {
+      "id": "svg-occluded-red",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "0dfe59a9e588441db82e6838f82365c11c398501bf8e069efee1f965cfc5cc05",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae",
+        "#e8c133"
+      ],
+      "visible": [
+        "#228dae",
+        "#e8c133"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "A color is fully occluded by an opaque shape and must not contribute."
+    },
+    {
+      "id": "svg-off-viewport",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "735c71eb810d83284dd40a986d2eb1574d484a9338d6e60af4f992ab6a1faf7b",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [
+        "#228dae"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Completely outside viewBox is not visible."
+    },
+    {
+      "id": "svg-group-inheritance",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "80c146bac1a57cdd5be7963b1dc888e0de6f44a9d9109269b999c737e99e1ea1",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [
+        "#be374e",
+        "#228dae"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Nested inherited fill and local override."
+    },
+    {
+      "id": "svg-visible-white",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "36373a7a037e7a7255a031fbda92d394536ea14c17f6f91ebd43f2314f4c1ee5",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#ffffff",
+        "#be374e"
+      ],
+      "visible": [
+        "#ffffff",
+        "#be374e"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#202020",
+      "technology": "plastisol",
+      "note": "Explicit visible white is shared with underbase on dark."
+    },
+    {
+      "id": "svg-white-background",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "4bada820c111d4ebf0ee93954c3666b9bb3b40bf37a03033874b3e849a0a5398",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#ffffff",
+        "#67ad4f"
+      ],
+      "visible": [
+        "#ffffff",
+        "#67ad4f"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 2,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Do not assume authored white background is unprinted."
+    },
+    {
+      "id": "svg-thin-independent-line",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "45630c51f68e46007bff2cb4b5223f9e2f4720f2379320c30976e56c4ab295e2",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#228dae",
+        "#e8c133"
+      ],
+      "visible": [
+        "#228dae",
+        "#e8c133"
+      ],
+      "expected": "ordinary",
+      "scope": "full",
+      "forms": 3,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Independent thin authored vector line, not raster antialias fringe."
+    },
+    {
+      "id": "svg-group-crop",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "8db293d2115a2c84ad31db18f271be8b0dd48ae6db3699e720c4baaa3ea5018c",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [
+        "#228dae"
+      ],
+      "expected": "ordinary",
+      "scope": "clip-left",
+      "forms": 1,
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "note": "Real group plan clips away left color."
+    },
+    {
+      "id": "svg-unsupported-gradient",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "1a56f37aac5d12d762d6343d91b9e65deccd70aef27127d79503bd255c22a4ed",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [],
+      "expected": "unsupported",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Gradient explicitly outside static opaque route."
+    },
+    {
+      "id": "svg-unsupported-opacity",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "27735e39379d096dd65ce7c88d795a410c6f8b4df97d04c486968d5cee19d60c",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [],
+      "expected": "unsupported",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Partially transparent overlap cannot be counted as static fills."
+    },
+    {
+      "id": "svg-unsupported-external",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "1bd08445986315565d70e3fbff00459a0db175f64c79f76e20141568f3a77f5f",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [],
+      "visible": [],
+      "expected": "unsupported",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "Must refuse before loading external resource."
+    },
+    {
+      "id": "svg-unsupported-style",
+      "kind": "vector",
+      "extension": "svg",
+      "w": 400,
+      "h": 300,
+      "sha256": "a48e01b4d10af98e4e84ede96ccdf2fc4122d0adf0ddd2c2ff27bdd33aa7e758",
+      "rgbaSha": null,
+      "maskHashes": [],
+      "source": [
+        "#be374e",
+        "#228dae"
+      ],
+      "visible": [],
+      "expected": "unsupported",
+      "scope": "full",
+      "forms": null,
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "note": "CSS precedence outside strict static route."
+    }
+  ]
+}

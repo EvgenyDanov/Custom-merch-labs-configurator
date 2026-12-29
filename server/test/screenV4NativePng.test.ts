@@ -76,7 +76,7 @@ test('CRC, chunk bounds, reserved type, unknown critical, malformed metadata and
 });
 test('resource limits and unsupported PNG formats fail before inflation; exact inflated length and all filter values checked',()=>{
  const s=Buffer.from([0,1,2,3,4]),err=(v:Buffer,reason:string)=>{const r=decodeScreenV4NativePng(v);assert.equal(r.ok,false);if(!r.ok)assert.equal(r.reason,reason);};
- err(native(100_000,1,s),'resource-limit');err(native(1,1,s,[],6,16),'unsupported-format');err(native(1,1,s,[],3),'unsupported-format');err(native(1,1,s,[],6,8,1),'unsupported-interlace');
+ err(native(100_000,1,s),'resource-limit');err(native(1,1,s,[],6,16),'unsupported-format');err(native(1,1,s,[],3),'chunk-order');err(native(1,1,s,[],6,8,1),'unsupported-interlace');
  err(native(1,1,s,[chunk('acTL',Buffer.alloc(8))]),'unsupported-animation');
  err(native(1,1,Buffer.from([0,1,2,3])),'scanline-length');
  err(native(1,1,Buffer.from([5,1,2,3,4])),'filter');
@@ -86,4 +86,32 @@ test('resource limits and unsupported PNG formats fail before inflation; exact i
  const f=native(1,1,s);assert.equal(decodeScreenV4NativePng(f,{maxInputBytes:8}).ok,false);
  assert.equal(decodeScreenV4NativePng(f,{maxPixels:NaN}).ok,false);
  assert.equal(decodeScreenV4NativePng(f,{maxSide:100000}).ok,false);
+});
+
+test('V5 indexed 1/2/4/8-bit native PNG expands exact palette and alpha, including packed odd width and all filters',()=>{
+ for(const depth of [1,2,4,8]){
+  const w=19,h=7,n=Math.min(9,2**depth),row=Math.ceil(w*depth/8),packed=new Uint8Array(row*h),expected=new Uint8Array(w*h*4);
+  const palette=Buffer.from(Array.from({length:n*3},(_,i)=>(i*31+17)%256)),alpha=Buffer.from(Array.from({length:n-1},(_,i)=>i*31));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const k=(x*3+y*5)%n,shift=8-depth-(x*depth%8);
+   packed[y*row+Math.floor(x*depth/8)]|=k<<shift;
+   expected.set([palette[k*3],palette[k*3+1],palette[k*3+2],alpha[k]??255],4*(y*w+x));
+  }
+  const bytes=native(w,h,filtered(packed,row,h,1),[chunk('PLTE',palette),chunk('tRNS',alpha)],3,depth);
+  const r=decodeScreenV4NativePng(bytes);assert.ok(r.ok,JSON.stringify(r));assert.equal(r.format,'indexed');assert.deepEqual(r.data,expected);
+ }
+});
+test('V5 grayscale and grayscale-alpha expansion is byte exact, including partial alpha and crop',()=>{
+ for(const channels of [1,2]){
+  const d=Uint8Array.from({length:7*6*channels},(_,i)=>(i*31)%256);
+  const r=decodeScreenV4NativePng(native(7,6,filtered(d,7,6,channels),[],channels===1?0:4));assert.ok(r.ok);
+  for(let i=0;i<42;i++)assert.deepEqual(r.data.slice(4*i,4*i+4),Uint8Array.of(d[i*channels],d[i*channels],d[i*channels],channels===1?255:d[i*channels+1]));
+ }
+});
+test('V5 indexed data rejects missing/oversize/duplicate ordering, bad index and invalid alpha',()=>{
+ const pal=chunk('PLTE',Buffer.from([1,2,3,200,189,178])),a=chunk('tRNS',Buffer.from([3,5]));
+ const err=(extra:Buffer[],sample=0,depth=2)=>{const r=decodeScreenV4NativePng(native(1,1,Buffer.from([0,sample]),extra,3,depth));assert.equal(r.ok,false);};
+ err([]);err([a,pal]);err([pal,pal]);err([pal,a,a]);err([pal,chunk('tRNS',Buffer.alloc(3))]);err([pal,chunk('tRNS')]);err([pal],0xc0);
+ err([chunk('PLTE',Buffer.alloc(9))],0,1);
+ const r=decodeScreenV4NativePng(native(1,1,Buffer.from([0,0]),[pal],3,1));assert.ok(r.ok);assert.deepEqual(r.data,Uint8Array.of(1,2,3,255));
 });

@@ -28,7 +28,7 @@ export interface NativePngSuccess {
   sourceWidth:number;sourceHeight:number;
   crop:{x:number;y:number;width:number;height:number};
   emptyVisible:boolean;
-  format:'rgba8'|'rgb8';
+  format:'rgba8'|'rgb8'|'gray8'|'gray-alpha8'|'indexed';
   alphaMode:'straight';
   colorMetadata:NativePngColorMetadata;
   profileUncalibrated:boolean;
@@ -59,7 +59,8 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
  if(!(input instanceof Uint8Array)||!opts)return fail('invalid-input');
  if(input.length>opts.maxInputBytes)return fail('resource-limit','input bytes');
  if(input.length<SIGNATURE.length||!SIGNATURE.every((v,i)=>input[i]===v))return fail('signature');
- let pos=8,width=0,height=0,channels=0,header=false,sawData=false,closedData=false,sawEnd=false,sawPalette=false,count=0,compressedSize=0;
+ let pos=8,width=0,height=0,channels=0,depth=0,kind=0,header=false,sawData=false,closedData=false,sawEnd=false,sawPalette=false,count=0,compressedSize=0;
+ let palette:Uint8Array|undefined,transparency:Uint8Array|undefined;
  const parts:Uint8Array[]=[],seenMetadata=new Set<string>();
  const colorMetadata:NativePngColorMetadata={extraColorChunks:[],warnings:[],colorConverted:false};
  const warning=(s:string)=>{if(!colorMetadata.warnings.includes(s))colorMetadata.warnings.push(s);};
@@ -77,16 +78,17 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
   pos=end+4;
   if(type==='IHDR'){
    if(header||len!==13)return fail('header');
-   width=u32(input,begin);height=u32(input,begin+4);const bit=input[begin+8],kind=input[begin+9];
+   width=u32(input,begin);height=u32(input,begin+4);depth=input[begin+8];kind=input[begin+9];
    if(!width||!height||width>0x7fffffff||height>0x7fffffff)return fail('header','dimensions');
    if(width>opts.maxSide||height>opts.maxSide||width*height>opts.maxPixels)return fail('resource-limit','dimensions');
-   if(bit!==8||kind!==2&&kind!==6)return fail('unsupported-format','only RGB8/RGBA8');
+   if(kind===3?![1,2,4,8].includes(depth):depth!==8||![0,2,4,6].includes(kind))return fail('unsupported-format','only RGB8/RGBA8, gray8/gray-alpha8 and indexed PNG');
    if(input[begin+10]!==0||input[begin+11]!==0)return fail('unsupported-format','compression/filter method');
    if(input[begin+12]!==0)return fail('unsupported-interlace');
-   channels=kind===6?4:3;header=true;continue;
+   channels=kind===6?4:kind===2?3:kind===4?2:1;header=true;continue;
   }
   if(type==='IDAT'){
    if(closedData)return fail('chunk-order','nonconsecutive IDAT');
+   if(kind===3&&!palette)return fail('chunk-order','indexed PNG requires PLTE before IDAT');
    sawData=true;compressedSize+=len;if(compressedSize>opts.maxInputBytes)return fail('resource-limit','compressed bytes');
    parts.push(input.subarray(begin,end));continue;
   }
@@ -95,10 +97,14 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
    sawEnd=true;break;
   }
   if(type==='PLTE'){
-   if(sawPalette||sawData||len===0||len>768||len%3!==0)return fail('chunk-order','PLTE');
-   sawPalette=true;continue; // optional suggested palette for truecolor only
+   if(sawPalette||sawData||transparency||kind===0||kind===4||len===0||len>768||len%3!==0||kind===3&&len/3>2**depth)return fail('chunk-order','PLTE');
+   sawPalette=true;if(kind===3)palette=input.subarray(begin,end);continue; // optional suggested palette for truecolor
   }
-  if(type==='tRNS')return fail('unsupported-alpha','color-key transparency');
+  if(type==='tRNS'){
+   if(kind!==3)return fail('unsupported-alpha','color-key transparency');
+   if(sawData||!palette||transparency||len===0||len>palette.length/3)return fail('chunk-order','indexed tRNS');
+   transparency=input.subarray(begin,end);continue;
+  }
   if(type==='acTL'||type==='fcTL'||type==='fdAT')return fail('unsupported-animation');
   if(!(input[t]&32))return fail('unknown-critical',type);
   if(['sRGB','gAMA','cHRM','iCCP','sBIT','cICP','mDCv','cLLi','eXIf'].includes(type)){
@@ -134,7 +140,7 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
     warning('Embedded ICC profile was not loaded or applied. Renderer may differ.');continue;
    }
    if(type==='sBIT'){
-    if(len!==channels)return fail('metadata','sBIT');const values=Array.from(input.subarray(begin,end));
+    if(len!==(kind===3?3:channels))return fail('metadata','sBIT');const values=Array.from(input.subarray(begin,end));
     if(values.some(x=>x<1||x>8))return fail('metadata','sBIT');
     colorMetadata.significantBits=values;if(values.some(x=>x!==8))warning('Source significant bits differ from 8; raw bytes were preserved.');
     continue;
@@ -146,7 +152,7 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
  }
  if(!header||!sawData||!sawEnd||!compressedSize)return fail('chunk-order','incomplete PNG');
  if(colorMetadata.iccProfileName!==undefined&&colorMetadata.srgbIntent!==undefined)warning('Both iCCP and sRGB are present; profile precedence was not applied.');
- const rowBytes=width*channels,scanBytes=(rowBytes+1)*height;
+ const rowBytes=Math.ceil(width*channels*depth/8),filterBpp=Math.max(1,Math.ceil(channels*depth/8)),scanBytes=(rowBytes+1)*height;
  // Dimensions were bounded above, hence the maximum output length is an
  // exact, small enough integer. Never trust a zlib/header size hint.
  let scan:Buffer;
@@ -165,13 +171,22 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
   // Reverse in place. The previous row is already reconstructed and its
   // filter byte is never treated as image data. PNG byte arithmetic wraps.
   for(let j=0;j<rowBytes;j++){
-   const q=start+j,a=j>=channels?scan[q-channels]:0,b=y?scan[q-rowBytes-1]:0,c=y&&j>=channels?scan[q-rowBytes-1-channels]:0;
+   const q=start+j,a=j>=filterBpp?scan[q-filterBpp]:0,b=y?scan[q-rowBytes-1]:0,c=y&&j>=filterBpp?scan[q-rowBytes-1-filterBpp]:0;
    const predict=f===0?0:f===1?a:f===2?b:f===3?Math.floor((a+b)/2):paeth(a,b,c);
    scan[q]=(scan[q]+predict)&255;
   }
   for(let x=0;x<width;x++){
-   const src=start+x*channels,dst=4*(y*width+x),a=channels===4?scan[src+3]:255;
-   result[dst]=scan[src];result[dst+1]=scan[src+1];result[dst+2]=scan[src+2];result[dst+3]=a;
+   const src=start+x*channels,dst=4*(y*width+x);let a=255;
+   if(kind===3){
+    const shift=8-depth-(x*depth%8),idx=(scan[start+Math.floor(x*depth/8)]>>>shift)&((1<<depth)-1);
+    if(!palette||idx>=palette.length/3)return fail('unsupported-format','palette index out of bounds');
+    result[dst]=palette[idx*3];result[dst+1]=palette[idx*3+1];result[dst+2]=palette[idx*3+2];a=transparency?.[idx]??255;
+   }else if(kind===0||kind===4){
+    result[dst]=result[dst+1]=result[dst+2]=scan[src];if(kind===4)a=scan[src+1];
+   }else{
+    result[dst]=scan[src];result[dst+1]=scan[src+1];result[dst+2]=scan[src+2];if(kind===6)a=scan[src+3];
+   }
+   result[dst+3]=a;
    if(a){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
   }
  }
@@ -181,5 +196,5 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
   data=new Uint8Array(crop.width*crop.height*4);
   for(let y=0;y<crop.height;y++){const p=((y+y0)*width+x0)*4;data.set(result.subarray(p,p+crop.width*4),y*crop.width*4);}
  }
- return {ok:true,data,width:crop.width,height:crop.height,sourceWidth:width,sourceHeight:height,crop,emptyVisible,format:channels===4?'rgba8':'rgb8',alphaMode:'straight',colorMetadata,profileUncalibrated:colorMetadata.warnings.length>0};
+ return {ok:true,data,width:crop.width,height:crop.height,sourceWidth:width,sourceHeight:height,crop,emptyVisible,format:kind===3?'indexed':kind===0?'gray8':kind===4?'gray-alpha8':kind===6?'rgba8':'rgb8',alphaMode:'straight',colorMetadata,profileUncalibrated:colorMetadata.warnings.length>0};
 }
