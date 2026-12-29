@@ -98,11 +98,18 @@ function serialize(root:Node,overrides?:Map<Node,{fill:string;stroke:string}>,st
   const head='<'+node.name+Object.entries(a).map(([k,v])=>` ${k}="${v.replaceAll('"','&quot;')}"`).join('');return node.children.length||node.text?head+'>'+node.text+node.children.map(visit).join('')+`</${node.name}>`:head+'/>';}
  return visit(root);
 }
-export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintOpacity?:boolean;singleInkGradient?:boolean}={}):V5VectorDocument {
+export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;staticSourceViewport?:{width:number;height:number}}={}):V5VectorDocument {
  const allowGradient=options.singleInkGradient===true&&options.fractionalPaintOpacity===true;
- const root=xml(raw,allowGradient);const ra=root.attrs,viewportWidth=length(ra.width??'',true),viewportHeight=length(ra.height??'',true);
+ const strict=options.staticSourceViewport;
+ assert(!strict||!allowGradient,'static-viewport-paint-server');
+ const root=xml(raw,allowGradient);const ra=root.attrs;
+ if(strict)assert(raw.length<=32768&&[strict.width,strict.height].every(v=>Number.isSafeInteger(v)&&v>0&&v<=2048)&&strict.width*strict.height<=262144,'static-viewport-budget');
+ const implicit=!!strict&&ra.width===undefined&&ra.height===undefined&&ra.viewBox!==undefined;
+ const viewportWidth=implicit?strict!.width:length(ra.width??'',true),viewportHeight=implicit?strict!.height:length(ra.height??'',true);
+ if(strict)assert(viewportWidth===strict.width&&viewportHeight===strict.height,'static-viewport-dimensions');
  assert(viewportWidth>=1&&viewportHeight>=1&&viewportWidth<=2048&&viewportHeight<=2048&&viewportWidth*viewportHeight<=2_097_152,'viewport-budget');
  const vb=ra.viewBox===undefined?[0,0,viewportWidth,viewportHeight]:nums(ra.viewBox,4);assert(vb.length===4&&vb[2]>=.001&&vb[3]>=.001,'invalid-viewbox');
+ if(implicit)assert(vb[2]<=2048&&vb[3]<=2048&&vb[2]/vb[3]>=1/8&&vb[2]/vb[3]<=8,'static-implicit-viewbox-budget');
  const gain=Math.max(1,viewportWidth/vb[2],viewportHeight/vb[3]);assert(gain<=10000,'unbounded-viewport-scale');
  const paints:Paint[]=[];let params=0,fractionalPaintOpacity=false;
  // Bounded authored single-ink opacity gradients. No inference from
@@ -167,7 +174,19 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
   }
  }
  function walk(node:Node,s:State,depth=0){
-  const a={...node.attrs},n=node.name;if(extendedGradient)assert(a.style===undefined&&a.transform===undefined,'extended-gradient-style-or-transform');if(n==='defs'){assert(depth===1&&defs[0]===node,'unsupported-defs');return;}for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
+  const a={...node.attrs},n=node.name;
+  if(strict){
+   assert(a.style===undefined,'static-viewport-style');
+   if(depth===0){
+    for(const k of ['version','xmlns:xlink','xml:space','x','y'])if(OWN(a,k)){
+     assert(k==='version'?['1.0','1.1'].includes(a[k]):k==='xmlns:xlink'?a[k]==='http://www.w3.org/1999/xlink':k==='xml:space'?['default','preserve'].includes(a[k]):/^(?:0|0px)$/.test(a[k]),'static-viewport-metadata');
+     // Keep metadata in original AST serialization; only validated
+     // non-paint attributes are omitted from this local semantic walk.
+     delete a[k];
+    }
+   }
+  }
+  if(extendedGradient)assert(a.style===undefined&&a.transform===undefined,'extended-gradient-style-or-transform');if(n==='defs'){assert(depth===1&&defs[0]===node,'unsupported-defs');return;}for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
   if(a.style!==undefined){const seen=new Set<string>();for(const decl of a.style.split(';')){if(!decl.trim())continue;const m=/^\s*([a-z-]+)\s*:\s*([^:;]+?)\s*$/.exec(decl);assert(m&&STYLE.has(m[1])&&!seen.has(m[1]),'unsupported-inline-style');seen.add(m[1]);a[m[1]]=m[2];}delete a.style;}
   if(n==='title'||n==='desc'){assert(!Object.keys(a).some(k=>k!=='id'),'unsupported-metadata-style');return;}
   for(const k of Object.keys(a))if(GEOMETRY[n].includes(k)&&!['d','points','viewBox','preserveAspectRatio'].includes(k))length(a[k],['width','height','r','rx','ry'].includes(k));

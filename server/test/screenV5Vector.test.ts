@@ -76,3 +76,45 @@ test('coincident opaque curve AA fringe does not certify a covered lower pigment
  const shape=(c:string)=>`<ellipse cx="150.3" cy="69.6" rx="115.55" ry="49.33" fill="${c}"/>`;
  const r=await inspect(fixture(t,svg(shape('#bc351b')+shape('#2c589f'))));assert.equal(r.reason,'unresolved-paints',JSON.stringify(r));assert.deepEqual(r.unresolvedSourceColors,['#bc351b']);assert.deepEqual(r.observedSourceColors,['#2c589f']);assert.ok(r.paints.find(p=>p.sourceHex==='#bc351b')!.native.maxContribution<127.5);
 });
+
+test('own normalized static vector crop retains every literal authored paint with original bbox/native replay and actual proxy',async t=>{
+ const {loadImage}=await import('@napi-rs/canvas');
+ const {trimPrint}=await import('../lib/trimPrint');
+ const source=svg('<circle cx="40" cy="41" r="16" fill="#93436b"/><path d="M73 25h35v34l-14 8l-21 -8z" fill="#27658e"/><polygon points="122 35 139 25 160 44 144 60 122 52" fill="#36904d"/><circle cx="187" cy="41" r="16" fill="#efb835"/><path d="M24 101h35v34l-14 8l-21 -8z" fill="#683f9a"/>',240,192,'version="1.1"');
+ const raw=Buffer.from(source),trim=await trimPrint(await loadImage(raw),raw,'svg');assert.ok(trim.bytes);
+ const image=await loadImage(trim.bytes);
+ const f=fixture(t,trim.bytes.toString(),{srcWidthPx:image.width,srcHeightPx:image.height,width:80,height:80*image.height/image.width});
+ const proxy=await renderScreenProxy(f.product,f.project,f.plan,f.dir);
+ const r=await inspect(f);assert.equal(r.reason,'accepted',JSON.stringify(r));assert.deepEqual(sorted(r.observedSourceColors),['#27658e','#36904d','#683f9a','#93436b','#efb835']);
+ assert.equal(r.sourceHash,createHash('sha256').update(trim.bytes).digest('hex'));assert.deepEqual(await renderScreenProxy(f.product,f.project,f.plan,f.dir),proxy);assert.deepEqual(fs.readFileSync(path.join(f.dir,file)),trim.bytes);
+ // This proof is never inferred from a similarly-looking partial viewport.
+ const {normalizedScreenStaticVectorCropEnvelope}=await import('../lib/screenEmbeddedPng');
+ const e=normalizedScreenStaticVectorCropEnvelope(trim.bytes)!;assert.ok(e);
+ const c=e.crop;
+ const wrap=(inner:string,left:number,top:number,w:number,h:number,ow=e.sourceWidth,oh=e.sourceHeight)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${left} ${top} ${w} ${h}"><svg width="${ow}" height="${oh}">${inner}</svg></svg>`;
+ for(const text of [
+  wrap(e.inner.toString(),c.left+1,c.top,c.width-1,c.height),
+  wrap(e.inner.toString(),c.left,c.top,c.width+1,c.height),
+  wrap(e.inner.toString(),c.left,c.top,c.width,c.height,e.sourceWidth+1),
+  wrap(e.inner.toString().replace('</svg>','<rect x="1" y="1" width="2" height="2" fill="#ab9234"/></svg>'),c.left,c.top,c.width,c.height),
+  wrap(e.inner.toString().replace('</svg>','<rect x="1" y="1" width="2" height="2" opacity=".004" fill="#ab9234"/></svg>'),c.left,c.top,c.width,c.height),
+  wrap(e.inner.toString().replace('version="1.1"','version="1.1" style="fill:red"'),c.left,c.top,c.width,c.height),
+ ]){
+  const img=await loadImage(Buffer.from(text)),g=fixture(t,text,{srcWidthPx:img.width,srcHeightPx:img.height});
+  const a=await inspect(g);assert.notEqual(a.reason,'accepted',JSON.stringify(a));assert.deepEqual(a.paints,[]);
+ }
+ const clipped=fixture(t,trim.bytes.toString(),{srcWidthPx:image.width,srcHeightPx:image.height,cx:25});
+ assert.equal((await inspect(clipped)).reason,'clip-or-crop');
+});
+test('implicit native viewport is independently dimension-checked and static metadata stays narrow',async t=>{
+ const {loadImage}=await import('@napi-rs/canvas');
+ const source='<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150"><path d="M0 0H75V150H0Z" fill="#a7416c"/><path d="M75 0H150V150H75Z" fill="#355986"/></svg>';
+ const image=await loadImage(Buffer.from(source));
+ const f=fixture(t,source,{srcWidthPx:image.width,srcHeightPx:image.height});
+ const r=await inspect(f);assert.equal(r.reason,'accepted',JSON.stringify(r));assert.deepEqual(sorted(r.observedSourceColors),['#355986','#a7416c']);
+ const wrong=fixture(t,source,{srcWidthPx:image.width+1,srcHeightPx:image.height});
+ assert.equal((await inspect(wrong)).reason,'dimension-mismatch');
+ for(const s of [source.replace('viewBox=','width="150" viewBox='),source.replace('version="1.1"','version="1.2"'),source.replace('version="1.1"','style="fill:red"'),source.replace('version="1.1"','xmlns:xlink="https://invalid.test/"'),source.replace('viewBox="0 0 150 150"','viewBox="0 0 100000 150"')]){
+  assert.throws(()=>inspectV5VectorDocument(Buffer.from(s),{staticSourceViewport:{width:150,height:150}}));
+ }
+});

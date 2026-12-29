@@ -10,7 +10,7 @@ import {layerExtent} from '../../shared/prints';
 import type {TypographyFontId} from '../../shared/textTypography';
 import {literalTextLayerReason,literalTextFontRegistrar} from './screenV5TextGroup';
 import {inspectV5DisjointRectInventory,inspectV5VectorDocument,type V5AuthoredPaint,type V5VectorDocument} from './screenV5VectorDocument';
-import {normalizedScreenVectorCropEnvelope} from './screenEmbeddedPng';
+import {normalizedScreenVectorCropEnvelope,normalizedScreenStaticVectorCropEnvelope,screenWrapperAlphaBounds} from './screenEmbeddedPng';
 const FILE=/^[a-f0-9-]{36}\.svg$/,MAX_BYTES=2*1024*1024,MAX_PIXELS=2_097_152;
 const digest=(v:Uint8Array)=>createHash('sha256').update(v).digest('hex');
 interface Source {filePath:string;bytes:Buffer;hash:string}
@@ -80,9 +80,22 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  try{source=readSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
  let doc:ReturnType<typeof inspectV5VectorDocument>;
- try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,singleInkGradient:options.singleInkGradient});}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
+ let newStatic=false,env:ReturnType<typeof normalizedScreenStaticVectorCropEnvelope>;
+ try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,singleInkGradient:options.singleInkGradient});}catch(e){
+  try{
+   if(source.bytes.length>32768||!Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx)throw e;
+   env=normalizedScreenStaticVectorCropEnvelope(source.bytes);
+   if(env&&(!/^<svg[ \t\r\n>]/.test(env.inner.subarray(0,6).toString('latin1'))||env.inner.includes(Buffer.from('<!--'))))throw e;
+   doc=inspectV5VectorDocument(env?.inner??source.bytes,{staticSourceViewport:env?{width:env.sourceWidth,height:env.sourceHeight}:{width:l.srcWidthPx,height:l.srcHeightPx}});
+   newStatic=true;
+  }catch(f){out.reason='unsupported-vector';out.detail=f instanceof Error?f.message:'parse-failed';return out;}
+ }
  if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
- if(doc.fractionalPaintOpacity){out.fractionalPaintOpacity=true;if(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side)){out.reason='clip-or-crop';return out;}}
+ if(doc.fractionalPaintOpacity)out.fractionalPaintOpacity=true;
+ if((doc.fractionalPaintOpacity||newStatic)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
+ // Recolor the *same* validated envelope, not a bare inner raster. The
+ // only generated strings are the existing validated canonical AST/masks.
+ const maskBytes=(svg:string)=>env?Buffer.concat([source.bytes.subarray(0,env.inner.byteOffset-source.bytes.byteOffset),Buffer.from(svg),source.bytes.subarray(-12)]):Buffer.from(svg);
  const isUnchanged=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
  const clear=()=>{out.completeVisibilityWitness=false;out.paints=[];out.observedSourceColors=[];out.unresolvedSourceColors=[];out.provenCoveredSourceColors=[];};
  const render=(img:Image):Promise<Plane>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
@@ -91,16 +104,32 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  try{
   // Read security and parser validation precede the very first native render.
   const original=await loadImage(source.bytes),w=original.width,h=original.height;
-  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>2048||h>2048||w*h>MAX_PIXELS||Math.abs(w-doc.width)>1||Math.abs(h-doc.height)>1||
+  const expectedW=env?.crop.width??doc.width,expectedH=env?.crop.height??doc.height;
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>2048||h>2048||w*h>MAX_PIXELS||
+   (newStatic?(w!==expectedW||h!==expectedH):(Math.abs(w-expectedW)>1||Math.abs(h-expectedH)>1))||
    (l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h)){out.reason='dimension-mismatch';return out;}
   out.nativeDimensions=[w,h];spend(w*h);
-  const native=pixels(original),composed=await render(original);spend(composed.width*composed.height);out.proxyDimensions=[composed.width,composed.height];
-  const canonicalBytes=Buffer.from(doc.canonical);spend(w*h+composed.width*composed.height);
-  // Keep the existing work cap. For the new authored gradient path an exact
-  // byte-identical canonical document is the same input to the same painter;
-  // do not allocate another native decode/readback just to compare it to itself.
-  // Every non-identical document still must replay the normalized source.
-  if(!doc.singleInkGradient||!source.bytes.equals(canonicalBytes)){
+  const native=pixels(original);
+  if(env){
+   // Verify the exact independently rendered *uncropped* original's alpha
+   // bbox, including alpha=1. Compare every native cropped RGBA byte with
+   // the actual normalized source; no guessed crop or visibility reduction.
+   spend(env.sourceWidth*env.sourceHeight);
+   const inner=await loadImage(env.inner);
+   if(inner.width!==env.sourceWidth||inner.height!==env.sourceHeight){out.reason='dimension-mismatch';return out;}
+   const p=pixels(inner);
+   if(!screenWrapperAlphaBounds({bytes:env.inner,width:env.sourceWidth,height:env.sourceHeight,crop:env.crop},p.rgba,p.width,p.height)){
+    out.reason='renderer-disagreement';return out;
+   }
+   for(let y=0;y<h;y++){
+    const src=((env.crop.top+y)*p.width+env.crop.left)*4,dst=y*w*4;
+    for(let i=0;i<w*4;i++)if(p.rgba[src+i]!==native.rgba[dst+i]){out.reason='renderer-disagreement';return out;}
+   }
+  }
+  const composed=await render(original);spend(composed.width*composed.height);out.proxyDimensions=[composed.width,composed.height];
+  const canonicalBytes=maskBytes(doc.canonical);spend(w*h+composed.width*composed.height);
+  // Identical byte input to the same renderer needs no second native decode.
+  if(!(doc.singleInkGradient||newStatic)||!source.bytes.equals(canonicalBytes)){
    const normalized=await loadImage(canonicalBytes);
    const n=pixels(normalized),p=await render(normalized);
    if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
@@ -109,14 +138,14 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
   const witnesses:V5VectorPaintWitness[]=[];
   for(const a of doc.paints){
    spend(w*h+composed.width*composed.height);
-   const image=await loadImage(Buffer.from(doc.recolor(c=>c===a.sourceHex?'#ffffff':'#000000')));
+   const image=await loadImage(maskBytes(doc.recolor(c=>c===a.sourceHex?'#ffffff':'#000000')));
    const nv=nr.add(pixels(image),a.sourceHex),pv=pr.add(await render(image),a.sourceHex);
    // Source-over antialias fringe of identical opaque shapes can retain a
    // tiny digital contribution from a geometrically occluded lower paint.
    // A >50% source contribution cannot be explained by that coincident AA
    // fringe alone. Keep weaker authored hues unresolved, not discarded.
    const nativeStrong=nv.purePairedPixels>0||nv.maxContribution>127.5,composedStrong=pv.purePairedPixels>0||pv.maxContribution>127.5;
-   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity)||composedStrong)?'visible':!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
+   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity||newStatic)||composedStrong)?'visible':!newStatic&&!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
    witnesses.push({...a,native:nv,composed:pv,state});
   }
   out.nativeReplay=nr.finish();out.composedReplay=pr.finish();

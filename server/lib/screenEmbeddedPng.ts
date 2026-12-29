@@ -69,6 +69,9 @@ export function normalizedScreenCropEnvelope(bytes:Buffer):NormalizedCropEnvelop
 /** Syntax gate only for the existing bounded vector rectangle theorem.
  * Unlike the raster witness it never decodes or allocates source-size pixels. */
 export function normalizedScreenVectorCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined {return exactNormalizedEnvelope(bytes,32768,2_097_152);}
+/** Static vector replay has the same 32KiB source grammar bound but
+ * additionally keeps original (not just cropped) rasterization <=262k pixels. */
+export function normalizedScreenStaticVectorCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined {return exactNormalizedEnvelope(bytes,32768,MAX_PIXELS);}
 export function embeddedScreenPng(bytes:Buffer,maxPixels:number):ScreenPngWrapperDescriptor|undefined{
  const direct=singleScreenPng(bytes,maxPixels);if(direct)return direct;
  const env=normalizedScreenCropEnvelope(bytes);if(!env)return;
