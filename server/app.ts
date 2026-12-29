@@ -41,6 +41,7 @@ import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { trimPrint } from './lib/trimPrint';
+import {makeUploadOpacityProof} from './lib/uploadOpacityProof';
 import { MAX_PRINT_UPLOAD_MB,MAX_PRINT_UPLOAD_BYTES } from '../shared/printUpload';
 import { sniffImage,preflightPrintRaster,validatePrintDimensions } from './lib/printUpload';
 import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './lib/guards';
@@ -356,7 +357,7 @@ export function createApp(opts: AppOptions) {
       // orientation may legitimately exchange width/height.
       if(kind==='webp'&&dimensions&&(original.width!==dimensions.width||original.height!==dimensions.height))
         throw new HttpError(400,'Не удалось прочитать размеры WebP.');
-      const { image:img, bytes } = await trimPrint(original,req.file.buffer,kind);
+      const { image:img, bytes, opaqueWebp } = await trimPrint(original,req.file.buffer,kind);
       validatePrintDimensions(img);
       // Native untrimmed WebP bytes are preserved. Cropping transparent
       // margins uses the existing lossless PNG path, never a lossy WebP
@@ -368,7 +369,8 @@ export function createApp(opts: AppOptions) {
       const { palette } = analyzePalette(img);
       const fd=fs.openSync(full,'wx');created=true;
       try{fs.writeFileSync(fd,stored);}finally{fs.closeSync(fd);}
-      db.insertUpload({ file: name, widthPx: img.width, heightPx: img.height, palette, createdAt: nowIso() });
+      const opacity=opaqueWebp&&kind==='webp'&&storedKind==='webp'&&!bytes?makeUploadOpacityProof(name,stored,img.width,img.height):undefined;
+      db.insertUpload({ file: name, widthPx: img.width, heightPx: img.height, palette, createdAt: nowIso() },opacity);
       res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind:storedKind, palette, trimmed:!!bytes });
     } catch (e) {
       if(full&&created)fs.rmSync(full, { force: true });

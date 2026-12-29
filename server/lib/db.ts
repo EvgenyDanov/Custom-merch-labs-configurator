@@ -11,6 +11,7 @@ import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { snapshotTechniqueLabel } from '../../shared/printPlanLabels';
 import { DTF_NAME, initialRates } from '../../shared/dtf';
 import type { Notice } from '../../shared/notice';
+import {checkedUploadOpacityProof,type UploadOpacityProof} from './uploadOpacityProof';
 
 /** Миграции применяются по порядку; номер = PRAGMA user_version. Менять уже выпущенные нельзя, только добавлять. */
 const MIGRATIONS: string[] = [
@@ -86,6 +87,17 @@ const MIGRATIONS: string[] = [
     revision INTEGER NOT NULL,
     order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     PRIMARY KEY (draft_id, revision)
+  );
+  `,
+  `
+  CREATE TABLE upload_opacity_proofs (
+    file TEXT PRIMARY KEY REFERENCES uploads(file) ON DELETE CASCADE,
+    revision TEXT NOT NULL CHECK(length(revision)>0 AND length(revision)<=128),
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+    byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 1 AND 41943040),
+    width_px INTEGER NOT NULL CHECK(width_px BETWEEN 1 AND 12000),
+    height_px INTEGER NOT NULL CHECK(height_px BETWEEN 1 AND 12000),
+    CHECK(width_px*height_px>4000000 AND width_px*height_px<=40000000)
   );
   `,
 ];
@@ -317,8 +329,20 @@ export class Db {
   }
 
   // ---- загрузки ----
-  insertUpload(u: UploadRow) {
-    this.db.prepare('INSERT INTO uploads(file, width_px, height_px, palette, created_at) VALUES(?,?,?,?,?)').run(u.file, u.widthPx, u.heightPx, JSON.stringify(u.palette), u.createdAt);
+  insertUpload(u: UploadRow, opacity?:UploadOpacityProof) {
+    const insert=()=>this.db.prepare('INSERT INTO uploads(file, width_px, height_px, palette, created_at) VALUES(?,?,?,?,?)').run(u.file, u.widthPx, u.heightPx, JSON.stringify(u.palette), u.createdAt);
+    if(!opacity){insert();return;}
+    const p=checkedUploadOpacityProof(opacity);
+    if(!p||p.file!==u.file||p.widthPx!==u.widthPx||p.heightPx!==u.heightPx)throw new Error('Invalid upload opacity provenance');
+    this.db.transaction(()=>{
+      insert();
+      this.db.prepare('INSERT INTO upload_opacity_proofs(file,revision,sha256,byte_length,width_px,height_px) VALUES(?,?,?,?,?,?)').run(p.file,p.revision,p.sha256,p.byteLength,p.widthPx,p.heightPx);
+    })();
+  }
+  /** Internal-only proof: never serialized as part of UploadRow/project. */
+  getUploadOpacityProof(file:string):UploadOpacityProof|undefined {
+    const r=this.db.prepare('SELECT file,revision,sha256,byte_length AS byteLength,width_px AS widthPx,height_px AS heightPx FROM upload_opacity_proofs WHERE file=?').get(file);
+    return checkedUploadOpacityProof(r);
   }
   getUpload(file: string): UploadRow | null {
     const r = this.db.prepare('SELECT * FROM uploads WHERE file = ?').get(file) as any;

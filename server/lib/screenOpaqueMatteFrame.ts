@@ -8,6 +8,7 @@ import {createCanvas,type Image} from '@napi-rs/canvas';
 import {MAX_PRINT_UPLOAD_BYTES,MAX_PRINT_UPLOAD_PIXELS,MAX_PRINT_UPLOAD_SIDE,PRINT_UPLOAD_NAME} from '../../shared/printUpload';
 import {preflightPrintRaster,sniffImage,webpPrintDimensions} from './printUpload';
 import {proveOpaquePngAlpha} from './screenOpaquePngAlpha';
+import {matchingUploadOpacityProof,type UploadOpacityProof} from './uploadOpacityProof';
 import type {ScreenJob} from './screenQuote';
 import type {Layer,Pt} from '../../shared/types';
 import {layerExtent,sizeScale} from '../../shared/prints';
@@ -93,7 +94,7 @@ function staticNativeWebp(fd:number,size:number,w:number,h:number,intrinsic=fals
   let vp8=0;
   // The canonical parser has already validated each RIFF chunk length.
   for(let pos=12;pos<bytes.length;){
-   const type=bytes.toString('ascii',pos,pos+4),len=bytes.readUInt32LE(pos+4);
+   const type=bytes.toString('latin1',pos,pos+4),len=bytes.readUInt32LE(pos+4);
    if(type==='VP8L'||type==='ALPH'||type==='ANIM'||type==='ANMF'||type==='VP8X'&&(bytes[pos+8]&0x12))return false;
    if(type==='VP8 ')vp8++;
    pos+=8+len+(len&1);
@@ -139,7 +140,7 @@ function allNativeOpaque(image:Image):boolean {
  * unchanged for small images. Large images use only intrinsic format opacity
  * or a bounded streaming native alpha witness with successful primary-draw
  * dimensions, never a second full native decode. */
-async function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:Image|undefined,streamDeadline:number):Promise<boolean> {
+async function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:Image|undefined,streamDeadline:number,proof?:UploadOpacityProof,sourceSha?:string):Promise<boolean> {
  const kind=path.extname(file).slice(1),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const before=fs.fstatSync(fd),size=before.size;
@@ -152,14 +153,22 @@ async function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,
    if(image)valid=staticNativePng(fd,size,decoded.width,decoded.height)&&allNativeOpaque(image);
    else valid=staticNativePng(fd,size,decoded.width,decoded.height,true)||await proveOpaquePngAlpha(fd,size,decoded.width,decoded.height,streamDeadline);
   }
-  else if(kind==='webp')valid=staticNativeWebp(fd,size,decoded.width,decoded.height,!image)&&(!image||allNativeOpaque(image));
+  else if(kind==='webp'){
+   if(image)valid=staticNativeWebp(fd,size,decoded.width,decoded.height)&&allNativeOpaque(image);
+   else {
+    // Match exact worker-hashed bytes, verified frame dimensions and the
+    // static source format. No alpha readback or decoded Image retention.
+    const trusted=typeof sourceSha==='string'&&matchingUploadOpacityProof(proof,path.basename(file),decoded.width,decoded.height,size,sourceSha);
+    valid=staticNativeWebp(fd,size,decoded.width,decoded.height,!trusted);
+   }
+  }
   if(!valid)return false;
   const after=fs.fstatSync(fd),end=fs.lstatSync(file);
-  return end.isFile()&&!end.isSymbolicLink()&&before.ino===end.ino&&before.dev===end.dev&&before.size===end.size&&before.mtimeMs===end.mtimeMs&&before.ctimeMs===end.ctimeMs&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.ctimeMs===after.ctimeMs;
+  return end.isFile()&&!end.isSymbolicLink()&&before.ino===end.ino&&before.dev===end.dev&&before.size===end.size&&before.mtimeMs===end.mtimeMs&&before.ctimeMs===end.ctimeMs&&before.ino===after.ino&&before.dev===after.dev&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.ctimeMs===after.ctimeMs;
  }catch{return false;}finally{fs.closeSync(fd);}
 }
 
-export async function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>,decodedSources?:ReadonlyMap<string,ScreenDecodedSourceInfo>,streamDeadline=Infinity):Promise<number[]|undefined> {
+export async function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>,decodedSources?:ReadonlyMap<string,ScreenDecodedSourceInfo>,streamDeadline=Infinity,sourceSha?:string):Promise<number[]|undefined> {
  const l=sourceFrameLayer(job);if(!l)return;
  const sourcePath=path.join(job.uploadsDir,l.file!),small=l.srcWidthPx!*l.srcHeightPx!<=4_000_000;
  const image=small?imageCache.get(sourcePath):undefined,decoded=small?image:decodedSources?.get(sourcePath);
@@ -186,6 +195,6 @@ export async function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageC
  if(!opaqueInterior||frame.length<Math.min(w,h)||frame.length>8*(w+h)||sides.some(n=>n<12)||nearBlackBoundary<frame.length*.6)return;
  // Run the extra native opacity proof only after the actual composition's
  // inexpensive geometry and dark-perimeter witness has succeeded.
- if(!await verifiedSourceFormat(sourcePath,decoded,image,streamDeadline))return;
+ if(!await verifiedSourceFormat(sourcePath,decoded,image,streamDeadline,job.opaqueUploadProof,sourceSha))return;
  return frame;
 }

@@ -1,0 +1,23 @@
+# Large static WebP source-opacity provenance
+
+Same decoded pixels should not change the screen-print estimate solely because a static file is encoded as lossless WebP. This is a narrow positive source witness within the existing estimator. It neither introduces a new separation mode nor changes palette, Pantone, fabric, underbase, press limit or price policy. Old uploads retain their previous behavior when no witness is available.
+
+## Why at upload time
+
+VP8L's `alpha_is_used` header bit is a hint, not proof that all decoded alpha samples are 255. Reading large images again during quote analysis also adds native/external allocations not bounded by the JS heap. On an approximately 17 MP image, an extra quote-time strip scan increased process RSS by about 73 MiB; therefore that approach was rejected.
+
+The existing upload/transparent-margin trim already obtains 256-row native pixel strips. Only eligible large static WebP (>4 million pixels) checks every alpha byte of those same arrays, stopping at the first non-255 byte. Exact 1:1 integer readback with smoothing disabled for this witness neither allocates another full canvas/image nor performs another decode. The witness is recorded only when the file remains untrimmed and the original stored WebP bytes are used; a trimmed WebP becomes PNG as before and receives no WebP witness. Fully opaque and single-alpha254 controls are distinguished, including a false VP8L header hint. This certifies the canonical native **decoded** image under the exact installed decoder version, not an independent inversion of the entire VP8L bitstream.
+
+## Trust and lifecycle
+
+- Internal migration adds a separate `upload_opacity_proofs` table linked by immutable upload file ID (`ON DELETE CASCADE`). Upload and optional proof insert atomically; old rows have no proof. The public upload response, Layer, snapshots, orders, catalog transfer and export schemas do not carry the proof.
+- Proof records contain exact SHA256 of stored bytes, byte length, native dimensions and explicit witness/decoder package revision. A decoder change invalidates prior evidence. Server validates every field and never uses a client flag, a low-resolution proxy or header hint as proof.
+- Quote cache key incorporates the valid proof tuple, so absence/invalidity and positive provenance cannot be cached as interchangeable. Physical design identity remains geometry plus exact source-byte SHA256. File-stat identities include device and inode; hashing verifies the same opened file before/after. The worker matches its exact source digest, byte length, successful primary decoder dimensions and static file structure to the server record before use.
+- The existing single-image, geometry, dark-perimeter, clipping, effect, photo/continuous-tone and complete reconstruction gates remain authoritative. No positive proof means existing conservative behavior. Source bytes are never rewritten to remove alpha.
+- Full-instance backups contain database and uploads, but any restored proof still requires exact matching file bytes. A prior upload remains unknown unless uploaded anew and witnessed. Cleanup cascades with the upload row. Valid unknown ASCII RIFF extensions remain supported; malformed non-ASCII FourCC aliases and animation are rejected.
+
+## Evidence
+
+On the same 17 MP decoded RGB pixels, previous opaque VP8L quote returned five unconfirmed references while the RGB PNG confirmed three ink forms on white. With the new upload witness, the actual HTTP upload→SQLite→quote path returns the same full analysis for opaque VP8L and RGB PNG (three confirmed forms). The native alpha254 at the last pixel creates no certificate and preserves the previous manual result. Removing/restoring the certificate invalidates/reuses the appropriate cache identity; replacing the same-name, same-length bytes with a hidden-opacity variant under a stale certificate cannot obtain a positive frame. Source hash, public response shape and production identity are preserved.
+
+An independently frozen corpus includes near-4MP and A3 pixels, hidden center/end alpha254, false header hints, trim to PNG, photograph and clipped geometry, old/stale/invalid proofs, forged client fields, cache invalidation and cleanup. Under this installed decoder, the altered header hint still yields the real alpha254 and is not certified, even though a separate decoder can interpret that malformed file differently. Before integration, 16/16 focused tests and typecheck passed. Actual upload/readback measurements found no extra allocation pass; added CPU iteration is bounded by the existing upload limit and measured up to roughly 23 ms on the 17 MP control (environment-specific, not a latency guarantee).
