@@ -17,3 +17,23 @@ TOKETA exposes before/after preview, film toggles, area shares, background print
 ## Transferable invariant
 
 Do not turn two large independent neutral plateaus into a single raster family merely because both have low chroma or are representable as differing densities of black/white. Establish separate stable source plateaus and boundary evidence before generic neutral consolidation; allow one-ink tonal candidates only when strong source evidence supports continuous tone/alpha (and the relevant product rules permit). Different ink/underbase accounting is a separate step. Avoid program-specific thresholds and pricing rules; validate independently on frozen controls and native technician evidence. No runtime change is made by this note.
+
+## Additional independent synthetic probes (29 Dec 2026)
+
+Public UI, Auto mode on white fabric, same 240×120 px canvas and transparent
+outside 220×100 shape. No private artwork sent.
+
+| Synthetic construction | Observed result |
+|---|---|
+| Two adjacent opaque, closer neutral swatches #707070 and #888888 | 2 solid films, Cool Gray 8 C + 424 C, 50/50 area |
+| Same swatches with independent opaque #D21828 square 12×12 px (0.655% of visible area) | 3 solid films, both grays retained, red Pantone 711 C at 0.7% |
+| Single exact RGB #000000, horizontal authored alpha ramp 40–220 over the same rectangle | 1 Black C film, labelled 100% SOLID; shown as fully black rectangle in result preview and film thumbnail |
+
+The first two checks reinforce the importance of independent flat regions,
+including a small but spatially coherent chromatic accent. The third is a
+counterexample: one pigment is a reasonable source count, but an opaque
+solid preview loses the authored coverage variation. This is an observed UI
+behavior, not a proof of its eventual physical production masks or internal
+thresholds. Preserve native alpha and continuous density independently of
+palette cardinality in our engine; do not adopt such binarization. No
+runtime change follows from these three observations.
