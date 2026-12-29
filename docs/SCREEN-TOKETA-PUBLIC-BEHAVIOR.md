@@ -37,3 +37,14 @@ behavior, not a proof of its eventual physical production masks or internal
 thresholds. Preserve native alpha and continuous density independently of
 palette cardinality in our engine; do not adopt such binarization. No
 runtime change follows from these three observations.
+
+Our matched three synthetic sources, tested with direct V2 inference on
+white and dark fabric in the restored matte-corrected engine, returned
+source-ink counts **2, 3, 1** on both fabrics; dark physical form counts
+including one white underbase were 3, 4, 2. Exact gray and #D21828
+source references retained; micro-accent estimated coverage 0.65%.
+Source RGBA byte hashes were unchanged. Diagnostic empty ink book caused
+manual `book` review despite confirmed counts; actual output plate
+density was not certified by this test, so do not equate palette count or
+relative coverage percentage with preserved physical halftone masks.
+Aggregate SHA256 9bcac10ab60e5e05a670095a3ffc29d110c03d23869abd65cf9ebe92551a9eb0.

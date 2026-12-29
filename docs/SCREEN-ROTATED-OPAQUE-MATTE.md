@@ -115,3 +115,33 @@ Cache-crossing replay reused the same source ID across placements and fabrics.
 The comparison is not a calibrated physical press recipe or a customer quote.
 
 Private aggregate hashes: geometry `55686de7` and safety `e4c04c97` (prefixes).
+
+## Recovered integrated verification
+
+A cloud restart interrupted the initial integrated application suite and
+removed temporary fixtures/logs. The identical tracked runtime was restored
+from verified Git bundles and all subsequent outputs were kept on durable
+storage. Typecheck, web build and deployment smoke check passed. The full
+application suite reported 909 total, 907 pass, zero failures, two skipped
+optional private-fixture tests. These fixtures were restored from the
+previously archived independent public Firefighter PNG and Face/Panther/
+Propeller NPZ inputs (deterministic private-points generator); targeted
+replay of both test files was 7/7 passed, zero skips, including the two
+previously skipped tests. Thus all 909 tests were covered with no failures
+across the full and targeted runs, not a single 909-pass invocation.
+
+Reconstructed the prior regression cohorts using exactly the frozen 61
+synthetic cases, recovered 14 original user-art cases, six designer
+originals + two regenerated source proxies, and nine archived Magic
+Buttons sources. The original temporary manifests/logs could not be
+recovered, so compared **paired** baseline 7748d2e and candidate 9b59a6c
+on the same recovered bytes/settings; this is not a claim of identity to the
+lost historical run. 78/78 actual worker and 14/14 direct results had
+zero normalized differences in complete source ink rows/coverage, flags,
+status, count, mode; no timeouts, missing cases or source changes. The
+reconstructed designer/Magic fabric choices and proxies are documented in
+the private recovery manifest, not represented as calibrated press labels.
+
+Verification aggregate SHA256 1f1c81dca3666ede26de857c92180cd847c2a7bb47ea89e00b0a367bb01eb247;
+full application log 006eed2a1ebd11e8492071c37f4c4ad674e970afe8d46aff3fcad6bc14eaf2bc;
+private-fixture targeted log 1e7ac3198f9694549efc81447f46d735cff1e0ebec6ac220fe602b3bea72d29e.
