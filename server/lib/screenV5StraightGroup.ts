@@ -118,7 +118,7 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
   if(!webp)return finish('unsupported-native');
   raster=webp;nativeImage=webp.image;
  }else{
-  const png=decodeScreenV4NativePng(source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES,allowRgbColorKey:true});
+  const png=decodeScreenV4NativePng(source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES,allowRgbColorKey:true,allowAdam7:true});
   if(!png.ok)return finish(png.reason==='resource-limit'?'resource-limit':'unsupported-native');
   if(png.profileUncalibrated)return finish('profile-unavailable');
   raster=png;
