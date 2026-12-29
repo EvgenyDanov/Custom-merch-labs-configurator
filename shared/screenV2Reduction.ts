@@ -177,11 +177,30 @@ interface MixturePair {a:number;b:number;error:number}
 function ambiguousDependencies(data:Pixels,w:number,h:number,regions:V2Regions):V2Rgb[]{
   const n=w*h,protectedIds=regions.candidates.flatMap((c,i)=>c.protected?[i]:[]);
   if(protectedIds.length<3)return [];
+  // A protected accent can encode a different class of evidence than a
+  // broad independent ink: the source classifier may have labelled only
+  // rare compact islands inside a diffuse, already mixed raster. Consider
+  // this ambiguity-only extension for fully opaque, exact limited RGB
+  // artwork. Do not extend to independently supported line/ridge or
+  // fractional-alpha families, and never remove any such candidate.
+  const possibleDetails=protectedIds.filter(id=>regions.candidates[id].kind==='accent'&&regions.candidates[id].corePixels===0);
+  const exactDetails=new Set<number>();
+  const packed=(c:V2Rgb)=>(c[0]*256+c[1])*256+c[2];
+  if(possibleDetails.length){
+    const visible=new Set<number>();let literal=true;
+    for(let i=0;i<data.length;i+=4){
+      if(!data[i+3])continue;
+      if(data[i+3]!==255){literal=false;break;}
+      visible.add((data[i]*256+data[i+1])*256+data[i+2]);
+      if(visible.size>12){literal=false;break;}
+    }
+    if(literal)for(const id of possibleDetails)if(visible.has(packed(regions.candidates[id].rgb)))exactDetails.add(id);
+  }
   const labs=regions.candidates.map(c=>screenRgbToLabD50(c.rgb));
   const distances=labs.map((a,i)=>labs.map((b,j)=>j===i?0:screenDeltaE2000(a,b)));
   const pairsById=new Map<number,MixturePair[]>();
   for(const id of protectedIds){
-    const c=regions.candidates[id];if(c.kind!=='region'||pureNeutral(c.rgb))continue;
+    const c=regions.candidates[id];if(c.kind!=='region'&&!exactDetails.has(id)||pureNeutral(c.rgb))continue;
     const pairs:MixturePair[]=[];
     for(let i=0;i<protectedIds.length;i++)for(let j=i+1;j<protectedIds.length;j++){
       const a=protectedIds[i],b=protectedIds[j];if(a===id||b===id)continue;
@@ -209,8 +228,17 @@ function ambiguousDependencies(data:Pixels,w:number,h:number,regions:V2Regions):
   // label support; no inference from the weight of an RGB histogram bin.
   const counts=new Uint32Array(regions.candidates.length),seen=new Uint32Array(counts.length);
   const sampled=regions.candidates.map(()=>[] as number[]);
-  for(let p=0;p<n;p++){const id=regions.labels[p];if(id>=0&&pairsById.has(id)&&data[p*4+3]>=240)counts[id]++;}
-  for(let p=0;p<n;p++){const id=regions.labels[p];if(id<0||!pairsById.has(id)||data[p*4+3]<240||counts[id]<12)continue;const step=Math.max(1,Math.ceil(counts[id]/128));if(seen[id]++%step===Math.floor(step/2))sampled[id].push(p);}
+  const detailAt=new Map<number,number>();
+  for(const id of exactDetails)if(pairsById.has(id))detailAt.set(packed(regions.candidates[id].rgb),id);
+  // Preserve the established region-label sampling exactly. The new
+  // detail support is independent; it can never steal old region samples.
+  for(let p=0;p<n;p++){const id=regions.labels[p];if(id>=0&&pairsById.has(id)&&!exactDetails.has(id)&&data[p*4+3]>=240)counts[id]++;}
+  for(let p=0;p<n;p++){const id=regions.labels[p];if(id<0||!pairsById.has(id)||exactDetails.has(id)||data[p*4+3]<240||counts[id]<12)continue;const step=Math.max(1,Math.ceil(counts[id]/128));if(seen[id]++%step===Math.floor(step/2))sampled[id].push(p);}
+  if(detailAt.size){
+    const owner=(p:number)=>{const i=p*4;return data[i+3]===255?detailAt.get((data[i]*256+data[i+1])*256+data[i+2]):-1;};
+    for(let p=0;p<n;p++){const id=owner(p);if(id!==undefined&&id>=0)counts[id]++;}
+    for(let p=0;p<n;p++){const id=owner(p);if(id===undefined||id<0||counts[id]<12)continue;const step=Math.max(1,Math.ceil(counts[id]/128));if(seen[id]++%step===Math.floor(step/2))sampled[id].push(p);}
+  }
   const radius=Math.min(10,Math.max(4,Math.ceil(Math.max(w,h)/128)));
   const exactOwner=new Map<number,number>();
   const key=(rgb:V2Rgb)=>(rgb[0]*256+rgb[1])*256+rgb[2];
@@ -276,8 +304,8 @@ function ambiguousDependencies(data:Pixels,w:number,h:number,regions:V2Regions):
     }
     return undefined;
   }
-  const result:V2Rgb[]=[];let componentBudget=4*n;
-  const hypotheses=[...pairsById].sort(([a],[b])=>regions.candidates[a].largestComponent-regions.candidates[b].largestComponent||a-b);
+  const result:V2Rgb[]=[];let componentBudget=4*n,detailComponentBudget=2*n;
+  const hypotheses=[...pairsById].sort(([a],[b])=>Number(exactDetails.has(a))-Number(exactDetails.has(b))||regions.candidates[a].largestComponent-regions.candidates[b].largestComponent||a-b);
   for(const [id,pairs] of hypotheses){
     const points=sampled[id];if(points.length<12)continue;
     // Actual local core dimension hints at a replicated texel size, never
@@ -286,7 +314,7 @@ function ambiguousDependencies(data:Pixels,w:number,h:number,regions:V2Regions):
     const proposalRadius=Math.min(32,Math.max(radius,Math.ceil(Math.sqrt(regions.candidates[id].largestComponent)*1.5)));
     const positive=new Set(points.filter(p=>pairs.some(pair=>pairWitness(p,pair)||patchWitness(p%w,Math.floor(p/w),proposalRadius,pair))));
     if(positive.size<Math.max(12,points.length*.60))continue;
-    if(componentBudget<n)break;componentBudget-=n;
+    if(exactDetails.has(id)){if(detailComponentBudget<n)break;detailComponentBudget-=n;}else {if(componentBudget<n)break;componentBudget-=n;}
     const component=new Int32Array(n),queue=new Int32Array(n);let componentId=0;
     const certificate=new Set<number>(),locations:{p:number;spacing:number}[]=[],axes=new Set<number>();let coherent=false,strong=0;
     // Examine *all* sampled connected components, including those without
