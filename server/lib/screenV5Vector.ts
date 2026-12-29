@@ -31,7 +31,7 @@ export interface V5VectorDiagnostic {
  paints:V5VectorPaintWitness[];observedSourceColors:string[];unresolvedSourceColors:string[];provenCoveredSourceColors:string[];
  nativeReplay?:ReplayError;composedReplay?:ReplayError;
 }
-export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean}
+export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean}
 function pixels(i:Image):Plane {const c=createCanvas(i.width,i.height),ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {rgba:ctx.getImageData(0,0,i.width,i.height).data,width:i.width,height:i.height};}
 function dimensions(a:Plane,b:Plane){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
 function diff(a:Plane,b:Plane):ReplayError {
@@ -80,7 +80,7 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  try{source=readSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
  let doc:ReturnType<typeof inspectV5VectorDocument>;
- try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity});}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
+ try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,singleInkGradient:options.singleInkGradient});}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
  if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
  if(doc.fractionalPaintOpacity){out.fractionalPaintOpacity=true;if(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side)){out.reason='clip-or-crop';return out;}}
  const isUnchanged=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
@@ -95,11 +95,16 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    (l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h)){out.reason='dimension-mismatch';return out;}
   out.nativeDimensions=[w,h];spend(w*h);
   const native=pixels(original),composed=await render(original);spend(composed.width*composed.height);out.proxyDimensions=[composed.width,composed.height];
-  const normalized=await loadImage(Buffer.from(doc.canonical));spend(w*h+composed.width*composed.height);
-  // Inline-style normalization and XML parser interpretation must agree
-  // with the unmodified original at the native and actual group level.
-  const n=pixels(normalized),p=await render(normalized);
-  if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
+  const canonicalBytes=Buffer.from(doc.canonical);spend(w*h+composed.width*composed.height);
+  // Keep the existing work cap. For the new authored gradient path an exact
+  // byte-identical canonical document is the same input to the same painter;
+  // do not allocate another native decode/readback just to compare it to itself.
+  // Every non-identical document still must replay the normalized source.
+  if(!doc.singleInkGradient||!source.bytes.equals(canonicalBytes)){
+   const normalized=await loadImage(canonicalBytes);
+   const n=pixels(normalized),p=await render(normalized);
+   if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
+  }
   const nr=new Replay(native),pr=new Replay(composed);
   const witnesses:V5VectorPaintWitness[]=[];
   for(const a of doc.paints){

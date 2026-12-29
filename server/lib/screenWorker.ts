@@ -99,8 +99,10 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
       const a=await inspectScreenV5DisjointRectGroup(job.product,job.project,job.plan,job.uploadsDir,proxy,decoded,source.hash,confirmed(prior)?sourceKeys(prior).split(','):undefined);
       if(a&&a.sourceHash===source.hash)palette=literalPalette(a.paints);
     }else{
+    // The new explicit gradient proof is a bounded rescue of unresolved
+    // counts only. Do not spend extra render work or change a confirmed count.
     const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
-      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true});
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true,singleInkGradient:!confirmed(prior)});
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay){palette=literalPalette(a.paints);fractionalVector=a.fractionalPaintOpacity===true;}
     }
   }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
