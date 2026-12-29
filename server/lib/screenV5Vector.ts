@@ -7,7 +7,9 @@ import {createCanvas,loadImage,type Image} from '@napi-rs/canvas';
 import type {DtfGroupPlan,Product,Project} from '../../shared/types';
 import {renderScreenProxy,screenGroupCrop,uploadPath} from './export';
 import {layerExtent} from '../../shared/prints';
-import {inspectV5VectorDocument,type V5AuthoredPaint} from './screenV5VectorDocument';
+import type {TypographyFontId} from '../../shared/textTypography';
+import {literalTextLayerReason,literalTextFontRegistrar} from './screenV5TextGroup';
+import {inspectV5VectorDocument,type V5AuthoredPaint,type V5VectorDocument} from './screenV5VectorDocument';
 const FILE=/^[a-f0-9-]{36}\.svg$/,MAX_BYTES=2*1024*1024,MAX_PIXELS=2_097_152;
 const digest=(v:Uint8Array)=>createHash('sha256').update(v).digest('hex');
 interface Source {filePath:string;bytes:Buffer;hash:string}
@@ -119,4 +121,199 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
   out.paints=witnesses;out.observedSourceColors=witnesses.filter(v=>v.state==='visible').map(v=>v.sourceHex);out.unresolvedSourceColors=witnesses.filter(v=>v.state==='unresolved').map(v=>v.sourceHex);out.provenCoveredSourceColors=witnesses.filter(v=>v.state==='covered').map(v=>v.sourceHex);
   out.completeVisibilityWitness=out.observedSourceColors.length>0&&out.unresolvedSourceColors.length===0;out.reason=out.completeVisibilityWitness?'accepted':'unresolved-paints';return out;
  }catch(e){clear();out.reason=!isUnchanged()?'source-changed':e instanceof Error&&e.message==='work-budget'?'diagnostic-work-budget':'render-error';return out;}
+}
+
+/** Independently authored SVG layers keep their palette even when grouped into
+ * one physical print. Every file passes the same strict literal SVG parser,
+ * native reconstruction, and actual composed source-over reconstruction.
+ * Raster, text, gradients, unresolved/occluded paints and budget failures
+ * remain on the existing estimator. */
+export async function inspectScreenV5VectorComposition(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V5VectorGroupOptions&{confirmedSourceKeys?:readonly string[]}={}):Promise<{sourceHashes:string[];paints:{sourceHex:string;state:'visible';composed:Visibility}[]}|undefined>{
+ const side=options.maxSide??512,maxColors=options.maxDiagnosticColors??8,maxWork=options.maxRenderPixels??5_000_000;
+ if(!Number.isInteger(side)||side<64||side>512||!Number.isInteger(maxColors)||maxColors<1||maxColors>8||!Number.isSafeInteger(maxWork)||maxWork<1||maxWork>8_000_000||
+  product.id!==project.productId||product.version!==project.productVersion||plan.size!==project.size||plan.layerIndices.length<2||plan.layerIndices.length>4||
+  plan.layerIndices.length!==plan.layerIds.length||!plan.layerIndices.every((i,j)=>Number.isInteger(i)&&i>=0&&(j===0||i>plan.layerIndices[j-1]))||
+  project.layers.filter(l=>l.visible).length!==plan.layerIndices.length||
+  ![plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||plan.x0>=plan.x1||plan.y0>=plan.y1)return;
+ let work=0;
+ const spend=(n:number)=>{work+=n;if(work>maxWork)throw Error('work-budget');};
+ try{
+  if(screenGroupCrop(product,project,plan))return;
+  type Prepared={source:Source;doc:V5VectorDocument;native?:Plane;replay?:Replay};
+  const byPath=new Map<string,Prepared>();
+  const entries:{layer:Project['layers'][number];entry:Prepared}[]=[];
+  let inputBytes=0,pathParameters=0;
+  const palette=new Set<string>();
+  for(let j=0;j<plan.layerIndices.length;j++){
+   const l=project.layers[plan.layerIndices[j]];
+   if(!l?.visible||l.id!==plan.layerIds[j]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.file||!FILE.test(l.file)||
+    !Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx*l.srcHeightPx>262144||
+    ![l.cx,l.cy,l.rotation,l.width,l.height].every(Number.isFinite)||l.width<=0||l.height<=0)return;
+   const b=layerExtent(l);if(plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7)return;
+   const source=readSource(uploadsDir,l.file);let entry=byPath.get(source.filePath);
+   if(entry&&entry.source.hash!==source.hash)return;
+   if(!entry){const doc=inspectV5VectorDocument(source.bytes);inputBytes+=source.bytes.length;pathParameters+=doc.pathParameters;
+    if(inputBytes>MAX_BYTES||pathParameters>100_000||Math.ceil(doc.width)*Math.ceil(doc.height)>262144||
+     Math.abs(l.srcWidthPx!-doc.width)>1||Math.abs(l.srcHeightPx!-doc.height)>1)return;
+    entry={source,doc};byPath.set(source.filePath,entry);}
+   for(const p of entry.doc.paints)palette.add(p.sourceHex);
+   if(palette.size>maxColors)return;
+   entries.push({layer:l,entry});
+  }
+  if(!palette.size||pathParameters*(2+palette.size)>500_000)return;
+  // A complete established palette already matching all declared paints
+  // needs no proof; preserve its stable source keys and avoid extra render.
+  const key=(arr:Iterable<string>)=>[...arr].sort().join(',');
+  if(options.confirmedSourceKeys&&key(options.confirmedSourceKeys)===key(palette))return;
+  const originalImages=new Map<string,Image>(),canonicalImages=new Map<string,Image>();
+  for(const entry of byPath.values()){
+   const original=await loadImage(entry.source.bytes),w=original.width,h=original.height;
+   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>262144||Math.abs(w-entry.doc.width)>1||Math.abs(h-entry.doc.height)>1||
+    entries.some(({layer,entry:e})=>e===entry&&(layer.srcWidthPx!==w||layer.srcHeightPx!==h)))return;
+   spend(2*w*h);
+   const canonical=await loadImage(Buffer.from(entry.doc.canonical)),native=pixels(original);
+   if(canonical.width!==w||canonical.height!==h||!alreadyClose(diff(native,pixels(canonical))))return;
+   Object.assign(entry,{native,replay:new Replay(native)});
+   originalImages.set(entry.source.filePath,original);canonicalImages.set(entry.source.filePath,canonical);
+  }
+  const render=(imageCache:Map<string,Image>)=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache,imageSmoothingEnabled:true});
+  // Bound the composed work before drawing repeated masks.
+  const composed=await render(originalImages),area=composed.width*composed.height;spend(area*(2+palette.size));
+  if(!alreadyClose(diff(composed,await render(canonicalImages))))return;
+  const result=new Replay(composed),paintWitnesses:{sourceHex:string;state:'visible';composed:Visibility}[]=[];
+  const nativeStrong=new Set<string>();
+  for(const color of palette){
+   const images=new Map<string,Image>();
+   for(const entry of byPath.values()){
+    const n=entry.native!,doc=entry.doc,p=doc.paints.find(p=>p.sourceHex===color);spend(n.width*n.height);
+    const image=await loadImage(Buffer.from(doc.recolor(c=>c===color?'#ffffff':'#000000')));
+    if(image.width!==n.width||image.height!==n.height)return;
+    const nv=entry.replay!.add(pixels(image),color);
+    if(p){if(nv.positivePixels&&(nv.purePairedPixels>0||nv.maxContribution>127.5))nativeStrong.add(color);
+     else if(!p.allCommandsCovered||nv.positivePixels)return;}
+    else if(nv.positivePixels)return;
+    images.set(entry.source.filePath,image);
+   }
+   const pv=result.add(await render(images),color);
+   if(!nativeStrong.has(color)||!pv.positivePixels||!(pv.purePairedPixels>0||pv.maxContribution>127.5))return;
+   paintWitnesses.push({sourceHex:color,state:'visible',composed:pv});
+  }
+  const replayOk=(e:ReplayError,n:number)=>e.maxAlphaError<=3+n&&e.maxPremultipliedError<=5+n&&e.meanPremultipliedError<=1.5;
+  for(const entry of byPath.values())if(!replayOk(entry.replay!.finish(),palette.size)||readSource(uploadsDir,path.basename(entry.source.filePath)).hash!==entry.source.hash)return;
+  if(!replayOk(result.finish(),palette.size))return;
+  return {sourceHashes:entries.map(e=>e.entry.source.hash),paints:paintWitnesses};
+ }catch{return;}
+}
+
+/** Mixed original glyph and literal SVG composition: each source-over layer
+ * consumes alpha only once. An SVG's isolated per-paint contribution planes
+ * share the same later-layer transmittance; glyph alpha is never recolored. */
+class MixedReplay {
+ private sums:Float32Array;
+ private transmission:Float32Array;
+ private coverage:Map<string,Float32Array>;
+ private maxLiteralError=0;
+ constructor(private original:Plane,colors:Iterable<string>){
+  this.sums=new Float32Array(original.rgba.length);
+  this.transmission=new Float32Array(original.width*original.height).fill(1);
+  this.coverage=new Map([...colors].map(c=>[c,new Float32Array(this.transmission.length)]));
+ }
+ private add(plane:Plane,hex:string,svgMask:boolean){
+  if(!dimensions(plane,this.original))throw Error('dimensions');const rgb=sourceRgb(hex),weights=this.coverage.get(hex)!;let strongest=0;
+  for(let j=0,i=0;i<plane.rgba.length;j++,i+=4){const a=plane.rgba[i+3];if(!a)continue;
+   const r=plane.rgba[i],g=plane.rgba[i+1],b=plane.rgba[i+2];
+   if(!svgMask)this.maxLiteralError=Math.max(this.maxLiteralError,Math.max(Math.abs(r-rgb[0]),Math.abs(g-rgb[1]),Math.abs(b-rgb[2]))*a/255);
+   const premul=svgMask?(r+g+b)/3*a/255:a;
+   const contribution=premul*this.transmission[j];strongest=Math.max(strongest,contribution);weights[j]+=contribution;
+   this.sums[i+3]+=contribution;for(let k=0;k<3;k++)this.sums[i+k]+=rgb[k]*contribution/255;
+  }
+  return strongest>127.5;
+ }
+ attenuate(plane:Plane){if(!dimensions(plane,this.original))throw Error('dimensions');for(let j=0,i=3;i<plane.rgba.length;j++,i+=4)this.transmission[j]*=1-plane.rgba[i]/255;}
+ addText(plane:Plane,hex:string){const strong=this.add(plane,hex,false);this.attenuate(plane);return strong;}
+ addSvgPaint(plane:Plane,hex:string){return this.add(plane,hex,true);}
+ finish(){
+  let ma=0,mp=this.maxLiteralError,sum=0,n=0;
+  for(let i=0;i<this.sums.length;i+=4){const a=this.original.rgba[i+3];ma=Math.max(ma,Math.abs(a-this.sums[i+3]));if(a||this.sums[i+3]){const e=Math.max(...[0,1,2].map(k=>Math.abs(this.original.rgba[i+k]*a/255-this.sums[i+k])));mp=Math.max(mp,e);sum+=e;n++;}}
+  const witnesses:{sourceHex:string;state:'visible';composed:Visibility}[]=[];
+  for(const [hex,coverage] of this.coverage){const rgb=sourceRgb(hex);let positivePixels=0,purePairedPixels=0,contributionMass=0,maxContribution=0;
+   for(let j=0,i=0;j<coverage.length;j++,i+=4){const c=coverage[j];if(c>=1.5)positivePixels++;contributionMass+=c/255;maxContribution=Math.max(maxContribution,c);
+    if(c>=254.5&&this.original.rgba[i+3]===255&&rgb.every((v,k)=>this.original.rgba[i+k]===v))purePairedPixels++;}
+   if(!positivePixels||maxContribution<=127.5)return;
+   witnesses.push({sourceHex:hex,state:'visible',composed:{positivePixels,purePairedPixels,contributionMass,maxContribution}});
+  }
+  return {error:{maxAlphaError:ma,maxPremultipliedError:mp,meanPremultipliedError:sum/Math.max(1,n)},witnesses};
+ }
+}
+
+/** Limited authored mixture: exactly one SVG with literal opaque commands,
+ * plus one to three real text layers. No inferred raster palette, no
+ * unsupported, weak/occluded, or clipped source paint can promote a price. */
+export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V5VectorGroupOptions&{confirmedSourceKeys?:readonly string[]}={},registerCustomFont?:(id:TypographyFontId)=>void):Promise<{sourceHash:string;sourceLayerIndex:number;paints:{sourceHex:string;state:'visible';composed:Visibility}[]}|undefined>{
+ const side=options.maxSide??512,maxColors=options.maxDiagnosticColors??8,maxWork=options.maxRenderPixels??5_000_000;
+ if(!Number.isInteger(side)||side<64||side>512||!Number.isInteger(maxColors)||maxColors<1||maxColors>8||!Number.isSafeInteger(maxWork)||maxWork<1||maxWork>8_000_000||
+  product.id!==project.productId||product.version!==project.productVersion||plan.size!==project.size||plan.layerIndices.length<2||plan.layerIndices.length>4||
+  plan.layerIndices.length!==plan.layerIds.length||!plan.layerIndices.every((i,j)=>Number.isInteger(i)&&i>=0&&(j===0||i>plan.layerIndices[j-1]))||
+  project.layers.filter(l=>l.visible).length!==plan.layerIndices.length||
+  ![plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||plan.x0>=plan.x1||plan.y0>=plan.y1)return;
+ product=structuredClone(product);project=structuredClone(project);plan=structuredClone(plan);
+ let work=0;const spend=(n:number)=>{work+=n;if(work>maxWork)throw Error('work-budget');};
+ try{
+  if(screenGroupCrop(product,project,plan))return;
+  let sourceLayerIndex:number|undefined,chars=0;
+  const custom=new Map<TypographyFontId,string>(),palette=new Set<string>();
+  for(let j=0;j<plan.layerIndices.length;j++){
+   const i=plan.layerIndices[j],l=project.layers[i];
+   if(!l?.visible||l.id!==plan.layerIds[j]||l.pieceId!==plan.pieceId||![l.cx,l.cy,l.rotation,l.width,l.height].every(Number.isFinite)||l.width<=0||l.height<=0)return;
+   const b=layerExtent(l);if(plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7)return;
+   if(l.type==='text'){
+    if(literalTextLayerReason(l,custom,registerCustomFont)||(chars+=l.text!.length)>6000)return;
+    palette.add(l.color!.toLowerCase());
+   }else if(l.type==='image'&&l.file&&FILE.test(l.file)){
+    if(sourceLayerIndex!==undefined||!Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx*l.srcHeightPx>262144)return;
+    sourceLayerIndex=i;
+   }else return;
+  }
+  if(sourceLayerIndex===undefined||!palette.size)return;
+  const l=project.layers[sourceLayerIndex],source=readSource(uploadsDir,l.file!),doc=inspectV5VectorDocument(source.bytes);
+  if(Math.ceil(doc.width)*Math.ceil(doc.height)>262144||Math.abs(l.srcWidthPx!-doc.width)>1||Math.abs(l.srcHeightPx!-doc.height)>1||
+   doc.pathParameters*(2+doc.paints.length)>500_000)return;
+  for(const p of doc.paints)palette.add(p.sourceHex);
+  if(!doc.paints.length||palette.size>maxColors)return;
+  const key=(arr:Iterable<string>)=>[...arr].sort().join(',');
+  if(options.confirmedSourceKeys&&key(options.confirmedSourceKeys)===key(palette))return;
+  const original=await loadImage(source.bytes),w=original.width,h=original.height;
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>262144||l.srcWidthPx!==w||l.srcHeightPx!==h)return;
+  spend(w*h*(2+doc.paints.length));
+  const canonical=await loadImage(Buffer.from(doc.canonical)),native=pixels(original);
+  if(canonical.width!==w||canonical.height!==h||!alreadyClose(diff(native,pixels(canonical))))return;
+  const register=custom.size?literalTextFontRegistrar(custom,registerCustomFont):undefined;
+  const single=(i:number):DtfGroupPlan=>({...plan,layerIndices:[i],layerIds:[project.layers[i].id]});
+  const render=(g:DtfGroupPlan,img:Image=original)=>renderScreenProxy(product,project,g,uploadsDir,register,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
+  const composed=await render(plan),area=composed.width*composed.height;spend(area*(2+plan.layerIndices.length+doc.paints.length));
+  if(!alreadyClose(diff(composed,await render(plan,canonical))))return;
+  const mixed=new MixedReplay(composed,palette),svgPlan=single(sourceLayerIndex),replayOk=(e:ReplayError,n:number)=>e.maxAlphaError<=3+n&&e.maxPremultipliedError<=5+n&&e.meanPremultipliedError<=1.5;
+  for(let j=plan.layerIndices.length-1;j>=0;j--){
+   const i=plan.layerIndices[j],layer=project.layers[i];
+   if(i!==sourceLayerIndex){
+    // Isolate actual glyph RGB and alpha with the original requested fill.
+    if(!mixed.addText(await render(single(i)),layer.color!.toLowerCase()))return;
+    continue;
+   }
+   const isolated=await render(svgPlan),nr=new Replay(native),pr=new Replay(isolated);
+   for(const p of doc.paints){
+    const mask=await loadImage(Buffer.from(doc.recolor(c=>c===p.sourceHex?'#ffffff':'#000000')));
+    if(mask.width!==w||mask.height!==h)return;
+    const nv=nr.add(pixels(mask),p.sourceHex),plane=await render(svgPlan,mask),pv=pr.add(plane,p.sourceHex);
+    // In this conservative mixed route even a provably wholly covered
+    // declaration is unresolved; do not lower or fill the palette by guess.
+    if(!nv.positivePixels||nv.maxContribution<=127.5||!pv.positivePixels||pv.maxContribution<=127.5||!mixed.addSvgPaint(plane,p.sourceHex))return;
+   }
+   if(!replayOk(nr.finish(),doc.paints.length)||!replayOk(pr.finish(),doc.paints.length))return;
+   mixed.attenuate(isolated);
+  }
+  const done=mixed.finish();
+  if(!done||!replayOk(done.error,palette.size)||readSource(uploadsDir,l.file!).hash!==source.hash)return;
+  return {sourceHash:source.hash,sourceLayerIndex,paints:done.witnesses};
+ }catch{return;}
 }

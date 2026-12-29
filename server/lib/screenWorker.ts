@@ -11,7 +11,7 @@ import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from 
 import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
 import {finalizeVerifiedV2SourcePalette} from '../../shared/screenAnalysisV2';
 import {inspectScreenV5TextGroup} from './screenV5TextGroup';
-import {inspectScreenV5VectorGroup} from './screenV5Vector';
+import {inspectScreenV5VectorGroup,inspectScreenV5VectorComposition,inspectScreenV5MixedAuthoredGroup} from './screenV5Vector';
 import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
 import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
 import type {V2Rgb} from '../../shared/screenV2Regions';
@@ -98,6 +98,14 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
     const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000});
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay)palette=literalPalette(a.paints);
+  }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
+    const a=await inspectScreenV5VectorComposition(job.product,job.project,job.plan,job.uploadsDir,
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,...(confirmed(prior)?{confirmedSourceKeys:sourceKeys(prior).split(',')}: {})});
+    if(a&&a.sourceHashes.every((v,i)=>v===sources[job.plan.layerIndices[i]]?.hash))palette=literalPalette(a.paints);
+  }else if(layers.length>=2&&layers.length<=4&&layers.filter(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg')).length===1&&layers.every(l=>l?.visible&&(l.type==='image'&&l.file?.endsWith('.svg')||l.type==='text'&&!l.file))){
+    const a=await inspectScreenV5MixedAuthoredGroup(job.product,job.project,job.plan,job.uploadsDir,
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,...(confirmed(prior)?{confirmedSourceKeys:sourceKeys(prior).split(',')}: {})},id=>fontCatalog.ensureRegistered(id));
+    if(a&&a.sourceHash===sources[a.sourceLayerIndex]?.hash)palette=literalPalette(a.paints);
   }
   if(!palette.length)return prior;
   const result=finalizeVerifiedV2SourcePalette(palette,job.options,'authored');
@@ -117,7 +125,7 @@ async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Re
   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||job.project.layers.filter(x=>x.visible).length!==1)return;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
  const limit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
- if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
  const q=await inspectScreenV5StraightGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxColors:8,maxPixels:limit});
  if(q.reason!=='accepted'||q.sourceHash!==source.hash||!q.witnesses.length||q.witnesses.some(w=>!w.nativeIndependent||!w.nativeOpaquePixels||!w.proxyPositivePixels||!w.proxyOpaquePositivePixels||!Number.isFinite(w.proxyMass)||w.proxyMass<=0))return;
  const total=q.witnesses.reduce((sum,w)=>sum+w.proxyMass,0);

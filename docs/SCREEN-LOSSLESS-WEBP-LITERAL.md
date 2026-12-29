@@ -1,0 +1,13 @@
+# Exact binary-alpha lossless WebP source evidence
+
+The existing strict native-literal proof was limited to PNG even after static WebP upload support was added. Consequently, identical decoded artwork could get different physical-form estimates solely from lossless encoding. This change uses the same witness, replay tolerances, palette finalizer and fabrication gates for eligible static VP8L. It is not a new color separation engine and does not infer a color count from a compressed file's palette or header.
+
+- The existing bounded RIFF parser checks dimensions, static structure, chunk lengths, padding and frame. The new route accepts exactly one VP8L and optional VP8X containing only the alpha flag. Unknown chunks, EXIF/orientation, ICC/profile, animation and lossy VP8 are excluded from this positive proof.
+- Read back actual canonical renderer pixels at native size, limited to 1,048,576 pixels. Every alpha must be exactly zero or 255; hidden RGB under fully transparent pixels is not an ink, and fractional alpha cannot be certified after premultiplied rendering. This route does not rely on the VP8L alpha hint.
+- The already existing independent native geometry, ambiguity veto, full placement/no clipping, source digest, and exact actual composition contribution replay remain required. The source file is never rewritten. Ordinary lossy or ambiguous input continues through the prior estimator. Source-byte design identity is retained.
+
+## Verification
+
+Frozen synthetic corpus: twelve source pairs with exactly equal visible decoded PNG/VP8L pixels. Eight designs have five actual independent spot colors, including fine lines and compact accents, on opaque and binary-alpha surfaces. Four controls contain continuous color, potentially derived tonal plateaus, or fractional opacity. Before the change the eight positive VP8L signatures all differed from their PNG counterparts (seven manual, one wrong source RGB); after, all eight agree exactly in status, count and source RGB keys. All twelve existing PNG results and all four negative VP8L results are unchanged. Twelve corresponding lossy WebP encodings preserve their previous decisions and palette as well.
+
+The permanent tests reproduce native geometry, binary-alpha holes, white-underbase/cap behavior in the real worker, rejected lossy/partial/metadata/malformed cases, direct source mutation rejection, and the complete HTTP upload-to-price path. The equivalent PNG and VP8L quote the same price and five forms, with original stored bytes unchanged. No claim is made for photographic or physically ambiguous designs, high-resolution VP8L beyond the existing proof budget, or fractional opacity.
