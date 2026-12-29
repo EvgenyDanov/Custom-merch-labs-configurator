@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {Worker} from 'node:worker_threads';
 import {DEFAULT_PRICING} from '../lib/defaultPricing';
+import {FIXED_SIZE} from '../../shared/productMode';
+import {renderScreenProxy} from '../lib/export';
+import {createHash} from 'node:crypto';
 import {SCREEN_NAME,defaultScreenSettings} from '../../shared/screenSettings';
 import {screenSourceInks} from '../../shared/screenAnalysis';
 import {calcScreenOrder,planScreenGroups} from '../../shared/screenPricing';
@@ -40,12 +43,12 @@ test('actual worker and quote use strongly surviving independent authored transl
  const file='12345678-4321-1234-4321-123456789abc.svg';
  const book=['#702b19','#74311d','#274f8b','#b8a695','#286845'].map((hex,i)=>({name:'Test '+i,hex}));
  const worker=new Worker(new URL('../lib/screenWorker.ts',import.meta.url),{execArgv:['--import','tsx'],resourceLimits:{maxOldGenerationSizeMb:180,stackSizeMb:4}});t.after(()=>worker.terminate());
- async function run(body:string,fabric:string,maxForms=6,cx=195,rotation=17){
+ async function run(body:string,fabric:string,maxForms=6,cx=195,rotation=17,mode:'apparel'|'flat'='apparel'){
   const source=raw(body);fs.writeFileSync(path.join(dir,file),source);
   const piece={id:'front',name:'Перед',glbKey:'front',side:'front' as const,width:400,height:400,contour:[[0,0],[400,0],[400,400],[0,400]] as [number,number][]};
-  const product:Product={id:'p',name:'Test',status:'published',version:1,patternId:'pat',baseSize:'M',pieces:[piece],colors:[{name:'Cloth',hex:fabric,dark:fabric!=='#ffffff'}],sizes:[{name:'M',widthCm:40,lengthCm:40,scale:1}],techniques:[SCREEN_NAME],fabric:DEFAULT_PRICING.fabrics[0].name,createdAt:'2026-01-01',updatedAt:'2026-01-01',screenPrinting:{enabled:true}};
+  const product:Product={id:'p',name:'Test',status:'published',version:1,patternId:'pat',productMode:mode,sizeMode:'fixed',baseSize:FIXED_SIZE,printPricing:'dtf',printMarginMm:5,pieces:[piece],colors:[{name:'Cloth',hex:fabric,dark:fabric!=='#ffffff'}],sizes:[{name:FIXED_SIZE,scale:1}],techniques:[SCREEN_NAME],fabric:DEFAULT_PRICING.fabrics[0].name,createdAt:'2026-01-01',updatedAt:'2026-01-01',screenPrinting:{enabled:true}};
   const layer:Layer={id:'img',pieceId:'front',type:'image',file,cx,cy:200,width:220,height:137.5,rotation,visible:true,srcWidthPx:384,srcHeightPx:240};
-  const project:Project={id:'o',productId:'p',productVersion:1,color:fabric,size:'M',technique:SCREEN_NAME,quantity:55,screenPrinting:{},safeMarginMm:5,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers:[layer]};
+  const project:Project={id:'o',productId:'p',productVersion:1,color:fabric,size:FIXED_SIZE,technique:SCREEN_NAME,quantity:55,screenPrinting:{},safeMarginMm:5,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers:[layer]};
   const settings=defaultScreenSettings();settings.enabled=true;settings.book=book;settings.maxForms=maxForms;
   const planning=planScreenGroups(product,project,settings),plan=planning.groups[0];
   const options:ScreenJob['options']={technology:'plastisol',fabricHex:fabric,maxForms,book};
@@ -55,7 +58,8 @@ test('actual worker and quote use strongly surviving independent authored transl
   const price=calcScreenOrder([{id:'o',product,project,planning}],DEFAULT_PRICING,settings).get('o')!;
   const proof=await inspectScreenV5VectorGroup(product,project,plan,dir,{maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true});
   assert.deepEqual(fs.readFileSync(path.join(dir,file)),source);
-  return {analysis:result.analysis,price,proof,keys:screenSourceInks(result.analysis.inks).map(c=>c.sourceHex).sort()};
+  const proxy=await renderScreenProxy(product,project,plan,dir);
+  return {analysis:result.analysis,price,proof,sha:createHash('sha256').update(proxy.rgba).digest('hex'),keys:screenSourceInks(result.analysis.inks).map(c=>c.sourceHex).sort()};
  }
  const two='<rect x="14" y="24" width="130" height="180" rx="7" fill="#702b19" fill-opacity="0.63"/><ellipse cx="286.5" cy="113.5" rx="72.5" ry="92.5" fill="#74311d" opacity="0.67"/>';
  for(const fabric of ['#ffffff','#191919'])for(const cap of [1,6,12]){
@@ -75,4 +79,9 @@ test('actual worker and quote use strongly surviving independent authored transl
  ];
  for(const b of negatives){const x=await run(b,'#ffffff',6,195,0);assert.notEqual(x.proof.reason,'accepted');assert.doesNotMatch(x.analysis.reason??'',/Прозрачность авторских элементов/);}
  const clipped=await run(two,'#ffffff',6,80,0);assert.equal(clipped.proof.reason,'clip-or-crop');assert.doesNotMatch(clipped.analysis.reason??'',/Прозрачность авторских элементов/);
+ for(const body of [two,overlap])for(const fabric of ['#ffffff','#191919']){
+  const a=await run(body,fabric,6,195,13,'apparel'),f=await run(body,fabric,6,195,13,'flat');
+  assert.equal(f.proof.reason,'accepted');assert.equal(a.sha,f.sha);assert.deepEqual(a.analysis,f.analysis);assert.equal(a.price.price?.printTotal,f.price.price?.printTotal);
+ }
+ const cutFlat=await run(two,'#ffffff',6,80,0,'flat');assert.equal(cutFlat.proof.reason,'clip-or-crop');assert.doesNotMatch(cutFlat.analysis.reason??'',/Прозрачность авторских элементов/);
 });

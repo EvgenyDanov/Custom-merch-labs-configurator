@@ -74,14 +74,14 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  if(!l||l.id!==plan.layerIds[0]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.visible||!l.file||!FILE.test(l.file)||product.id!==project.productId||product.version!==project.productVersion){out.reason='unsupported-layer';return out;}
  if(![l.cx,l.cy,l.rotation,l.width,l.height,plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||l.width<=0||l.height<=0||plan.x0>=plan.x1||plan.y0>=plan.y1){out.reason='clip-or-crop';return out;}
  try{out.cropApplied=!!screenGroupCrop(product,project,plan);}catch{out.reason='clip-or-crop';return out;}
- const b=layerExtent(l);const clipped=out.cropApplied||plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7;
+ const b=layerExtent(l),extentClipped=plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7;const clipped=out.cropApplied||extentClipped;
  let source:Source;const file=l.file;
  try{source=readSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
  let doc:ReturnType<typeof inspectV5VectorDocument>;
  try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity});}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
  if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
- if(doc.fractionalPaintOpacity){out.fractionalPaintOpacity=true;if(clipped){out.reason='clip-or-crop';return out;}}
+ if(doc.fractionalPaintOpacity){out.fractionalPaintOpacity=true;if(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side)){out.reason='clip-or-crop';return out;}}
  const isUnchanged=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
  const clear=()=>{out.completeVisibilityWitness=false;out.paints=[];out.observedSourceColors=[];out.unresolvedSourceColors=[];out.provenCoveredSourceColors=[];};
  const render=(img:Image):Promise<Plane>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
