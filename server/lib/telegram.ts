@@ -66,7 +66,7 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
     order.sizeQuantities ? 'Тираж <b>' + order.quantity + ' шт.</b>\n' +
       value(sizes,sizeLimit)+(sizes.length>sizeLimit && target==='media'?' (все размеры в ТЗ)':'') :
     `Тираж <b>${order.quantity} шт.</b> · Размер ${value(order.size, 30)}`,
-    'Цвет · ' + colorFor(compactSupplier) + copyable(hex),
+    (order.colorwayId?'Цвет корпуса · ':'Цвет · ') + colorFor(compactSupplier) + copyable(hex) + (order.menuColor&&order.menuColor.hex.toUpperCase()!==hex?' · сочетание '+copyable(order.menuColor.hex.toUpperCase()):''),
     ...(order.madeToOrder ? ['<b>'+sewingLabel(order)+'</b>'] : []),
     'Печать · ' + value(order.technique, 90),
     '',

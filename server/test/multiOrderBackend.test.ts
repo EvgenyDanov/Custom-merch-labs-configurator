@@ -223,3 +223,39 @@ test('Набор: лимиты и ошибочный состав не созд�
   assert.ok('ok' in a.db.deleteProduct(q.id,true));
   assert.equal(a.db.getOrderDraft(other.id),null); // явно подтверждено удаление сохранённых макетов
 });
+
+test('Набор: цветовые исполнения одного тарифа независимы, копии и заявки сохраняют выбранную схему',async t=>{
+  const a=await instance(t);
+  const draft=await a.product('Кружка: цветовые исполнения','quote');
+  const url='/api/admin/products/'+draft.id;
+  const colors=[{name:'Белый',hex:'#ffffff',dark:false}];
+  const v=(id:string,name:string,color:string)=>({id,name,visual:{fixedColor:'#ffffff',meshColors:[{meshKey:'mug_handle',color},{meshKey:'mug_inner',color}],menuColorMeshKey:'mug_handle'}});
+  const opts=[{id:'color',name:'Цветная кружка',properties:[],colors,rates:[660,510,450,400],colorways:[v('blue','Голубая','#00a0d0'),v('red','Красная','#dd2020')],colorwaySettings:{locked:false,customTargets:{meshKeys:['mug_handle','mug_inner']}}},
+    {id:'white',name:'Белая кружка',properties:[],colors,rates:[510,450,400,350],visual:{fixedColor:'#ffffff'}}];
+  await a.json(await a.send(url,{quotePriceIncludesPrint:true,options:opts,glbBindings:[...draft.glbBindings!,{mesh:'mug_handle',role:'static'},{mesh:'mug_inner',role:'static'}]},'PUT',true));
+  const p=await a.json<Product>(await a.send(url+'/publish',{},'POST',true));
+  const blue={...state(p,2),optionId:'color',colorwayId:'blue',color:'#ffffff'};
+  const red={...blue,colorwayId:'red'};
+  const src=await a.json<{project:Project}>(await a.send('/api/projects',{...blue,colorwayCustomHex:'#55c421'}),201);
+  assert.equal(src.project.color,'#ffffff');assert.equal(src.project.colorwayId,'blue');assert.equal(src.project.colorwayCustomHex,'#55c421');
+  const ids=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+  const d=await a.json<MultiOrderDraftResponse>(await a.send(endpoint,{items:[
+    {id:ids[0],sourceProjectId:src.project.id,project:{productId:p.id,productVersion:p.version}},
+    {id:ids[1],sourceProjectId:src.project.id,project:{productId:p.id,productVersion:p.version,colorwayId:'red'}},
+    {id:ids[2],sourceProjectId:src.project.id,project:{productId:p.id,productVersion:p.version,optionId:'white'}},
+    {id:ids[3],project:red},
+  ]}),201);
+  assert.deepEqual(d.items.map(x=>[x.project.optionId,x.project.colorwayId,x.project.colorwayCustomHex,x.project.color]),[
+    ['color','blue','#55c421','#ffffff'],['color','red',undefined,'#ffffff'],['white',undefined,undefined,'#ffffff'],['color','red',undefined,'#ffffff']]);
+  assert.deepEqual(d.items.map(x=>x.price.price?.total),[1320,1320,1020,1320]);
+  assert.equal(d.totals.total,4980);
+  const receipt=await a.json<{orderId:number}>(await a.send(endpoint+'/'+d.id+'/order',{...customer,revision:d.revision,safeMargins:margins(d)}),201);
+  const snap=a.db.getStoredOrderSnapshot(receipt.orderId)!;assert.ok(isMultiOrderSnapshot(snap));
+  assert.deepEqual(snap.items.map(x=>[x.project.colorwayId,x.project.colorwayCustomHex]),[['blue','#55c421'],['red',undefined],[undefined,undefined],['red',undefined]]);
+  const order=a.db.getOrder(receipt.orderId)!;assert.ok(order.items?.[0].optionLabel?.includes('Голубая'));assert.ok(order.items?.[1].optionLabel?.includes('Красная'));
+  // New publication of another color cannot alter frozen order or old project.
+  await a.json(await a.send(url,{options:[{...opts[0],colorways:[v('red','Красная','#ad2020')]},opts[1]]},'PUT',true));
+  await a.json(await a.send(url+'/publish',{},'POST',true));
+  assert.deepEqual(a.db.getStoredOrderSnapshot(receipt.orderId),snap);
+  const old=await a.json<{project:Project;product:Product}>(await a.get('/api/projects/'+src.project.id));assert.equal(old.product.version,p.version);assert.equal(old.project.colorwayCustomHex,'#55c421');
+});

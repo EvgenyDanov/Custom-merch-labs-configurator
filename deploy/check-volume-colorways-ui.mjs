@@ -1,0 +1,82 @@
+/** Browser integration for generic volume variants. Optional real private model,
+ * otherwise a synthetic mug. Isolated DB and no external orders/notifications. */
+import {createApp} from '../server/app.ts';
+import {mugGlb} from '../server/test/universalFixtures.ts';
+import {createCanvas} from '@napi-rs/canvas';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.SCREEN_PREVIEW_PLAYWRIGHT||'playwright');
+const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-test-volume-variants-')),adminToken=randomUUID();
+const ctx=createApp({dataDir,adminToken});const server=ctx.app.listen(0,'127.0.0.1');await once(server,'listening');
+const base='http://127.0.0.1:'+server.address().port;
+const send=async(url,body,method='POST',admin=false)=>{const res=await fetch(base+url,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});const obj=await res.json();assert.ok(res.ok,JSON.stringify(obj));return obj;};
+let browser;
+try{
+ const included=process.env.VOLUME_PRICE_INCLUDES_PRINT==='1';
+ const real=process.env.VOLUME_MUG_FIXTURE,model='fixture.glb',now=new Date().toISOString();
+ fs.writeFileSync(path.join(ctx.db.uploadsDir,model),real?fs.readFileSync(real):mugGlb());
+ const print=real?'print_wrap':'mug_print',body=real?'exterior_body':'mug_body',inside=real?'interior_rim':'mug_inner',handle=real?'handle':'mug_handle';
+ const rest=real?['handle_roots']:['mug_rim','mug_bottom'];
+ const width=real?Number(process.env.VOLUME_MUG_WIDTH||205):200,height=real?Number(process.env.VOLUME_MUG_HEIGHT||96):85,pieceId='zone';
+ const piece={id:pieceId,name:'Печатная область',width,height,side:'other',contour:[[0,0],[width,0],[width,height],[0,height]],printable:true};
+ const white={name:'Белый',hex:'#ffffff',dark:false};
+ const appearance=(color,inner=color)=>({fixedColor:'#ffffff',menuColorMeshKey:handle,meshColors:[{meshKey:inside,color:inner},{meshKey:handle,color}]});
+ const ways=[{id:'blue-scheme',name:'Голубой',visual:appearance('#008dc3')},{id:'red-scheme',name:'Красный',visual:appearance('#cc0022')},{id:'blue-two',name:'Голубой с красным внутри',visual:appearance('#008dc3','#cc0022')}];
+ const options=[
+ {id:'locked',name:'Цветная складская',colors:[white],properties:[],rates:[100,90,80,70],colorways:ways,colorwaySettings:{locked:true}},
+ {id:'custom',name:'Цветная на заказ',colors:[white],properties:[],rates:[140,130,120,110],colorways:ways,colorwaySettings:{locked:false,customTargets:{meshKeys:[inside,handle]}}},
+ ];
+ const p={id:randomUUID(),name:'Тестовая кружка',status:'draft',version:0,patternId:'',createdAt:now,updatedAt:now,productMode:'volume',sizeMode:'fixed',baseSize:'Единый',printPricing:'quote',printTechnique:'Сублимация',printMarginMm:0,...(included?{quotePriceIncludesPrint:true}:{}),
+ pieces:[piece],glbUrl:'/uploads/'+model,glbBindings:[{mesh:print,role:'print',pieceId},...[body,inside,handle,...rest].map(mesh=>({mesh,role:'static'}))],
+ sizes:[{name:'Единый',scale:1}],colors:[white],fabric:'',techniques:[],options};
+ ctx.db.insertProduct(p);const product=ctx.db.publishProduct(p,now);
+ const canvas=createCanvas(1024,512),c=canvas.getContext('2d');c.fillStyle='#ff4020';c.fillRect(0,0,512,512);c.fillStyle='#335cee';c.fillRect(512,0,512,512);c.fillStyle='#fff';c.font='48px sans-serif';c.fillText('PRINT 330',100,250);
+ const form=new FormData();form.set('file',new Blob([new Uint8Array(canvas.toBuffer('image/png'))],{type:'image/png'}),'stripes.png');
+ const upload=await fetch(base+'/api/uploads',{method:'POST',body:form});assert.ok(upload.ok);const file=(await upload.json()).file;
+ const layers=[{id:randomUUID(),type:'image',file,pieceId,cx:width/2,cy:height/2,width:width*.65,height:height*.7,rotation:0,visible:true}];
+ const design={productId:p.id,productVersion:product.version,size:'Единый',sizeQuantities:{Единый:5},quantity:5,optionId:'locked',colorwayId:'blue-scheme',color:'#ffffff',technique:'Сублимация',layers};
+ const project=await send('/api/projects',design),pid=project.project.id;
+ if(included){assert.equal(project.price.total,500);assert.equal(project.price.includesPrint,true);assert.equal(project.price.printTotal,0);assert.equal(project.knownGarmentTotal,undefined);}
+ else {assert.equal(project.price,null);assert.equal(project.knownGarmentTotal,500);}
+ browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+ const page=await browser.newPage({viewport:{width:1500,height:950}}),errors=[],requests=[];
+ page.on('pageerror',err=>errors.push(err.message));page.on('request',req=>{if(['POST','PUT'].includes(req.method())&&/\/api\/(?:price|projects|order-drafts)/.test(req.url()))requests.push(req.url());});
+ await page.goto(base+'/?debug#p='+pid);
+ await page.waitForFunction(()=>window.__cm?.preview?.garmentModel&&window.__cm?.preview?.printZones?.length===1,{},{timeout:20000});
+ await page.waitForFunction(()=>document.querySelector('#price')?.textContent?.includes('500'));
+ if(included){assert.match(await page.locator('#price').textContent(),/Итого с нанесением/);assert.doesNotMatch(await page.locator('#price').textContent(),/без нанесения|уточнит менеджер/);}
+ else assert.match(await page.locator('#price').textContent(),/Изделия без нанесения/);
+ const original=await page.evaluate(()=>JSON.stringify(window.__cm.state.layers));
+ const modelColor=key=>page.evaluate(key=>{const mat=window.__cm.preview.unitMeshes.get(key)[0].material;return (Array.isArray(mat)?mat[0]:mat).color.getHexString();},key);
+ const chip=id=>page.locator('.sw[data-colorway-id="'+id+'"]');
+ const expectWay=async(id,h,i,price)=>{await page.waitForFunction(({id,price})=>window.__cm.state.colorwayId===id&&document.querySelector('#price')?.textContent?.replace(/\s/g,'')?.includes(price),{id,price},{timeout:20000});assert.equal(await modelColor(handle),h);assert.equal(await modelColor(inside),i);assert.equal(await modelColor(body),'ffffff');assert.equal(await page.evaluate(()=>window.__cm.state.color),'#ffffff');assert.equal(await page.evaluate(()=>JSON.stringify(window.__cm.state.layers)),original);};
+ await expectWay('blue-scheme','008dc3','008dc3','500');
+ assert.equal(await page.getByLabel('Свой цвет исполнения').count(),0);
+ await chip('red-scheme').click();await expectWay('red-scheme','cc0022','cc0022','500');
+ await chip('blue-two').click();await expectWay('blue-two','008dc3','cc0022','500');
+ assert.equal(await chip('blue-two').getAttribute('aria-pressed'),'true');
+ assert.equal(await chip('blue-scheme').getAttribute('aria-pressed'),'false');
+ await page.getByLabel('Выбрать вариант изделия',{exact:true}).click();
+ const card=page.locator('[data-catalog-id="custom"]');
+ assert.equal(await card.locator('.catalog-option-swatch').count(),3);
+ await card.click();await expectWay('blue-scheme','008dc3','008dc3','700');
+ const custom=page.getByLabel('Свой цвет исполнения');
+ await custom.fill('#55c421');await expectWay('blue-scheme','55c421','55c421','700');
+ assert.equal(await page.locator('#colorway-representative').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(85, 196, 33)');
+ await page.waitForTimeout(1200);
+ await page.reload();await page.waitForFunction(()=>window.__cm?.preview?.garmentModel&&window.__cm?.preview?.printZones?.length===1,{},{timeout:20000});
+ await expectWay('blue-scheme','55c421','55c421','700');
+ await chip('red-scheme').click();await expectWay('red-scheme','cc0022','cc0022','700');
+ await page.waitForTimeout(1200);
+ await page.reload();await page.waitForFunction(()=>window.__cm?.preview?.garmentModel&&window.__cm?.preview?.printZones?.length===1,{},{timeout:20000});
+ await expectWay('red-scheme','cc0022','cc0022','700');
+ assert.equal(await page.evaluate(()=>window.__cm.state.colorwayCustomHex),undefined);
+ await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));
+ assert.deepEqual(errors,[]);
+ console.log('PASS client colorways: 3 named combinations, duplicate swatches, fixed body, linked custom parts, common pricing, retained print, stock/custom reload, mobile.');
+}finally{await browser?.close();await new Promise(r=>server.close(r));ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});}

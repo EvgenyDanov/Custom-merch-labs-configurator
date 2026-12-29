@@ -3,7 +3,7 @@ import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
-import { garmentPrice, selectedOption, sewing, stockColors, optionLabel, fixedOptionColor, optionVisual, optionMenuColor } from '../../shared/productOptions';
+import { garmentPrice, selectedOption, sewing, stockColors, optionLabel, fixedOptionColor, optionVisual, optionMenuColor, selectedColorway, colorwayCustomProblem } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded, getTextFontCatalog, getTextFontEntry, refreshTextFontCatalog } from './api';
 import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, typographyFontFamily, withSupportedTypography, type TextTypography, type TypographyFontId } from '../../shared/textTypography';
@@ -20,7 +20,7 @@ import type { Notice } from '../../shared/notice';
 import { supplierColorLabel, type SupplierColorSelection } from '../../shared/supplierPalettes';
 import { openSupplierPalettePicker } from './supplierPalettePicker';
 import { catalogTrigger, openProductCatalog, openVariantCatalog } from './productCatalog';
-import { MultiOrderSession, lineFromResponse, lineProblem, type LocalOrderLine } from './multiOrderState';
+import { MultiOrderSession, lineFromResponse, lineProblem, restoreDesignSnapshot, type LocalOrderLine } from './multiOrderState';
 import { orderPanel, linePriceText, multiTotalsText } from './multiOrder';
 import { MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
@@ -42,6 +42,8 @@ if (document.querySelector('meta[name="cml-metrika-counter"]')) {
 
 interface State {
   optionId?: string;
+  colorwayId?: string;
+  colorwayCustomHex?: string;
   color: string;
   supplierColor?: SupplierColorSelection;
   size: string;
@@ -403,7 +405,7 @@ function multiCheckoutSummary() {
     ...session.items.map((line,index)=>h('div',{class:'multi-order-checkout-line'},
       h('strong',{},(index+1)+'. '+line.product.name),
       h('span',{},line.state.quantity+' шт. · '+linePriceText(line.price,line.state.quantity)),
-      optionLabel(line.product,line.state.optionId)?h('span',{},optionLabel(line.product,line.state.optionId)!):null)),
+      optionLabel(line.product,line.state.optionId,line.state.colorwayId,line.state.colorwayCustomHex)?h('span',{},optionLabel(line.product,line.state.optionId,line.state.colorwayId,line.state.colorwayCustomHex)!):null)),
     session.totals?h('strong',{},multiTotalsText(session.totals)):null);
 }
 
@@ -483,7 +485,7 @@ function chooseEffectPreviewMode(mode:EffectPreviewMode){
   updateEffectPreviewControls();
 }
 function updateHeatPreviewControls(){
-  const configured=!!(product&&optionVisual(product,state.optionId)?.heatReveal);
+  const configured=!!(product&&optionVisual(product,state.optionId,state.colorwayId,state.colorwayCustomHex)?.heatReveal);
   const wrapper=document.getElementById('heat-preview-controls');
   const cold=document.getElementById('heat-preview-cold') as HTMLButtonElement|null;
   const hot=document.getElementById('heat-preview-hot') as HTMLButtonElement|null;
@@ -493,7 +495,7 @@ function updateHeatPreviewControls(){
   if(hot)hot.setAttribute('aria-pressed',String(isHot));
 }
 function chooseHeatPreview(hot:boolean){
-  if(!product||!optionVisual(product,state.optionId)?.heatReveal)return;
+  if(!product||!optionVisual(product,state.optionId,state.colorwayId,state.colorwayCustomHex)?.heatReveal)return;
   preview.setHeatPreview(hot,!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   updateHeatPreviewControls();
 }
@@ -1150,7 +1152,7 @@ function body() {
   const layers=state.layers.map(layer=>layer.application?.technique==='screen'?{
     ...layer,application:{...layer.application,colorEffects:layer.application.colorEffects??[]}
   }:layer);
-  return { productId: product!.id, ...state,layers };
+  return { productId: product!.id, ...state,layers, ...(state.colorwayId?{colorwayCustomHex:state.colorwayCustomHex??null}:{}) };
 }
 
 function schedulePrice() {
@@ -1211,13 +1213,13 @@ async function refreshPrice(requireSave = false) {
 
 // ---------- действия ----------
 // Одна запись на завершённый жест или редактирование поля. Тираж и просмотр вне истории.
-type Design = Pick<State,'layers'|'color'|'optionId'|'supplierColor'|'screenPrinting'> & Partial<Pick<State,'technique'>>;
+type Design = Pick<State,'layers'|'color'|'optionId'|'supplierColor'|'screenPrinting'|'colorwayId'|'colorwayCustomHex'> & Partial<Pick<State,'technique'>>;
 const edits: Design[] = [];
 let cursor = -1;
 let interacting = false;
 function rememberDesign() {
-  const {layers,color,optionId,supplierColor,technique,screenPrinting} = state;
-  const design = {layers,color,optionId,supplierColor,technique,screenPrinting};
+  const {layers,color,optionId,colorwayId,colorwayCustomHex,supplierColor,technique,screenPrinting} = state;
+  const design = {layers,color,optionId,colorwayId,colorwayCustomHex,supplierColor,technique,screenPrinting};
   if (JSON.stringify(edits[cursor]) === JSON.stringify(design)) return;
   edits.splice(cursor+1);
   edits.push(structuredClone(design));
@@ -1231,8 +1233,7 @@ function stepDesign(direction: -1|1) {
   cursor+=direction;
   const changed=next.layers.find(l=>JSON.stringify(l)!==JSON.stringify(state.layers.find(old=>old.id===l.id)));
   const previousLayers=state.layers;
-  Object.assign(state,structuredClone(next));
-  if(!next.screenPrinting)state.screenPrinting=undefined;
+  restoreDesignSnapshot(state,next);
   retainScopedClearMarkers(state.layers,[...previousLayers,...edits.flatMap(edit=>edit.layers)],state);
   updateEditorScreenLimit();
   editor.setColor(state.color);
@@ -1241,7 +1242,7 @@ function stepDesign(direction: -1|1) {
     editor.setActivePiece(changed.pieceId);
     editor.select(changed.id);
   }
-  preview.setOption(state.optionId);
+  preview.setOption(state.optionId,state.colorwayId,state.colorwayCustomHex);
   preview.setColor(state.color);
   updateHeatPreviewControls();
   renderSide();
@@ -1556,7 +1557,7 @@ function orderDialog() {
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
           : 'Ориентировочно ' + rub(priceResp.price.total)+(priceResp.price.includesPrint?' · с нанесением':'')),
         priceResp?.knownGarmentTotal!=null&&h('div',{},'Изделия без нанесения: '+rub(priceResp.knownGarmentTotal)+'. Стоимость нанесения по запросу.')),
-      !combined && optionLabel(product!,state.optionId) && h('div',{class:'small-t'},optionLabel(product!,state.optionId)),
+      !combined && optionLabel(product!,state.optionId,state.colorwayId,state.colorwayCustomHex) && h('div',{class:'small-t'},optionLabel(product!,state.optionId,state.colorwayId,state.colorwayCustomHex)),
       !combined && sewing(product!,state).message && h('div',{class:'warn small-t'},sewing(product!,state).message),
       h('div', { class: 'grid2 order-required' },
         h('label', { class: 'f' }, h('span', {}, 'Имя *'), name),
@@ -1668,7 +1669,7 @@ function quantityTable(p:Product) {
         if (active) editor.setActivePiece(active);
         if (selected) editor.select(selected);
         preview.setProduct(product,true);
-        preview.setOption(state.optionId);
+        preview.setOption(state.optionId,state.colorwayId,state.colorwayCustomHex);
         preview.setColor(state.color);
         updateHeatPreviewControls();
         for (const [name,b] of buttons) b.setAttribute('aria-pressed',String(name===state.size));
@@ -1702,9 +1703,11 @@ function optionSection(p:Product) {
       if(busy){toast('Дождитесь завершения текущего действия.',true);return false;}
       state.optionId=id;
       state.supplierColor=undefined;
-      const fixed=fixedOptionColor(p,id);
+      state.colorwayId=undefined;state.colorwayCustomHex=undefined;
+      resolveColorwayState(p,state);
+      const fixed=fixedOptionColor(p,id,state.colorwayId,state.colorwayCustomHex);
       if(fixed)state.color=fixed;
-      preview.setOption(id);
+      preview.setOption(id,state.colorwayId,state.colorwayCustomHex);
       editor.setColor(state.color);
       preview.setColor(state.color);
       updateHeatPreviewControls();
@@ -1769,7 +1772,77 @@ function updateColorInfo() {
     supplier.title=source?.description??'';
   }
   document.querySelectorAll<HTMLButtonElement>('.swatches .sw').forEach(b=>
-    b.setAttribute('aria-pressed',String(b.dataset.hex===state.color.toLowerCase())));
+    b.setAttribute('aria-pressed',String(b.dataset.colorwayId!==undefined?
+      b.dataset.colorwayId===state.colorwayId&&!state.colorwayCustomHex:b.dataset.hex===state.color.toLowerCase())));
+  const colorwayName=document.getElementById('colorway-name');
+  if(colorwayName) {
+    const display=optionMenuColor(product,state.optionId,state.colorwayId,state.colorwayCustomHex);
+    colorwayName.textContent=state.colorwayCustomHex?'Свой цвет · '+state.colorwayCustomHex.toUpperCase():display?.name??'';
+  }
+  const representative=document.getElementById('colorway-representative');
+  if(representative)representative.style.background=optionMenuColor(product,state.optionId,state.colorwayId,state.colorwayCustomHex)?.hex??state.color;
+}
+
+/** Normalize the identity independently from the body HEX. Two schemes may
+ * have exactly the same printable body and deliberately different accents. */
+function resolveColorwayState(p:Product,s:State) {
+  const option=productMode(p)==='volume'?selectedOption(p,s.optionId):undefined;
+  const ways=option?.colorways;
+  if(!ways?.length){s.colorwayId=undefined;s.colorwayCustomHex=undefined;return;}
+  const selected=ways.find(way=>way.id===s.colorwayId);
+  if(!selected){s.colorwayId=ways[0].id;s.colorwayCustomHex=undefined;}
+  if(s.colorwayCustomHex&&(option?.colorwaySettings?.locked!==false||
+      colorwayCustomProblem(p,s.optionId,s.colorwayId,s.colorwayCustomHex)))s.colorwayCustomHex=undefined;
+  s.supplierColor=undefined;
+  s.color=fixedOptionColor(p,s.optionId,s.colorwayId,s.colorwayCustomHex)??'#ffffff';
+}
+function colorwaySection(p:Product) {
+  const option=selectedOption(p,state.optionId)!;
+  const ways=option.colorways!;
+  const selected=selectedColorway(p,state.optionId,state.colorwayId)??ways[0];
+  const display=optionMenuColor(p,state.optionId,state.colorwayId,state.colorwayCustomHex);
+  const originalItem=activeLineId(),originalOption=state.optionId,originalProduct=p.id,originalVersion=p.version;
+  const current=()=>activeLineId()===originalItem&&state.optionId===originalOption&&
+    product?.id===originalProduct&&product?.version===originalVersion;
+  const apply=(wayId:string,customHex?:string)=>{
+    state.colorwayId=wayId;state.colorwayCustomHex=customHex;
+    resolveColorwayState(p,state);
+    preview.setOption(state.optionId,state.colorwayId,state.colorwayCustomHex);
+    editor.setColor(state.color);preview.setColor(state.color);updateHeatPreviewControls();
+  };
+  const customAllowed=option.colorwaySettings?.locked===false;
+  const targets=option.colorwaySettings?.customTargets;
+  const initialCustom=state.colorwayCustomHex??
+    (targets?.body?selected.visual.fixedColor:undefined)??
+    (targets?.glitter?selected.visual.glitter?.color:undefined)??
+    selected.visual.meshColors?.find(c=>targets?.meshKeys?.includes(c.meshKey))?.color??
+    display?.hex??state.color;
+  const customInput=customAllowed?h('input',{type:'color',value:initialCustom,'aria-label':'Свой цвет исполнения',
+    oninput:(e:Event)=>{
+      if(!current()||busy)return;
+      const hex=(e.target as HTMLInputElement).value;
+      const problem=colorwayCustomProblem(p,state.optionId,state.colorwayId,hex);
+      if(problem){toast(problem,true);return;}
+      apply(state.colorwayId??selected.id,hex);updateColorInfo();renderTechnique();renderProps();renderActions();schedulePrice();
+    },
+    onchange:()=>{if(current()){rememberDesign();renderSide();schedulePrice();}}
+  }):null;
+  return section('Цвет изделия',
+    h('div',{class:'swatches',role:'group','aria-label':'Складские цвета'},
+      ...ways.map(way=>{
+        const color=optionMenuColor(p,state.optionId,way.id)?.hex??way.visual.fixedColor??'#ffffff';
+        return h('button',{type:'button',class:'sw','data-colorway-id':way.id,title:way.name,
+          'aria-label':way.name,'aria-pressed':String(way.id===state.colorwayId&&!state.colorwayCustomHex),
+          style:{background:color},onclick:()=>{
+            if(!current()||busy)return;
+            apply(way.id);rememberDesign();renderSide();schedulePrice();
+          }});
+      })),
+    h('div',{class:'row'},h('span',{id:'colorway-representative',class:'sw option-menu-swatch',
+      style:{background:display?.hex??state.color},'aria-hidden':'true'}),
+      h('span',{class:'small-t',id:'colorway-name'},state.colorwayCustomHex?'Свой цвет · '+state.colorwayCustomHex.toUpperCase():selected.name)),
+    customInput?h('div',{class:'row'},h('label',{class:'f grow'},h('span',{},'Свой цвет'),customInput)):null,
+    h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'}));
 }
 
 function renderSide() {
@@ -1777,16 +1850,16 @@ function renderSide() {
   side.replaceChildren();
   if (!product) return;
   const p = product;
-  const fixed=fixedOptionColor(p,state.optionId);
-  const display=optionMenuColor(p,state.optionId);
+  const fixed=fixedOptionColor(p,state.optionId,state.colorwayId,state.colorwayCustomHex);
+  const display=optionMenuColor(p,state.optionId,state.colorwayId,state.colorwayCustomHex);
 
   side.append(
     h('header',{},brand),
     section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
-    fixed ? section('Цвет изделия',h('div',{class:'row'},h('span',{class:'sw option-menu-swatch',style:{background:display?.hex??fixed},'aria-hidden':'true'}),h('span',{class:'small-t'},display?.name??'Цвет задан вариантом'))) : section('Цвет изделия',
+    productMode(p)==='volume'&&selectedOption(p,state.optionId)?.colorways?.length ? colorwaySection(p) : fixed ? section('Цвет изделия',h('div',{class:'row'},h('span',{class:'sw option-menu-swatch',style:{background:display?.hex??fixed},'aria-hidden':'true'}),h('span',{class:'small-t'},display?.name??'Цвет задан вариантом'))) : section('Цвет изделия',
       ...(display?[h('div',{class:'row'},h('span',{class:'sw option-menu-swatch',style:{background:display.hex},'aria-hidden':'true'}),h('span',{class:'small-t'},display.name)),h('div',{class:'muted small-t'},'Цвет корпуса')]:[]),
-      h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
+      h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId,state.colorwayId,state.colorwayCustomHex).map((c) =>
         h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderTechnique();renderProps();renderActions(); schedulePrice(); } })),
         h('span', { class: 'muted small-t',id:'color-name' })),
@@ -2237,10 +2310,12 @@ function setProduct(p: Product, s: State, save=true) {
     const optionId=p.options?.[0]?.id;
     if(state.optionId!==optionId)state.supplierColor=undefined;
     state.optionId=optionId;
+    state.colorwayId=undefined;state.colorwayCustomHex=undefined;
   }
-  const fixed=fixedOptionColor(p,state.optionId);
+  resolveColorwayState(p,state);
+  const fixed=fixedOptionColor(p,state.optionId,state.colorwayId,state.colorwayCustomHex);
   if(fixed){state.color=fixed;state.supplierColor=undefined;}
-  if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
+  if (!/^#[a-f0-9]{6}$/i.test(state.color)) {state.color = stockColors(p,state.optionId,state.colorwayId,state.colorwayCustomHex)[0]?.hex ?? '#ffffff';state.supplierColor=undefined;}
   if(state.supplierColor && (typeof state.supplierColor.hex!=='string'||state.supplierColor.hex.toLowerCase()!==state.color.toLowerCase())) state.supplierColor=undefined;
   if (!p.sizes.some((x) => x.name === state.size)) state.size = baseSize(p);
   if(modernApplicationProduct(p)&&state.layers.some(l=>l.application))materializePrintApplications(state);
@@ -2259,7 +2334,7 @@ function setProduct(p: Product, s: State, save=true) {
   editor.setColor(state.color);
   editor.setLayers(state.layers);
   preview.setProduct(product);
-  preview.setOption(state.optionId);
+  preview.setOption(state.optionId,state.colorwayId,state.colorwayCustomHex);
   preview.setHeatPreview(false,false);
   updateHeatPreviewControls();
   const apparel=isApparel(product);
@@ -2479,7 +2554,7 @@ async function boot() {
       projectId = r.project.id;
       products = [r.product];
       const pr = r.project;
-      setProduct(r.product, { color: pr.color, supplierColor:pr.supplierColor, optionId:pr.optionId, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers,screenPrinting:pr.screenPrinting });
+      setProduct(r.product, { color: pr.color, supplierColor:pr.supplierColor, optionId:pr.optionId, colorwayId:pr.colorwayId, colorwayCustomHex:pr.colorwayCustomHex, size: pr.size, technique: pr.technique, quantity: pr.quantity, sizeQuantities:pr.sizeQuantities, layers: pr.layers,screenPrinting:pr.screenPrinting });
       for (const l of pr.layers as Layer[]) if (l.file) labels.set(l.file, 'Изображение');
       priceResp = r;
       acceptScreenPalettes(priceResp);

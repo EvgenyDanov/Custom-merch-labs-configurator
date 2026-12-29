@@ -28,7 +28,7 @@ function itemCaption(item:MultiOrderItemSummary,index:number,compact:boolean) {
     (index+1)+'. <b>'+value(item.productName,compact?72:120)+'</b> · '+item.quantity+' шт.',
     ...(item.optionLabel?['Вариант · '+value(item.optionLabel,compact?50:180)]:[]),
     ...(sizes?['Размеры · '+value(sizes,compact?55:180)]:[]),
-    'Цвет · '+color,
+    (item.colorwayId?'Цвет корпуса · ':'Цвет · ')+color+(item.menuColor&&item.menuColor.hex.toUpperCase()!==hex?' · сочетание '+copyable(item.menuColor.hex.toUpperCase()):''),
     'Нанесение · '+value(item.technique,compact?40:90),
     'Цена · <b>'+amount+'</b>',
     ...(item.madeToOrder?['<b>'+escapeHtml(sewingLabel(item))+'</b>']:item.needsApproval?['<b>Нужно согласование</b>']:[]),

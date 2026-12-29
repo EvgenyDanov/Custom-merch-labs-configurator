@@ -127,3 +127,4 @@
   .catalog-product-image{aspect-ratio:5/3}
 }
 @media(prefers-reduced-motion:reduce){.catalog-card{transition:none}}
+.catalog-colorway-names { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }

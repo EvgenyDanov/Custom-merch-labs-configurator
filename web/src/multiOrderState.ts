@@ -4,8 +4,17 @@ import { supportsScreenPrinting } from '../../shared/productMode';
 import { screenGroupsReady, retainScopedClearMarkers } from './screenPrintingClient';
 import type { MultiOrderDraftResponse, MultiOrderLine, MultiOrderTotals, PriceResponse, Product, Project } from '../../shared/types';
 
-export type ConfigState=Pick<Project,'optionId'|'color'|'supplierColor'|'size'|'technique'|'quantity'|'sizeQuantities'|'layers'|'screenPrinting'>;
-export type DesignSnapshot=Pick<ConfigState,'layers'|'color'|'optionId'|'supplierColor'|'screenPrinting'> & Partial<Pick<ConfigState,'technique'>>;
+export type ConfigState=Pick<Project,'optionId'|'colorwayId'|'colorwayCustomHex'|'color'|'supplierColor'|'size'|'technique'|'quantity'|'sizeQuantities'|'layers'|'screenPrinting'>;
+export type DesignSnapshot=Pick<ConfigState,'layers'|'color'|'optionId'|'colorwayId'|'colorwayCustomHex'|'supplierColor'|'screenPrinting'> & Partial<Pick<ConfigState,'technique'>>;
+/** Undo/redo must clear optional selection fields missing from an older
+ * snapshot, rather than inheriting the latest custom color. */
+export function restoreDesignSnapshot(state:ConfigState,next:DesignSnapshot) {
+  Object.assign(state,structuredClone(next));
+  state.colorwayId=next.colorwayId;
+  state.colorwayCustomHex=next.colorwayCustomHex;
+  state.screenPrinting=next.screenPrinting?structuredClone(next.screenPrinting):undefined;
+}
+
 
 export interface LocalOrderLine {
   id:string;
@@ -26,7 +35,7 @@ export interface LocalOrderLine {
 }
 export interface DraftLineRequest {
   id:string;
-  project:{productId:string;productVersion:number}&ConfigState;
+  project:{productId:string;productVersion:number}&Omit<ConfigState,'colorwayCustomHex'>&{colorwayCustomHex?:string|null};
   sourceProjectId?:string;
   sourceLineId?:string;
 }
@@ -35,8 +44,8 @@ export interface DraftRequest { items:DraftLineRequest[]; revision?:number }
 export type DraftTransport=(id:string|undefined,request:DraftRequest)=>Promise<MultiOrderDraftResponse>;
 
 export function stateFromProject(project:Project):ConfigState {
-  const {color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers,screenPrinting}=project;
-  return structuredClone({color,supplierColor,optionId,size,technique,quantity,sizeQuantities,layers,...(screenPrinting?{screenPrinting}:{})});
+  const {color,supplierColor,optionId,colorwayId,colorwayCustomHex,size,technique,quantity,sizeQuantities,layers,screenPrinting}=project;
+  return structuredClone({color,supplierColor,optionId,...(colorwayId?{colorwayId}:{}),...(colorwayCustomHex?{colorwayCustomHex}:{}),size,technique,quantity,sizeQuantities,layers,...(screenPrinting?{screenPrinting}:{})});
 }
 export function lineFromResponse(line:MultiOrderLine):LocalOrderLine {
   return {id:line.id,product:line.product,state:stateFromProject(line.project),price:line.price,stamp:0,savedProject:line.project,
@@ -127,7 +136,7 @@ export class MultiOrderSession {
         // Preserve explicit clear markers through undo on each independent line.
         // Old projects that have never had scoped effects retain their legacy shape.
         retainScopedClearMarkers(project.layers,[...(line.savedProject?.layers??[]),...line.edits.flatMap(edit=>edit.layers)],project);
-        return {id:line.id,project,...(line.sourceProjectId?{sourceProjectId:line.sourceProjectId}:{}),...(line.sourceLineId?{sourceLineId:line.sourceLineId}:{})};
+        return {id:line.id,project:{...project,...(project.colorwayId?{colorwayCustomHex:project.colorwayCustomHex??null}:{})},...(line.sourceProjectId?{sourceProjectId:line.sourceProjectId}:{}),...(line.sourceLineId?{sourceLineId:line.sourceLineId}:{})};
       }),...(this.id?{revision:this.revision}:{})};
       const response=await transport(this.id,request);
       this.id=response.id;this.revision=response.revision;this.lastResponse=response;

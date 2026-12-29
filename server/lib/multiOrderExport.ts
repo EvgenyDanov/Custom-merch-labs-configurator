@@ -8,7 +8,7 @@ import JSZip from 'jszip';
 import type { MultiOrderLine, MultiOrderSnapshot, Pricing } from '../../shared/types';
 import type { TypographyFontId } from '../../shared/textTypography';
 import { MAX_ORDER_DRAFT_ITEMS, bundledPrintSubtotal } from '../../shared/multiOrder';
-import { optionLabel, optionVisual } from '../../shared/productOptions';
+import { optionLabel, optionVisual, selectedColorway, optionMenuColor } from '../../shared/productOptions';
 import { supplierColorLabel } from '../../shared/supplierPalettes';
 import { variants } from '../../shared/sizing';
 import { combinedPrintPlans,hasMixedPrintPlans,snapshotTechniqueLabel } from '../../shared/printPlanLabels';
@@ -67,7 +67,9 @@ function itemCost(line:MultiOrderLine) {
 function itemDetail(line:MultiOrderLine) {
   const {product,project}=line;
   const color=project.supplierColor?supplierColorLabel(project.supplierColor):project.color.toUpperCase();
-  return [optionLabel(product,project.optionId),color,snapshotTechniqueLabel(project,line.price)].filter(Boolean).join(' · ');
+  const way=selectedColorway(product,project.optionId,project.colorwayId);
+  const menuColor=way?optionMenuColor(product,project.optionId,way.id,project.colorwayCustomHex):undefined;
+  return [optionLabel(product,project.optionId,way?.id,project.colorwayCustomHex),way?'Корпус '+color:color,menuColor?'Цвет сочетания '+menuColor.hex.toUpperCase():undefined,snapshotTechniqueLabel(project,line.price)].filter(Boolean).join(' · ');
 }
 
 const W=842,H=595, M=30, ROWS=7;
@@ -182,7 +184,7 @@ async function createPreview(opts:MultiOrderExportOptions) {
     ctx.fillStyle='#ffffff';ctx.fillRect(x,y,tileW,tileH);
     ctx.fillStyle='#19212e';ctx.font='bold 23px "DejaVu Sans"';
     ctx.fillText(number(index+1)+' · '+line.product.name+
-      (optionVisual(line.product,line.project.optionId)?' · '+(line.product.options?.find(o=>o.id===line.project.optionId)?.name??''):''),x+13,y+30,tileW-26);
+      (optionVisual(line.product,line.project.optionId,line.project.colorwayId,line.project.colorwayCustomHex)?' · '+([line.product.options?.find(o=>o.id===line.project.optionId)?.name,selectedColorway(line.product,line.project.optionId,line.project.colorwayId)?.name,line.project.colorwayCustomHex?.toUpperCase()].filter(Boolean).join(' · ')):''),x+13,y+30,tileW-26);
     ctx.fillStyle='#526071';ctx.font='19px "DejaVu Sans"';
     ctx.fillText(line.project.quantity+' шт. · '+itemCost(line).main+
       (line.price.price?.includesPrint?' · с нанесением':'')+
@@ -333,11 +335,19 @@ async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
         });
       }
     }
+    const way=selectedColorway(line.product,line.project.optionId,line.project.colorwayId);
+    const visual=optionVisual(line.product,line.project.optionId,way?.id,line.project.colorwayCustomHex);
     manifestItems.push({position:index+1,id:line.id,folder,productId:line.product.id,productVersion:line.project.productVersion,
       productName:line.product.name,projectId:line.project.id,quantity:line.project.quantity,
       size:line.project.size,sizeQuantities:line.project.sizeQuantities,color:line.project.color,
       supplierColor:line.project.supplierColor,optionId:line.project.optionId,technique:snapshotTechniqueLabel(line.project,line.price),
-      ...(optionVisual(line.product,line.project.optionId)?{optionLabel:optionLabel(line.product,line.project.optionId),optionVisual:optionVisual(line.product,line.project.optionId)}:{}),
+      ...(way?{
+        colorwayId:way.id,
+        colorwayName:way.name,
+        colorwayCustomHex:line.project.colorwayCustomHex,
+        menuColor:optionMenuColor(line.product,line.project.optionId,line.project.colorwayId,line.project.colorwayCustomHex)
+      }:{}),
+      ...(visual?{optionLabel:optionLabel(line.product,line.project.optionId,way?.id,line.project.colorwayCustomHex),optionVisual:visual}:{}),
       price:line.price,techcard:folder+'/techcard.pdf',pages:{from:startPage,to:endPage}});
   }
   const pdf=Buffer.from(await document.save());

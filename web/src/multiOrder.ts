@@ -60,7 +60,7 @@ export function orderPanel(items:readonly LocalOrderLine[],activeId:string,sessi
         h('button',{type:'button',class:'multi-order-select','data-order-action':'edit','aria-pressed':String(line.id===activeId),
           title:'Редактировать '+line.product.name,disabled:busy,onclick:()=>actions.edit(line.id)},
           thumbnail(line.product,thumbnails.get(line.id)),h('span',{class:'multi-order-copy'},
-            h('strong',{},line.product.name),line.id===activeId&&session?h('span',{class:'multi-order-active-label'},'Редактируется'):null,optionLabel(line.product,line.state.optionId)?h('span',{class:'multi-order-option'},optionLabel(line.product,line.state.optionId)!):null,
+            h('strong',{},line.product.name),line.id===activeId&&session?h('span',{class:'multi-order-active-label'},'Редактируется'):null,optionLabel(line.product,line.state.optionId,line.state.colorwayId,line.state.colorwayCustomHex)?h('span',{class:'multi-order-option'},optionLabel(line.product,line.state.optionId,line.state.colorwayId,line.state.colorwayCustomHex)!):null,
             h('span',{class:'multi-order-row-price'},line.state.quantity.toLocaleString('ru-RU')+' шт. · '+linePriceText(line.price,line.state.quantity)))),
         problem?h('div',{class:'multi-order-line-note err',title:problem},problem):issues.length?h('div',{class:'multi-order-line-note muted',title:issues.join('\n')},issues[0]+(issues.length>1?' · ещё '+(issues.length-1):'')):null,
         h('div',{class:'multi-order-line-controls'},

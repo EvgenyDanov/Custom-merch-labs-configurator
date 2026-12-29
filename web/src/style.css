@@ -696,3 +696,10 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .option-appearance .row { flex-wrap:wrap; overflow-wrap:anywhere; }
 .option-appearance select { min-width:0; max-width:100%; flex:1 1 180px; }
 .option-heat-meshes { display:grid; gap:4px; padding:8px; border-radius:8px; border:1px solid var(--line); }
+
+/* A price group can include several independently configured colors. */
+.option-colorways { padding:12px; border:1px solid var(--line); border-radius:10px; }
+.colorway-card > summary { cursor:pointer; }
+.colorway-summary { display:inline-flex; align-items:center; gap:9px; flex-wrap:wrap; vertical-align:middle; max-width:calc(100% - 18px); }
+.colorway-swatch { display:inline-block; width:24px; height:24px; flex:none; }
+.colorway-card .option-appearance { background:var(--panel); }

@@ -21,7 +21,7 @@ interface Surface {
 }
 
 /** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
-export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false, optionId?:string) {
+export function garmentViews(glb: Buffer, product: Product, color: string, textures: Map<string, Canvas>, thumbnail = false, optionId?:string, colorwayId?:string, colorwayCustomHex?:string) {
   // Каталог показывает первый складской вариант в холодном состоянии,
   // производственный снимок — выбранный вариант в полностью проявленном.
   const selected=optionId??(thumbnail?product.options?.[0]?.id:undefined);
@@ -29,13 +29,13 @@ export function garmentViews(glb: Buffer, product: Product, color: string, textu
   // внутренней поверхности/ободка был виден в карточке и ТЗ. Для прежних
   // моделей и одежды остаются исходные ортографические виды.
   if(productMode(product)==='volume'){
-    const front=renderViews(glb,product,color,textures,thumbnail,false,selected,true);
+    const front=renderViews(glb,product,color,textures,thumbnail,false,selected,true,colorwayId,colorwayCustomHex);
     if(thumbnail)return front.map(view=>view.png);
     const back=renderViews(glb,{...product,glbRotateY:((product.glbRotateY??0)+180)%360 as Product['glbRotateY']},
-      color,textures,false,false,selected,true);
+      color,textures,false,false,selected,true,colorwayId,colorwayCustomHex);
     return [...front,...back].map(view=>view.png);
   }
-  return renderViews(glb,product,color,textures,thumbnail,false,selected).map(view=>view.png);
+  return renderViews(glb,product,color,textures,thumbnail,false,selected,false,colorwayId,colorwayCustomHex).map(view=>view.png);
 }
 
 /** У названия лекала и поля side могут быть разные стороны. Выбираем вид по видимости привязанного меша. */
@@ -50,8 +50,8 @@ export function garmentSideViews(glb:Buffer, product:Product, color:string, text
   return result;
 }
 
-function renderViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>, thumbnail:boolean, trackPieces:boolean, optionId?:string, elevated=false) {
-  const visual=optionVisual(product,optionId);
+function renderViews(glb:Buffer, product:Product, color:string, textures:Map<string,Canvas>, thumbnail:boolean, trackPieces:boolean, optionId?:string, elevated=false,colorwayId?:string,colorwayCustomHex?:string) {
+  const visual=optionVisual(product,optionId,colorwayId,colorwayCustomHex);
   const studio=productMode(product)==='volume';
   const meshColors=new Map((visual?.meshColors??[]).map(entry=>[entry.meshKey,entry.color]));
   const heatKeys=new Set(visual?.heatReveal?.meshKeys??[]);

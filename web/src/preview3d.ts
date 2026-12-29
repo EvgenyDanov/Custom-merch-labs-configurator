@@ -12,7 +12,7 @@ import { isPrintPlaced } from '../../shared/prints';
 import { getSafePreview } from './printSafeZonePreview';
 import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZoneSettings';
 import { isApparel, productMode } from '../../shared/productMode';
-import { selectedOption } from '../../shared/productOptions';
+import { selectedOption, selectedColorway, optionVisual } from '../../shared/productOptions';
 import { HeatRevealMaterial, volumeTextureSize } from './volumePreview';
 import { VolumeGlitterMaterial } from './volumeGlitter';
 import { StudioLighting } from './studioLighting';
@@ -89,6 +89,8 @@ export class Preview3D {
   private garmentModel: THREE.Group | null = null;
   private color = '#ffffff';
   private optionId?:string;
+  private colorwayId?:string;
+  private colorwayCustomHex?:string;
   private optionVisualKey='';
   private heatProgress=0;
   private heatTarget=false;
@@ -103,7 +105,7 @@ export class Preview3D {
   private volumeZoneCount=1;
   private staticVariantMaterials=new Map<THREE.Mesh,{source:THREE.Mesh['material'];clone:THREE.Mesh['material']}>();
   onHeatPreviewUnavailable:()=>void=()=>{};
-  private get visualOption(){return this.product&&productMode(this.product)==='volume'?selectedOption(this.product,this.optionId)?.visual:undefined;}
+  private get visualOption(){return this.product?optionVisual(this.product,this.optionId,this.colorwayId,this.colorwayCustomHex):undefined;}
   get heatPreviewAvailable(){return this.heatShadersAvailable&&!!this.visualOption?.heatReveal;}
   get heatPreviewHot(){return this.heatTarget;}
   private layers: Layer[] = [];
@@ -676,22 +678,22 @@ export class Preview3D {
   setProduct(product: Product, keepCamera = false) {
     if(this.product?.id!==product.id){
       this.screenPalettes.clear();this.paletteKey='';this.colorHighlights=[];
-      this.optionId=undefined;this.optionVisualKey='';this.heatMotion=undefined;this.heatTarget=false;this.heatProgress=0;
+      this.optionId=undefined;this.colorwayId=undefined;this.colorwayCustomHex=undefined;this.optionVisualKey='';this.heatMotion=undefined;this.heatTarget=false;this.heatProgress=0;
     }
-    if(!selectedOption(product,this.optionId))this.optionId=product.options?.[0]?.id;
+    if(!selectedOption(product,this.optionId)){this.optionId=product.options?.[0]?.id;this.colorwayId=undefined;this.colorwayCustomHex=undefined;}
     const key = JSON.stringify([product.glbBindings ?? [], product.glbRotateY ?? 0,productMode(product)]);
     this.viewIndicator?.setGeneric(!isApparel(product));
     // Та же модель и те же привязки (правили только зоны): не перезагружаем GLB, только перерисовываем.
     if (this.garmentModel && product.glbUrl && this.glbUrl === product.glbUrl && this.bindingsKey === key) {
       this.product = product;
       this.updateTextile();
-      this.setOption(this.optionId);
+      this.setOption(this.optionId,this.colorwayId,this.colorwayCustomHex);
       this.redrawTextures();
       return;
     }
     const sameModel = !!this.garmentModel && this.glbUrl === product.glbUrl;
     this.product = product;
-    this.setOption(this.optionId);
+    this.setOption(this.optionId,this.colorwayId,this.colorwayCustomHex);
     this.clearGarmentModel();
     this.errorEl.hidden = false;
     if (!product.glbUrl) {
@@ -721,10 +723,12 @@ export class Preview3D {
   }
 
   /** Existing product options select visual overrides without reloading geometry. */
-  setOption(id?:string){
+  setOption(id?:string,colorwayId?:string,colorwayCustomHex?:string){
     const option=this.product?selectedOption(this.product,id):undefined;
     this.optionId=option?.id;
-    const key=JSON.stringify([this.optionId,this.visualOption]);
+    this.colorwayId=this.product?selectedColorway(this.product,this.optionId,colorwayId)?.id:undefined;
+    this.colorwayCustomHex=this.colorwayId?colorwayCustomHex:undefined;
+    const key=JSON.stringify([this.optionId,this.colorwayId,this.colorwayCustomHex,this.visualOption]);
     if(key!==this.optionVisualKey){
       this.optionVisualKey=key;this.heatMotion=undefined;this.heatTarget=false;this.heatProgress=0;
     }

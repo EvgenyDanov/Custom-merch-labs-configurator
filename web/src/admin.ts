@@ -1,6 +1,6 @@
 import type { MultiOrderItemSummary, Order, OrderStatus, Piece, Pricing, Product, TelegramSettings } from '../../shared/types';
 import './multiOrderAdmin.css';
-import { sewingLabel, optionVisualProblems } from '../../shared/productOptions';
+import { sewingLabel, optionVisualProblems, optionVisual } from '../../shared/productOptions';
 import { bundledPrintSubtotal } from '../../shared/multiOrder';
 import { MAX_MESH_LABEL_LENGTH, meshDisplayName, normalizedMeshLabel } from '../../shared/meshDisplayName';
 import { DTF_NAME } from '../../shared/dtf';
@@ -382,12 +382,12 @@ function productEditor(main: HTMLElement, ed: AdminProduct, pricing: Pricing, in
     ));
 
   // --- размеры ---
-  const {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode,refreshMeshes} = productGrid(ed,(option,hot)=>{
+  const {sizesBox,ratesBox,validateGrid,refreshGrid,refreshMode,refreshMeshes} = productGrid(ed,(option,hot,colorwayId)=>{
     if(!preview){toast('Сначала загрузите модель и настройте зоны нанесения.',true);return;}
     const problem=optionVisualProblems({...ed,options:[option]})[0];
     if(problem){toast(problem,true);return;}
-    preview.setOption(option.id);
-    preview.setColor(option.visual?.fixedColor??option.colors[0]?.hex??'#ffffff');
+    preview.setOption(option.id,colorwayId);
+    preview.setColor(optionVisual(ed,option.id,colorwayId)?.fixedColor??option.colors[0]?.hex??'#ffffff');
     preview.setHeatPreview(hot);
     view3d.scrollIntoView({block:'center',behavior:'smooth'});
   });

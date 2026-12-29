@@ -20,7 +20,7 @@ export function matchesCatalogQuery(haystack:string,query:string):boolean {
 }
 
 export function variantCatalogText(option:ProductOption):string {
-  return catalogSearchText([option.name,...option.properties.flatMap(p=>[p.name,p.value]),...option.colors.flatMap(c=>[c.name,c.hex])]);
+  return catalogSearchText([option.name,...option.properties.flatMap(p=>[p.name,p.value]),...option.colors.flatMap(c=>[c.name,c.hex]),...(option.colorways??[]).map(c=>c.name)]);
 }
 
 export function productCatalogText(product:Product):string {

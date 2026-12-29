@@ -105,9 +105,10 @@ function productCard(product:Product,selected:boolean,choose:()=>void) {
 function variantCard(product:Product,option:ProductOption,quantity:number,selected:boolean,choose:()=>void) {
   const visual=productMode(product)==='volume'?option.visual:undefined;
   const display=optionMenuColor(product,option.id);
-  const valid=display?[display]:option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
+  const grouped=productMode(product)==='volume'&&!!option.colorways?.length;
+  const valid=grouped?option.colorways!.map(c=>({...optionMenuColor(product,option.id,c.id),hex:optionMenuColor(product,option.id,c.id)?.hex??c.visual.fixedColor??'#ffffff',name:c.name})):display?[display]:option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
   const swatches=valid.slice(0,8).map(c=>h('span',{class:'catalog-option-swatch',style:{backgroundColor:c.hex},title:c.name+' · '+c.hex,'aria-hidden':'true'}));
-  const colors=h('span',{class:'catalog-option-colors',role:'img','aria-label':display?'Цвет варианта: '+display.name+' · '+display.hex:valid.length?'Складские цвета: '+valid.map(c=>c.name).join(', '):'Складские цвета не указаны'},
+  const colors=h('span',{class:'catalog-option-colors',role:'img','aria-label':grouped?'Цветовые исполнения: '+valid.map(c=>c.name).join(', '):display?'Цвет варианта: '+display.name+' · '+display.hex:valid.length?'Складские цвета: '+valid.map(c=>c.name).join(', '):'Складские цвета не указаны'},
     ...swatches,valid.length>8?h('span',{class:'catalog-option-more-color'},'+'+(valid.length-8)):null,
     !valid.length?h('span',{class:'catalog-card-info'},'Цвета по запросу'):null);
   return h('button',{type:'button',class:'catalog-card catalog-variant-card','aria-pressed':String(selected),
@@ -116,7 +117,9 @@ function variantCard(product:Product,option:ProductOption,quantity:number,select
     option.properties.length ? h('span',{class:'catalog-properties'},...option.properties.map(prop=>
       h('span',{class:'catalog-property'},h('span',{},prop.name),h('strong',{},prop.value)))) : null,
     colors,
-    visual?.heatReveal?h('span',{class:'catalog-card-info'},'♨ Проявляется при нагреве'):null,
+    grouped?h('span',{class:'catalog-card-info catalog-colorway-names'},valid.map(c=>c.name).join(', ')):null,
+    (visual?.heatReveal||grouped&&option.colorways?.some(c=>c.visual.heatReveal))?h('span',{class:'catalog-card-info'},'♨ Проявляется при нагреве'):null,
+    (visual?.glitter||grouped&&option.colorways?.some(c=>c.visual.glitter))?h('span',{class:'catalog-card-info'},'✧ Глиттер'):null,
     cardPrice(catalogVariantPrice(product,option.id,quantity),false,false,quotePriceIncludesPrint(product)));
 }
 

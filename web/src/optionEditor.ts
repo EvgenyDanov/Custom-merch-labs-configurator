@@ -1,11 +1,11 @@
-import type { Product, ProductOption } from '../../shared/types';
+import type { Product, ProductOption, ProductOptionVisual } from '../../shared/types';
 import { emptyRates, garmentRangeLabels, DEFAULT_GARMENT_TIER_STARTS, MAX_GARMENT_QTY, MAX_GARMENT_TIERS, validGarmentTierStarts, optionProblem, optionVisualProblems, validMinimum, validRow, optionMenuColor } from '../../shared/productOptions';
 import { meshDisplayName } from '../../shared/meshDisplayName';
 import { isDarkColor } from '../../shared/colors';
 import { isApparel, productMode, sizeMode, quotePriceIncludesPrint } from '../../shared/productMode';
 import { ApiError, h, uuid } from './api';
 
-export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:boolean)=>void) {
+export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:boolean,colorwayId?:string)=>void) {
   const box=h('section',{class:'card option-editor'});
   const options=ed.options ??= [];
   const starts=[...(ed.garmentTierStarts??DEFAULT_GARMENT_TIER_STARTS)];
@@ -93,31 +93,32 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       label(isApparel(ed)?'Минимальный тираж пошива, шт.':'Минимальный тираж под заказ, шт.',minimum));
   }
   /** No special product category: these controls work on named meshes of any volume GLB. */
-  function appearance(o:ProductOption,stockPanel:HTMLElement) {
-    const details=h('details',{class:'option-appearance',open:!!o.visual});
+  function appearance(o:ProductOption,stockPanel:HTMLElement,scheme?:NonNullable<ProductOption['colorways']>[number],onChange?:()=>void) {
+    const owner=scheme??o;
+    const details=h('details',{class:'option-appearance',open:!!owner.visual&&!scheme});
     const body=h('div',{class:'option-fields'});
     const bindings=()=>ed.glbBindings??[];
     const validColorMeshes=()=>bindings().filter(b=>b.role==='fabric'||b.role==='static').map(b=>b.mesh);
     const validHeatMeshes=()=>bindings().filter(b=>b.role==='print'||b.role==='fabric'||b.role==='static').map(b=>b.mesh);
     const isPrintMesh=(key:string)=>bindings().some(b=>b.mesh===key&&b.role==='print');
-    const hasGlitterPrint=()=>o.visual?.glitter?.meshKeys.some(isPrintMesh)===true;
+    const hasGlitterPrint=()=>owner.visual?.glitter?.meshKeys.some(isPrintMesh)===true;
     const syncGlitterPrintColor=()=>{
-      const v=o.visual;
+      const v=owner.visual;
       if(v?.glitter&&hasGlitterPrint()){
         v.fixedColor=v.glitter.color;
         if(v.heatReveal)v.heatReveal.hotColor=v.glitter.color;
       }
     };
-    const ensure=()=>o.visual??={};
+    const ensure=()=>owner.visual??={};
     const clean=()=>{
-      const v=o.visual;
+      const v=owner.visual;
       if(v?.menuColorMeshKey&&!v.meshColors?.some(c=>c.meshKey===v.menuColorMeshKey)&&!v.glitter?.meshKeys.includes(v.menuColorMeshKey))delete v.menuColorMeshKey;
       if(v?.meshColors?.length===0)delete v.meshColors;
-      if(v&&!v.fixedColor&&!v.heatReveal&&!v.glitter&&!v.meshColors?.length)delete o.visual;
+      if(!scheme&&v&&!v.fixedColor&&!v.heatReveal&&!v.glitter&&!v.meshColors?.length)delete o.visual;
     };
     function redraw(){
-      const v=o.visual;
-      stockPanel.classList.toggle('hidden',productMode(ed)==='volume'&&!!v?.fixedColor);
+      const v=owner.visual;
+      if(!scheme)stockPanel.classList.toggle('hidden',productMode(ed)==='volume'&&!!v?.fixedColor);
       if(productMode(ed)!=='volume'){
         body.replaceChildren(h('div',{class:'warn small-t'},'Настройки внешнего вида доступны только для объёмных изделий.'),
           h('button',{class:'small danger',type:'button',onclick:()=>{delete o.visual;render();}},'Удалить настройки внешнего вида'));
@@ -126,7 +127,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       const fixed=h('input',{type:'checkbox',checked:!!v?.fixedColor,disabled:!!v?.heatReveal||hasGlitterPrint(),'aria-label':'Фиксированный цвет варианта'});
       fixed.onchange=()=>{
         if(fixed.checked)ensure().fixedColor=o.colors[0]?.hex??'#ffffff';
-        else if(o.visual)delete o.visual.fixedColor;
+        else if(owner.visual)delete owner.visual.fixedColor;
         clean();redraw();
       };
       const fixedPicker=h('input',{type:'color',value:v?.fixedColor??'#ffffff','aria-label':'Цвет корпуса варианта'});
@@ -160,13 +161,13 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
           const next=ensure();
           next.fixedColor??='#ffffff';
           next.heatReveal={meshKeys:heatPrintMeshes().slice(0,100),coldColor:'#1a1a1a',hotColor:next.fixedColor};
-        }else if(o.visual)delete o.visual.heatReveal;
+        }else if(owner.visual)delete owner.visual.heatReveal;
         clean();redraw();
       };
       const effect=v?.heatReveal;
       const preview=showOption&&ed.glbUrl?h('div',{class:'row'},
-        h('button',{class:'small',type:'button',onclick:()=>showOption(o,false)},effect?'Показать холодное покрытие':'Показать на 3D'),
-        effect?h('button',{class:'small',type:'button',onclick:()=>showOption(o,true)},'Прогреть'):null):null;
+        h('button',{class:'small',type:'button',onclick:()=>showOption(o,false,scheme?.id)},effect?'Показать холодное покрытие':'Показать на 3D'),
+        effect?h('button',{class:'small',type:'button',onclick:()=>showOption(o,true,scheme?.id)},'Прогреть'):null):null;
       const heatFields=effect?(()=>{
         const cooler=h('input',{type:'color',value:effect.coldColor,'aria-label':'Цвет холодного покрытия'});
         cooler.oninput=()=>{effect.coldColor=cooler.value;refreshMenuPreview();};
@@ -197,7 +198,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
           const next=ensure();
           next.glitter={meshKeys:(preferred.length?preferred:[eligible[0]]).slice(0,100),color:next.fixedColor??o.colors[0]?.hex??'#ffffff'};
           syncGlitterPrintColor();
-        }else if(o.visual)delete o.visual.glitter;
+        }else if(owner.visual)delete owner.visual.glitter;
         clean();redraw();
       };
       let glitterPicker:HTMLInputElement|undefined;
@@ -237,18 +238,19 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
         ...menuMeshes.map(key=>h('option',{value:key,selected:key===v?.menuColorMeshKey},meshDisplayName(ed,key))));
       const menuSwatch=h('span',{class:'sw option-menu-preview','aria-hidden':'true',style:{display:'inline-block',width:'26px',height:'26px',flexShrink:'0'}});
       function refreshMenuPreview(){
-        const color=optionMenuColor(ed,o.id);
+        const color=optionMenuColor(ed,o.id,scheme?.id);
         menuSwatch.style.backgroundColor=color?.hex??o.colors[0]?.hex??'#ffffff';
         menuSwatch.title=color?.hex??'Цвет корпуса';
+        onChange?.();
       }
       menuSelect.onchange=()=>{
         if(menuSelect.value)ensure().menuColorMeshKey=menuSelect.value;
-        else if(o.visual)delete o.visual.menuColorMeshKey;
+        else if(owner.visual)delete owner.visual.menuColorMeshKey;
         clean();refreshMenuPreview();
       };
       refreshMenuPreview();
       body.replaceChildren(
-        h('label',{class:'row'},fixed,'Фиксированный цвет корпуса (только этот складской цвет)'),
+        ...(!scheme?[h('label',{class:'row'},fixed,'Фиксированный цвет корпуса (только этот складской цвет)')]:[]),
         ...(v?.fixedColor?[label(effect?'Цвет корпуса после прогрева':'Цвет корпуса',fixedPicker)]:[]),
         h('div',{class:'small-t muted'},'Цвета отдельных непечатных мешей, например внутренней части и ручки.'),
         ...rows,add,
@@ -263,6 +265,120 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
     details.append(h('summary',{},'Внешний вид 3D'),body);
     redraw();
     return details;
+  }
+  /** One price group, several independently configured physical colorways. */
+  function colorways(o:ProductOption,stockPanel:HTMLElement) {
+    const wrap=h('div',{class:'option-fields option-colorways'});
+    const eligible=()=> {
+      const schemes=o.colorways??[];
+      return (ed.glbBindings??[]).filter(b=>(b.role==='fabric'||b.role==='static')&&schemes.every(c=>!c.visual.heatReveal?.meshKeys.includes(b.mesh)&&!c.visual.glitter?.meshKeys.includes(b.mesh)));
+    };
+    const newVisual=():ProductOptionVisual=>({fixedColor:o.colors[0]?.hex??'#ffffff'});
+    const existingVisual=():ProductOptionVisual=>{
+      const visual=structuredClone(o.visual??newVisual());
+      visual.fixedColor??=o.colors[0]?.hex??'#ffffff';
+      return visual;
+    };
+    const open=new Set<string>(o.colorways?.length===1?[o.colorways[0].id]:[]);
+    function redraw(){
+      wrap.replaceChildren();
+      const schemes=o.colorways;
+      if(!schemes?.length){
+        wrap.append(h('div',{class:'small-t muted'},'Все цвета с одной ценой можно объединить в этот вариант, сохранив отдельный внешний вид каждого цвета.'),
+          h('button',{class:'small',type:'button',onclick:()=>{
+            const visual=existingVisual(), first={id:uuid(),name:o.name||o.colors.find(c=>c.hex.toLowerCase()===visual.fixedColor?.toLowerCase())?.name||'Основной цвет',visual};
+            o.colorways=[first];o.colorwaySettings={locked:true};delete o.visual;
+            open.add(first.id);render();
+          }},'＋ Добавить цветовые исполнения'));
+        return;
+      }
+      stockPanel.classList.add('hidden');
+      const settings=o.colorwaySettings??={locked:true};
+      const targetsBox=h('div',{class:'option-fields'});
+      function drawTargets(){
+        const targets=settings.customTargets;
+        const possible=eligible();
+        const allGlitter=schemes!.every(c=>!!c.visual.glitter);
+        const minimum=h('input',{type:'number',min:1,max:100000,step:1,value:o.sewingMinimum??'',placeholder:'Не задан','aria-label':'Минимальный тираж под заказ'});
+        minimum.oninput=()=>o.sewingMinimum=minimum.value===''&&!minimum.validity.badInput?undefined:minimum.valueAsNumber;
+        targetsBox.replaceChildren();
+        if(settings.locked)return;
+        // Invalid stored targets remain visible as warnings until explicitly deselected.
+        const list=[...new Set([...possible.map(b=>b.mesh),...(targets?.meshKeys??[])])];
+        const targetChange=(update:(t:NonNullable<typeof settings.customTargets>)=>void)=>{
+          const t=settings.customTargets??={};
+          update(t);drawTargets();
+        };
+        const targetCheck=(title:string,checked:boolean,allowed:boolean,update:()=>void)=>{
+          const input=h('input',{type:'checkbox',checked,disabled:!allowed&&!checked,'aria-label':title});
+          input.onchange=update;
+          return h('label',{class:'row small-t'},input,title+(!allowed&&checked?' (недоступно — снимите)':''));
+        };
+        targetsBox.append(h('div',{class:'small-t muted'},'Выберите детали, которые меняют цвет вместе при выборе своего оттенка. Остальные части сохраняют цвет выбранного исполнения.'),
+          targetCheck('Корпус / печатная область',!!targets?.body,true,()=>targetChange(t=>{if(t.body)delete t.body;else t.body=true;})),
+          ...list.map(key=>targetCheck(meshDisplayName(ed,key),!!targets?.meshKeys?.includes(key),possible.some(b=>b.mesh===key),()=>targetChange(t=>{
+            const keys=t.meshKeys??[];t.meshKeys=keys.includes(key)?keys.filter(k=>k!==key):[...keys,key];
+            if(!t.meshKeys.length)delete t.meshKeys;
+          }))),
+          label('Минимальный тираж своего цвета, шт.',minimum),
+          targetCheck('Цвет глиттера',!!targets?.glitter,allGlitter,()=>targetChange(t=>{if(t.glitter)delete t.glitter;else t.glitter=true;})),
+          ...(!allGlitter?[h('div',{class:'muted small-t'},'Цвет блёсток доступен для изменения, когда глиттер задан во всех исполнениях.')]:[]),
+          ...(!targets?.body&&!targets?.glitter&&!targets?.meshKeys?.length?[h('div',{class:'warn small-t'},'Выберите хотя бы одну деталь для произвольного цвета.')]:[]));
+      }
+      const lock=h('input',{type:'checkbox',checked:settings.locked,'aria-label':'Только заданные цвета'});
+      lock.onchange=()=>{
+        settings.locked=lock.checked;
+        if(settings.locked)delete settings.customTargets;
+        else settings.customTargets={body:true};
+        drawTargets();
+      };
+      wrap.append(h('strong',{},'Цветовые исполнения'),
+        h('div',{class:'muted small-t'},'Цена и свойства общие. Клиент выбирает одно из этих исполнений в разделе «Цвет изделия». Первое исполнение используется по умолчанию.'),
+        h('label',{class:'row'},lock,'Только заданные цвета'),targetsBox);
+      drawTargets();
+      for(const [index,c] of schemes.entries()){
+        const swatch=h('span',{class:'sw option-menu-preview colorway-swatch','aria-hidden':'true'});
+        const title=h('strong',{class:'grow'},c.name||'Новый цвет');
+        const badge=h('span',{class:'muted small-t'});
+        const change=()=>{
+          const shown=optionMenuColor(ed,o.id,c.id);
+          swatch.style.backgroundColor=shown?.hex??c.visual.fixedColor??'#ffffff';
+          swatch.title=shown?.hex??'Цвет корпуса';
+          title.textContent=c.name||'Новый цвет';
+          badge.textContent=[c.visual.heatReveal?'Хамелеон':'',c.visual.glitter?'Глиттер':''].filter(Boolean).join(' · ');
+          drawTargets();
+        };
+        const details=h('details',{class:'option-appearance colorway-card',open:open.has(c.id)});
+        details.ontoggle=()=>{if(details.open)open.add(c.id);else open.delete(c.id);};
+        const name=text(c.name,'Название цвета',80,v=>{c.name=v;change();});
+        details.append(h('summary',{},h('span',{class:'colorway-summary'},swatch,title,badge,index===0?h('span',{class:'muted small-t'},'По умолчанию'):null)),
+          h('div',{class:'option-fields'},label('Название цвета',name),
+            h('div',{class:'row'},
+              h('button',{class:'small',type:'button',disabled:schemes.length>=40,onclick:()=>{
+                const copy={id:uuid(),name:'',visual:structuredClone(c.visual)};
+                schemes.splice(index+1,0,copy);open.add(copy.id);redraw();
+              }},'Дублировать цвет'),
+              h('button',{class:'small',type:'button',disabled:index===0,onclick:()=>{
+                schemes.splice(index,1);schemes.unshift(c);redraw();
+              }},'Сделать основным'),
+              h('button',{class:'small danger',type:'button',disabled:schemes.length===1,onclick:()=>{
+                if(!confirm('Удалить цвет «'+c.name+'»?'))return;
+                schemes.splice(index,1);open.delete(c.id);redraw();
+              }},'Удалить цвет')),
+            appearance(o,stockPanel,c,change)));
+        change();wrap.append(details);
+      }
+      wrap.append(h('button',{class:'small',type:'button',disabled:schemes.length>=40,onclick:()=>{
+        const c={id:uuid(),name:'',visual:structuredClone(schemes[0]?.visual??newVisual())};
+        schemes.push(c);open.add(c.id);redraw();
+      }},'＋ Добавить цвет'),
+      ...(schemes.length===1?[h('button',{class:'small',type:'button',onclick:()=>{
+        if(!confirm('Вернуться к одному фиксированному внешнему виду?'))return;
+        o.visual=structuredClone(schemes[0].visual);
+        delete o.colorways;delete o.colorwaySettings;render();
+      }},'Вернуться к одному цвету')]:[]));
+    }
+    redraw();return wrap;
   }
   function card(o:ProductOption,index:number) {
     const props=h('div',{class:'option-fields'});
@@ -281,6 +397,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
         h('button',{class:'small',disabled:options.length>=50,onclick:()=>{
           const copy=structuredClone(o);
           copy.id=uuid();copy.name='';copy.rates=emptyRates(starts);
+          if(copy.colorways)copy.colorways=copy.colorways.map(c=>({...c,id:uuid()}));
           options.splice(index+1,0,copy);render(copy);
         }},'Дублировать'),
         h('button',{class:'small danger',onclick:()=>{
@@ -289,7 +406,13 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
         }},'Удалить вариант')),
       label('Название варианта',text(o.name,'Название варианта',80,v=>o.name=v)),
       props,ratesTable(o.rates),stockPanel,
-      ...(productMode(ed)==='volume'||o.visual?[appearance(o,stockPanel)]:[]));
+      ...(!o.colorways?.length&&(productMode(ed)==='volume'||o.visual)?[appearance(o,stockPanel)]:[]),
+      ...(productMode(ed)==='volume'?[colorways(o,stockPanel)]:o.colorways?.length?[h('div',{class:'option-appearance option-fields'},
+        h('div',{class:'warn small-t'},'Цветовые исполнения доступны только для объёмных изделий. Верните режим объёмного изделия либо удалите исполнения.'),
+        h('button',{class:'small danger',type:'button',onclick:()=>{
+          if(!confirm('Удалить все цветовые исполнения варианта?'))return;
+          delete o.colorways;delete o.colorwaySettings;render();
+        }},'Удалить цветовые исполнения'))]:[]));
   }
   function render(focus?:ProductOption) {
     const included=quotePriceIncludesPrint(ed);

@@ -1,3 +1,4 @@
+import { optionVisuals } from '../../shared/productOptions';
 import fs from 'node:fs';
 import { glbMeshKeys } from '../../shared/glbBinding';
 import type { Product } from '../../shared/types';
@@ -108,7 +109,8 @@ function validateGenericGeometry(buffer:Buffer, product:Product):string[] {
     }
     const issues:string[]=[];
     const visualKeys=new Set((product.options??[]).flatMap(o=>[
-      ...(o.visual?.meshColors??[]).map(c=>c.meshKey),...(o.visual?.heatReveal?.meshKeys??[]),...(o.visual?.glitter?.meshKeys??[])
+      ...optionVisuals(o).flatMap(v=>[...(v.meshColors??[]).map(c=>c.meshKey),...(v.heatReveal?.meshKeys??[]),...(v.glitter?.meshKeys??[])]),
+      ...(o.colorwaySettings?.customTargets?.meshKeys??[])
     ]));
     for(const key of visualKeys)if(!reachable.has(keys.indexOf(key)))
       issues.push(`Меш варианта «${key}» отсутствует в основной сцене GLB.`);

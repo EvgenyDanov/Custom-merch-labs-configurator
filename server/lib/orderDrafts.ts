@@ -119,6 +119,13 @@ export class OrderDrafts {
         if(partialCopy&&source&&!Object.hasOwn(item.project,'supplierColor')&&
           ((Object.hasOwn(item.project,'color')&&state.color!==source.color)||(Object.hasOwn(item.project,'optionId')&&state.optionId!==source.optionId)))
           delete state.supplierColor;
+        // An inherited design keeps its selected stock scheme and custom tint
+        // only while the same product option/scheme is still selected.
+        if(partialCopy&&source&&Object.hasOwn(item.project,'optionId')&&state.optionId!==source.optionId){
+          if(!Object.hasOwn(item.project,'colorwayId'))delete state.colorwayId;
+          if(!Object.hasOwn(item.project,'colorwayCustomHex'))delete state.colorwayCustomHex;
+        }else if(partialCopy&&source&&Object.hasOwn(item.project,'colorwayId')&&state.colorwayId!==source.colorwayId&&
+          !Object.hasOwn(item.project,'colorwayCustomHex'))delete state.colorwayCustomHex;
         if(!Array.isArray(state.layers))state.layers=[];
         if(source)state.layers=(state.layers as unknown[]).map((layer,i)=>{
           const oldLayer=source?.layers[i];
