@@ -15,7 +15,9 @@ import {screenSourceInks,screenRgbToLab,screenDeltaE2000,type ScreenAnalysis,typ
 import {renderScreenProxy} from '../server/lib/export';
 import {createV4RegisteredPrimary} from '../shared/screenV4HighRes';
 import {DEFAULT_PRICING} from '../server/lib/defaultPricing';
-import {SCREEN_NAME} from '../shared/screenSettings';
+import {SCREEN_NAME,defaultScreenSettings} from '../shared/screenSettings';
+import {planScreenGroups} from '../shared/screenPricing';
+import type {Geometry,NativeFixture} from './check-screen-literal-native-holdout.mts';
 import {layerExtent} from '../shared/prints';
 import type {Layer,Product,Project} from '../shared/types';
 import type {ScreenGroupPlan} from '../shared/screenPricing';
@@ -23,16 +25,17 @@ import type {ScreenJob,ScreenJobResult} from '../server/lib/screenQuote';
 const arg=new Map(process.argv.slice(2).map(s=>{const [key,...v]=s.split('=');return [key,v.join('=')||'1']}));
 const manifestFile=arg.get('--manifest'),out=arg.get('--out'),realFile=arg.get('--real'),subset=arg.get('--cases')?.split(',')??[];
 const selectedSamples=new Set(arg.get('--samples')?.split(',')??[]),want=(sample:string)=>!selectedSamples.size||selectedSamples.has(sample);
-const tonalQuality=arg.get('--fixture-set')==='tonal-quality';
-if(arg.has('--fixture-set')&&!tonalQuality)throw Error('Unknown fixed fixture set');
-const fixtures=tonalQuality?(await import('./check-screen-tonal-quality-holdout.mts')).fixtures:originalFixtures;
-const fixtureFile=tonalQuality?'./check-screen-tonal-quality-holdout.mts':'./check-screen-designer-engine-fixtures.mts';
-const fixtureSha256=sha(fs.readFileSync(new URL(fixtureFile,import.meta.url))),entries=Array.from(fixtures(),truthEntry),frozen={version:1,fixtureSha256,corpusSha256:sha(JSON.stringify(entries)),entries};
+const tonalQuality=arg.get('--fixture-set')==='tonal-quality',literalNative=arg.get('--fixture-set')==='literal-native';
+if(arg.has('--fixture-set')&&!tonalQuality&&!literalNative)throw Error('Unknown fixed fixture set');
+const literalModule=literalNative?await import('./check-screen-literal-native-holdout.mts'):undefined;
+const fixtures:()=>Generator<Fixture>=literalModule?.fixtures??(tonalQuality?(await import('./check-screen-tonal-quality-holdout.mts')).fixtures:originalFixtures);
+const fixtureFile=literalNative?'./check-screen-literal-native-holdout.mts':tonalQuality?'./check-screen-tonal-quality-holdout.mts':'./check-screen-designer-engine-fixtures.mts';
+const fixtureSha256=sha(fs.readFileSync(new URL(fixtureFile,import.meta.url))),entries=Array.from(fixtures(),f=>literalModule?literalModule.nativeTruthEntry(f as NativeFixture):truthEntry(f)),frozen={version:1,fixtureSha256,corpusSha256:sha(JSON.stringify(entries)),entries};
 if(!manifestFile||!out)throw Error('Use --manifest=frozen.json --out=result.json [--real=private-manifest.json] [--caps] [--real-only] [--cases=id,...]');
 if(JSON.stringify(JSON.parse(fs.readFileSync(manifestFile,'utf8')))!==JSON.stringify(frozen))throw Error('Frozen data changed');
 const engineFiles=['../shared/screenAnalysis.ts','../shared/screenAnalysisV2.ts','../shared/screenV2Regions.ts','../shared/screenV2Reconstruction.ts','../shared/screenV2Reduction.ts','../shared/screenV2Suitability.ts','../shared/screenTonalContext.ts','../shared/screenPhotoSuitability.ts','../server/lib/screenWorker.ts','../server/lib/screenProxyInference.ts'];
 const engineManifest=engineFiles.map(p=>({file:p,sha:sha(fs.readFileSync(new URL(p,import.meta.url)))})),engineManifestSha=sha(JSON.stringify(engineManifest));
-const optionalEngineFiles=['../shared/screenTonalQuality.ts','../shared/screenTonalRoleCurves.ts','../server/lib/screenV4NativeGroup.ts','../shared/screenV4AlphaFamily.ts','../shared/screenV4AlphaComposite.ts'];
+const optionalEngineFiles=['../shared/screenEvidence.ts','../shared/screenTonalQuality.ts','../shared/screenTonalRoleCurves.ts','../server/lib/screenV4NativeGroup.ts','../server/lib/screenV5StraightGroup.ts','../shared/screenV4AlphaFamily.ts','../shared/screenV4AlphaComposite.ts'];
 const supplementalEngineManifest=optionalEngineFiles.filter(p=>fs.existsSync(new URL(p,import.meta.url))).map(p=>({file:p,sha:sha(fs.readFileSync(new URL(p,import.meta.url)))}));
 const book:ScreenInkSample[]=[];for(const r of [0,64,128,192,255])for(const g of [0,64,128,192,255])for(const b of [0,64,128,192,255])book.push({name:'Diagnostic RGB '+hex([r,g,b]),hex:hex([r,g,b])});
 type Pix={rgba:Uint8ClampedArray;width:number;height:number};
@@ -48,7 +51,7 @@ function assess(f:Fixture,a:ScreenAnalysis|null,cap:number){
  const ordinary=f.expect==='ordinary',countCorrect=ordinary&&s.count===n,modelCorrect=countCorrect&&roles&&source.total===source.matched&&s.colors.length===source.total&&s.confirmed;
  const autoCorrect=modelCorrect&&n!==null&&n<=cap&&s.status==='ok',overCapCorrect=modelCorrect&&n!==null&&n>cap&&s.status==='manual'&&s.codes.includes('form-limit');
  // Manual but numeric incorrect physical forms are unsafe separately.
- const indeterminate=tonalQuality&&(f.category==='ambiguous-mono-light'||f.category==='known-monochrome-render');
+ const indeterminate=tonalQuality&&(f.category==='ambiguous-mono-light'||f.category==='known-monochrome-render')||literalNative&&!!(f as NativeFixture).indeterminate;
  const unsafeAuto=!indeterminate&&(ordinary?s.status==='ok'&&!autoCorrect:f.expect==='review'?s.status==='ok':s.status==='ok');
  const unsafeConfirmed=!indeterminate&&(ordinary?s.confirmed&&!modelCorrect:f.expect==='review'&&f.id!=='opaque-cloth-match'?s.confirmed:false);
  const reviewSafe=f.expect==='review'&&!indeterminate&&s.status==='manual'&&!unsafeAuto&&!unsafeConfirmed,emptyCorrect=f.expect==='empty'&&s.status==='empty';
@@ -66,12 +69,13 @@ async function runWorker(input:ScreenJob):Promise<ScreenJobResult|null>{
  const w=worker;
  return new Promise(resolve=>{let done=false;const finish=(r:ScreenJobResult|null,broken=false)=>{if(done)return;done=true;clearTimeout(t);w.off('message',on);w.off('error',err);w.off('exit',err);if(broken){worker=undefined;void w.terminate();}resolve(r);},on=(r:ScreenJobResult|null)=>finish(r,!r),err=()=>finish(null,true),t=setTimeout(err,6000);w.once('message',on);w.once('error',err);w.once('exit',err);w.postMessage(input);});
 }
-function group(file:string,w:number,h:number,fabric:string,technology:Fixture['technology']){
+function group(file:string,w:number,h:number,fabric:string,technology:Fixture['technology'],geometry?:Geometry){
  const piece={id:'front',name:'Перед',glbKey:'front',side:'front' as const,width:400,height:400,centerlineX:200,necklineY:0,contour:[[0,0],[400,0],[400,400],[0,400]] as [number,number][]};
  const product:Product={id:'p',name:'Designer engine check',status:'published',version:1,patternId:'pat',baseSize:'M',pieces:[piece],colors:[{name:'Cloth',hex:fabric,dark:fabric!=='#ffffff'}],sizes:[{name:'M',widthCm:40,lengthCm:40,scale:1}],techniques:[SCREEN_NAME],fabric:DEFAULT_PRICING.fabrics[0].name,createdAt:'2026-01-01',updatedAt:'2026-01-01'};
- const scale=300/Math.max(w,h),l:Layer={id:'img',pieceId:'front',type:'image',file,cx:200,cy:200,width:scale*w,height:scale*h,rotation:0,visible:true,srcWidthPx:w,srcHeightPx:h};
- const project:Project={id:'o',productId:'p',productVersion:1,color:fabric,size:'M',technique:SCREEN_NAME,quantity:55,safeMarginMm:5,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers:[l]};
+ const scale=(geometry?.maxSideMm??300)/Math.max(w,h),l:Layer={id:'img',pieceId:'front',type:'image',file,cx:geometry?.cx??200,cy:geometry?.cy??200,width:scale*w,height:scale*h,rotation:geometry?.rotation??0,visible:true,srcWidthPx:w,srcHeightPx:h};
+ const project:Project={id:'o',productId:'p',productVersion:1,color:fabric,size:'M',technique:SCREEN_NAME,quantity:55,safeMarginMm:geometry?.margin??5,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers:[l]};
  const plan:ScreenGroupPlan={size:'M',pieceId:'front',label:'Перед',layerIndices:[0],layerIds:['img'],...layerExtent(l),format:'А3',widthMm:l.width,heightMm:l.height,quantity:55,technology,effects:[],members:[]};
+ if(geometry){product.screenPrinting={enabled:true,hoodie:false};l.application={technique:'screen',technology,effects:[]};const settings=defaultScreenSettings();settings.enabled=true;const planning=planScreenGroups(product,project,settings);if(planning.groups.length!==1)throw Error('Native fixture did not produce exactly one canonical group '+JSON.stringify(planning.problems));return {product,project,plan:planning.groups[0]};}
  return {product,project,plan};
 }
 const opts=(fabricHex:string,technology:Fixture['technology'],maxForms:number):ScreenAnalysisOptions=>({fabricHex,technology,maxForms,book});
@@ -88,8 +92,8 @@ function tonalQualityProbe(sample:string,p:Pix,o:ScreenAnalysisOptions){
  const roleCurves=arg.has('--tonal-role-curves')&&q?.status==='quality-preferred'&&o.technology==='plastisol'?buildScreenTonalRoleDiagnostic(p.rgba,p.width,p.height,{quality:q,fabricHex:o.fabricHex,controls:{recipe:o.fabricHex.toLowerCase()==='#ffffff'?'light-neutral':'dark-neutral'}}):undefined;
  return {status:q?.status??'not-evaluated',phenotype:q?.phenotype,reason:q?undefined:'not-eligible',elapsedMs,mutated:digest!==sha(p.rgba),analysis:{status:r.status,count:r.count,confirmed:r.confirmed,decision:d.decision},evidence:q?.evidence,current:recipe(q?.current),preferred:recipe(q?.preferred),scenarioCount:q?.scenarioCount,robustGain:q?.robustGain,physicalInkCountCertified:q?.physicalInkCountCertified??false,roleCurves};
 }
-async function groupSamples(file:string,w:number,h:number,fabric:string,technology:Fixture['technology']){
- const g=group(file,w,h,fabric,technology),list:[string,Pix][]=[];
+async function groupSamples(file:string,w:number,h:number,fabric:string,technology:Fixture['technology'],geometry?:Geometry){
+ const g=group(file,w,h,fabric,technology,geometry),list:[string,Pix][]=[];
  if(want('actual512'))list.push(['actual512',await renderScreenProxy(g.product,g.project,g.plan,tmp,undefined,512,{imageSmoothingEnabled:true})]);
  if(want('nearest512'))list.push(['nearest512',await renderScreenProxy(g.product,g.project,g.plan,tmp,undefined,512,{imageSmoothingEnabled:false})]);
  if(want('actual1024')||want('registered512')){const c=await renderScreenProxy(g.product,g.project,g.plan,tmp,undefined,1024,{imageSmoothingEnabled:true});
@@ -97,14 +101,17 @@ async function groupSamples(file:string,w:number,h:number,fabric:string,technolo
  return {g,list};
 }
 async function synthetic(f:Fixture,n:number){
- const file='bb171717-3210-1234-3210-'+String(n).padStart(12,'0')+'.png',canvas=createCanvas(f.w,f.h),ctx=canvas.getContext('2d'),im=ctx.createImageData(f.w,f.h);im.data.set(f.rgba);ctx.putImageData(im,0,0);
- const bytes=canvas.toBuffer('image/png'),before=sha(bytes);fs.writeFileSync(path.join(tmp,file),bytes);
- const {g,list}=await groupSamples(file,f.w,f.h,f.fabric,f.technology);if(want('native-authored'))list.push(['native-authored',{rgba:f.rgba,width:f.w,height:f.h}]);
+ const native=literalNative?f as NativeFixture:undefined,jpeg=native?.encoding==='jpeg';
+ const file='bb171717-3210-1234-3210-'+String(n).padStart(12,'0')+(jpeg?'.jpg':'.png'),canvas=createCanvas(f.w,f.h),ctx=canvas.getContext('2d'),im=ctx.createImageData(f.w,f.h);im.data.set(f.rgba);ctx.putImageData(im,0,0);
+ const bytes=jpeg?canvas.toBuffer('image/jpeg',90):canvas.toBuffer('image/png'),before=sha(bytes);fs.writeFileSync(path.join(tmp,file),bytes);
+ const {g,list}=await groupSamples(file,f.w,f.h,f.fabric,f.technology,native?.geometry);
+ // Native raw input is not the final physical clipping or lossy JPEG.
+ if(want('native-authored')&&!native)list.push(['native-authored',{rgba:f.rgba,width:f.w,height:f.h}]);
  for(const [sample,p] of list){const caps=sample==='actual512'&&arg.has('--caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),digest=sha(p.rgba),r=analyzeScreenRgbaV2(p.rgba,p.width,p.height,opts(f.fabric,f.technology,cap));checks.push({cap,ms:+(performance.now()-t).toFixed(2),mutated:digest!==sha(p.rgba),...assess(f,r,cap)});}
-  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample,dimensions:[p.width,p.height],checks,tonalQualityProbe:tonalQualityProbe(sample,p,opts(f.fabric,f.technology,6)),capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
+  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample,...(native?{geometry:native.geometry,encoding:native.encoding,sourceIdentity:native.sourceIdentity,sourceSha:before,plannedBounds:{x0:g.plan.x0,y0:g.plan.y0,x1:g.plan.x1,y1:g.plan.y1}}:{}),dimensions:[p.width,p.height],checks,tonalQualityProbe:tonalQualityProbe(sample,p,opts(f.fabric,f.technology,6)),capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
  }
  if(want('worker')){const caps=arg.has('--worker-caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),r=await runWorker({dataDir:tmp,uploadsDir:tmp,fontManifest:null,...g,geometryKey:sha(JSON.stringify(g.plan)),options:opts(f.fabric,f.technology,cap)});checks.push({cap,ms:+(performance.now()-t).toFixed(2),visible:r?.visible??null,...assess(f,r?.analysis??null,cap)});}
- const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample:'worker',checks,capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});}
+ const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample:'worker',...(native?{geometry:native.geometry,encoding:native.encoding,sourceIdentity:native.sourceIdentity,sourceSha:before,plannedBounds:{x0:g.plan.x0,y0:g.plan.y0,x1:g.plan.x1,y1:g.plan.y1}}:{}),checks,capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});}
  fs.unlinkSync(path.join(tmp,file));
 }
 async function real(f:Real,n:number){

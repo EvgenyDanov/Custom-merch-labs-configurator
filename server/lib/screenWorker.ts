@@ -12,6 +12,7 @@ import {finalizeVerifiedV2SourcePalette} from '../../shared/screenAnalysisV2';
 import {inspectScreenV5TextGroup} from './screenV5TextGroup';
 import {inspectScreenV5VectorGroup} from './screenV5Vector';
 import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
+import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
 import type {V2Rgb} from '../../shared/screenV2Regions';
 import { ScreenProxyInference } from './screenProxyInference';
 import {canTryExactSourceSampling,exactSourceSamplingProof} from './screenExactSampling';
@@ -86,6 +87,27 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   return result;
 }
 
+// A small exact native RGB palette can contain narrow genuine shapes that
+// disappear or turn into interpolation colors in the 512px source proxy.
+// This witness is not a new inference engine: use the existing finalizer,
+// with full placement, independent opaque native geometry and actual-render
+// replay required for each color. Never infer a knockout or mixed ink.
+async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[]):Promise<ScreenAnalysis|undefined>{
+ if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
+  prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||job.project.layers.filter(x=>x.visible).length!==1)return;
+ const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
+ const limit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
+ if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
+ const q=await inspectScreenV5StraightGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxColors:8,maxPixels:limit});
+ if(q.reason!=='accepted'||q.sourceHash!==source.hash||!q.witnesses.length||q.witnesses.some(w=>!w.nativeIndependent||!w.nativeOpaquePixels||!w.proxyPositivePixels||!w.proxyOpaquePositivePixels||!Number.isFinite(w.proxyMass)||w.proxyMass<=0))return;
+ const total=q.witnesses.reduce((sum,w)=>sum+w.proxyMass,0);
+ if(!Number.isFinite(total)||total<=0)return;
+ const result=finalizeVerifiedV2SourcePalette(q.witnesses.map(w=>({rgb:w.rgb,coverage:100*w.proxyMass/total})),job.options,'native-literal');
+ if(!result)return;
+ if(confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
+ return result;
+}
+
 // Original PNG may lose its local opacity ladder in the smooth proxy.
 // Actual source and geometry must be independently replayed before changing
 // the estimate. Composite/straight/color quantization are NOT activated.
@@ -119,6 +141,11 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
+  const literal=visible?await nativeLiteralProof(job,analysis,sources).catch(()=>undefined):undefined;
+  // A verified literal result has already replayed the actual composition.
+  // Returning through the common identity path below avoids contradictory
+  // generic resampling or density rescue on the identical verified palette.
+  if(literal)analysis=literal;
   // Try the deterministic, bounded LARGE source ladder before potentially
   // expensive generic resampling. Do not select different confirmed palettes
   // merely because an otherwise identical worker started under load. The
@@ -129,12 +156,12 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   const nativePixels=(nativeLayer?.srcWidthPx??0)*(nativeLayer?.srcHeightPx??0);
   const largeNativeAttempt=visible&&nativeLayer?.visible&&nativeLayer.type==='image'&&nativeLayer.file?.endsWith('.png')&&
     nativePixels>262144&&nativePixels<=524288&&job.project.layers.filter(x=>x.visible).length===1;
-  if(largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);
+  if(!literal&&largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);
   // A small original scaled UP can show several interpolated RGB bands on
   // the smooth proxy. If the two analyses corroborate the exact source
   // swatches at native-or-higher resolution, use the unfiltered result.
   // Never apply to a continuous-tone conflict or a potentially lost texel.
-  if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&canTryExactSourceSampling(job,proxy.width,proxy.height,analysis)){
+  if(!literal&&process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&canTryExactSourceSampling(job,proxy.width,proxy.height,analysis)){
     const nearest=await sample(512,false);
     const near=analyze(nearest.rgba,nearest.width,nearest.height,job.options);
     if(exactSourceSamplingProof(analysis,near,nearest.rgba))analysis={...near,
@@ -146,7 +173,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   // composition samplings (larger smooth raster and source-preserving nearest).
   // This never changes the render/export or overrides a fabrication constraint,
   // missing book, ambiguous fabric choice, or independent hue evidence.
-  if(visible&&analysis.resampleEligible&&job.options.technology==='plastisol'&&
+  if(!literal&&visible&&analysis.resampleEligible&&job.options.technology==='plastisol'&&
     // resampleEligible already checks the physical independent-spot floor,
     // including the shared white form.
     job.project.layers.some(l=>l.type==='image'&&Math.max(l.srcWidthPx??0,l.srcHeightPx??0)>512)){
@@ -203,7 +230,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
         reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
-  if(visible){analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);if(!largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);}
+  if(visible&&!literal){analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);if(!largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);}
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};

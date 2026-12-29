@@ -1,0 +1,1857 @@
+{
+  "fixtureSha256": "ed7f3b885d3feb3eccb8e43942107600af4ecea105891c912b39a004f0ca83dd",
+  "corpusSha256": "7f0bfedcda378a02abbb057c20bd3aeb48cd3bc3ef7e9562c4dfd5108449a195",
+  "baselineEngine": "91e441929a3708091d0fb809a1ff53fc8084636b2d2d26d87d69e8e626b9ae7a",
+  "finalEngine": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+  "baselineMetrics": {
+    "synthetic:actual512": {
+      "n": 19,
+      "ordinary": 17,
+      "review": 2,
+      "countCorrect": 14,
+      "modelCorrect": 14,
+      "autoCorrect": 12,
+      "overCapCorrect": 1,
+      "unsafeAuto": 1,
+      "unsafeConfirmed": 1,
+      "reviewSafe": 2,
+      "emptyCorrect": 0,
+      "workerNull": 0,
+      "mutated": 0,
+      "sourceChanged": 0,
+      "capInvariant": 19,
+      "capChecked": 19,
+      "p50": 483.41,
+      "p95": 1544.96
+    },
+    "synthetic:worker": {
+      "n": 19,
+      "ordinary": 17,
+      "review": 2,
+      "countCorrect": 14,
+      "modelCorrect": 14,
+      "autoCorrect": 12,
+      "overCapCorrect": 1,
+      "unsafeAuto": 1,
+      "unsafeConfirmed": 1,
+      "reviewSafe": 2,
+      "emptyCorrect": 0,
+      "workerNull": 0,
+      "mutated": 0,
+      "sourceChanged": 0,
+      "capInvariant": 0,
+      "capChecked": 0,
+      "p50": 727.57,
+      "p95": 2716.01
+    }
+  },
+  "finalMetrics": {
+    "synthetic:actual512": {
+      "n": 19,
+      "ordinary": 17,
+      "review": 2,
+      "countCorrect": 14,
+      "modelCorrect": 14,
+      "autoCorrect": 12,
+      "overCapCorrect": 1,
+      "unsafeAuto": 1,
+      "unsafeConfirmed": 1,
+      "reviewSafe": 2,
+      "emptyCorrect": 0,
+      "workerNull": 0,
+      "mutated": 0,
+      "sourceChanged": 0,
+      "capInvariant": 19,
+      "capChecked": 19,
+      "p50": 541.32,
+      "p95": 1659.31
+    },
+    "synthetic:worker": {
+      "n": 19,
+      "ordinary": 17,
+      "review": 2,
+      "countCorrect": 17,
+      "modelCorrect": 17,
+      "autoCorrect": 15,
+      "overCapCorrect": 1,
+      "unsafeAuto": 0,
+      "unsafeConfirmed": 0,
+      "reviewSafe": 2,
+      "emptyCorrect": 0,
+      "workerNull": 0,
+      "mutated": 0,
+      "sourceChanged": 0,
+      "capInvariant": 0,
+      "capChecked": 0,
+      "p50": 955.69,
+      "p95": 2493.33
+    }
+  },
+  "priorOneMegapixelWorkerCapMetrics": {
+    "synthetic:worker": {
+      "n": 7,
+      "ordinary": 7,
+      "review": 0,
+      "countCorrect": 7,
+      "modelCorrect": 7,
+      "autoCorrect": 7,
+      "overCapCorrect": 0,
+      "unsafeAuto": 0,
+      "unsafeConfirmed": 0,
+      "reviewSafe": 0,
+      "emptyCorrect": 0,
+      "workerNull": 0,
+      "mutated": 0,
+      "sourceChanged": 0,
+      "capInvariant": 7,
+      "capChecked": 7,
+      "p50": 282.94,
+      "p95": 825.05
+    }
+  },
+  "rows": [
+    {
+      "stage": "baseline",
+      "case": "literal-blocks-2",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 2,
+          "expectedForms": 2,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 2,
+            "missing": []
+          },
+          "ms": 2716.01,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "literal-blocks-3",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 814.86,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "literal-blocks-5",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 6,
+          "expectedForms": 6,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 5,
+            "total": 5,
+            "missing": []
+          },
+          "ms": 1078.95,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#894c97",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "literal-blocks-8",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 8,
+          "expectedForms": 8,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": false,
+          "overCapCorrect": true,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 8,
+            "total": 8,
+            "missing": []
+          },
+          "ms": 1028.81,
+          "codes": [
+            "form-limit"
+          ],
+          "colors": [
+            "#30837b",
+            "#392e22",
+            "#455297",
+            "#894c97",
+            "#bb314d",
+            "#c2d2d4",
+            "#d36f2a",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "literal-close-paints",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -21,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 498.02,
+          "codes": [],
+          "colors": [
+            "#202721",
+            "#556833",
+            "#5b703a",
+            "#d7c793"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "substrate-literal-white",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 575.47,
+          "codes": [],
+          "colors": [
+            "#000000",
+            "#b53d33",
+            "#ffffff"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "substrate-literal-black",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 406.73,
+          "codes": [
+            "fabric"
+          ],
+          "colors": [
+            "#000000",
+            "#b53d33",
+            "#ffffff"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "thin-ink-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 5,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": true,
+          "unsafeConfirmed": true,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 4,
+            "missing": [
+              "#e1ba5d"
+            ]
+          },
+          "ms": 1143.54,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#a9a866",
+            "#bb314d",
+            "#d58f58"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "thin-ink-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -31,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 3,
+          "expectedForms": 5,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 4,
+            "missing": [
+              "#e1ba5d",
+              "#455297"
+            ]
+          },
+          "ms": 578.33,
+          "codes": [
+            "complex"
+          ],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "thin-ink-2",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 16,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 2,
+          "expectedForms": 4,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 4,
+            "missing": [
+              "#e1ba5d",
+              "#455297"
+            ]
+          },
+          "ms": 567.58,
+          "codes": [
+            "complex"
+          ],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "literal-alpha-straight",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 23,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 525.77,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "safe-margin-removes-accent",
+      "sample": "worker",
+      "geometry": {
+        "cx": 115,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 2,
+            "missing": []
+          },
+          "ms": 406.21,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "safe-margin-retains-accent",
+      "sample": "worker",
+      "geometry": {
+        "cx": 185,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 349.24,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "rotated-partial-clip",
+      "sample": "worker",
+      "geometry": {
+        "cx": 140,
+        "cy": 165,
+        "rotation": 32,
+        "margin": 12,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 918.58,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "authored-antialias-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 727.57,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "authored-antialias-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 13,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 485.66,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "lossy-flat-control",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 1162.01,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb304d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": true
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "continuous-control-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 29,
+          "expectedForms": null,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": true,
+          "roles": true,
+          "source": {
+            "matched": 0,
+            "total": 0,
+            "missing": []
+          },
+          "ms": 2329.04,
+          "codes": [
+            "photo"
+          ],
+          "colors": [
+            "#000004",
+            "#1b252b",
+            "#1d1d1b",
+            "#2b2b2c",
+            "#2c3433",
+            "#342b23",
+            "#3c3b3b",
+            "#3c4443",
+            "#3c4b52",
+            "#43332c",
+            "#433c33",
+            "#4b4c4c",
+            "#53443b",
+            "#53646a",
+            "#544b4b",
+            "#5b5c5b",
+            "#5c5243",
+            "#624e4a",
+            "#646b6c",
+            "#656253",
+            "#6b5c54",
+            "#6c6a65",
+            "#735d5b",
+            "#737d7c",
+            "#7a6d5b",
+            "#7b736c",
+            "#836b64",
+            "#8b7d6a",
+            "#9b8a75"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "baseline",
+      "case": "continuous-control-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 29,
+          "expectedForms": null,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": true,
+          "roles": true,
+          "source": {
+            "matched": 0,
+            "total": 0,
+            "missing": []
+          },
+          "ms": 1701.52,
+          "codes": [
+            "photo"
+          ],
+          "colors": [
+            "#000004",
+            "#1b252b",
+            "#1d1d1b",
+            "#2b2b2c",
+            "#2b3434",
+            "#342b23",
+            "#3c3b3b",
+            "#3c4443",
+            "#3c4b52",
+            "#43332c",
+            "#443c33",
+            "#4b4c4b",
+            "#53443b",
+            "#53646a",
+            "#544b3c",
+            "#544b4b",
+            "#545b5c",
+            "#5c5a55",
+            "#645b4b",
+            "#646b6c",
+            "#6b5c54",
+            "#6c6a65",
+            "#6c7a7c",
+            "#7b6d5b",
+            "#7c746c",
+            "#846b64",
+            "#8b7d6a",
+            "#9b8a75"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-blocks-2",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 2,
+          "expectedForms": 2,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 2,
+            "missing": []
+          },
+          "ms": 2352.67,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-blocks-3",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 1160.8,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-blocks-5",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 6,
+          "expectedForms": 6,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 5,
+            "total": 5,
+            "missing": []
+          },
+          "ms": 796.37,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#894c97",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-blocks-8",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 8,
+          "expectedForms": 8,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": false,
+          "overCapCorrect": true,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 8,
+            "total": 8,
+            "missing": []
+          },
+          "ms": 997.47,
+          "codes": [
+            "form-limit"
+          ],
+          "colors": [
+            "#30837b",
+            "#392e22",
+            "#455297",
+            "#894c97",
+            "#bb314d",
+            "#c2d2d4",
+            "#d36f2a",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-close-paints",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -21,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 864.55,
+          "codes": [],
+          "colors": [
+            "#202721",
+            "#556833",
+            "#5b703a",
+            "#d7c793"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "substrate-literal-white",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 910.51,
+          "codes": [],
+          "colors": [
+            "#000000",
+            "#b53d33",
+            "#ffffff"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "substrate-literal-black",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 955.69,
+          "codes": [
+            "fabric"
+          ],
+          "colors": [
+            "#000000",
+            "#b53d33",
+            "#ffffff"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "thin-ink-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 2493.33,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "thin-ink-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -31,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 5,
+          "expectedForms": 5,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 1004.39,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "thin-ink-2",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 16,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 926.07,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "literal-alpha-straight",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 23,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 836.83,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "safe-margin-removes-accent",
+      "sample": "worker",
+      "geometry": {
+        "cx": 115,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 2,
+            "total": 2,
+            "missing": []
+          },
+          "ms": 673.13,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "safe-margin-retains-accent",
+      "sample": "worker",
+      "geometry": {
+        "cx": 185,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 786.52,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "rotated-partial-clip",
+      "sample": "worker",
+      "geometry": {
+        "cx": 140,
+        "cy": 165,
+        "rotation": 32,
+        "margin": 12,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 4,
+            "total": 4,
+            "missing": []
+          },
+          "ms": 1139.1,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#455297",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "authored-antialias-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 827.96,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "authored-antialias-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 13,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 4,
+          "expectedForms": 4,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 663.59,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb314d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "lossy-flat-control",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "ok",
+          "count": 3,
+          "expectedForms": 3,
+          "confirmed": true,
+          "modelCorrect": true,
+          "autoCorrect": true,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": false,
+          "roles": true,
+          "source": {
+            "matched": 3,
+            "total": 3,
+            "missing": []
+          },
+          "ms": 1190.88,
+          "codes": [],
+          "colors": [
+            "#30837b",
+            "#bb304d",
+            "#e1ba5d"
+          ],
+          "policyIndeterminate": true
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "continuous-control-0",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 29,
+          "expectedForms": null,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": true,
+          "roles": true,
+          "source": {
+            "matched": 0,
+            "total": 0,
+            "missing": []
+          },
+          "ms": 2200.87,
+          "codes": [
+            "photo"
+          ],
+          "colors": [
+            "#000004",
+            "#1b252b",
+            "#1d1d1b",
+            "#2b2b2c",
+            "#2c3433",
+            "#342b23",
+            "#3c3b3b",
+            "#3c4443",
+            "#3c4b52",
+            "#43332c",
+            "#433c33",
+            "#4b4c4c",
+            "#53443b",
+            "#53646a",
+            "#544b4b",
+            "#5b5c5b",
+            "#5c5243",
+            "#624e4a",
+            "#646b6c",
+            "#656253",
+            "#6b5c54",
+            "#6c6a65",
+            "#735d5b",
+            "#737d7c",
+            "#7a6d5b",
+            "#7b736c",
+            "#836b64",
+            "#8b7d6a",
+            "#9b8a75"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    },
+    {
+      "stage": "final",
+      "case": "continuous-control-1",
+      "sample": "worker",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "checks": [
+        {
+          "cap": 6,
+          "status": "manual",
+          "count": 29,
+          "expectedForms": null,
+          "confirmed": false,
+          "modelCorrect": false,
+          "autoCorrect": false,
+          "overCapCorrect": false,
+          "unsafeAuto": false,
+          "unsafeConfirmed": false,
+          "reviewSafe": true,
+          "roles": true,
+          "source": {
+            "matched": 0,
+            "total": 0,
+            "missing": []
+          },
+          "ms": 1859.53,
+          "codes": [
+            "photo"
+          ],
+          "colors": [
+            "#000004",
+            "#1b252b",
+            "#1d1d1b",
+            "#2b2b2c",
+            "#2b3434",
+            "#342b23",
+            "#3c3b3b",
+            "#3c4443",
+            "#3c4b52",
+            "#43332c",
+            "#443c33",
+            "#4b4c4b",
+            "#53443b",
+            "#53646a",
+            "#544b3c",
+            "#544b4b",
+            "#545b5c",
+            "#5c5a55",
+            "#645b4b",
+            "#646b6c",
+            "#6b5c54",
+            "#6c6a65",
+            "#6c7a7c",
+            "#7b6d5b",
+            "#7c746c",
+            "#846b64",
+            "#8b7d6a",
+            "#9b8a75"
+          ],
+          "policyIndeterminate": false
+        }
+      ]
+    }
+  ]
+}

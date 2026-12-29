@@ -6,7 +6,7 @@ import {analyzeScreenRgba, MAX_SCREEN_ANALYSIS_PIXELS, MAX_SCREEN_INK_BOOK, scre
 import {screenRgbToLabD50, validLabD50} from './screenColorLab';
 import {screenTechnologyAllowed} from './printApplications';
 import {SCREEN_PHOTOGRAPHIC_REASON} from './screenPhotoSuitability';
-import {screenProtectedSpotsFit} from './screenEvidence';
+import {screenProtectedSpotsFit,hasUnsupportedLegacyTonalExtras} from './screenEvidence';
 import {extractV2Regions,type V2Rgb,type V2Regions} from './screenV2Regions';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import {screenV2Suitability,type V2Suitability} from './screenV2Suitability';
@@ -56,7 +56,7 @@ function finalize(regions:V2Regions, model:V2Reconstruction, suitability:V2Suita
   return finalizePalette(model.palette,regions.visibleWeight,o,{confirmed,modeledCoverage:model.modeledCoverage,p95Error:model.p95Error,coherentCoverage:suitability.coherentCoverage,densityCoverage:model.densityCoverage,regional:true});
 }
 function finalizePalette(palette:V2Reconstruction['palette'],total:number,o:ScreenAnalysisOptions,
- meta:{confirmed:boolean;modeledCoverage:number;p95Error?:number;coherentCoverage?:number;densityCoverage?:number;regional?:boolean;sourceMethod?:'authored'|'alpha-density'}):ScreenAnalysis {
+ meta:{confirmed:boolean;modeledCoverage:number;p95Error?:number;coherentCoverage?:number;densityCoverage?:number;regional?:boolean;sourceMethod?:'authored'|'alpha-density'|'native-literal'}):ScreenAnalysis {
   const base=o.fabricHex.toLowerCase()!=='#ffffff'&&o.technology==='plastisol';
   const sharedWhite=base?palette.filter(c=>white(c.rgb)).sort((a,b)=>Math.max(...b.rgb)-Math.max(...a.rgb)||b.weight-a.weight)[0]:undefined;
   const codes:ReviewCode[]=[],notes:string[]=[],warnings:string[]=[];
@@ -98,6 +98,7 @@ function finalizePalette(palette:V2Reconstruction['palette'],total:number,o:Scre
   if(confirmed&&(meta.densityCoverage??0)>0)warnings.push('Потёртости и изменение плотности восстановлены по опорным краскам; точный растр проверит технолог.');
   if(meta.sourceMethod==='authored')warnings.push('Исходные цвета подтверждены авторскими элементами и фактическим размещением.');
   if(meta.sourceMethod==='alpha-density')warnings.push('Исходные оттенки и плотности проверены по оригинальному PNG и фактическому размещению.');
+  if(meta.sourceMethod==='native-literal')warnings.push('Предварительный подбор проверен по исходным RGB и фактическому размещению.');
   const evidence={modeledCoverage:Math.max(0,Math.min(100,meta.modeledCoverage)),independentSpots:palette.filter(p=>p.protected).map(p=>hex(p.rgb))};
   return {status:codes.length?'manual':'ok',inks,evidence,...(confirmed&&meta.regional?{inference:{method:'regional-v2' as const,modeledCoverage:meta.modeledCoverage,p95Error:meta.p95Error??0,coherentCoverage:meta.coherentCoverage??0}}:{}),...(codes.length?{reviewCodes:codes,resampleEligible:false}:{}),
     ...(!confirmed?{formCountsUnconfirmed:true as const}:{}),...((notes.length||warnings.length)?{reason:[...notes,...warnings].join(' ')}:{})};
@@ -108,9 +109,9 @@ function finalizePalette(palette:V2Reconstruction['palette'],total:number,o:Scre
  * the existing business rules, catalog matching and cap; no separate version
  * or alternate pricing formula. Source proof route is intentionally limited
  * to plastisol pending physical validation of discharge/water roles. */
-export function finalizeVerifiedV2SourcePalette(pigments:readonly {rgb:V2Rgb;coverage:number}[],o:ScreenAnalysisOptions,method:'authored'|'alpha-density'):ScreenAnalysis|undefined{
+export function finalizeVerifiedV2SourcePalette(pigments:readonly {rgb:V2Rgb;coverage:number}[],o:ScreenAnalysisOptions,method:'authored'|'alpha-density'|'native-literal'):ScreenAnalysis|undefined{
  if(!o||o.technology!=='plastisol'||typeof o.fabricHex!=='string'||!HEX.test(o.fabricHex)||!Number.isInteger(o.maxForms)||o.maxForms<1||o.maxForms>32||
- !Array.isArray(pigments)||!pigments.length||pigments.length>32||!['authored','alpha-density'].includes(method)||
+ !Array.isArray(pigments)||!pigments.length||pigments.length>32||!['authored','alpha-density','native-literal'].includes(method)||
  pigments.some(p=>!p||!Array.isArray(p.rgb)||p.rgb.length!==3||p.rgb.some((c:number)=>!Number.isInteger(c)||c<0||c>255)||!Number.isFinite(p.coverage)||p.coverage<=0||p.coverage>100)||
  new Set(pigments.map(p=>hex(p.rgb))).size!==pigments.length)return;
  const total=pigments.reduce((n,p)=>n+p.coverage,0);
@@ -279,6 +280,13 @@ function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number
       // ramp, not an arbitrary one-hue histogram or separate flat swatches.
       !!legacy.singleTintRamp&&suitability.singleAxisProof&&options.fabricHex.toLowerCase()==='#ffffff'&&screenSourceInks(legacy.inks).length===1;
     const corroborated=hasCorroboratedLegacyPalette(legacy,regional)||reconstruction.accepted&&samePalette(legacy,regional);
+    // Total pixel coverage cannot substantiate a physical over-count when
+    // several appended colors have neither a tonal role nor independent
+    // source support, and the alternative regional model also fails. Keep
+    // the existing color hints but revoke numerical certainty, irrespective
+    // of machine capacity. Do not remove colors or manufacture a cheaper recipe.
+    if(legacyTonalProof&&!corroborated&&hasUnsupportedLegacyTonalExtras(legacy,reconstruction.accepted&&!regions.overflow))
+      return {...diagnostic,analysis:manualUnknown(legacy,undefined),decision:'uncertain-review'};
     if(!legacyTonalProof&&!corroborated)return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
     return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
   }

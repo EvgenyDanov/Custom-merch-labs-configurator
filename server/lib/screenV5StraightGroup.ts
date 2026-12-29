@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
+import {loadImage} from '@napi-rs/canvas';
 import type {DtfGroupPlan,Layer,Product,Project,Pt} from '../../shared/types';
 import type {V2Rgb} from '../../shared/screenV2Regions';
 import {layerExtent} from '../../shared/prints';
@@ -53,10 +54,10 @@ function chunk(type:string,data:Uint8Array){
 }
 const rgb=(key:number):V2Rgb=>[key>>16,(key>>8)&255,key&255];
 const key=(d:Uint8Array,i:number)=>d[i]*65536+d[i+1]*256+d[i+2];
-interface Witness {rgb:V2Rgb;nativePixels:number;nativeOpaquePixels:number;nativeMass:number;proxyPositivePixels:number;proxyMass:number}
+interface Witness {rgb:V2Rgb;nativePixels:number;nativeOpaquePixels:number;nativeIndependent:boolean;nativeMass:number;proxyPositivePixels:number;proxyOpaquePositivePixels:number;proxyMass:number}
 export interface V5StraightGroupDiagnostic {
  diagnosticOnly:true;canPrice:false;physicalInkCountCertified:false;
- reason:'accepted'|'invalid-options'|'multi-layer'|'unsupported-layer'|'clip-or-crop'|'invalid-source'|'unsupported-native'|'dimension-mismatch'|'profile-unavailable'|'palette-limit'|'partial-only-color'|'ambiguous-edge-color'|'empty-source'|'visibility-failed'|'reconstruction-mismatch'|'source-changed'|'resource-limit'|'render-error';
+ reason:'accepted'|'invalid-options'|'multi-layer'|'unsupported-layer'|'clip-or-crop'|'invalid-source'|'unsupported-native'|'dimension-mismatch'|'profile-unavailable'|'palette-limit'|'partial-only-color'|'ambiguous-edge-color'|'no-independent-geometry'|'empty-source'|'visibility-failed'|'reconstruction-mismatch'|'source-changed'|'resource-limit'|'render-error';
  sourceHash?:string;nativeDimensions?:[number,number];proxyDimensions?:[number,number];
  palette:V2Rgb[];witnesses:Witness[];renderPasses:number;elapsedMs:number;maxAlphaError?:number;maxPremultipliedError?:number;meanPremultipliedError?:number;
 }
@@ -87,42 +88,78 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  const lookup=new Map<number,number>(),stats:Witness[]=[];
  for(let i=0;i<data.length;i+=4){
   const a=data[i+3];if(!a)continue;const k=key(data,i);let j=lookup.get(k);
-  if(j===undefined){if(stats.length>=maxColors)return finish('palette-limit');j=stats.length;lookup.set(k,j);stats.push({rgb:rgb(k),nativePixels:0,nativeOpaquePixels:0,nativeMass:0,proxyPositivePixels:0,proxyMass:0});}
+  if(j===undefined){if(stats.length>=maxColors)return finish('palette-limit');j=stats.length;lookup.set(k,j);stats.push({rgb:rgb(k),nativePixels:0,nativeOpaquePixels:0,nativeIndependent:false,nativeMass:0,proxyPositivePixels:0,proxyOpaquePositivePixels:0,proxyMass:0});}
   const p=stats[j];p.nativePixels++;p.nativeMass+=a/255;if(a===255)p.nativeOpaquePixels++;
  }
  // No partial-only color may be guessed as an independent ink; route to the
  // alpha-family/other algorithm instead. Every retained RGB has a real opaque sample.
  if(stats.some(p=>p.nativeOpaquePixels===0))return finish('partial-only-color');
- // A literal opaque RGB can still be an antialias mixture. Any interior
- // chord color without independent 3x3 opaque support is ambiguous, not
- // an automatic new ink even though the small palette is exact.
- const chordColors=stats.map((p,j)=>stats.some((a,ai)=>ai!==j&&stats.some((b,bi)=>{
-  if(ai===bi||bi===j)return false;const v=b.rgb.map((c,k)=>c-a.rgb[k]),den=v.reduce((n,c)=>n+c*c,0);
-  if(!den)return false;const t=v.reduce((n,c,k)=>n+c*(p.rgb[k]-a.rgb[k]),0)/den;
-  return t>.02&&t<.98&&p.rgb.reduce((n,c,k)=>n+(c-a.rgb[k]-t*v[k])**2,0)<=9;
- })));
- const remaining=new Set(chordColors.flatMap((c,j)=>c?[j]:[]));
- for(let y=1;y+1<h&&remaining.size;y++)for(let x=1;x+1<w&&remaining.size;x++){
-  const i=4*(y*w+x);if(data[i+3]!==255)continue;const k=key(data,i),j=lookup.get(k)!;if(!remaining.has(j))continue;
-  let core=true;for(let dy=-1;dy<=1&&core;dy++)for(let dx=-1;dx<=1;dx++){const q=i+4*(dy*w+dx);if(data[q+3]!==255||key(data,q)!==k){core=false;break;}}
-  if(core)remaining.delete(j);
+ // Finite RGB does not establish a finite physical palette: quantized
+ // antialias, halftone and overprint may have broad exact plateaus. Do not
+ // promote a plausible global intermediate by 3x3 core alone. This is a
+ // veto, not a merge: every visible native RGB remains intact and the
+ // ordinary estimator handles ambiguity. Fixed byte and sRGB-linear
+ // display chords plus the channel-multiply hypothesis, never tuned to
+ // the press capacity or artwork. Endpoints must be distinct.
+ const lin=(v:number)=>v<=10.31475?v/3294.6:((v+14.025)/269.025)**2.4;
+ const encode=(v:number)=>255*(v<=.0031308?v*12.92:1.055*v**(1/2.4)-.055);
+ const distance=(a:V2Rgb,b:V2Rgb)=>Math.max(...a.map((v,k)=>Math.abs(v-b[k])));
+ const chord=(p:V2Rgb,a:V2Rgb,b:V2Rgb,linear:boolean)=>{
+  const x=linear?a.map(lin):a,y=linear?b.map(lin):b,q=linear?p.map(lin):p,v=y.map((c,k)=>c-x[k]),den=v.reduce((n,c)=>n+c*c,0);
+  if(!den)return false;const t=v.reduce((n,c,k)=>n+c*(q[k]-x[k]),0)/den;
+  if(t<=.02||t>=.98)return false;
+  return Math.max(...p.map((c,k)=>Math.abs(c-(linear?encode(x[k]+t*v[k]):x[k]+t*v[k]))))<=3;
+ };
+ for(let j=0;j<stats.length;j++)for(let ai=0;ai<stats.length;ai++)for(let bi=ai+1;bi<stats.length;bi++){
+  if(ai===j||bi===j)continue;const p=stats[j].rgb,a=stats[ai].rgb,b=stats[bi].rgb;
+  if(distance(a,b)<=6||distance(p,a)<=3||distance(p,b)<=3)continue;
+  if(chord(p,a,b,false)||chord(p,a,b,true))return finish('ambiguous-edge-color');
+  const multiply=a.map((c,k)=>c*b[k]/255);
+  if(Math.max(...p.map((c,k)=>Math.abs(c-multiply[k])))<=3)return finish('ambiguous-edge-color');
  }
- if(remaining.size)return finish('ambiguous-edge-color');
+ // Opaque anchor and independent local geometry for EVERY literal color.
+ // Exact 3x3 interiors establish broad/compact ink. A narrow or subpixel
+ // accent has a resolved exact native centerline (or 2x2 block) and a
+ // contrasting adjacent opaque color or transparency. Do not turn lone
+ // corrupted/noisy pixels or an almost indistinguishable edge into a price.
+ const remaining=new Set(stats.map((_,j)=>j));
+ const same=(q:number,k:number)=>data[4*q+3]===255&&key(data,4*q)===k;
+ for(let y=0;y<h&&remaining.size;y++)for(let x=0;x<w&&remaining.size;x++){
+  const i=4*(y*w+x);if(data[i+3]!==255)continue;const k=key(data,i),j=lookup.get(k)!;if(!remaining.has(j))continue;const p=stats[j].rgb,q=y*w+x;
+  let core=x>0&&x+1<w&&y>0&&y+1<h;
+  for(let dy=-1;dy<=1&&core;dy++)for(let dx=-1;dx<=1;dx++)if(!same(q+dy*w+dx,k)){core=false;break;}
+  if(core){stats[j].nativeIndependent=true;remaining.delete(j);continue;}
+  let line=false,contrast=false;
+  for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
+   if(x-dx>=0&&x-dx<w&&x+dx>=0&&x+dx<w&&y-dy>=0&&y-dy<h&&y+dy>=0&&y+dy<h&&same(q-dx-dy*w,k)&&same(q+dx+dy*w,k))line=true;
+  }
+  if(!line&&x+1<w&&y+1<h&&same(q+1,k)&&same(q+w,k)&&same(q+w+1,k))line=true;
+  if(!line)continue;
+  for(let dy=-1;dy<=1&&!contrast;dy++)for(let dx=-1;dx<=1;dx++){
+   if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;const z=(yy*w+xx)*4;
+   if(!data[z+3]||data[z+3]>=240&&distance(p,rgb(key(data,z)))>=15){contrast=true;break;}
+  }
+  if(contrast){stats[j].nativeIndependent=true;remaining.delete(j);}
+ }
+ if(remaining.size)return finish('no-independent-geometry');
  const verify=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
  let temp:string|undefined;
  try{
-  temp=fs.mkdtempSync(path.join(os.tmpdir(),'cml-screen-v5-straight-'));
-  const f=path.join(temp,file);
+  // Actual worker scope is small; use the original upload identity with
+  // in-memory image overrides. Existing large offline diagnostics alone
+  // may need temporary files because the strict painter cache is 4 MP.
+  const inMemory=w*h<=4_000_000;
+  if(!inMemory)temp=fs.mkdtempSync(path.join(os.tmpdir(),'cml-screen-v5-straight-'));
   const render=async(bytes:Buffer)=>{
-   if(bytes.length>MAX_BYTES)throw Error('resource');
-   fs.writeFileSync(f,bytes,{mode:0o600});out.renderPasses++;
-   return renderScreenProxy(product,project,plan,temp!,undefined,maxSide,{imageSmoothingEnabled:true});
+   if(bytes.length>MAX_BYTES)throw Error('resource');out.renderPasses++;
+   if(inMemory){const image=await loadImage(bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
+   fs.writeFileSync(path.join(temp!,file),bytes,{mode:0o600});return renderScreenProxy(product,project,plan,temp!,undefined,maxSide,{imageSmoothingEnabled:true});
   };
   const raw=await render(source.bytes);out.proxyDimensions=[raw.width,raw.height];
   // Three exact 1-hot plane contributions per pass. The original source-alpha
   // is preserved in each pass; non-target pure pixels are black, not transparent.
   const row=4*w,scan=Buffer.alloc(h*(row+1)),header=Buffer.alloc(13);header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=6;
-  const sums=new Float32Array(raw.rgba.length);
+  const sums=new Float32Array(raw.rgba.length),partial=stats.some(st=>st.nativeOpaquePixels<st.nativePixels);
   let maxAlphaError=0;
   for(let offset=0;offset<stats.length;offset+=3){
    scan.fill(0);
@@ -136,9 +173,22 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
    for(let i=0;i<p.rgba.length;i+=4){
     const a=p.rgba[i+3],orig=raw.rgba[i+3];maxAlphaError=Math.max(maxAlphaError,Math.abs(a-orig));
     for(let k=0;k<3&&offset+k<stats.length;k++){
-     const amount=p.rgba[i+k]*a/255;if(amount>0){const st=stats[offset+k];st.proxyPositivePixels++;st.proxyMass+=amount/255;}
+     const amount=p.rgba[i+k]*a/255;if(amount>0){const st=stats[offset+k];st.proxyPositivePixels++;st.proxyMass+=amount/255;if(!partial)st.proxyOpaquePositivePixels++;}
      sums[i+3]+=amount;for(let c=0;c<3;c++)sums[i+c]+=stats[offset+k].rgb[c]*amount/255;
     }
+   }
+   if(partial){
+    // Same geometry, same original alpha, separate opaque source witness
+    // plane. A partially transparent extension alone cannot certify that
+    // the true native opaque anchor for an ink survives proxy sampling.
+    scan.fill(0);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const i=4*(y*w+x),q=y*(row+1)+1+4*x,a=data[i+3];if(!a)continue;scan[q+3]=a;
+     const c=lookup.get(key(data,i))!-offset;if(a===255&&c>=0&&c<3)scan[q+c]=255;
+    }
+    const packedOpaque=Buffer.concat([Buffer.of(137,80,78,71,13,10,26,10),chunk('IHDR',header),chunk('IDAT',deflateSync(scan,{level:1})),chunk('IEND',new Uint8Array(0))]);
+    const opaque=await render(packedOpaque);if(opaque.width!==raw.width||opaque.height!==raw.height)return finish('reconstruction-mismatch');
+    for(let i=0;i<opaque.rgba.length;i+=4){const a=opaque.rgba[i+3];maxAlphaError=Math.max(maxAlphaError,Math.abs(a-raw.rgba[i+3]));for(let k=0;k<3&&offset+k<stats.length;k++)if(opaque.rgba[i+k]&&a)stats[offset+k].proxyOpaquePositivePixels++;}
    }
   }
   let maxPremultipliedError=0,total=0,n=0;
@@ -148,7 +198,7 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
   }
   out.maxAlphaError=maxAlphaError;out.maxPremultipliedError=maxPremultipliedError;out.meanPremultipliedError=total/Math.max(1,n);
   if(!verify())return finish('source-changed');
-  if(stats.some(p=>p.proxyPositivePixels===0))return finish('visibility-failed');
+  if(stats.some(p=>!p.nativeIndependent||p.proxyPositivePixels===0||p.proxyOpaquePositivePixels===0))return finish('visibility-failed');
   if(maxAlphaError>2+stats.length||maxPremultipliedError>3+stats.length||out.meanPremultipliedError>1.5)return finish('reconstruction-mismatch');
   out.palette=stats.map(p=>p.rgb);out.witnesses=stats;
   return finish('accepted');

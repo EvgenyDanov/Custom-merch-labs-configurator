@@ -1,0 +1,1295 @@
+{
+  "version": 1,
+  "fixtureSha256": "ed7f3b885d3feb3eccb8e43942107600af4ecea105891c912b39a004f0ca83dd",
+  "corpusSha256": "7f0bfedcda378a02abbb057c20bd3aeb48cd3bc3ef7e9562c4dfd5108449a195",
+  "entries": [
+    {
+      "id": "literal-blocks-2",
+      "category": "literal",
+      "w": 789,
+      "h": 603,
+      "rgba": "70b6dccf5cc7a8de0df2d1676d4a4826f5fc37c1a42ce0b2412310ddbe07e9fe",
+      "latent": "9a602c315aa75105cdecfa1b100850371872d743ce4053b2c76ce909d64003bc",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "literal-blocks-3",
+      "category": "literal",
+      "w": 862,
+      "h": 644,
+      "rgba": "ab1336ab111cb2b234030b004ca89f34616f3a432ad0d4ea43feb89ce3121366",
+      "latent": "b75a81a973935fd2903953fdd9c87d6776e03b59d2b38fae98fde1b20a3b6d60",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#25313b",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "literal-blocks-5",
+      "category": "literal",
+      "w": 1008,
+      "h": 726,
+      "rgba": "0916cc1f361fe5ad2a11d8153b8fe47386e6fdddbb9a050ffcf7a92b6a9e95b4",
+      "latent": "c937f3df4c0cd182d0e196c67f40e874761614225065a5b9b207f8bc214daa41",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            137,
+            76,
+            151
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#25313b",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ],
+        [
+          137,
+          76,
+          151
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "literal-blocks-8",
+      "category": "literal",
+      "w": 1493,
+      "h": 849,
+      "rgba": "ca99f59ccd2b3832c2d6bcb676f0b9956bd2fe249e49223aec671fba0dc1bd75",
+      "latent": "fd6b4f449b5cd5e426627e7273ff55914941fc06730bb369b9a63eb1b734fde8",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            137,
+            76,
+            151
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            194,
+            210,
+            212
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            57,
+            46,
+            34
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            211,
+            111,
+            42
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ],
+        [
+          137,
+          76,
+          151
+        ],
+        [
+          194,
+          210,
+          212
+        ],
+        [
+          57,
+          46,
+          34
+        ],
+        [
+          211,
+          111,
+          42
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "literal-close-paints",
+      "category": "literal",
+      "w": 1021,
+      "h": 761,
+      "rgba": "c7cd202c110d8cc5330a5f28783cc87a104448d4266a511d5d4fb4aa7e3a5ca5",
+      "latent": "1f906e1917f8045737c1162eff7afc781a2ceeb33b69273ceb5ee81cec918477",
+      "truth": [
+        {
+          "rgb": [
+            85,
+            104,
+            51
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            91,
+            112,
+            58
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            215,
+            199,
+            147
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            32,
+            39,
+            33
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -21,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          85,
+          104,
+          51
+        ],
+        [
+          91,
+          112,
+          58
+        ],
+        [
+          215,
+          199,
+          147
+        ],
+        [
+          32,
+          39,
+          33
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "substrate-literal-white",
+      "category": "literal",
+      "w": 947,
+      "h": 631,
+      "rgba": "e7e3a1c68eb171ca1ff239b739e1e2f93a5e94b0fd795561c91776925d8780f0",
+      "latent": "cf2c5fc321e86109424d0c20716dc08bce294254f60a40b95011c5bcaba68574",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        },
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "white-last"
+        },
+        {
+          "rgb": [
+            181,
+            61,
+            51
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          181,
+          61,
+          51
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "substrate-literal-black",
+      "category": "literal",
+      "w": 947,
+      "h": 631,
+      "rgba": "e7e3a1c68eb171ca1ff239b739e1e2f93a5e94b0fd795561c91776925d8780f0",
+      "latent": "cf2c5fc321e86109424d0c20716dc08bce294254f60a40b95011c5bcaba68574",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        },
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "white-last"
+        },
+        {
+          "rgb": [
+            181,
+            61,
+            51
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#000000",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          181,
+          61,
+          51
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "thin-ink-0",
+      "category": "literal-fine",
+      "w": 719,
+      "h": 601,
+      "rgba": "d96d6bc090b4a49e2079da3d066cf4c3c0ba2aa5ee59b095e30b631300591a28",
+      "latent": "f0c82e51218cca92af2d95f2b44bbe2a761a545188308051951d57e4080632e2",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "thin-ink-1",
+      "category": "literal-fine",
+      "w": 1177,
+      "h": 869,
+      "rgba": "b51e27c4913cd195c3ae61dc9f36b87385adf10b1b795b933e7accdf7b3db8cf",
+      "latent": "9717274b60dbc15dfdf9c66ecd654bf8707e09692d801351702f7f297f06f4af",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#253039",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -31,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "thin-ink-2",
+      "category": "literal-fine",
+      "w": 1487,
+      "h": 641,
+      "rgba": "af59a732f0d3fc6ceab7195af8658c78653be87fc08e09bfc79f2de01b45610c",
+      "latent": "b2947f28052d2ab22cee6c7f39a4e3c359a4069eabd096a274f3766782e8d51b",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 16,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "literal-alpha-straight",
+      "category": "literal-alpha",
+      "w": 1141,
+      "h": 777,
+      "rgba": "647c55a6da1dac7cc5f6fad10b40ba8a189d8f1c153d4ec1096e99f0617c4396",
+      "latent": "078587f85d476fd4478f9963f51eb999906b45e0c52af639724c6763a0a37f04",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#28333d",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 23,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "safe-margin-removes-accent",
+      "category": "literal-clip",
+      "w": 997,
+      "h": 681,
+      "rgba": "6dc8279e5eddb394385b90a9c575ff0ef0af7a7923ee6f5fd38a6e1489c90495",
+      "latent": "6ec153197d7765abaf2e0e101b329e393b252113615e3740ce76673db76152b9",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#263039",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 115,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "safe-margin-retains-accent",
+      "category": "literal-clip",
+      "w": 997,
+      "h": 681,
+      "rgba": "6dc8279e5eddb394385b90a9c575ff0ef0af7a7923ee6f5fd38a6e1489c90495",
+      "latent": "6ec153197d7765abaf2e0e101b329e393b252113615e3740ce76673db76152b9",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#263039",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 185,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "rotated-partial-clip",
+      "category": "literal-clip",
+      "w": 1037,
+      "h": 751,
+      "rgba": "b7f9bc8b4cfaa2eb8c75ac90c6494e673d7838700e0b8511db0bf68859d33934",
+      "latent": "fadec087099c019170e15dde7c97ce13291b1fa923a51f47c22756cdcf98f3ab",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            69,
+            82,
+            151
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 140,
+        "cy": 165,
+        "rotation": 32,
+        "margin": 12,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "literal",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ],
+        [
+          69,
+          82,
+          151
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "authored-antialias-0",
+      "category": "antialias",
+      "w": 863,
+      "h": 641,
+      "rgba": "0c28c1c5a75259521397e0e695460045cfae306c3c2b6bcbec42a565f8446244",
+      "latent": "6c34650d4b12ecc3b908a70495193bcd59366dcb0d135db3696651e72015338c",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "antialiased",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "authored-antialias-1",
+      "category": "antialias",
+      "w": 1170,
+      "h": 720,
+      "rgba": "ea9c295cf6761e5cc508510f5b6604d6a25e2b77a5c883e8dcec093fae53df50",
+      "latent": "b56a24299ebfb0c848679347d73a66539a453ab5a610b6272cb11586f18b2495",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#252d33",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 13,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "antialiased",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": false
+    },
+    {
+      "id": "lossy-flat-control",
+      "category": "lossy-control",
+      "w": 913,
+      "h": 671,
+      "rgba": "f47c9efa0ddee9155d59a31b5eb0715707f1dc1857808cf66178c24a46d2fb24",
+      "latent": "2fe83172e6f64b004fb34252b66e5411eef7589b7c785b6fc3175dfafb41cb85",
+      "truth": [
+        {
+          "rgb": [
+            187,
+            49,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            48,
+            131,
+            123
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            225,
+            186,
+            93
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "sourceIdentity": "lossy",
+      "rawTruth": [
+        [
+          187,
+          49,
+          77
+        ],
+        [
+          48,
+          131,
+          123
+        ],
+        [
+          225,
+          186,
+          93
+        ]
+      ],
+      "indeterminate": true
+    },
+    {
+      "id": "continuous-control-0",
+      "category": "continuous-control",
+      "w": 1093,
+      "h": 743,
+      "rgba": "ea0b38d2e066e0cf31d9e55663734430e6f3579fb1133060175e943838cd6faf",
+      "latent": "59cbf331cb862473877cf4c52c0a9298c81b5de182ce55f642efcf3b07b96082",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "png",
+      "sourceIdentity": "continuous",
+      "rawTruth": [],
+      "indeterminate": false
+    },
+    {
+      "id": "continuous-control-1",
+      "category": "continuous-control",
+      "w": 1274,
+      "h": 743,
+      "rgba": "052d966a0f7c7a0811e0aade2dd097c56ae421025e1dfac507946c356ae01734",
+      "latent": "b945ffac5a2269e50f27c878a2efaf90fd21614dca3a258ed2f87df2825e911b",
+      "truth": [],
+      "fabric": "#253037",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true,
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "encoding": "jpeg",
+      "sourceIdentity": "continuous",
+      "rawTruth": [],
+      "indeterminate": false
+    }
+  ]
+}

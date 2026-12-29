@@ -1,0 +1,2612 @@
+{
+  "caveat": "same-file native digital points only, explicit hypothetical route choices, neither physical form count nor actual executed print order certified; display opacity and color metadata are not calibrated pigment",
+  "jobs": [
+    {
+      "id": "Firefighter",
+      "metadata": {
+        "size": [
+          3499,
+          4399
+        ],
+        "depth": 8,
+        "sampleShape": [
+          768,
+          611
+        ],
+        "compositeChannels": 13,
+        "colorMode": "RGB",
+        "compression": 1,
+        "layerCountSigned": null,
+        "sourceAlpha": false,
+        "registration": "all native composite planes share PSD canvas and identical point coordinates",
+        "sourceInterpretation": "in-file composite RGB; not independently verified pre-separation pristine artwork",
+        "names": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase FLASH",
+          "1-230-Underbase2 FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Blue Pantone 3005",
+          "4-305-Orange Pantone 172",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black NOT ON BLACK"
+        ],
+        "pascalNames": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase FLASH",
+          "1-230-Underbase2 FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Blue Pantone 3005",
+          "4-305-Orange Pantone 172",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black NOT ON BLACK"
+        ],
+        "unicodeNames": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase FLASH",
+          "1-230-Underbase2 FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Blue Pantone 3005",
+          "4-305-Orange Pantone 172",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black NOT ON BLACK"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              22359,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              63246,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 85,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              63246,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 85,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              10494,
+              65021,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              258,
+              25958,
+              49343,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              62965,
+              11566,
+              4370,
+              0
+            ],
+            "displayOpacityPercent": 25,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              58595,
+              2314,
+              10794,
+              0
+            ],
+            "displayOpacityPercent": 15,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              2888,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 90,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          67,
+          28,
+          29,
+          78,
+          36,
+          40,
+          75,
+          37,
+          53,
+          56
+        ],
+        "icc": {
+          "present": false,
+          "converted": false
+        }
+      },
+      "fileSha256": "9b5b60c11b0c20c8c0f0650f644f88715e39eb85df661b8eef530432dcb9af3b",
+      "shirtReferences": [
+        {
+          "index": 0,
+          "name": "White Shirt",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        },
+        {
+          "index": 1,
+          "name": "Black Shirt",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0,
+        0.045,
+        1,
+        0.95
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "dark-six-base1",
+          "substrate": "black",
+          "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 310032,
+          "activeFractionCanvas": 0.6606996726677578,
+          "activeFractionArtworkRegion": 0.7300969044731481,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 2,
+              "name": "1-230-Underbase FLASH",
+              "role": "underbase-white",
+              "meanDensity": 0.5177724361419678,
+              "support5": 0.6835552459100996,
+              "support20": 0.6026152139134024,
+              "lumaCorr": 0.6132675915630632,
+              "chromaCorr": 0.7417350657149567,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  63246,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 85,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.3504610061645508,
+              "support5": 0.6819425091603447,
+              "support20": 0.4755960675027094,
+              "lumaCorr": 0.6258121458778609,
+              "chromaCorr": 0.6583149829447208,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Blue Pantone 3005",
+              "role": "chromatic-ink",
+              "meanDensity": 0.01650712639093399,
+              "support5": 0.06987020694637973,
+              "support20": 0.028258373329204726,
+              "lumaCorr": 0.03653791575339273,
+              "chromaCorr": -0.19727477435159668,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  258,
+                  25958,
+                  49343,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Orange Pantone 172",
+              "role": "chromatic-ink",
+              "meanDensity": 0.15588124096393585,
+              "support5": 0.497677659080353,
+              "support20": 0.26723693038137997,
+              "lumaCorr": -0.24908692099418886,
+              "chromaCorr": 0.21178480078819392,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62965,
+                  11566,
+                  4370,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.15828466415405273,
+              "support5": 0.4740704185374413,
+              "support20": 0.14298201475976674,
+              "lumaCorr": -0.3590987879375184,
+              "chromaCorr": 0.18268193630152774,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  58595,
+                  2314,
+                  10794,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.023076731711626053,
+              "support5": 0.04975615420343706,
+              "support20": 0.034238401197295765,
+              "lumaCorr": 0.23780933175447333,
+              "chromaCorr": -0.220521862991009,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  2888,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            3,
+            9
+          ],
+          "multipleAllOver10": 0.7166131238065748,
+          "multipleNonwhiteOver10": 0.3224441347989885,
+          "multipleChromaticOver10": 0.3224441347989885,
+          "meanConcurrentAllOver10": 1.982979176343087,
+          "oracleExclusiveDensityMaeLowerBound8": 24.020029067993164,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "1-230-Underbase FLASH",
+              "b": "2-305-Yellow Pantone 102",
+              "densityContainment": 0.8114207983016968
+            },
+            {
+              "indices": [
+                2,
+                5
+              ],
+              "a": "1-230-Underbase FLASH",
+              "b": "3-305-Blue Pantone 3005",
+              "densityContainment": 0.6869403123855591
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Blue Pantone 3005",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                2,
+                6
+              ],
+              "a": "1-230-Underbase FLASH",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.6132318377494812
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.47973111271858215
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.0029968819580972195
+            },
+            {
+              "indices": [
+                2,
+                7
+              ],
+              "a": "1-230-Underbase FLASH",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.7635554671287537
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.20532943308353424
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.00025670044124126434
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.28233447670936584
+            },
+            {
+              "indices": [
+                2,
+                8
+              ],
+              "a": "1-230-Underbase FLASH",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.9955761432647705
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.028876278549432755
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.22921280562877655
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.012015431188046932
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.004024875815957785
+            }
+          ]
+        },
+        {
+          "id": "bright-six-base2",
+          "substrate": "bright-colored",
+          "selectionEvidence": "official sample description states heavier alternate white underbase for bright colored shirts; not additive to base1; actual executed print unverified",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 324317,
+          "activeFractionCanvas": 0.6911419974086197,
+          "activeFractionArtworkRegion": 0.7637367683594531,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 3,
+              "name": "1-230-Underbase2 FLASH",
+              "role": "underbase-white",
+              "meanDensity": 0.8123618364334106,
+              "support5": 0.9022807931745792,
+              "support20": 0.8780760798848041,
+              "lumaCorr": 0.18318688847795003,
+              "chromaCorr": 0.4055697996524261,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  63246,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 85,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.33554530143737793,
+              "support5": 0.6519053888633651,
+              "support20": 0.45464776746208185,
+              "lumaCorr": 0.6409563720237831,
+              "chromaCorr": 0.6725480783038307,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Blue Pantone 3005",
+              "role": "chromatic-ink",
+              "meanDensity": 0.015901796519756317,
+              "support5": 0.06679267506791195,
+              "support20": 0.027013693392575783,
+              "lumaCorr": 0.04469086207057471,
+              "chromaCorr": -0.17956767156801545,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  258,
+                  25958,
+                  49343,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Orange Pantone 172",
+              "role": "chromatic-ink",
+              "meanDensity": 0.14925839006900787,
+              "support5": 0.47575674417313923,
+              "support20": 0.25546610260948394,
+              "lumaCorr": -0.20569200703648347,
+              "chromaCorr": 0.23898938709659887,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62965,
+                  11566,
+                  4370,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.15135394036769867,
+              "support5": 0.45318931785876165,
+              "support20": 0.1366841701175085,
+              "lumaCorr": -0.3198170041077058,
+              "chromaCorr": 0.20390138389619905,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  58595,
+                  2314,
+                  10794,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.02206028439104557,
+              "support5": 0.04756457416663326,
+              "support20": 0.032730322493116304,
+              "lumaCorr": 0.23966006899425055,
+              "chromaCorr": -0.20147476705840514,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  2888,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            2,
+            9
+          ],
+          "multipleAllOver10": 0.8069974746929701,
+          "multipleNonwhiteOver10": 0.3082416277900943,
+          "multipleChromaticOver10": 0.3082416277900943,
+          "meanConcurrentAllOver10": 2.1708636920050446,
+          "oracleExclusiveDensityMaeLowerBound8": 26.598087310791016,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "1-230-Underbase2 FLASH",
+              "b": "2-305-Yellow Pantone 102",
+              "densityContainment": 0.9551795125007629
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "1-230-Underbase2 FLASH",
+              "b": "3-305-Blue Pantone 3005",
+              "densityContainment": 0.9824590682983398
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Blue Pantone 3005",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                3,
+                6
+              ],
+              "a": "1-230-Underbase2 FLASH",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.8836040496826172
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.4795772433280945
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.004620969761162996
+            },
+            {
+              "indices": [
+                3,
+                7
+              ],
+              "a": "1-230-Underbase2 FLASH",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.8466891646385193
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.2054273933172226
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.00025473503046669066
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.2821464240550995
+            },
+            {
+              "indices": [
+                3,
+                8
+              ],
+              "a": "1-230-Underbase2 FLASH",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.9947736263275146
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.028876278549432755
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.22745788097381592
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.012015431188046932
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.004024875815957785
+            }
+          ]
+        },
+        {
+          "id": "light-six-with-black",
+          "substrate": "light",
+          "selectionEvidence": "official sample description states six colors on light shirts and separately named black for light shirt, omitted on black. Select four chromatic/gray, highlight white and black, no underbase; actual executed print unverified.",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 342475,
+          "activeFractionCanvas": 0.7298379534915439,
+          "activeFractionArtworkRegion": 0.8064971917719507,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.3178923726081848,
+              "support5": 0.6173414117818818,
+              "support20": 0.43054237535586537,
+              "lumaCorr": 0.6563096704666677,
+              "chromaCorr": 0.6883536738040374,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Blue Pantone 3005",
+              "role": "chromatic-ink",
+              "meanDensity": 0.015095510520040989,
+              "support5": 0.06325133221403022,
+              "support20": 0.025581429301408862,
+              "lumaCorr": 0.05547791450868486,
+              "chromaCorr": -0.15753614218844258,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  258,
+                  25958,
+                  49343,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Orange Pantone 172",
+              "role": "chromatic-ink",
+              "meanDensity": 0.14156298339366913,
+              "support5": 0.45053215563179794,
+              "support20": 0.24192130812468063,
+              "lumaCorr": -0.15254542937589294,
+              "chromaCorr": 0.2692480122001436,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62965,
+                  11566,
+                  4370,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.14333310723304749,
+              "support5": 0.42916125264617855,
+              "support20": 0.1294371851959997,
+              "lumaCorr": -0.2707377361806576,
+              "chromaCorr": 0.22754212455684303,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  58595,
+                  2314,
+                  10794,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.020883195102214813,
+              "support5": 0.04504270384699613,
+              "support20": 0.030994963135995326,
+              "lumaCorr": 0.24030103303291817,
+              "chromaCorr": -0.179728667472912,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  2888,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            },
+            {
+              "index": 9,
+              "name": "7-305-Black NOT ON BLACK",
+              "role": "black-ink",
+              "meanDensity": 0.2946239709854126,
+              "support5": 0.48437112197970655,
+              "support20": 0.4046601941747573,
+              "lumaCorr": -0.7759042988532604,
+              "chromaCorr": -0.7223885228208669,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "multipleAllOver10": 0.4867362581210307,
+          "multipleNonwhiteOver10": 0.4695846412146872,
+          "multipleChromaticOver10": 0.29189867873567416,
+          "meanConcurrentAllOver10": 1.6664106869114534,
+          "oracleExclusiveDensityMaeLowerBound8": 8.91042423248291,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Blue Pantone 3005",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.479186475276947
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "4-305-Orange Pantone 172",
+              "densityContainment": 0.00472347903996706
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.20542524755001068
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0002541136054787785
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.28173744678497314
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.028850944712758064
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.22683772444725037
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.011896348558366299
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.004021377768367529
+            },
+            {
+              "indices": [
+                4,
+                9
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "7-305-Black NOT ON BLACK",
+              "densityContainment": 0.15835176408290863
+            },
+            {
+              "indices": [
+                5,
+                9
+              ],
+              "a": "3-305-Blue Pantone 3005",
+              "b": "7-305-Black NOT ON BLACK",
+              "densityContainment": 0.3719601035118103
+            },
+            {
+              "indices": [
+                6,
+                9
+              ],
+              "a": "4-305-Orange Pantone 172",
+              "b": "7-305-Black NOT ON BLACK",
+              "densityContainment": 0.3476667106151581
+            },
+            {
+              "indices": [
+                7,
+                9
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "7-305-Black NOT ON BLACK",
+              "densityContainment": 0.2541291415691376
+            },
+            {
+              "indices": [
+                8,
+                9
+              ],
+              "a": "6-305-Highlight White",
+              "b": "7-305-Black NOT ON BLACK",
+              "densityContainment": 0.011094704270362854
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": [
+        {
+          "indices": [
+            2,
+            3
+          ],
+          "meanAbsDensityDifference8": 57.0938835144043,
+          "differentU8Fraction": 0.47618530073649756,
+          "correlation": 0.6971739397434435,
+          "densityContainment": 0.9932006001472473,
+          "artworkRegionMeanAbsDensityDifference8": 63.074424743652344,
+          "artworkRegionCorrelation": 0.6714573670271814
+        }
+      ]
+    },
+    {
+      "id": "Eagle",
+      "metadata": {
+        "size": [
+          3900,
+          4500
+        ],
+        "depth": 8,
+        "sampleShape": [
+          768,
+          666
+        ],
+        "compositeChannels": 10,
+        "colorMode": "RGB",
+        "compression": 1,
+        "layerCountSigned": null,
+        "sourceAlpha": false,
+        "registration": "all native composite planes share PSD canvas and identical point coordinates",
+        "sourceInterpretation": "in-file composite RGB; not independently verified pre-separation pristine artwork",
+        "names": [
+          "Black Shirt",
+          "1-230-Underbase White FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Pink Pantone 219",
+          "4-305-Blue Pantone 3005",
+          "5-305-Orange Pantone 172",
+          "6-305-Highlight White"
+        ],
+        "pascalNames": [
+          "Black Shirt",
+          "1-230-Underbase White FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Pink Pantone 219",
+          "4-305-Blue Pantone 3005",
+          "5-305-Orange Pantone 172",
+          "6-305-Highlight White"
+        ],
+        "unicodeNames": [
+          "Black Shirt",
+          "1-230-Underbase White FLASH",
+          "2-305-Yellow Pantone 102",
+          "3-305-Pink Pantone 219",
+          "4-305-Blue Pantone 3005",
+          "5-305-Orange Pantone 172",
+          "6-305-Highlight White"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              63246,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 85,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              10494,
+              65021,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              59677,
+              53199,
+              58082,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              258,
+              25958,
+              49343,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              62965,
+              11822,
+              4112,
+              0
+            ],
+            "displayOpacityPercent": 15,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              2888,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 90,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          180,
+          181,
+          188,
+          193,
+          192,
+          189,
+          220
+        ],
+        "icc": {
+          "present": false,
+          "converted": false
+        }
+      },
+      "fileSha256": "b4bcc8b5ee43a945f1ab0a7e970eaa24204dc699f414f20b8d63b17dff9a71b7",
+      "shirtReferences": [
+        {
+          "index": 0,
+          "name": "Black Shirt",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0,
+        0.1,
+        1,
+        0.92
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "dark-six-base1",
+          "substrate": "black",
+          "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 164581,
+          "activeFractionCanvas": 0.32176903465965967,
+          "activeFractionArtworkRegion": 0.39225177558510893,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 1,
+              "name": "1-230-Underbase White FLASH",
+              "role": "underbase-white",
+              "meanDensity": 0.6735172867774963,
+              "support5": 0.8206415078289717,
+              "support20": 0.7402798621955147,
+              "lumaCorr": 0.790175648390933,
+              "chromaCorr": 0.06505292414434413,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  63246,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 85,
+                "kind": 2
+              }
+            },
+            {
+              "index": 2,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.1459416002035141,
+              "support5": 0.30412380529951816,
+              "support20": 0.22584623984542565,
+              "lumaCorr": -0.014744745228365419,
+              "chromaCorr": 0.7878701790308414,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 3,
+              "name": "3-305-Pink Pantone 219",
+              "role": "chromatic-ink",
+              "meanDensity": 0.10000591725111008,
+              "support5": 0.20674926024267687,
+              "support20": 0.15606297203200856,
+              "lumaCorr": -0.3895994850129618,
+              "chromaCorr": -0.007099158526451383,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  59677,
+                  53199,
+                  58082,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "4-305-Blue Pantone 3005",
+              "role": "chromatic-ink",
+              "meanDensity": 0.04372674971818924,
+              "support5": 0.12390251608630401,
+              "support20": 0.07474738882374028,
+              "lumaCorr": -0.26078382922562154,
+              "chromaCorr": -0.024466585254304892,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  258,
+                  25958,
+                  49343,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "5-305-Orange Pantone 172",
+              "role": "chromatic-ink",
+              "meanDensity": 0.23575839400291443,
+              "support5": 0.3779597887970057,
+              "support20": 0.32428409111622847,
+              "lumaCorr": -0.3638709905778409,
+              "chromaCorr": 0.7384020358315667,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62965,
+                  11822,
+                  4112,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.29329970479011536,
+              "support5": 0.310758836074638,
+              "support20": 0.30335214878995753,
+              "lumaCorr": 0.8348460314462375,
+              "chromaCorr": -0.627368748390436,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  2888,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0
+          ],
+          "multipleAllOver10": 0.7875453424149811,
+          "multipleNonwhiteOver10": 0.28069461237931476,
+          "multipleChromaticOver10": 0.28069461237931476,
+          "meanConcurrentAllOver10": 2.005322607105316,
+          "oracleExclusiveDensityMaeLowerBound8": 28.363967895507812,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                1,
+                2
+              ],
+              "a": "1-230-Underbase White FLASH",
+              "b": "2-305-Yellow Pantone 102",
+              "densityContainment": 0.8782715201377869
+            },
+            {
+              "indices": [
+                1,
+                3
+              ],
+              "a": "1-230-Underbase White FLASH",
+              "b": "3-305-Pink Pantone 219",
+              "densityContainment": 0.28192684054374695
+            },
+            {
+              "indices": [
+                2,
+                3
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Pink Pantone 219",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                1,
+                4
+              ],
+              "a": "1-230-Underbase White FLASH",
+              "b": "4-305-Blue Pantone 3005",
+              "densityContainment": 0.6822859048843384
+            },
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Blue Pantone 3005",
+              "densityContainment": 0.00021687825210392475
+            },
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "3-305-Pink Pantone 219",
+              "b": "4-305-Blue Pantone 3005",
+              "densityContainment": 0.0738355964422226
+            },
+            {
+              "indices": [
+                1,
+                5
+              ],
+              "a": "1-230-Underbase White FLASH",
+              "b": "5-305-Orange Pantone 172",
+              "densityContainment": 0.7289058566093445
+            },
+            {
+              "indices": [
+                2,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Orange Pantone 172",
+              "densityContainment": 0.6071367859840393
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "3-305-Pink Pantone 219",
+              "b": "5-305-Orange Pantone 172",
+              "densityContainment": 0.11880876868963242
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "4-305-Blue Pantone 3005",
+              "b": "5-305-Orange Pantone 172",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                1,
+                6
+              ],
+              "a": "1-230-Underbase White FLASH",
+              "b": "6-305-Highlight White",
+              "densityContainment": 1.0
+            },
+            {
+              "indices": [
+                2,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.002280527027323842
+            },
+            {
+              "indices": [
+                3,
+                6
+              ],
+              "a": "3-305-Pink Pantone 219",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.008026324212551117
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "4-305-Blue Pantone 3005",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.018080998212099075
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "5-305-Orange Pantone 172",
+              "b": "6-305-Highlight White",
+              "densityContainment": 4.356023782747798e-05
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": []
+    },
+    {
+      "id": "TeamScreen",
+      "metadata": {
+        "size": [
+          4800,
+          3750
+        ],
+        "depth": 8,
+        "sampleShape": [
+          600,
+          768
+        ],
+        "compositeChannels": 13,
+        "colorMode": "RGB",
+        "compression": 1,
+        "layerCountSigned": null,
+        "sourceAlpha": false,
+        "registration": "all native composite planes share PSD canvas and identical point coordinates",
+        "sourceInterpretation": "in-file composite RGB; not independently verified pre-separation pristine artwork",
+        "names": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase White",
+          "1-230-Underbase White",
+          "2-305-Yellow Pantone 102",
+          "3-305-Gray Pantone 423",
+          "4-305-Blue Pantone 2746",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black"
+        ],
+        "pascalNames": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase White",
+          "1-230-Underbase White",
+          "2-305-Yellow Pantone 102",
+          "3-305-Gray Pantone 423",
+          "4-305-Blue Pantone 2746",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black"
+        ],
+        "unicodeNames": [
+          "White Shirt",
+          "Black Shirt",
+          "1-230-Underbase White",
+          "1-230-Underbase White",
+          "2-305-Yellow Pantone 102",
+          "3-305-Gray Pantone 423",
+          "4-305-Blue Pantone 2746",
+          "5-305-Red Pantone 185",
+          "6-305-Highlight White",
+          "7-305-Black"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              63246,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 85,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              63246,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 85,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              10494,
+              65021,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              31612,
+              32382,
+              32126,
+              0
+            ],
+            "displayOpacityPercent": 25,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              4626,
+              6682,
+              33153,
+              0
+            ],
+            "displayOpacityPercent": 25,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              55767,
+              0,
+              10024,
+              0
+            ],
+            "displayOpacityPercent": 15,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 90,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          42,
+          3,
+          4,
+          55,
+          11,
+          23,
+          52,
+          12,
+          54,
+          31
+        ],
+        "icc": {
+          "present": true,
+          "converted": false,
+          "bytes": 504,
+          "sha256": "54dd45466775c800ab884fd11cc93428ca858da82168d71bd298a1269868ca6b",
+          "description": "T-Seps Monitor Profile"
+        }
+      },
+      "fileSha256": "69a5c43bf57ef6fde147de94b176e21404fed6c2efb090d830a2614668da231e",
+      "shirtReferences": [
+        {
+          "index": 0,
+          "name": "White Shirt",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        },
+        {
+          "index": 1,
+          "name": "Black Shirt",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0,
+        0.055,
+        1,
+        0.96
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "dark-six-base1",
+          "substrate": "black",
+          "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 171998,
+          "activeFractionCanvas": 0.3732595486111111,
+          "activeFractionArtworkRegion": 0.41244149017802334,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 2,
+              "name": "1-230-Underbase White",
+              "role": "underbase-white",
+              "meanDensity": 0.9521746635437012,
+              "support5": 0.983999813951325,
+              "support20": 0.9730345701694205,
+              "lumaCorr": 0.291910315169703,
+              "chromaCorr": 0.21683766597515922,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  63246,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 85,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.08838716894388199,
+              "support5": 0.09436156234374818,
+              "support20": 0.09311154780869545,
+              "lumaCorr": 0.19858573836290136,
+              "chromaCorr": 0.44106954309852237,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Gray Pantone 423",
+              "role": "neutral-ink",
+              "meanDensity": 0.08271714299917221,
+              "support5": 0.1882928871265945,
+              "support20": 0.14072256654147142,
+              "lumaCorr": -0.0939694900743828,
+              "chromaCorr": -0.3170427256142534,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  31612,
+                  32382,
+                  32126,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Blue Pantone 2746",
+              "role": "chromatic-ink",
+              "meanDensity": 0.11441941559314728,
+              "support5": 0.15111222223514226,
+              "support20": 0.14873428760799545,
+              "lumaCorr": -0.4624409112105897,
+              "chromaCorr": 0.07524684599115704,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  4626,
+                  6682,
+                  33153,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.23350249230861664,
+              "support5": 0.24798544169118245,
+              "support20": 0.24685752159908836,
+              "lumaCorr": -0.5312393867192869,
+              "chromaCorr": 0.6859426749863132,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  55767,
+                  0,
+                  10024,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.23828838765621185,
+              "support5": 0.25388667310085,
+              "support20": 0.24639821393272016,
+              "lumaCorr": 0.7123471531884876,
+              "chromaCorr": -0.5028806131209053,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            3,
+            9
+          ],
+          "multipleAllOver10": 0.8941848161025128,
+          "multipleNonwhiteOver10": 0.000331399202316306,
+          "multipleChromaticOver10": 8.72103163990279e-05,
+          "meanConcurrentAllOver10": 1.8888126606123328,
+          "oracleExclusiveDensityMaeLowerBound8": 31.462875366210938,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "1-230-Underbase White",
+              "b": "2-305-Yellow Pantone 102",
+              "densityContainment": 0.94145667552948
+            },
+            {
+              "indices": [
+                2,
+                5
+              ],
+              "a": "1-230-Underbase White",
+              "b": "3-305-Gray Pantone 423",
+              "densityContainment": 0.9732139706611633
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Gray Pantone 423",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                2,
+                6
+              ],
+              "a": "1-230-Underbase White",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.9919270277023315
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                2,
+                7
+              ],
+              "a": "1-230-Underbase White",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.9626423716545105
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0005174615071155131
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0029030314180999994
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.00022537166660185903
+            },
+            {
+              "indices": [
+                2,
+                8
+              ],
+              "a": "1-230-Underbase White",
+              "b": "6-305-Highlight White",
+              "densityContainment": 1.0
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.00032661869772709906
+            }
+          ]
+        },
+        {
+          "id": "bright-six-base2",
+          "substrate": "bright-colored",
+          "selectionEvidence": "official sample description states heavier alternate white underbase for bright colored shirts; not additive to base1; actual executed print unverified",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 172490,
+          "activeFractionCanvas": 0.37432725694444446,
+          "activeFractionArtworkRegion": 0.4136212783916513,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 3,
+              "name": "1-230-Underbase White",
+              "role": "underbase-white",
+              "meanDensity": 0.9826892018318176,
+              "support5": 0.9840454519102557,
+              "support20": 0.9840454519102557,
+              "lumaCorr": 0.17167716548518044,
+              "chromaCorr": 0.11622442533359656,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  63246,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 85,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.08813505619764328,
+              "support5": 0.0940924111542698,
+              "support20": 0.09284596208475854,
+              "lumaCorr": 0.19925883205464925,
+              "chromaCorr": 0.4413183379448214,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Gray Pantone 423",
+              "role": "neutral-ink",
+              "meanDensity": 0.08248121291399002,
+              "support5": 0.18775581193112645,
+              "support20": 0.14032117803930663,
+              "lumaCorr": -0.09226243233485305,
+              "chromaCorr": -0.31574772217570174,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  31612,
+                  32382,
+                  32126,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Blue Pantone 2746",
+              "role": "chromatic-ink",
+              "meanDensity": 0.11409305036067963,
+              "support5": 0.15068119891008175,
+              "support20": 0.14831004695924402,
+              "lumaCorr": -0.45957696758465444,
+              "chromaCorr": 0.07612123753047986,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  4626,
+                  6682,
+                  33153,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.23283645510673523,
+              "support5": 0.24727810307843934,
+              "support20": 0.24615340019711288,
+              "lumaCorr": -0.5274265582102369,
+              "chromaCorr": 0.6862907336496364,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  55767,
+                  0,
+                  10024,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.23760870099067688,
+              "support5": 0.2531625021740391,
+              "support20": 0.24569540263203665,
+              "lumaCorr": 0.7123512164934561,
+              "chromaCorr": -0.5007455432025237,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            2,
+            9
+          ],
+          "multipleAllOver10": 0.8916342976404429,
+          "multipleNonwhiteOver10": 0.0003304539393588034,
+          "multipleChromaticOver10": 8.696156298915879e-05,
+          "meanConcurrentAllOver10": 1.8916516899530407,
+          "oracleExclusiveDensityMaeLowerBound8": 31.467031478881836,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "1-230-Underbase White",
+              "b": "2-305-Yellow Pantone 102",
+              "densityContainment": 0.94145667552948
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "1-230-Underbase White",
+              "b": "3-305-Gray Pantone 423",
+              "densityContainment": 1.0
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Gray Pantone 423",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                3,
+                6
+              ],
+              "a": "1-230-Underbase White",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.9919270277023315
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                3,
+                7
+              ],
+              "a": "1-230-Underbase White",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.9627508521080017
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.000517461565323174
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0029030311852693558
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.00022537166660185903
+            },
+            {
+              "indices": [
+                3,
+                8
+              ],
+              "a": "1-230-Underbase White",
+              "b": "6-305-Highlight White",
+              "densityContainment": 1.0
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.00032661869772709906
+            }
+          ]
+        },
+        {
+          "id": "light-six-with-black",
+          "substrate": "light",
+          "selectionEvidence": "official sample description states six colors on light shirts and separately named black for light shirt, omitted on black. Select four chromatic/gray, highlight white and black, no underbase; actual executed print unverified.",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 248669,
+          "activeFractionCanvas": 0.5396462673611111,
+          "activeFractionArtworkRegion": 0.5962942180785759,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 4,
+              "name": "2-305-Yellow Pantone 102",
+              "role": "chromatic-ink",
+              "meanDensity": 0.06113114207983017,
+              "support5": 0.06526748408526997,
+              "support20": 0.06440288093811453,
+              "lumaCorr": 0.2843090076338463,
+              "chromaCorr": 0.46671414790388427,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  10494,
+                  65021,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "3-305-Gray Pantone 423",
+              "role": "neutral-ink",
+              "meanDensity": 0.05711673945188522,
+              "support5": 0.130237383831519,
+              "support20": 0.09733420731977045,
+              "lumaCorr": 0.07790340934122499,
+              "chromaCorr": -0.19366252599217806,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  31612,
+                  32382,
+                  32126,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "4-305-Blue Pantone 2746",
+              "role": "chromatic-ink",
+              "meanDensity": 0.07914859801530838,
+              "support5": 0.10452046696612767,
+              "support20": 0.10287571028153891,
+              "lumaCorr": -0.19626682413905627,
+              "chromaCorr": 0.15896695060629898,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  4626,
+                  6682,
+                  33153,
+                  0
+                ],
+                "displayOpacityPercent": 25,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "5-305-Red Pantone 185",
+              "role": "chromatic-ink",
+              "meanDensity": 0.1615063101053238,
+              "support5": 0.1715252001656821,
+              "support20": 0.1707450466282488,
+              "lumaCorr": -0.17894773929747418,
+              "chromaCorr": 0.7195401994158166,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  55767,
+                  0,
+                  10024,
+                  0
+                ],
+                "displayOpacityPercent": 15,
+                "kind": 2
+              }
+            },
+            {
+              "index": 8,
+              "name": "6-305-Highlight White",
+              "role": "highlight-white",
+              "meanDensity": 0.16471073031425476,
+              "support5": 0.1756069313022532,
+              "support20": 0.170427355239294,
+              "lumaCorr": 0.763532771112933,
+              "chromaCorr": -0.3042208437020565,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 90,
+                "kind": 2
+              }
+            },
+            {
+              "index": 9,
+              "name": "7-305-Black",
+              "role": "black-ink",
+              "meanDensity": 0.36118853092193604,
+              "support5": 0.37959697429112593,
+              "support20": 0.3723101793950995,
+              "lumaCorr": -0.6607314129543443,
+              "chromaCorr": -0.48723909598109777,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "multipleAllOver10": 0.012707655558191814,
+          "multipleNonwhiteOver10": 0.01264733440839027,
+          "multipleChromaticOver10": 6.032114980154342e-05,
+          "meanConcurrentAllOver10": 1.004970462743647,
+          "oracleExclusiveDensityMaeLowerBound8": 0.46755659580230713,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "3-305-Gray Pantone 423",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "4-305-Blue Pantone 2746",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0005174955003894866
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.0029079411178827286
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "5-305-Red Pantone 185",
+              "densityContainment": 0.00022534996969625354
+            },
+            {
+              "indices": [
+                4,
+                8
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                5,
+                8
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                6,
+                8
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                7,
+                8
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "6-305-Highlight White",
+              "densityContainment": 0.00032662152079865336
+            },
+            {
+              "indices": [
+                4,
+                9
+              ],
+              "a": "2-305-Yellow Pantone 102",
+              "b": "7-305-Black",
+              "densityContainment": 0.058547161519527435
+            },
+            {
+              "indices": [
+                5,
+                9
+              ],
+              "a": "3-305-Gray Pantone 423",
+              "b": "7-305-Black",
+              "densityContainment": 0.021490104496479034
+            },
+            {
+              "indices": [
+                6,
+                9
+              ],
+              "a": "4-305-Blue Pantone 2746",
+              "b": "7-305-Black",
+              "densityContainment": 0.008471844717860222
+            },
+            {
+              "indices": [
+                7,
+                9
+              ],
+              "a": "5-305-Red Pantone 185",
+              "b": "7-305-Black",
+              "densityContainment": 0.03254351392388344
+            },
+            {
+              "indices": [
+                8,
+                9
+              ],
+              "a": "6-305-Highlight White",
+              "b": "7-305-Black",
+              "densityContainment": 0.0
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": [
+        {
+          "indices": [
+            2,
+            3
+          ],
+          "meanAbsDensityDifference8": 3.1945226192474365,
+          "differentU8Fraction": 0.027782118055555555,
+          "correlation": 0.9823329050103808,
+          "densityContainment": 1.0,
+          "artworkRegionMeanAbsDensityDifference8": 3.491947650909424,
+          "artworkRegionCorrelation": 0.9814664264629784
+        }
+      ]
+    }
+  ]
+}
