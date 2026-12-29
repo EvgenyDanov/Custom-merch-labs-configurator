@@ -117,7 +117,7 @@ async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Re
   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||job.project.layers.filter(x=>x.visible).length!==1)return;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
  const limit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
- if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
  const q=await inspectScreenV5StraightGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxColors:8,maxPixels:limit});
  if(q.reason!=='accepted'||q.sourceHash!==source.hash||!q.witnesses.length||q.witnesses.some(w=>!w.nativeIndependent||!w.nativeOpaquePixels||!w.proxyPositivePixels||!w.proxyOpaquePositivePixels||!Number.isFinite(w.proxyMass)||w.proxyMass<=0))return;
  const total=q.witnesses.reduce((sum,w)=>sum+w.proxyMass,0);

@@ -1,4 +1,4 @@
-/** Lightweight exact-source route for fully placed PNG with a small literal
+/** Lightweight exact-source route for fully placed lossless raster with a small literal
  * palette and an opaque native witness for every source RGB. Pack three
  * disjoint contribution planes into one RGB render, preserving source alpha.
  * No fitting, quantization, equipment limit or physical film claim. */
@@ -7,15 +7,16 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {loadImage} from '@napi-rs/canvas';
+import {createCanvas,loadImage,type Image} from '@napi-rs/canvas';
 import type {DtfGroupPlan,Layer,Product,Project,Pt} from '../../shared/types';
 import type {V2Rgb} from '../../shared/screenV2Regions';
 import {layerExtent} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
+import {webpPrintDimensions} from './printUpload';
 import {renderScreenProxy,screenGroupCrop} from './export';
 
-const FILE=/^[a-f0-9-]{36}\.png$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
+const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
 interface Source {bytes:Buffer;hash:string}
 function readSource(dir:string,file:string):Source {
  if(!FILE.test(file))throw Error('name');
@@ -30,6 +31,37 @@ function readSource(dir:string,file:string):Source {
   if(a.size!==b.size||a.ctimeMs!==b.ctimeMs||a.mtimeMs!==b.mtimeMs||end.dev!==b.dev||end.ino!==b.ino||end.ctimeMs!==b.ctimeMs||end.size!==b.size)throw Error('changed');
   return {bytes,hash:createHash('sha256').update(bytes).digest('hex')};
  }finally{fs.closeSync(fd);}
+}
+/** Only static VP8L with no profile/orientation metadata and binary alpha.
+ * An opaque pixel has exactly its canonical decoded RGB; the RGB hidden
+ * under alpha=0 is irrelevant to all contributions. Partial alpha can
+ * lose unassociated channel precision in the renderer and is not certified.
+ * Structural checks precede any allocation. The later exact contribution
+ * replay and source digest are still required, just as for PNG. */
+async function decodeBinaryLosslessWebp(bytes:Buffer,maxPixels:number):Promise<{data:Uint8Array;width:number;height:number;emptyVisible:boolean;image:Image}|undefined>{
+ try{
+  const {width,height}=webpPrintDimensions(bytes);
+  if(width>8192||height>8192||width*height>Math.min(maxPixels,1048576))return;
+  let frames=0;
+  for(let pos=12;pos<bytes.length;){
+   const type=bytes.toString('latin1',pos,pos+4),length=bytes.readUInt32LE(pos+4);
+   if(type==='VP8L')frames++;
+   else if(type==='VP8X'){
+    // Only the optional alpha flag, already structurally validated.
+    if(bytes[pos+8]&~0x10)return;
+   }else return; // No loss, animation, color profile or orientation metadata.
+   pos+=8+length+(length&1);
+  }
+  if(frames!==1)return;
+  const image=await loadImage(bytes);
+  if(image.width!==width||image.height!==height)return;
+  const canvas=createCanvas(width,height),ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingEnabled=false;ctx.drawImage(image,0,0);
+  const rgba=ctx.getImageData(0,0,width,height).data;
+  let visible=false;
+  for(let i=3;i<rgba.length;i+=4){if(rgba[i]!==0&&rgba[i]!==255)return;if(rgba[i]===255)visible=true;}
+  return {data:new Uint8Array(rgba.buffer,rgba.byteOffset,rgba.byteLength),width,height,emptyVisible:!visible,image};
+ }catch{return;}
 }
 function inside(l:Layer,contour:Pt[]):boolean {
  if(contour.length<3||contour.length>4096||contour.some(p=>p.length!==2||!p.every(Number.isFinite)))return false;
@@ -79,11 +111,20 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  }catch{return finish('clip-or-crop');}
  let source:Source;try{source=readSource(uploadsDir,file);}catch{return finish('invalid-source');}
  out.sourceHash=source.hash;
- const png=decodeScreenV4NativePng(source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES});
- if(!png.ok)return finish(png.reason==='resource-limit'?'resource-limit':'unsupported-native');
- if(png.profileUncalibrated)return finish('profile-unavailable');
- if(png.emptyVisible)return finish('empty-source');
- const {data,width:w,height:h}=png;out.nativeDimensions=[w,h];
+ let raster:{data:Uint8Array;width:number;height:number;emptyVisible:boolean};
+ let nativeImage:Image|undefined;
+ if(file.endsWith('.webp')){
+  const webp=await decodeBinaryLosslessWebp(source.bytes,maxPixels);
+  if(!webp)return finish('unsupported-native');
+  raster=webp;nativeImage=webp.image;
+ }else{
+  const png=decodeScreenV4NativePng(source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES});
+  if(!png.ok)return finish(png.reason==='resource-limit'?'resource-limit':'unsupported-native');
+  if(png.profileUncalibrated)return finish('profile-unavailable');
+  raster=png;
+ }
+ if(raster.emptyVisible)return finish('empty-source');
+ const {data,width:w,height:h}=raster;out.nativeDimensions=[w,h];
  if((l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h))return finish('dimension-mismatch');
  const lookup=new Map<number,number>(),stats:Witness[]=[];
  for(let i=0;i<data.length;i+=4){
@@ -152,7 +193,7 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
   if(!inMemory)temp=fs.mkdtempSync(path.join(os.tmpdir(),'cml-screen-v5-straight-'));
   const render=async(bytes:Buffer)=>{
    if(bytes.length>MAX_BYTES)throw Error('resource');out.renderPasses++;
-   if(inMemory){const image=await loadImage(bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
+   if(inMemory){const image=bytes===source.bytes&&nativeImage?nativeImage:await loadImage(bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
    fs.writeFileSync(path.join(temp!,file),bytes,{mode:0o600});return renderScreenProxy(product,project,plan,temp!,undefined,maxSide,{imageSmoothingEnabled:true});
   };
   const raw=await render(source.bytes);out.proxyDimensions=[raw.width,raw.height];
