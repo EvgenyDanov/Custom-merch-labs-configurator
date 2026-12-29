@@ -1,0 +1,444 @@
+{
+  "schema": 1,
+  "scope": "digital-construction-only; no unique physical count/automatic-price ground truth",
+  "cases": [
+    {
+      "id": "cross-flat",
+      "category": "ambiguous-equivalent",
+      "policy": "indeterminate",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ]
+      ],
+      "note": "same pixels as exclusive three-spot history",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "1a7f4cd711e357bffa54182824266c2578e11fe649bd1d7f0cf25dc6e8b1cf81",
+      "latentSha256": "874ccc195fcf0665cba90928fb659c07ff680859f59ca93eaaaa0e7c13eb9a2a",
+      "supportShares": [
+        0.2461082175925926,
+        0.2303096064814815
+      ]
+    },
+    {
+      "id": "cross-flat-exclusive",
+      "category": "ambiguous-equivalent",
+      "policy": "indeterminate",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ],
+        [
+          33,
+          147,
+          29
+        ]
+      ],
+      "note": "exact same observation; incompatible latent history",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "1a7f4cd711e357bffa54182824266c2578e11fe649bd1d7f0cf25dc6e8b1cf81",
+      "latentSha256": "494174fee0ddd02346067ca31cb472b8a72128cc9b0c5c6e0a64ed0cf4e8f854",
+      "supportShares": [
+        0.14654224537037036,
+        0.13074363425925925,
+        0.09956597222222222
+      ]
+    },
+    {
+      "id": "cross-gradual",
+      "category": "continuous-crossing",
+      "policy": "diagnostic-only",
+      "base": [
+        233,
+        233,
+        233
+      ],
+      "pigments": [
+        [
+          194,
+          48,
+          124
+        ],
+        [
+          37,
+          150,
+          219
+        ]
+      ],
+      "note": "two independently graded fields, both anchors",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "bcdf74f5aff1d1cf599b6baf425c154a9be30566bec362f29714586a43de6098",
+      "latentSha256": "dd5b0251d3b0cecfa8cccd5e2e3eace48902dd4448e28ba399fe56853ba7fe2a",
+      "supportShares": [
+        0.5688802083333333,
+        0.5356770833333333
+      ]
+    },
+    {
+      "id": "cross-halftones",
+      "category": "binary-halftone",
+      "policy": "diagnostic-only",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ]
+      ],
+      "note": "coherent binary crossing fields",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "3f09f7a5652fcdd47a441bd0ca39385833e34b70660e1249ae656bd1c12027cb",
+      "latentSha256": "0e4d3330526caf22e1ac5f6393875e2deb197120b9d9e9b9ee72faaeada8ad6f",
+      "supportShares": [
+        0.15655381944444444,
+        0.11497395833333333
+      ]
+    },
+    {
+      "id": "cross-stripes",
+      "category": "coherent-crossing",
+      "policy": "diagnostic-only",
+      "base": [
+        241,
+        232,
+        218
+      ],
+      "pigments": [
+        [
+          239,
+          94,
+          58
+        ],
+        [
+          51,
+          157,
+          189
+        ]
+      ],
+      "note": "",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "ef4ae6d4a6b14744925de3d5e4c2d6719a1ce5c64e9020799abc2108633ee7e7",
+      "latentSha256": "eee18d779509c89edf305f21cc16dd4c79d8ed0e19f84c240691cf33a896b2e4",
+      "supportShares": [
+        0.16125578703703702,
+        0.16069155092592594
+      ]
+    },
+    {
+      "id": "separate-mixed-look",
+      "category": "independent-spots",
+      "policy": "preserve-independent-support",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ],
+        [
+          33,
+          147,
+          29
+        ]
+      ],
+      "note": "third color lies on digital absorption surface but separate island",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "7f99508370fb5a8c6181a35b485b528c60cf6e932114ade2c4af368ff35e6453",
+      "latentSha256": "b3818bc6db4f1cc5461d28353c143daa8595f3fe7986d8beba1a39c43d9b1037",
+      "supportShares": [
+        0.09440104166666667,
+        0.09819155092592592,
+        0.07035590277777778
+      ]
+    },
+    {
+      "id": "cross-tiny-twin",
+      "category": "independent-spots",
+      "policy": "preserve-independent-support",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ],
+        [
+          33,
+          147,
+          29
+        ],
+        [
+          48,
+          171,
+          192
+        ]
+      ],
+      "note": "mixed-color detached tiny accent and genuine close shade",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "de3e010cbc326825501a007417f83d55b67352917f74ae225a30026ae1799b0e",
+      "latentSha256": "d61d319206e8daf72530a33466326cfc4d8681bc04810f1939c2248eb1478bc9",
+      "supportShares": [
+        0.2461082175925926,
+        0.2303096064814815,
+        0.00021701388888888888,
+        0.008463541666666666
+      ]
+    },
+    {
+      "id": "open-tonal-third",
+      "category": "continuous-control",
+      "policy": "no-automatic-route-proof",
+      "base": [
+        255,
+        255,
+        255
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ],
+        [
+          93,
+          171,
+          120
+        ]
+      ],
+      "note": "",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "aee2bd5a8958e07d970a89daa18ca23dd754e7d11ad96cd532162f63c8be0866",
+      "latentSha256": "d60bac79902fa1151d29db48c8f3c591aa5d6f8baf63f08570affbb0793b9df3",
+      "supportShares": [
+        0.4113715277777778,
+        0.36691261574074074,
+        0.034534143518518516
+      ]
+    },
+    {
+      "id": "cross-transparent",
+      "category": "alpha-control",
+      "policy": "diagnostic-only",
+      "base": [
+        249,
+        246,
+        241
+      ],
+      "pigments": [
+        [
+          35,
+          178,
+          205
+        ],
+        [
+          245,
+          219,
+          38
+        ]
+      ],
+      "note": "transparent outside overlap; alpha unchanged",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "a33ccf87d0c217830e6a007b1cedc18d35c89da1aea3214d5fa193c1715d29d7",
+      "latentSha256": "874ccc195fcf0665cba90928fb659c07ff680859f59ca93eaaaa0e7c13eb9a2a",
+      "supportShares": [
+        0.2461082175925926,
+        0.2303096064814815
+      ]
+    },
+    {
+      "id": "cross-compressed",
+      "category": "compression-control",
+      "policy": "no-automatic-route-proof",
+      "base": [
+        217,
+        207,
+        191
+      ],
+      "pigments": [
+        [
+          59,
+          95,
+          179
+        ],
+        [
+          221,
+          161,
+          39
+        ]
+      ],
+      "note": "",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "f5778a444563f834acc9cea5e7df566383ca457a239639b951bcb188f85cc855",
+      "latentSha256": "5ed8dc643a052a5c0495d8c661d7f3ec76e44fa933c5c2af6523d959cb1ad967",
+      "supportShares": [
+        0.50390625,
+        0.4527922453703704
+      ]
+    },
+    {
+      "id": "close-independent",
+      "category": "independent-spots",
+      "policy": "preserve-independent-support",
+      "base": [
+        255,
+        255,
+        255
+      ],
+      "pigments": [
+        [
+          35,
+          147,
+          118
+        ],
+        [
+          48,
+          155,
+          125
+        ],
+        [
+          51,
+          130,
+          107
+        ]
+      ],
+      "note": "",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "a4fcc241760e4b31b93512f457534f954d4a8fd64e7039996d093dec45ebd298",
+      "latentSha256": "ff6d27cf6849bf84a23a4066d203d64d9ffbd89170ae20cd56148c0254e2d0a4",
+      "supportShares": [
+        0.18492476851851852,
+        0.1314525462962963,
+        0.04787326388888889
+      ]
+    },
+    {
+      "id": "open-muted",
+      "category": "continuous-control",
+      "policy": "no-automatic-route-proof",
+      "base": [
+        250,
+        242,
+        235
+      ],
+      "pigments": [
+        [
+          158,
+          117,
+          86
+        ],
+        [
+          104,
+          90,
+          81
+        ],
+        [
+          142,
+          133,
+          117
+        ]
+      ],
+      "note": "",
+      "shape": [
+        240,
+        288
+      ],
+      "sourceSha256": "63b57dcd5eace4a401ac78cf52a7cfb566ea1406ba3a6a0255e3f43204b5a0e1",
+      "latentSha256": "089e44f495f2f5e7cb9491e896f15d210c4d77e85590d1e701a8e1299bad812e",
+      "supportShares": [
+        0.9674768518518518,
+        1.0,
+        0.7954427083333333
+      ]
+    }
+  ]
+}
