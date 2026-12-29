@@ -49,7 +49,7 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
   };
   const calculation = price
     ? '<b>Предварительный расчёт</b>\n' +
-      (price.garmentTotal === null ? 'Изделия · по запросу\nПечать · ' :
+      (price.includesPrint ? 'Изделия с нанесением · ' : price.garmentTotal === null ? 'Изделия · по запросу\nПечать · ' :
         price.garmentTotal !== undefined && price.printTotal !== undefined
           ? 'Изделия · ' + rub(price.garmentTotal) + '\nПечать · ' + rub(price.printTotal) + '\nИтого · ' : '') +
       '<b>' + rub(price.total) + '</b> за тираж' +

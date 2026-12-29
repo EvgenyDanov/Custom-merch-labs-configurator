@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import {createApp} from '../app';
 import {DTF_NAME} from '../../shared/dtf';
 import {FIXED_SIZE,productMode,sizeMode,printPricingMode} from '../../shared/productMode';
+import {fixedOptionColor,optionMenuColor,stockColors} from '../../shared/productOptions';
 import type {Product, PriceResponse, Project} from '../../shared/types';
 import {mugGlb,toteGlb} from './universalFixtures';
 
@@ -237,14 +238,28 @@ test('Складские варианты объёмных изделий: цв�
   const base={properties:[],colors:[{name:'Белый',hex:'#ffffff',dark:false}],rates:[100,90,80,70]};
   const options=[
     {...base,id:'white',name:'Белая',visual:{fixedColor:'#ffffff'}},
-    {...base,id:'blue',name:'Синяя',rates:[170,150,130,110],visual:{fixedColor:'#FFFFFF',meshColors:[
-      {meshKey:'mug_handle',color:'#113377'},{meshKey:'mug_rim',color:'#113377'},{meshKey:'mug_inner',color:'#113377'}
+    {...base,id:'blue',name:'Синяя',rates:[170,150,130,110],visual:{fixedColor:'#FFFFFF',menuColorMeshKey:'mug_handle',meshColors:[
+      {meshKey:'mug_handle',color:'#1133AA'},{meshKey:'mug_rim',color:'#113377'},{meshKey:'mug_inner',color:'#113377'}
     ]}},
     {...base,id:'heat',name:'Хамелеон',rates:[250,225,200,175],visual:{fixedColor:'#ffffff',meshColors:[{meshKey:'mug_handle',color:'#151515'}],
       heatReveal:{meshKeys:['mug_body','mug_print'],coldColor:'#1a1a1a',hotColor:'#ffffff'}}}
   ];
   const working=await a.json<Product>(await a.send(url,{glbUrl,glbBindings:bindings,options},'PUT'));
   assert.equal(working.options?.[1].visual?.fixedColor,'#ffffff');
+  assert.equal(working.options?.[1].visual?.menuColorMeshKey,'mug_handle');
+  assert.deepEqual(optionMenuColor(working,'blue'),{hex:'#1133aa',name:'Синяя'});
+  assert.equal(fixedOptionColor(working,'blue'),'#ffffff');
+  assert.deepEqual(stockColors(working,'blue'),base.colors);
+  assert.deepEqual(optionMenuColor(working,'white'),{hex:'#ffffff',name:'Белый'});
+  assert.equal(optionMenuColor(working,'heat')?.hex,'#1a1a1a');
+  const flexible=structuredClone(working);
+  delete flexible.options![1].visual!.fixedColor;
+  assert.deepEqual(optionMenuColor(flexible,'blue'),{hex:'#1133aa',name:'Синяя'});
+  assert.equal(fixedOptionColor(flexible,'blue'),undefined);
+  assert.deepEqual(stockColors(flexible,'blue'),base.colors);
+  delete flexible.options![1].visual!.menuColorMeshKey;
+  assert.equal(optionMenuColor(flexible,'blue'),undefined);
+  assert.equal(optionMenuColor({...working,productMode:'apparel'},'blue'),undefined);
   assert.deepEqual(working.options?.[2].visual,options[2].visual);
   for(const visual of [
     {fixedColor:'#zzzzzz'},
@@ -253,6 +268,10 @@ test('Складские варианты объёмных изделий: цв�
     {fixedColor:'#000000',heatReveal:{meshKeys:['mug_print'],coldColor:'#222222',hotColor:'#ffffff'}},
     {fixedColor:'#ffffff',heatReveal:{meshKeys:['mug_print'],coldColor:'#ffffff',hotColor:'#ffffff'}},
     {fixedColor:'#ffffff',meshColors:[{meshKey:'mug_body',color:'#000000'}],heatReveal:{meshKeys:['mug_body','mug_print'],coldColor:'#000000',hotColor:'#ffffff'}},
+    {fixedColor:'#ffffff',menuColorMeshKey:'mug_handle'},
+    {fixedColor:'#ffffff',menuColorMeshKey:'mug_inner',meshColors:[{meshKey:'mug_handle',color:'#113377'}]},
+    {fixedColor:'#ffffff',menuColorMeshKey:' mug_handle',meshColors:[{meshKey:'mug_handle',color:'#113377'}]},
+    {fixedColor:'#ffffff',menuColorMeshKey:null,meshColors:[{meshKey:'mug_handle',color:'#113377'}]},
     {fixedColor:'#ffffff',unexpected:true}
   ]) {
     assert.equal((await a.send(url,{options:[{...options[0],visual}]},'PUT')).status,400);
@@ -269,6 +288,8 @@ test('Складские варианты объёмных изделий: цв�
   await a.json(await a.send(url,{options},'PUT'));
   const published=await a.json<Product>(await a.send(url+'/publish',{}));
   assert.equal(published.version,1);
+  assert.equal(published.options?.[1].visual?.menuColorMeshKey,'mug_handle');
+  assert.deepEqual(optionMenuColor(published,'blue'),{hex:'#1133aa',name:'Синяя'});
   assert.deepEqual(published.options?.[2].visual,options[2].visual);
   const design={productId:draft.id,optionId:'blue',quantity:30,color:'#f01010',layers:[
     {id:'print',pieceId,type:'text',text:'CML',cx:80,cy:40,width:35,height:20}]};
@@ -296,6 +317,8 @@ test('Складские варианты объёмных изделий: цв�
   form.set('action','import');form.set('publish','true');
   await b.json(await b.get('/api/admin/transfer',{method:'POST',headers:admin,body:form}));
   const copied=b.db.listProducts()[0];
+  assert.deepEqual(copied.options?.[1].visual,working.options?.[1].visual);
+  assert.deepEqual(b.db.getPublished(copied.id)?.options?.[1].visual,working.options?.[1].visual);
   assert.deepEqual(copied.options?.[2].visual,options[2].visual);
   assert.deepEqual(b.db.getPublished(copied.id)?.options?.[2].visual,options[2].visual);
   const apparel=await a.json<Product>(await a.send('/api/admin/products',{name:'Одежда',blank:true}),201);

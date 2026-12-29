@@ -1,6 +1,7 @@
 import type { Product, ProductOption } from '../../shared/types';
 import { catalogCategory, catalogProductPrice, catalogVariantPrice, matchesCatalogQuery, productCatalogText, variantCatalogText } from '../../shared/productCatalog';
-import { productMode } from '../../shared/productMode';
+import { productMode, quotePriceIncludesPrint } from '../../shared/productMode';
+import { optionMenuColor } from '../../shared/productOptions';
 import { h } from './api';
 import './productCatalog.css';
 
@@ -82,10 +83,10 @@ function productPicture(product:Product) {
 }
 
 const selectionTag=()=>h('span',{class:'catalog-selection'},'✓ Выбрано');
-function cardPrice(unit:number|null,from=false,partial=false) {
+function cardPrice(unit:number|null,from=false,partial=false,included=false) {
   return h('span',{class:'catalog-card-price'},
     unit===null ? h('strong',{},'По запросу') : h('strong',{},(from?'от ':'')+fmt(unit)+' ₽ / шт.'),
-    h('span',{class:'catalog-price-note'},partial?'Без нанесения · часть цен по запросу':'Без нанесения'));
+    h('span',{class:'catalog-price-note'},(included?'С нанесением':'Без нанесения')+(partial?' · часть цен по запросу':'')));
 }
 
 function productCard(product:Product,selected:boolean,choose:()=>void) {
@@ -98,14 +99,15 @@ function productCard(product:Product,selected:boolean,choose:()=>void) {
       h('strong',{class:'catalog-card-name'},product.name),
       product.description ? h('span',{class:'catalog-card-description',title:product.description},product.description) : null,
       product.options?.length ? h('span',{class:'catalog-card-info'},'Вариантов: '+product.options.length) : null,
-      cardPrice(price.unit,price.from,price.partial)));
+      cardPrice(price.unit,price.from,price.partial,quotePriceIncludesPrint(product))));
 }
 
 function variantCard(product:Product,option:ProductOption,quantity:number,selected:boolean,choose:()=>void) {
   const visual=productMode(product)==='volume'?option.visual:undefined;
-  const valid=visual?.fixedColor?[{hex:visual.heatReveal?.coldColor??visual.fixedColor,name:'Цвет корпуса'},...Array.from(new Set((visual.meshColors??[]).map(c=>c.color))).map(hex=>({hex,name:'Цвет детали'}))].filter((c,i,all)=>all.findIndex(x=>x.hex===c.hex)===i):option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
+  const display=optionMenuColor(product,option.id);
+  const valid=display?[display]:option.colors.filter(c=>/^#[0-9a-f]{6}$/i.test(c.hex));
   const swatches=valid.slice(0,8).map(c=>h('span',{class:'catalog-option-swatch',style:{backgroundColor:c.hex},title:c.name+' · '+c.hex,'aria-hidden':'true'}));
-  const colors=h('span',{class:'catalog-option-colors',role:'img','aria-label':valid.length?'Складские цвета: '+valid.map(c=>c.name).join(', '):'Складские цвета не указаны'},
+  const colors=h('span',{class:'catalog-option-colors',role:'img','aria-label':display?'Цвет варианта: '+display.name+' · '+display.hex:valid.length?'Складские цвета: '+valid.map(c=>c.name).join(', '):'Складские цвета не указаны'},
     ...swatches,valid.length>8?h('span',{class:'catalog-option-more-color'},'+'+(valid.length-8)):null,
     !valid.length?h('span',{class:'catalog-card-info'},'Цвета по запросу'):null);
   return h('button',{type:'button',class:'catalog-card catalog-variant-card','aria-pressed':String(selected),
@@ -115,7 +117,7 @@ function variantCard(product:Product,option:ProductOption,quantity:number,select
       h('span',{class:'catalog-property'},h('span',{},prop.name),h('strong',{},prop.value)))) : null,
     colors,
     visual?.heatReveal?h('span',{class:'catalog-card-info'},'♨ Проявляется при нагреве'):null,
-    cardPrice(catalogVariantPrice(product,option.id,quantity)));
+    cardPrice(catalogVariantPrice(product,option.id,quantity),false,false,quotePriceIncludesPrint(product)));
 }
 
 type Entry={id:string;text:string;category?:string;card:(selected:boolean,choose:()=>void)=>HTMLButtonElement};
@@ -214,14 +216,14 @@ function openCatalog(kind:Kind,title:string,subtitle:string,entries:Entry[],sele
 }
 
 export function openProductCatalog(products:Product[], selectedId:string,onSelect:Choice) {
-  openCatalog('product','Выберите изделие','Сравните модели. Цена за 1 шт. без нанесения.',
+  openCatalog('product','Выберите изделие','Сравните модели. Цена за 1 шт.; условия нанесения указаны в карточках.',
     products.map(p=>({id:p.id,text:productCatalogText(p),category:catalogCategory(p),card:(selected,choose)=>productCard(p,selected,choose)})),
     selectedId,onSelect);
 }
 
 export function openVariantCatalog(product:Product,currentId:string|undefined,qty:number,onSelect:Choice) {
   const quantity=Math.max(1,Math.floor(qty)||1);
-  openCatalog('variant','Выберите вариант',product.name+' · цена без нанесения за штуку при тираже '+quantity.toLocaleString('ru-RU')+' шт.',
+  openCatalog('variant','Выберите вариант',product.name+' · цена '+(quotePriceIncludesPrint(product)?'с нанесением':'без нанесения')+' за штуку при тираже '+quantity.toLocaleString('ru-RU')+' шт.',
     (product.options??[]).map(o=>({id:o.id,text:variantCatalogText(o),card:(selected,choose)=>variantCard(product,o,quantity,selected,choose)})),
     currentId,onSelect);
 }

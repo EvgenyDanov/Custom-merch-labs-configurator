@@ -33,6 +33,12 @@ export function aggregateMultiOrder(items: readonly MultiOrderLine[]): MultiOrde
     knownGarmentTotal:knownGarmentTotal/100,total:unpricedItems || !items.length ? null : knownTotal/100,unpricedItems};
 }
 
+/** Portion of knownGarmentTotal which already includes the printing charge.
+ * Derived from immutable position prices, not from mutable catalogue settings. */
+export function bundledPrintSubtotal(items: readonly Pick<MultiOrderLine,'price'>[]):number {
+  return items.reduce((sum,item)=>sum+(item.price.price?.includesPrint?Math.round(item.price.price.total*100):0),0)/100;
+}
+
 export function summarizeMultiOrderLine(line: MultiOrderLine): MultiOrderItemSummary {
   const {id,product,project,price}=line;
   const info=sewing(product,project);

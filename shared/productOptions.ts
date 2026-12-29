@@ -34,13 +34,15 @@ const known=(o:Record<string,unknown>,keys:string[])=>Object.keys(o).every(k=>ke
 
 /** Structural validation at every untrusted catalogue boundary. */
 export function validOptionVisual(value:unknown):value is ProductOptionVisual {
-  if(!record(value)||!known(value,['fixedColor','meshColors','heatReveal']))return false;
+  if(!record(value)||!known(value,['fixedColor','meshColors','menuColorMeshKey','heatReveal']))return false;
   if(value.fixedColor!==undefined&&!hex(value.fixedColor))return false;
   const colors=value.meshColors;
   if(colors!==undefined){
     if(!Array.isArray(colors)||colors.length>100||colors.some(c=>!record(c)||!known(c,['meshKey','color'])||!meshKey(c.meshKey)||!hex(c.color)))return false;
     if(new Set(colors.map(c=>c.meshKey)).size!==colors.length)return false;
   }
+  // An indicator is a reference to an actual configured part, not a second color.
+  if(value.menuColorMeshKey!==undefined&&(!meshKey(value.menuColorMeshKey)||!Array.isArray(colors)||!colors.some(c=>c.meshKey===value.menuColorMeshKey)))return false;
   const heat=value.heatReveal;
   if(heat!==undefined){
     if(!record(heat)||!known(heat,['meshKeys','coldColor','hotColor'])||!hex(heat.coldColor)||!hex(heat.hotColor)||
@@ -60,6 +62,7 @@ export function normalizedOptionVisual(value:ProductOptionVisual|undefined):Prod
   const next:ProductOptionVisual={
     ...(value.fixedColor?{fixedColor:value.fixedColor.toLowerCase()}:{}),
     ...(value.meshColors?.length?{meshColors:value.meshColors.map(c=>({meshKey:c.meshKey,color:c.color.toLowerCase()}))}:{}),
+    ...(value.menuColorMeshKey?{menuColorMeshKey:value.menuColorMeshKey}:{}),
     ...(value.heatReveal?{heatReveal:{meshKeys:[...value.heatReveal.meshKeys],coldColor:value.heatReveal.coldColor.toLowerCase(),hotColor:value.heatReveal.hotColor.toLowerCase()}}:{})
   };
   return Object.keys(next).length?next:undefined;
@@ -122,6 +125,18 @@ export function optionVisual(p:Product,id?:string) {
 }
 export function fixedOptionColor(p:Product,id?:string) {
   return optionVisual(p,id)?.fixedColor?.toLowerCase();
+}
+
+/** Display-only swatch. Never use it as the project/body color. */
+export function optionMenuColor(p:Product,id?:string):{hex:string;name:string}|undefined {
+  const o=selectedOption(p,id),visual=optionVisual(p,id);
+  if(!o||!visual)return undefined;
+  const part=visual.menuColorMeshKey&&visual.meshColors?.find(c=>c.meshKey===visual.menuColorMeshKey);
+  if(part&&hex(part.color))return {hex:part.color.toLowerCase(),name:o.name};
+  const fixed=visual.fixedColor;
+  if(!hex(fixed))return undefined;
+  if(visual.heatReveal&&hex(visual.heatReveal.coldColor))return {hex:visual.heatReveal.coldColor.toLowerCase(),name:'Термохромное покрытие · цвет задан вариантом'};
+  return {hex:fixed.toLowerCase(),name:stockColors(p,id)[0]?.name??'Цвет задан вариантом'};
 }
 
 export function optionLabel(p:Product,id?:string) {

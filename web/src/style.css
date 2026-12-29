@@ -584,6 +584,9 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .mesh-row { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:8px; align-items:center; padding:8px; border:1px solid var(--line); border-radius:12px; }
 .mesh-row.selected { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,transparent); }
 .mesh-show { display:flex; align-items:center; justify-content:start; gap:6px; white-space:normal; overflow-wrap:anywhere; min-width:0; }
+.mesh-name { display:grid; gap:4px; min-width:0; }
+.mesh-name .mesh-show { width:100%; }
+.mesh-name input { width:100%; min-width:0; }
 .mesh-row > span { grid-column:1/-1; }
 .mesh-row > div > select { width:100%; }
 .mesh-row summary { color:var(--muted); cursor:pointer; padding-top:5px; }

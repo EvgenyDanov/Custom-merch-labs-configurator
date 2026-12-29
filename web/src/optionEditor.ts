@@ -1,7 +1,8 @@
 import type { Product, ProductOption } from '../../shared/types';
-import { emptyRates, garmentRangeLabels, DEFAULT_GARMENT_TIER_STARTS, MAX_GARMENT_QTY, MAX_GARMENT_TIERS, validGarmentTierStarts, optionProblem, optionVisualProblems, validMinimum, validRow } from '../../shared/productOptions';
+import { emptyRates, garmentRangeLabels, DEFAULT_GARMENT_TIER_STARTS, MAX_GARMENT_QTY, MAX_GARMENT_TIERS, validGarmentTierStarts, optionProblem, optionVisualProblems, validMinimum, validRow, optionMenuColor } from '../../shared/productOptions';
+import { meshDisplayName } from '../../shared/meshDisplayName';
 import { isDarkColor } from '../../shared/colors';
-import { isApparel, productMode, sizeMode } from '../../shared/productMode';
+import { isApparel, productMode, sizeMode, quotePriceIncludesPrint } from '../../shared/productMode';
 import { ApiError, h, uuid } from './api';
 
 export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:boolean)=>void) {
@@ -17,12 +18,13 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
     input.oninput=()=>on(input.value);
     return input;
   }
+  const rateLabel=(range:string)=>(quotePriceIncludesPrint(ed)?'Цена с нанесением за ':'Цена за ')+range+' шт.';
   function ratesTable(row:ProductOption['rates']) {
     const ranges=garmentRangeLabels(starts);
-    return h('div',{class:'scroll-x'},h('table',{class:'t variant-rates',style:{minWidth:Math.max(440,starts.length*115)+'px'}},
+    return h('div',{class:'scroll-x'},h('table',{class:'t variant-rates','aria-label':quotePriceIncludesPrint(ed)?'Цены с нанесением':'Цены изделия без нанесения',style:{minWidth:Math.max(440,starts.length*115)+'px'}},
       h('thead',{},h('tr',{},...ranges.map(range=>h('th',{class:'garment-range-header'},range+' шт.')))),
       h('tbody',{},h('tr',{},...row.map((v,i)=>{
-        const input=h('input',{type:'number',step:0.01,min:0.01,max:1000000,value:v ?? '',placeholder:'—','aria-label':'Цена за '+ranges[i]+' шт.'});
+        const input=h('input',{type:'number',step:0.01,min:0.01,max:1000000,value:v ?? '',placeholder:'—','aria-label':rateLabel(ranges[i])});
         input.oninput=()=>row[i]=input.value==='' && !input.validity.badInput ? null : input.valueAsNumber;
         return h('td',{},input);
       })))));
@@ -36,7 +38,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
     const ranges=garmentRangeLabels(starts);
     box.querySelectorAll('.variant-rates').forEach(t=>{
       t.querySelectorAll('.garment-range-header').forEach((th,i)=>th.textContent=ranges[i]+' шт.');
-      t.querySelectorAll('input').forEach((input,i)=>input.setAttribute('aria-label','Цена за '+ranges[i]+' шт.'));
+      t.querySelectorAll('input').forEach((input,i)=>input.setAttribute('aria-label',rateLabel(ranges[i])));
     });
   }
   let tierOpen=!!ed.garmentTierStarts;
@@ -100,6 +102,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
     const ensure=()=>o.visual??={};
     const clean=()=>{
       const v=o.visual;
+      if(v?.menuColorMeshKey&&!v.meshColors?.some(c=>c.meshKey===v.menuColorMeshKey))delete v.menuColorMeshKey;
       if(v?.meshColors?.length===0)delete v.meshColors;
       if(v&&!v.fixedColor&&!v.heatReveal&&!v.meshColors?.length)delete o.visual;
     };
@@ -121,16 +124,17 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       fixedPicker.oninput=()=>{
         const a=ensure();a.fixedColor=fixedPicker.value;
         if(a.heatReveal)a.heatReveal.hotColor=fixedPicker.value;
+        refreshMenuPreview();
       };
       const available=validColorMeshes();
       const colors=v?.meshColors??[];
       const free=()=>available.filter(key=>!colors.some(c=>c.meshKey===key)&&!v?.heatReveal?.meshKeys.includes(key));
       const rows=colors.map((item,i)=>{
         const choices=[item.meshKey,...free()];
-        const mesh=h('select',{'aria-label':'Меш цвета '+(i+1)},...choices.map(key=>h('option',{value:key,selected:key===item.meshKey},key+(available.includes(key)?'':' (нет подходящей привязки)'))));
-        mesh.onchange=()=>{item.meshKey=mesh.value;redraw();};
+        const mesh=h('select',{'aria-label':'Меш цвета '+(i+1)},...choices.map(key=>h('option',{value:key,selected:key===item.meshKey},meshDisplayName(ed,key)+(available.includes(key)?'':' (нет подходящей привязки)'))));
+        mesh.onchange=()=>{if(v?.menuColorMeshKey===item.meshKey)v.menuColorMeshKey=mesh.value;item.meshKey=mesh.value;redraw();};
         const color=h('input',{type:'color',value:item.color,'aria-label':'Цвет детали '+item.meshKey});
-        color.oninput=()=>item.color=color.value;
+        color.oninput=()=>{item.color=color.value;refreshMenuPreview();};
         return h('div',{class:'row'},mesh,color,h('button',{class:'small danger',type:'button','aria-label':'Удалить цвет детали '+item.meshKey,onclick:()=>{colors.splice(i,1);clean();redraw();}},'×'));
       });
       const add=h('button',{class:'small',type:'button',disabled:!free().length||colors.length>=100,onclick:()=>{
@@ -151,7 +155,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
         effect?h('button',{class:'small',type:'button',onclick:()=>showOption(o,true)},'Прогреть'):null):null;
       const heatFields=effect?(()=>{
         const cooler=h('input',{type:'color',value:effect.coldColor,'aria-label':'Цвет холодного покрытия'});
-        cooler.oninput=()=>effect.coldColor=cooler.value;
+        cooler.oninput=()=>{effect.coldColor=cooler.value;refreshMenuPreview();};
         const eligible=validHeatMeshes().filter(key=>!colors.some(c=>c.meshKey===key));
         const keys=[...new Set([...eligible,...effect.meshKeys])];
         const choices=keys.map(key=>{
@@ -160,7 +164,7 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
             if(cb.checked&&effect.meshKeys.length>=100){cb.checked=false;return;}
             effect.meshKeys=cb.checked?[...new Set([...effect.meshKeys,key])]:effect.meshKeys.filter(k=>k!==key);
           };
-          return h('label',{class:'row small-t'},cb,key+(eligible.includes(key)?'':' (проверьте привязку)'));
+          return h('label',{class:'row small-t'},cb,meshDisplayName(ed,key)+(eligible.includes(key)?'':' (проверьте привязку)'));
         });
         return h('div',{class:'option-fields'},
           label('Холодный цвет',cooler),
@@ -168,11 +172,28 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
           h('div',{class:'option-heat-meshes',style:{maxHeight:'180px',overflowY:'auto'}},...choices),
           !keys.length?h('span',{class:'warn small-t'},'Сначала загрузите модель и настройте привязки мешей.'):null);
       })():null;
+      const menuSelect=h('select',{'aria-label':'Цвет в меню'},
+        h('option',{value:'',selected:!v?.menuColorMeshKey},'Цвет корпуса (по умолчанию)'),
+        ...colors.map(c=>h('option',{value:c.meshKey,selected:c.meshKey===v?.menuColorMeshKey},meshDisplayName(ed,c.meshKey))));
+      const menuSwatch=h('span',{class:'sw option-menu-preview','aria-hidden':'true',style:{display:'inline-block',width:'26px',height:'26px',flexShrink:'0'}});
+      function refreshMenuPreview(){
+        const color=optionMenuColor(ed,o.id);
+        menuSwatch.style.backgroundColor=color?.hex??o.colors[0]?.hex??'#ffffff';
+        menuSwatch.title=color?.hex??'Цвет корпуса';
+      }
+      menuSelect.onchange=()=>{
+        if(menuSelect.value)ensure().menuColorMeshKey=menuSelect.value;
+        else if(o.visual)delete o.visual.menuColorMeshKey;
+        clean();refreshMenuPreview();
+      };
+      refreshMenuPreview();
       body.replaceChildren(
         h('label',{class:'row'},fixed,'Фиксированный цвет корпуса (только этот складской цвет)'),
         ...(v?.fixedColor?[label(effect?'Цвет корпуса после прогрева':'Цвет корпуса',fixedPicker)]:[]),
         h('div',{class:'small-t muted'},'Цвета отдельных непечатных мешей, например внутренней части и ручки.'),
         ...rows,add,
+        h('div',{class:'row'},h('div',{class:'grow'},label('Цвет в меню',menuSelect)),menuSwatch),
+        h('div',{class:'small-t muted'},'Выберите, цвет какой части показывать в списке вариантов. Это не меняет цвет модели или печати.'),
         ...(!bindings().length?[h('div',{class:'small-t muted'},'Названия деталей станут доступны после загрузки GLB и настройки привязок.')]:[]),
         h('label',{class:'row'},heat,'Термохромное покрытие (хамелеон)'),
         ...(heatFields?[heatFields]:[]),...(preview?[preview]:[]));
@@ -209,8 +230,9 @@ export function optionEditor(ed:Product,showOption?:(option:ProductOption,hot:bo
       ...(productMode(ed)==='volume'||o.visual?[appearance(o,stockPanel)]:[]));
   }
   function render(focus?:ProductOption) {
-    box.replaceChildren(h('h2',{},'Варианты и цены изделия'),
-      h('div',{class:'muted small-t'},sizeMode(ed)==='fixed'?'Цена в рублях за штуку без печати по общему тиражу. Пустая ячейка означает «по запросу».':'Цена в рублях за штуку без печати по сумме всех размеров. Пустая ячейка означает «по запросу».'),
+    const included=quotePriceIncludesPrint(ed);
+    box.replaceChildren(h('h2',{},included?'Варианты и цены с нанесением':'Варианты и цены изделия'),
+      h('div',{class:'muted small-t'},'Цена в рублях за штуку '+(included?'с нанесением':'без печати')+' '+(sizeMode(ed)==='fixed'?'по общему тиражу.':'по сумме всех размеров.')+' Пустая ячейка означает «по запросу».'+(included?' Отдельный расчёт нанесения не требуется.':'')),
       h('div',{class:'muted small-t'},isApparel(ed)?'У вариантов общие лекала и размерная сетка. Для каждого можно задать ткань, плотность и другие свойства. Цвета вне склада доступны под пошив. При тираже ниже минимума клиент сможет отправить заявку на согласование.':'У вариантов общие зоны нанесения и модель. Можно задать материал, объём, характеристики и цвета. Цвета вне склада доступны под заказ. При тираже ниже минимума клиент сможет отправить заявку на согласование.'),
       ...(previousRates ? [h('div',{class:'warn'},'У этой модели были цены по прежней сетке тиражей. Заполните новые ставки перед публикацией.')] : []),
       tierEditor(),

@@ -3,9 +3,9 @@ import { isDarkColor, printColorCount } from './colors';
 import { garmentPrice, selectedOption } from './productOptions';
 import { variants } from './sizing';
 import { groupPrints, sizeScale } from './prints';
-import { DTF_NAME, initialRates, qtySteps, tier, validRates, validGarments } from './dtf';
+import { DTF_NAME, initialRates, qtySteps, tier, validRates, validGarments, validRub } from './dtf';
 import { planDtfGroups, planQuoteGroups } from './dtfGrouping';
-import { printPricingMode, productMode, sizeMode } from './productMode';
+import { printPricingMode, productMode, sizeMode, quotePriceIncludesPrint } from './productMode';
 
 const rub2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -51,6 +51,21 @@ function calculate(input: {project:Project; product:Product; pricing:Pricing}, r
         : `Принт на зоне «${o.piece.name}» находится за пределами зоны.`));
     }
     if(!dtfGroups.length && !problems.length) problems.push('В макете нет принтов внутри зоны нанесения.');
+    if(quotePriceIncludesPrint(product)) {
+      // The variant/base rate already covers the product and its configured
+      // application. Its price does not depend on image area, layers or the
+      // number of quote groups, but the physical plan is still mandatory
+      // for production and checkout (including missing/invalid art problems).
+      const qty=project.quantity;
+      const unit=garmentPrice(product,project,qty,pricing);
+      if(!Number.isSafeInteger(qty)||qty<1||!validRub(unit)) {
+        if(qty>0) warnings.push('Стоимость изделия с нанесением уточнит менеджер.');
+        return {price:null,problems,warnings,dtfGroups};
+      }
+      const total=rub2(unit*qty);
+      return {price:{qty,perItem:unit,total,garmentTotal:total,printTotal:0,lines:[],
+        notes:['Нанесение включено в стоимость изделия.'],includesPrint:true},problems,warnings,dtfGroups};
+    }
     if(dtfGroups.length) warnings.push('Стоимость нанесения уточнит менеджер.');
     // У складских вариантов объёмного изделия может быть известна стоимость
     // самого изделия, даже когда нанесение пока рассчитывает менеджер. Не

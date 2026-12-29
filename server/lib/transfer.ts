@@ -11,7 +11,8 @@ import { getBranding, prepareBranding } from './branding';
 import { HttpError } from './guards';
 import type { Db } from './db';
 import { nowIso, uuid, publishProblems, productModeProblem, HEX } from './sanitize';
-import { sizeMode, FIXED_SIZE } from '../../shared/productMode';
+import { sizeMode, FIXED_SIZE, quotePriceIncludesPrint } from '../../shared/productMode';
+import { normalizedMeshLabel } from '../../shared/meshDisplayName';
 import { validateProductGlb } from './glb';
 import { textileUrl, validTextile,validMeshTextiles,type Textile } from '../../shared/textile';
 
@@ -155,6 +156,7 @@ function unpack(data: Buffer) {
       check(p.pieces.every(x=>typeof x.id==='string' && typeof x.glbKey==='string' && ['front','back','left','right','other'].includes(x.side)));
       check(Array.isArray(p.sizes) && p.sizes.every(s=>typeof s.name==='string' && Number.isFinite(s.scale) && s.scale>0));
       check(!productModeProblem(p as unknown as Record<string,unknown>));
+      check(p.quotePriceIncludesPrint!==true||quotePriceIncludesPrint(p));
       if (sizeMode(p)==='fixed') check(p.sizes.length===1 && p.sizes[0]?.name===FIXED_SIZE && p.sizes[0]?.scale===1);
       if (sizeMode(p)==='dimensions') {
         check(p.sizes.length>0 && p.sizes.length<=30 && new Set(p.sizes.map(s=>s.name)).size===p.sizes.length);
@@ -166,7 +168,8 @@ function unpack(data: Buffer) {
       check(Array.isArray(p.colors) && p.colors.every(x=>HEX.test(x.hex)) && typeof p.fabric==='string' &&
         Array.isArray(p.techniques) && p.techniques.every(t=>typeof t==='string'));
       check((p.garmentTierStarts===undefined||validGarmentTierStarts(p.garmentTierStarts)) && !optionProblem(p.options ?? [],p.garmentTierStarts) && !optionVisualProblems(p,false).length && validMinimum(p.sewingMinimum) && (!p.garmentRates || validRow(p.garmentRates,p.garmentTierStarts)));
-      check(p.glbBindings===undefined || (Array.isArray(p.glbBindings) && p.glbBindings.every(b=>typeof b.mesh==='string')));
+      check(p.glbBindings===undefined || (Array.isArray(p.glbBindings) && p.glbBindings.every(b=>b && typeof b.mesh==='string' &&
+        (b.label===undefined || typeof b.label==='string' && normalizedMeshLabel(b.label)===b.label && !!b.label))));
     }
   }
   check(files.size===patterns.size+models.size+textures.size);

@@ -1,6 +1,7 @@
 import type { MultiOrderItemSummary, Order } from '../../shared/types';
 import { sewingLabel } from '../../shared/productOptions';
 import { sizeMode } from '../../shared/productMode';
+import { bundledPrintSubtotal } from '../../shared/multiOrder';
 
 const escapeHtml=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const short=(s:string,n:number)=>s.length<=n?s:s.slice(0,Math.max(0,n-1)).replace(/[\uD800-\uDBFF]$/,'')+'…';
@@ -12,7 +13,7 @@ export const telegramVisibleLength=(s:string)=>s.replace(/<\/?(?:b|code)>/g,'').
 function itemCaption(item:MultiOrderItemSummary,index:number,compact:boolean) {
   const price=item.price.price;
   const amount=price
-    ? price.garmentTotal===null?'Печать '+rub(price.total)+'; изделие по запросу':rub(price.total)
+    ? price.includesPrint?'С нанесением '+rub(price.total):price.garmentTotal===null?'Печать '+rub(price.total)+'; изделие по запросу':rub(price.total)
     : item.price.knownGarmentTotal!==undefined?'Изделия '+rub(item.price.knownGarmentTotal)+'; печать по запросу':'по запросу';
   const sizelist=Object.entries(item.sizeQuantities??{}).filter(([,n])=>n).map(([name,n])=>name+' × '+n).join(' · ');
   const sizes=sizeMode(item)==='fixed'?'':sizelist||item.size;
@@ -41,13 +42,16 @@ export function multiOrderCaption(order:Order,target:'media'|'text'):string {
   // Leave space for the document-generation failure message appended by deliver().
   const media=target==='media', limit=media?1024:4000;
   const quantity=totals?.quantity??items.reduce((sum,item)=>sum+item.quantity,0);
+  const bundled=bundledPrintSubtotal(items);
+  const blank=totals?Math.max(0,Math.round((totals.knownGarmentTotal-bundled)*100)/100):0;
   const header=[
     '<b>Заявка №'+order.id+' · Позиций: '+items.length+'</b>',
     'Общий тираж · <b>'+quantity+' шт.</b>',
     totals&&totals.total!==null?'<b>Предварительно · '+rub(totals.total)+'</b>':'<b>Общая стоимость по запросу</b>',
     ...(!totals||totals.total!==null||!totals.knownTotal?[]:['Известная часть · '+rub(totals.knownTotal)]),
-    ...(totals&&totals.knownPrintTotal>0?['Печать · '+rub(totals.knownPrintTotal)]:[]),
-    ...(totals&&totals.knownGarmentTotal>0?['Изделия · '+rub(totals.knownGarmentTotal)]:[]),
+    ...(totals&&totals.knownPrintTotal>0?[(bundled?'Печать отдельно':'Печать')+' · '+rub(totals.knownPrintTotal)]:[]),
+    ...(totals&&blank>0?[(bundled?'Изделия без нанесения':'Изделия')+' · '+rub(blank)]:[]),
+    ...(totals&&bundled>0?['Изделия с нанесением · '+rub(bundled)]:[]),
     ...(totals?.unpricedItems?['Нужен расчёт позиций · '+totals.unpricedItems]:[]),
   ].join('\n');
   const contacts=[

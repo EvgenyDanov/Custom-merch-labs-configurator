@@ -58,6 +58,8 @@ export interface ProductOptionVisual {
   fixedColor?: string;
   /** Named GLB meshes without print, individually recolored. */
   meshColors?: { meshKey:string; color:string }[];
+  /** Optional configured mesh whose color is displayed in menus, never used for rendering or pricing. */
+  menuColorMeshKey?: string;
   /** Visual-only heat demonstration; target outer meshes, including printed surface. */
   heatReveal?: { meshKeys:string[]; coldColor:string; hotColor:string };
 }
@@ -81,6 +83,8 @@ export interface Product {
   productMode?: ProductMode;
   sizeMode?: SizeMode;
   printPricing?: PrintPricingMode;
+  /** Opt-in for non-apparel quote mode: the configured product rate already includes printing. */
+  quotePriceIncludesPrint?: boolean;
   printTechnique?: string;
   /** Opt-in per published product; legacy products retain DTF only. */
   screenPrinting?: {
@@ -268,6 +272,8 @@ export interface PriceLine {
 }
 
 export interface PriceResult {
+  /** The product rate covers the selected print technique; no separate print rate is charged. */
+  includesPrint?: true;
   /** Для ДТФ без цены бланка total и perItem относятся только к печати. */
   printTotal?: number;
   garmentTotal?: number | null;
@@ -408,6 +414,8 @@ export type MeshRole = 'print' | 'fabric' | 'static' | 'hidden';
 export interface GlbBinding {
   /** Ключ меша: имя, для одинаковых имён с суффиксом #N. См. shared/glbBinding.ts. */
   mesh: string;
+  /** Optional user-visible name; technical mesh key never changes. */
+  label?: string;
   role: MeshRole;
   /** Деталь выкройки, на которую ложится принт (для role = print). */
   pieceId?: string;

@@ -3,7 +3,7 @@ import { effectiveDpi, sizeScale } from '../../shared/prints';
 import { baseSize, moveLayers, referenceMeasures, sizedProduct } from '../../shared/sizing';
 import { printMetrics } from '../../shared/measure';
 import { defaultRotation } from '../../shared/layout';
-import { garmentPrice, selectedOption, sewing, stockColors, optionLabel, fixedOptionColor, optionVisual } from '../../shared/productOptions';
+import { garmentPrice, selectedOption, sewing, stockColors, optionLabel, fixedOptionColor, optionVisual, optionMenuColor } from '../../shared/productOptions';
 import { isDarkColor } from '../../shared/colors';
 import { ApiError, api, h, uuid, ensureTextFont, onTextFontLoaded, getTextFontCatalog, getTextFontEntry, refreshTextFontCatalog } from './api';
 import { DEFAULT_TYPOGRAPHY, normalizeTypography, typographyFontCss, typographyFontFamily, withSupportedTypography, type TextTypography, type TypographyFontId } from '../../shared/textTypography';
@@ -25,7 +25,7 @@ import { orderPanel, linePriceText, multiTotalsText } from './multiOrder';
 import { MAX_ORDER_DRAFT_ITEMS, MAX_ORDER_DRAFT_LAYERS } from '../../shared/multiOrder';
 import { DEFAULT_PRINT_SAFE_ZONE_SETTINGS, normalizePrintSafeZoneSettings } from '../../shared/printSafeZoneSettings';
 import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3d';
-import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting } from '../../shared/productMode';
+import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting, quotePriceIncludesPrint } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
 import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenDtfReviewGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
@@ -1554,7 +1554,7 @@ function orderDialog() {
       combined?multiCheckoutSummary():h('p', { class: 'muted small-t' }, `${product!.name} · ${state.quantity} шт.${sizeMode(product!)==='fixed'?'':' · '+sizeSummary()}`,
         priceResp?.price && h('div', {}, priceResp.price.garmentTotal === null
           ? 'Печать — ' + rub(priceResp.price.total) + '. Стоимость изделий уточнит менеджер.'
-          : 'Ориентировочно ' + rub(priceResp.price.total)),
+          : 'Ориентировочно ' + rub(priceResp.price.total)+(priceResp.price.includesPrint?' · с нанесением':'')),
         priceResp?.knownGarmentTotal!=null&&h('div',{},'Изделия без нанесения: '+rub(priceResp.knownGarmentTotal)+'. Стоимость нанесения по запросу.')),
       !combined && optionLabel(product!,state.optionId) && h('div',{class:'small-t'},optionLabel(product!,state.optionId)),
       !combined && sewing(product!,state).message && h('div',{class:'warn small-t'},sewing(product!,state).message),
@@ -1778,12 +1778,14 @@ function renderSide() {
   if (!product) return;
   const p = product;
   const fixed=fixedOptionColor(p,state.optionId);
+  const display=optionMenuColor(p,state.optionId);
 
   side.append(
     h('header',{},brand),
     section('Изделие',productCatalogTrigger(p)),
     optionSection(p),
-    fixed ? section('Цвет изделия',h('div',{class:'row'},h('span',{class:'sw',style:{background:optionVisual(p,state.optionId)?.heatReveal?.coldColor??fixed},'aria-hidden':'true'}),h('span',{class:'small-t'},optionVisual(p,state.optionId)?.heatReveal?'Термохромное покрытие · цвет задан вариантом':stockColors(p,state.optionId)[0]?.name??'Цвет задан вариантом'))) : section('Цвет изделия',
+    fixed ? section('Цвет изделия',h('div',{class:'row'},h('span',{class:'sw option-menu-swatch',style:{background:display?.hex??fixed},'aria-hidden':'true'}),h('span',{class:'small-t'},display?.name??'Цвет задан вариантом'))) : section('Цвет изделия',
+      ...(display?[h('div',{class:'row'},h('span',{class:'sw option-menu-swatch',style:{background:display.hex},'aria-hidden':'true'}),h('span',{class:'small-t'},display.name)),h('div',{class:'muted small-t'},'Цвет корпуса')]:[]),
       h('div', { class: 'swatches', role: 'group', 'aria-label': 'Цвет' }, ...stockColors(p,state.optionId).map((c) =>
         h('button', { class: 'sw', 'data-hex':c.hex.toLowerCase(), title: c.name, 'aria-label': c.name, 'aria-pressed': String(c.hex.toLowerCase() === state.color.toLowerCase()), style: { background: c.hex }, onclick: () => { state.color = c.hex; state.supplierColor=undefined; rememberDesign(); editor.setColor(c.hex); preview.setColor(c.hex); renderSide(); schedulePrice(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'f grow' }, h('span', {}, 'Свой цвет'), h('input', { type: 'color', value: state.color, 'aria-label': 'Произвольный цвет изделия', onchange: rememberDesign, oninput: (e: Event) => { state.color = (e.target as HTMLInputElement).value; state.supplierColor=undefined; editor.setColor(state.color); preview.setColor(state.color); updateColorInfo(); renderTechnique();renderProps();renderActions(); schedulePrice(); } })),
@@ -2121,6 +2123,13 @@ function renderPrice() {
   else if (!state.quantity) card.append(h('div',{class:'muted'},product && sizeMode(product)==='fixed'?'Укажите количество для расчёта цены.':'Укажите тираж по размерам для расчёта цены.'));
   else if (priceError) card.append(h('div', { class: 'err' }, priceError));
   else if (!r) card.append(h('div', { class: 'muted' }, 'Считаем…'));
+  else if (r.price?.includesPrint) {
+    const p=r.price;
+    card.append(h('strong',{},'Итого с нанесением'),h('div',{class:'total'},rub(p.total)),
+      h('div',{class:'muted small-t'},`В среднем ${rub(p.perItem)}/шт. · ${p.qty} шт.`),
+      h('div',{class:'small-t'},state.technique+' · нанесение включено в стоимость изделия'),
+      h('div',{class:'muted small-t'},'Итоговую стоимость подтвердит менеджер.'));
+  }
   else if (r.price) {
     const p = r.price;
     const printOnly = p.garmentTotal == null;
@@ -2172,6 +2181,9 @@ function renderPrice() {
       if(r.dtfGroups?.length)card.append(h('div',{class:'muted small-t'},'ДТФ · '+r.dtfGroups.length+' '+noun(r.dtfGroups.length,['группа нанесений','группы нанесений','групп нанесений'])));
       for(const group of r.screenGroups??[])card.append(h('div',{class:'screen-quote-group'},h('b',{},group.label),
         h('div',{class:'muted small-t'},fmt(group.widthMm/10)+' × '+fmt(group.heightMm/10)+' см · '+group.quantity+' шт.'),priceGroupInkDetails(group,r)));
+    } else if (product && quotePriceIncludesPrint(product)) {
+      card.append(h('strong',{},'Стоимость изделия с нанесением по запросу'),
+        h('div',{class:'muted small-t'},'Для выбранного тиража цена не задана. Менеджер уточнит общую стоимость.'));
     } else if (product && printPricingMode(product)==='quote' && !r.problems.length) {
       card.append(h('strong',{},r.knownGarmentTotal!=null?'Изделия без нанесения':'Стоимость по запросу'),
         ...(r.knownGarmentTotal!=null?[h('div',{class:'total'},rub(r.knownGarmentTotal))]:[]),

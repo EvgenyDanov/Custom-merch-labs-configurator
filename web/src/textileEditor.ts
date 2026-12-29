@@ -1,3 +1,4 @@
+import { meshDisplayName } from '../../shared/meshDisplayName';
 import type { Product } from '../../shared/types';
 import { isApparel } from '../../shared/productMode';
 import { textiles, textileName, type Textile } from '../../shared/textile';
@@ -69,9 +70,10 @@ export function textileEditor(product:Product,refresh:()=>void,indicate:(key:str
       ...meshes.map(m=>{
         const piece=product.pieces.find(p=>p.id===m.binding.pieceId);
         const label=piece?.name||m.materialName;
-        const name=label?label+' / '+m.key:m.key;
+        const meshName=meshDisplayName(product,m.key);
+        const name=label&&label!==meshName?label+' / '+meshName:meshName;
         const local=product.meshTextiles?.find(x=>x.mesh===m.key);
-        return h('option',{value:m.key,selected:m.key===key},name+' · '+(local?textileName(local.textile):'как у изделия'));
+        return h('option',{value:m.key,selected:m.key===key,title:m.key},name+' · '+(local?textileName(local.textile):'как у изделия'));
       }));
     const button=(label:string,kind?:Textile['kind'])=>h('button',{type:'button',class:'chip',
       disabled:busy,'aria-pressed':String(!inherited&&t?.kind===kind),onclick:()=>choose(kind)},label);
