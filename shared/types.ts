@@ -66,7 +66,23 @@ export interface ProductOptionVisual {
   heatReveal?: { meshKeys:string[]; coldColor:string; hotColor:string };
 }
 
+export interface ProductColorway {
+  id:string;
+  name:string;
+  visual:ProductOptionVisual;
+}
+export interface ColorwayCustomTargets {
+  body?:boolean;
+  meshKeys?:string[];
+  glitter?:boolean;
+}
+export interface ColorwaySettings {
+  locked:boolean;
+  customTargets?:ColorwayCustomTargets;
+}
 export interface ProductOption {
+  colorways?:ProductColorway[];
+  colorwaySettings?:ColorwaySettings;
   visual?: ProductOptionVisual;
   colors: ColorOption[];
   sewingMinimum?: number;
@@ -172,6 +188,8 @@ export interface Layer {
 
 export interface Project {
   optionId?: string;
+  colorwayId?:string;
+  colorwayCustomHex?:string;
   id: string;
   productId: string;
   productVersion: number;
@@ -364,6 +382,10 @@ export interface MultiOrderItemSummary {
   productMode?: ProductMode;
   sizeMode?: SizeMode;
   optionLabel?: string;
+  colorwayId?: string;
+  colorwayCustomHex?: string;
+  menuColor?: {hex:string;name:string};
+  optionVisual?: ProductOptionVisual;
   madeToOrder?: boolean;
   sewingMinimum?: number;
   needsApproval?: boolean;
@@ -390,6 +412,10 @@ export interface Order {
   productMode?: ProductMode;
   sizeMode?: SizeMode;
   optionLabel?: string;
+  colorwayId?: string;
+  colorwayCustomHex?: string;
+  menuColor?: {hex:string;name:string};
+  optionVisual?: ProductOptionVisual;
   madeToOrder?: boolean;
   sewingMinimum?: number;
   needsApproval?: boolean;

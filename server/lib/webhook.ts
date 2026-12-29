@@ -26,6 +26,8 @@ export async function sendOrderWebhook(cfg: WebhookConfig, order: Order): Promis
           product: order.productName,
           ...(order.productMode ? {productMode:order.productMode,sizeMode:order.sizeMode} : {}),
           option: order.optionLabel,
+          ...(order.colorwayId?{colorwayId:order.colorwayId,colorwayCustomHex:order.colorwayCustomHex,
+            menuColor:order.menuColor,optionVisual:order.optionVisual}:{}),
           madeToOrder: order.madeToOrder,
           sewingMinimum: order.sewingMinimum,
           needsApproval: order.needsApproval,

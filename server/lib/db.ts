@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Customer, MultiOrderSnapshot, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
-import { isMultiOrderSnapshot, summarizeMultiOrderLine } from '../../shared/multiOrder';
+import { isMultiOrderSnapshot, summarizeMultiOrderLine, colorwayOrderDetails } from '../../shared/multiOrder';
 import type { OrderDraftRecord } from './orderDrafts';
 import { DEFAULT_PRICING } from './defaultPricing';
 import { optionLabel, sewing } from '../../shared/productOptions';
@@ -373,6 +373,7 @@ export class Db {
       };
     }
     const info=sewing(s.product,s.project);
+    const colorway=colorwayOrderDetails(s.product,s.project);
     return {
       id: r.id,
       projectId: r.project_id,
@@ -380,14 +381,14 @@ export class Db {
       status: r.status,
       productName: s.product.name,
       ...(s.product.productMode||s.product.sizeMode ? {productMode:productMode(s.product),sizeMode:sizeMode(s.product)} : {}),
-      optionLabel: optionLabel(s.product,s.project.optionId),
+      ...colorway, optionLabel: optionLabel(s.product,s.project.optionId,colorway.colorwayId,s.project.colorwayCustomHex),
       madeToOrder: !info.stock,
       sewingMinimum: info.minimum,
       needsApproval: info.needsApproval,
       size: s.project.size,
       sizeQuantities: s.project.sizeQuantities,
       color: s.project.color,
-      colorName: s.project.supplierColor ? supplierColorLabel(s.project.supplierColor) : info.stock?.name,
+      colorName: s.project.supplierColor ? supplierColorLabel(s.project.supplierColor) : colorway.colorwayId?undefined:info.stock?.name,
       ...(s.project.supplierColor ? {supplierColor:s.project.supplierColor} : {}),
       technique: snapshotTechniqueLabel(s.project,s.price),
       quantity: s.project.quantity,

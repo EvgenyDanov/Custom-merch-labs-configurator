@@ -49,7 +49,7 @@ test('multi-order screen choices survive serialization and shared quotes are inv
   const requests:import('../../web/src/multiOrderState').DraftRequest[]=[];
   const sent=await session.flush(async(_id,request)=>{
     requests.push(request);
-    return {id:'draft',revision:1,totals:{quantity:165,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:3},items:request.items.map(l=>({id:l.id,product:p,project:{...pr,...l.project},price:l.id==='d'?d.price!:price}))};
+    return {id:'draft',revision:1,totals:{quantity:165,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:3},items:request.items.map(l=>({id:l.id,product:p,project:{...pr,...l.project,colorwayCustomHex:l.project.colorwayCustomHex??undefined},price:l.id==='d'?d.price!:price}))};
   });
   assert.equal(sent.revision,1);
   assert.deepEqual(requests[0].items[0].project.screenPrinting!.pieces!.front.effects,['foil','puff']);
@@ -120,7 +120,7 @@ test('Mixed per-print selections survive multi-order state and hard overlap disa
   const session=new MultiOrderSession([line],line.id,()=>{});
   await session.flush(async(_id,request)=>{
     assert.deepEqual(request.items[0].project.layers,old);
-    return {id:'draft',revision:1,items:[{id:line.id,product:p,project:{...pr,...request.items[0].project},price}],totals:{quantity:55,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:1}};
+    return {id:'draft',revision:1,items:[{id:line.id,product:p,project:{...pr,...request.items[0].project,colorwayCustomHex:request.items[0].project.colorwayCustomHex??undefined},price}],totals:{quantity:55,knownTotal:0,knownPrintTotal:0,knownGarmentTotal:0,total:null,unpricedItems:1}};
   });
   assert.deepEqual(line.state.layers,old);
   line.price={...price,dtfGroups:[]};

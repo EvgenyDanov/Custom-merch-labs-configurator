@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isSleeve, variants } from '../../shared/sizing';
 import { isApparel, printPricingMode } from '../../shared/productMode';
-import { optionVisual, optionLabel, fixedOptionColor, selectedOption } from '../../shared/productOptions';
+import { optionVisual, optionLabel, fixedOptionColor, selectedOption, selectedColorway, optionMenuColor } from '../../shared/productOptions';
 import JSZip from 'jszip';
 import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import { createTechCard } from './techCard';
@@ -503,7 +503,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
       const k = resolution / Math.max(piece.width, piece.height);
       texture = createCanvas(Math.max(1, Math.round(piece.width * k)), Math.max(1, Math.round(piece.height * k)));
       const ctx = texture.getContext('2d');
-      ctx.fillStyle = fixedOptionColor(product,project.optionId)??project.color;
+      ctx.fillStyle = fixedOptionColor(product,project.optionId,project.colorwayId,project.colorwayCustomHex)??project.color;
       ctx.fillRect(0, 0, texture.width, texture.height);
       textures.set(piece.id, texture);
     }
@@ -549,7 +549,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     try {
       const file = path.join(uploadsDir, path.basename(product.glbUrl));
       const glb=await fs.promises.readFile(file);
-      views = garmentViews(glb, product, project.color, textures,false,project.optionId);
+      views = garmentViews(glb, product, project.color, textures,false,project.optionId,project.colorwayId,project.colorwayCustomHex);
       if (isApparel(product) && groups.some(g=>isSleeve(g.piece))) {
         sideViews=garmentSideViews(glb,product,project.color,textures);
       }
@@ -561,9 +561,11 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
   let preview: Buffer | undefined;
   if (opts.includePreview && opts.order) {
     try {
-      const option=optionVisual(product,project.optionId)?selectedOption(product,project.optionId):undefined;
+      const visual=optionVisual(product,project.optionId,project.colorwayId,project.colorwayCustomHex);
+      const option=visual?selectedOption(product,project.optionId):undefined;
+      const way=selectedColorway(product,project.optionId,project.colorwayId);
       const label=option
-        ? [option.name,option.visual?.heatReveal?'Принт в нагретом состоянии':snapshotTechniqueLabel(project,priceResp),...(option.visual?.glitter?['Покрытие с блёстками']:[])].join(' · ')
+        ? [option.name,...(way?[way.name]:[]),...(way&&project.colorwayCustomHex?['Свой цвет '+project.colorwayCustomHex.toUpperCase()]:[]),visual?.heatReveal?'Принт в нагретом состоянии':snapshotTechniqueLabel(project,priceResp),...(visual?.glitter?['Покрытие с блёстками']:[])].join(' · ')
         : mixed?snapshotTechniqueLabel(project,priceResp):undefined;
       preview = await orderPreview(opts.order.id, product, project.color, textures, views,opts.pdfLogo,label);
     } catch {
@@ -612,10 +614,13 @@ async function addLayerOriginals(zip:JSZip,opts:ExportOptions,sources:Set<string
         originalUpload:l.file && uploadPath(opts.uploadsDir,l.file)?'originals/uploads/'+path.basename(l.file):null});
     }
   }
+  const way=selectedColorway(opts.product,opts.project.optionId,opts.project.colorwayId);
   const manifest=JSON.stringify({version:1,layers,groups:opts.price?combinedPrintPlans(opts.price):undefined,
     ...(opts.price?.price?.includesPrint?{price:opts.price.price}:{}),
-    ...(optionVisual(opts.product,opts.project.optionId)?{productOption:{id:opts.project.optionId,
-      label:optionLabel(opts.product,opts.project.optionId),color:opts.project.color,visual:optionVisual(opts.product,opts.project.optionId),
+    ...(optionVisual(opts.product,opts.project.optionId,opts.project.colorwayId,opts.project.colorwayCustomHex)?{productOption:{id:opts.project.optionId,
+      label:optionLabel(opts.product,opts.project.optionId,way?.id,opts.project.colorwayCustomHex),
+      ...(way?{colorwayId:way.id,colorwayName:way.name,colorwayCustomHex:opts.project.colorwayCustomHex,
+        menuColor:optionMenuColor(opts.product,opts.project.optionId,way.id,opts.project.colorwayCustomHex)}:{}),color:opts.project.color,visual:optionVisual(opts.product,opts.project.optionId,opts.project.colorwayId,opts.project.colorwayCustomHex),
       knownGarmentTotal:opts.price?.knownGarmentTotal,
       note:'Принты в prints содержат исходное нанесение без цвета изделия и без анимации нагрева.'}}:{}),
     ...(opts.price&&hasMixedPrintPlans(opts.price)?{dtfGroups:opts.price.dtfGroups,screenGroups:opts.price.screenGroups}:{}),

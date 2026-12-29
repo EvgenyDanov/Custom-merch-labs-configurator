@@ -1,5 +1,5 @@
 import type { MultiOrderItemSummary, MultiOrderLine, MultiOrderSnapshot, MultiOrderTotals, OrderSnapshot } from './types';
-import { optionLabel, sewing } from './productOptions';
+import { optionLabel, sewing, selectedColorway, optionMenuColor, optionVisual } from './productOptions';
 import { productMode, sizeMode } from './productMode';
 import { supplierColorLabel } from './supplierPalettes';
 import { snapshotTechniqueLabel } from './printPlanLabels';
@@ -39,14 +39,24 @@ export function bundledPrintSubtotal(items: readonly Pick<MultiOrderLine,'price'
   return items.reduce((sum,item)=>sum+(item.price.price?.includesPrint?Math.round(item.price.price.total*100):0),0)/100;
 }
 
+/** Preserve the actual manufacturing body HEX separately from the display swatch. */
+export function colorwayOrderDetails(product:MultiOrderLine['product'], project:MultiOrderLine['project']):Pick<MultiOrderItemSummary,'colorwayId'|'colorwayCustomHex'|'menuColor'|'optionVisual'> {
+  const way=selectedColorway(product,project.optionId,project.colorwayId);
+  if(!way)return {};
+  const effectiveVisual=optionVisual(product,project.optionId,way.id,project.colorwayCustomHex);
+  return {colorwayId:way.id,...(project.colorwayCustomHex!==undefined?{colorwayCustomHex:project.colorwayCustomHex}:{}),
+    menuColor:optionMenuColor(product,project.optionId,way.id,project.colorwayCustomHex),optionVisual:effectiveVisual};
+}
+
 export function summarizeMultiOrderLine(line: MultiOrderLine): MultiOrderItemSummary {
   const {id,product,project,price}=line;
   const info=sewing(product,project);
+  const colorway=colorwayOrderDetails(product,project);
   return {id,productName:product.name,
     ...(product.productMode || product.sizeMode ? {productMode:productMode(product),sizeMode:sizeMode(product)}:{}),
-    optionLabel:optionLabel(product,project.optionId),madeToOrder:!info.stock,
+    ...colorway,optionLabel:optionLabel(product,project.optionId,colorway.colorwayId,project.colorwayCustomHex),madeToOrder:!info.stock,
     sewingMinimum:info.minimum,needsApproval:info.needsApproval,size:project.size,
-    color:project.color,colorName:project.supplierColor?supplierColorLabel(project.supplierColor):info.stock?.name,
+    color:project.color,colorName:project.supplierColor?supplierColorLabel(project.supplierColor):colorway.colorwayId?undefined:info.stock?.name,
     ...(project.supplierColor?{supplierColor:project.supplierColor}:{}),technique:snapshotTechniqueLabel(project,price),
     quantity:project.quantity,sizeQuantities:project.sizeQuantities,price};
 }

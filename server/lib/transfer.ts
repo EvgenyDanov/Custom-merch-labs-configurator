@@ -170,6 +170,7 @@ function unpack(data: Buffer) {
       check((p.garmentTierStarts===undefined||validGarmentTierStarts(p.garmentTierStarts)) && !optionProblem(p.options ?? [],p.garmentTierStarts) && !optionVisualProblems(p,false).length && validMinimum(p.sewingMinimum) && (!p.garmentRates || validRow(p.garmentRates,p.garmentTierStarts)));
       check(p.glbBindings===undefined || (Array.isArray(p.glbBindings) && p.glbBindings.every(b=>b && typeof b.mesh==='string' &&
         (b.label===undefined || typeof b.label==='string' && normalizedMeshLabel(b.label)===b.label && !!b.label))));
+      if(p===published&&p.options?.some(o=>o.colorways))check(!optionVisualProblems(p).length);
     }
   }
   check(files.size===patterns.size+models.size+textures.size);

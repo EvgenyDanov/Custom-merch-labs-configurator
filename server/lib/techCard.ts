@@ -16,7 +16,7 @@ import { arrange, box } from '../../shared/layout';
 import { placement } from './placement';
 import type { PrintFile } from './export';
 
-import { sewing, sewingLabel, optionLabel, selectedOption, optionVisual } from '../../shared/productOptions';
+import { sewing, sewingLabel, optionLabel, selectedOption, optionVisual, selectedColorway, optionMenuColor } from '../../shared/productOptions';
 import { meshDisplayName } from '../../shared/meshDisplayName';
 
 interface Card {
@@ -145,10 +145,13 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
     }
 
     const info=sewing(product,project);
-    const visual=optionVisual(product,project.optionId);
+    const visual=optionVisual(product,project.optionId,project.colorwayId,project.colorwayCustomHex);
+    const way=selectedColorway(product,project.optionId,project.colorwayId);
+    const menuColor=way?optionMenuColor(product,project.optionId,way.id,project.colorwayCustomHex):undefined;
     const visibleMeshColors=visual?.meshColors?.filter(c=>!visual?.glitter?.meshKeys.includes(c.meshKey));
-    const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
-      visibleMeshColors?.length?'Цвета деталей · '+visibleMeshColors.map(({meshKey,color})=>meshKey+' '+color.toUpperCase()).join(' · '):'',
+    const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId,way?.id,project.colorwayCustomHex),
+      menuColor?'Цвет сочетания в меню · '+menuColor.name+' '+menuColor.hex.toUpperCase():'',
+      visibleMeshColors?.length?'Цвета деталей · '+visibleMeshColors.map(({meshKey,color})=>meshDisplayName(product,meshKey)+' '+color.toUpperCase()).join(' · '):'',
       visual?.glitter?'Покрытие с блёстками · '+visual.glitter.color.toUpperCase()+' · '+visual.glitter.meshKeys.map(key=>meshDisplayName(product,key)).join(', ')+'. В ТЗ эффект покрытия показан схематично; в производственных PNG его нет.':'',
       visual?.heatReveal?'Термохромное покрытие: '+visual.heatReveal.coldColor.toUpperCase()+' → '+visual.heatReveal.hotColor.toUpperCase()+'. В ТЗ показан полностью проявленный принт.':'',
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval,productMode:productMode(product)}),
@@ -160,10 +163,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       const first = sheet('Техническое задание · Описание и макет');
       text(first, product.name, M, 96, 22, ink, 570);
       text(first, ref, 630, 94, 14, muted, 180);
-      const colorName=project.supplierColor?.code ?? info.stock?.name;
+      const colorName=project.supplierColor?.code ?? (way?undefined:info.stock?.name);
       const rows = [
         ['Тираж', project.quantity + ' шт.', 110],
-        ['Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 225],
+        [way?'Цвет корпуса':'Цвет изделия', [colorName,project.color.toUpperCase()].filter(Boolean).join(' · '), 225],
         [project.optionId ? 'Вариант' : apparel?'Ткань':'Материал', selectedOption(product,project.optionId)?.name ?? (apparel?product.fabric:'—'), 240],
         ['Техника нанесения', techniqueLabel, 207],
       ] as const;
@@ -171,7 +174,7 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
       let edge = M;
       for (const [label,value,w] of rows) {
         text(first,label,edge+12,132,9,muted);
-        const swatch = label === 'Цвет изделия' ? 19 : 0;
+        const swatch = label === 'Цвет изделия' || label === 'Цвет корпуса' ? 19 : 0;
         if (swatch) first.drawRectangle({x:edge+12,y:H-154,width:13,height:13,color:fabric,borderColor:line,borderWidth:1});
         text(first,value,edge+12+swatch,154,12,ink,w-20-swatch);
         edge += w;

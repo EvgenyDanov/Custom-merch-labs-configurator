@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
 import {Db} from '../lib/db';
 import {buildExport} from '../lib/export';
+import {buildMultiOrderExport} from '../lib/multiOrderExport';
 import {garmentViews} from '../lib/garmentViews';
 import {orderCaption} from '../lib/telegram';
 import {calcPrice} from '../../shared/pricing';
@@ -120,4 +121,75 @@ test('Неизменяемый заказ, ZIP, PDF и подпись Telegram �
   assert.ok((await PDFDocument.load(result.pdf)).getPageCount()>=3);
   assert.ok(result.preview);
   assert.ok(!result.warnings.some(w=>w.includes('3D-превью недоступно')));
+});
+
+test('Сочетания одной модели: выбранная схема, свободный цвет ручки и неизменный корпус в снимке и производстве', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-volume-colorway-production-'));
+  const db=new Db(dir);
+  t.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
+  fs.writeFileSync(path.join(db.uploadsDir,model),base());
+  const c=createCanvas(400,200),ctx=c.getContext('2d');
+  ctx.fillStyle='#22aa55';ctx.fillRect(0,0,400,200);
+  const bytes=c.toBuffer('image/png');fs.writeFileSync(path.join(db.uploadsDir,art),bytes);
+  const way=(id:string,name:string,color:string)=>({id,name,visual:{fixedColor:'#ffffff',menuColorMeshKey:'mug_handle',
+    meshColors:['mug_handle','mug_inner','mug_rim'].map(meshKey=>({meshKey,color}))}});
+  const parent:ProductOption={...option('combo','Цветная кружка',180),colorways:[
+    way('red','Красная','#c00000'),way('blue','Синяя','#0000cc')],
+    colorwaySettings:{locked:false,customTargets:{meshKeys:['mug_handle','mug_inner','mug_rim']}}};
+  const p={...product,options:[parent]};
+  const red:Project={...project('combo'),colorwayId:'red'};
+  const custom:Project={...red,colorwayId:'blue',colorwayCustomHex:'#aa00aa'};
+  const price=calcPrice({product:p,project:custom,pricing:DEFAULT_PRICING});
+  assert.equal(price.knownGarmentTotal,360);
+  assert.equal(calcPrice({product:p,project:red,pricing:DEFAULT_PRICING}).knownGarmentTotal,360);
+  const orderId=db.insertOrder(custom.id,{name:'Тест',phone:'+70000000000',email:'',comment:''},
+    {product:p,project:custom,price},'2026-01-01');
+  const order=db.getOrder(orderId)!;
+  assert.equal(order.color,'#ffffff');
+  assert.equal(order.colorName,undefined);
+  assert.equal(order.colorwayId,'blue');
+  assert.equal(order.colorwayCustomHex,'#aa00aa');
+  assert.equal(order.menuColor?.hex,'#aa00aa');
+  assert.equal(order.optionVisual?.meshColors?.[0].color,'#aa00aa');
+  assert.match(orderCaption(order),/Синяя/);
+  assert.match(orderCaption(order),/Цвет корпуса/);
+  assert.match(orderCaption(order),/#AA00AA/);
+  const summary=summarizeMultiOrderLine({id:'line',product:p,project:custom,price});
+  assert.equal(summary.color,order.color);
+  assert.deepEqual(summary.optionVisual,order.optionVisual);
+  const snap=db.getOrderSnapshot(orderId)!;
+  const opts={...snap,pricing:DEFAULT_PRICING,uploadsDir:db.uploadsDir,includePreview:true,order:{id:orderId,date:'2026-01-01',comment:''}};
+  const result=await buildExport(opts),archive=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await archive.file('originals/manifest.json')!.async('string')).productOption;
+  assert.equal(manifest.color,'#ffffff');
+  assert.equal(manifest.colorwayId,'blue');
+  assert.equal(manifest.colorwayName,'Синяя');
+  assert.equal(manifest.colorwayCustomHex,'#aa00aa');
+  assert.deepEqual(manifest.visual,order.optionVisual);
+  assert.deepEqual(await archive.file('originals/uploads/'+art)!.async('nodebuffer'),bytes);
+  const alternate=await buildExport({...opts,project:red});
+  assert.deepEqual(result.prints[0].png,alternate.prints[0].png);
+  assert.ok(result.preview&&alternate.preview);
+  assert.notDeepEqual(result.preview,alternate.preview);
+  assert.equal(result.warnings.some(w=>w.includes('3D-превью недоступно')),false);
+  const [normal]=garmentViews(base(),p,'#ffffff',new Map(),true,'combo','red');
+  const [defaultThumb]=garmentViews(base(),p,'#ffffff',new Map(),true);
+  assert.deepEqual(normal,defaultThumb);
+  const [blueThumb]=garmentViews(base(),p,'#ffffff',new Map(),true,'combo','blue');
+  assert.ok((await counts(normal)).red>1000);
+  assert.ok((await counts(blueThumb)).blue>1000);
+  const items:MultiOrderLine[]=[{id:'colorway',project:custom,product:p,price}];
+  const multi=await buildMultiOrderExport({snapshot:{kind:'multi',draftId:'draft',items,totals:aggregateMultiOrder(items)},
+    pricing:DEFAULT_PRICING,uploadsDir:db.uploadsDir,order:opts.order});
+  const multiArchive=await JSZip.loadAsync(multi.zip);
+  const position=JSON.parse(await multiArchive.file('manifest.json')!.async('string')).items[0];
+  assert.equal(position.colorwayId,'blue');
+  assert.equal(position.color,'#ffffff');
+  assert.equal(position.colorwayCustomHex,'#aa00aa');
+  assert.deepEqual(position.optionVisual,order.optionVisual);
+  assert.match(position.optionLabel,/Синяя.*#AA00AA/);
+  // Existing orders never acquire metadata for a variant without schemes.
+  const legacy=db.insertOrder('old',{name:'Тест',phone:'+70000000000',email:'',comment:''},
+    {product,project:project('red'),price:line('red',2).price},'2026-01-01');
+  assert.equal(db.getOrder(legacy)?.colorwayId,undefined);
 });

@@ -20,7 +20,7 @@ import { garmentViews } from './lib/garmentViews';
 import { CatalogThumbnails } from './lib/catalogThumbnails';
 import { gridProblem, measures, variants } from '../shared/sizing';
 import { calcPrice, parsePricing } from '../shared/pricing';
-import { validRow, validGarmentTierStarts, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice, normalizedOptionVisual, optionVisualProblems, fixedOptionColor } from '../shared/productOptions';
+import { validRow, validGarmentTierStarts, optionProblem, selectedOption, stockColors, validMinimum, garmentPrice, normalizedOptionVisual, optionVisualProblems, fixedOptionColor, selectedColorway, colorwayCustomProblem, normalizedColorways, normalizedColorwaySettings } from '../shared/productOptions';
 import { DTF_NAME, forConstructor } from '../shared/dtf';
 import { SCREEN_NAME, getScreenEffectVisual, screenEffectChoices, screenEffectModes, screenEffectMergeReplacement } from '../shared/screenSettings';
 import { layerApplication, printApplicationConflict } from '../shared/printApplications';
@@ -155,9 +155,28 @@ export function createApp(opts: AppOptions) {
     });
     const optionId = body?.optionId ?? existing?.optionId ?? product.options?.[0]?.id;
     if (optionId!==undefined && !selectedOption(product,optionId)) throw new HttpError(400,'Выберите доступный вариант изделия.');
+    const option=selectedOption(product,optionId);
+    const sameOption=existing?.optionId===optionId;
+    let colorwayId:string|undefined, colorwayCustomHex:string|undefined;
+    if(option?.colorways?.length){
+      const requested=body?.colorwayId!==undefined?body.colorwayId:sameOption?existing?.colorwayId:undefined;
+      const way=typeof requested==='string'||requested===undefined?selectedColorway(product,optionId,requested):undefined;
+      if(!way)throw new HttpError(400,'Выберите доступное сочетание цветов.');
+      colorwayId=way.id;
+      const custom=body?.colorwayCustomHex!==undefined?body.colorwayCustomHex:
+        sameOption&&existing?.colorwayId===way.id?existing?.colorwayCustomHex:undefined;
+      if(custom!==undefined&&custom!==null){
+        if(typeof custom!=='string'||!HEX.test(custom))throw new HttpError(400,'Укажите HEX произвольного цвета.');
+        const problem=colorwayCustomProblem(product,optionId,colorwayId,custom);
+        if(problem)throw new HttpError(400,problem);
+        colorwayCustomHex=custom.toLowerCase();
+      }
+    }else if(body?.colorwayId!==undefined||body?.colorwayCustomHex!=null){
+      throw new HttpError(400,'Сочетания цветов недоступны для этого варианта.');
+    }
     if (body?.supplierColor!=null && (typeof body.color!=='string' || !HEX.test(body.color))) throw new HttpError(400,'Укажите HEX выбранного цвета поставщика.');
-    const fixedColor=fixedOptionColor(product,optionId);
-    if(fixedColor&&body?.supplierColor!=null)throw new HttpError(400,'Цвет этого варианта задан производителем.');
+    const fixedColor=fixedOptionColor(product,optionId,colorwayId,colorwayCustomHex);
+    if((fixedColor||colorwayId)&&body?.supplierColor!=null)throw new HttpError(400,'Цвет этого варианта задан производителем.');
     const color = fixedColor ?? (HEX.test(body?.color ?? '') ? String(body.color).toLowerCase() : stockColors(product,optionId)[0]?.hex ?? '#ffffff');
     const supplierColor = fixedColor?undefined:supplierPalettes.normalize(body?.supplierColor, product.id, optionId, color.toLowerCase(), existing);
     const fixed=sizeMode(product)==='fixed';
@@ -224,6 +243,7 @@ export function createApp(opts: AppOptions) {
       technique,
       ...(screenPrinting?{screenPrinting}:{}),
       quantity, sizeQuantities, optionId,
+      ...(colorwayId?{colorwayId}:{}),...(colorwayCustomHex?{colorwayCustomHex}:{}),
       layers,
       createdAt: existing?.createdAt ?? t,
       updatedAt: t,
@@ -1106,6 +1126,8 @@ export function createApp(opts: AppOptions) {
         id:o.id,name:o.name.trim(),rates:o.rates,colors:sanitizeColors(o.colors),sewingMinimum:o.sewingMinimum ?? undefined,
         properties:o.properties.map(a=>({name:a.name.trim(),value:a.value.trim()})),
         visual:normalizedOptionVisual(o.visual),
+        ...(o.colorways?{colorways:normalizedColorways(o.colorways)}:{}),
+        ...(o.colorwaySettings?{colorwaySettings:normalizedColorwaySettings(o.colorwaySettings)}:{}),
       }));
     }
     if(b.garmentTierStarts!==undefined || starts!==undefined){
