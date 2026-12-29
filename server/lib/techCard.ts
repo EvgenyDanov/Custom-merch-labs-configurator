@@ -17,6 +17,7 @@ import { placement } from './placement';
 import type { PrintFile } from './export';
 
 import { sewing, sewingLabel, optionLabel, selectedOption, optionVisual } from '../../shared/productOptions';
+import { meshDisplayName } from '../../shared/meshDisplayName';
 
 interface Card {
   product: Product;
@@ -145,8 +146,10 @@ export async function createTechCard(fontPath:string, productName:string, pdfLog
 
     const info=sewing(product,project);
     const visual=optionVisual(product,project.optionId);
+    const visibleMeshColors=visual?.meshColors?.filter(c=>!visual?.glitter?.meshKeys.includes(c.meshKey));
     const notes = [project.supplierColor && 'Цвет поставщика · '+supplierColorLabel(project.supplierColor), optionLabel(product,project.optionId),
-      visual?.meshColors?.length?'Цвета деталей · '+visual.meshColors.map(({meshKey,color})=>meshKey+' '+color.toUpperCase()).join(' · '):'',
+      visibleMeshColors?.length?'Цвета деталей · '+visibleMeshColors.map(({meshKey,color})=>meshKey+' '+color.toUpperCase()).join(' · '):'',
+      visual?.glitter?'Покрытие с блёстками · '+visual.glitter.color.toUpperCase()+' · '+visual.glitter.meshKeys.map(key=>meshDisplayName(product,key)).join(', ')+'. В ТЗ эффект покрытия показан схематично; в производственных PNG его нет.':'',
       visual?.heatReveal?'Термохромное покрытие: '+visual.heatReveal.coldColor.toUpperCase()+' → '+visual.heatReveal.hotColor.toUpperCase()+'. В ТЗ показан полностью проявленный принт.':'',
       sewingLabel({madeToOrder:!info.stock,sewingMinimum:info.minimum,needsApproval:info.needsApproval,productMode:productMode(product)}),
       product.description, order?.comment && 'Комментарий к заказу · ' + order.comment].filter(Boolean).join('\n');

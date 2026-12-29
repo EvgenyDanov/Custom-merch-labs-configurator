@@ -108,7 +108,7 @@ function validateGenericGeometry(buffer:Buffer, product:Product):string[] {
     }
     const issues:string[]=[];
     const visualKeys=new Set((product.options??[]).flatMap(o=>[
-      ...(o.visual?.meshColors??[]).map(c=>c.meshKey),...(o.visual?.heatReveal?.meshKeys??[])
+      ...(o.visual?.meshColors??[]).map(c=>c.meshKey),...(o.visual?.heatReveal?.meshKeys??[]),...(o.visual?.glitter?.meshKeys??[])
     ]));
     for(const key of visualKeys)if(!reachable.has(keys.indexOf(key)))
       issues.push(`Меш варианта «${key}» отсутствует в основной сцене GLB.`);

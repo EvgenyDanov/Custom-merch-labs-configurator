@@ -563,7 +563,7 @@ async function prepareSize(opts: ExportOptions, pdfOnly: boolean,files:Map<strin
     try {
       const option=optionVisual(product,project.optionId)?selectedOption(product,project.optionId):undefined;
       const label=option
-        ? [option.name,option.visual?.heatReveal?'Принт в нагретом состоянии':snapshotTechniqueLabel(project,priceResp)].join(' · ')
+        ? [option.name,option.visual?.heatReveal?'Принт в нагретом состоянии':snapshotTechniqueLabel(project,priceResp),...(option.visual?.glitter?['Покрытие с блёстками']:[])].join(' · ')
         : mixed?snapshotTechniqueLabel(project,priceResp):undefined;
       preview = await orderPreview(opts.order.id, product, project.color, textures, views,opts.pdfLogo,label);
     } catch {

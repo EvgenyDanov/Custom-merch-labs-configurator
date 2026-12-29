@@ -14,6 +14,7 @@ import { DEFAULT_SAFE_MARGIN_MM, validSafeMargin } from '../../shared/printSafeZ
 import { isApparel, productMode } from '../../shared/productMode';
 import { selectedOption } from '../../shared/productOptions';
 import { HeatRevealMaterial, volumeTextureSize } from './volumePreview';
+import { VolumeGlitterMaterial } from './volumeGlitter';
 import { StudioLighting } from './studioLighting';
 import { shouldReverseClothWinding, reverseClothIndex } from './clothWinding';
 import { EffectMaps, EffectMaterial, EffectPainter, effectRecipeForLayer, hasPrintEffect, type EffectCatalog } from './screenEffectPreview';
@@ -95,6 +96,9 @@ export class Preview3D {
   private heatMaterials=new Map<THREE.Material,HeatRevealMaterial>();
   private activeHeatMaterials=new Set<HeatRevealMaterial>();
   private heatShaderFailed=false;
+  private glitterMaterials=new Map<THREE.Material,VolumeGlitterMaterial>();
+  private glitterShaderFailed=false;
+  private glitterShadersAvailable=true;
   private heatShadersAvailable=true;
   private volumeZoneCount=1;
   private staticVariantMaterials=new Map<THREE.Mesh,{source:THREE.Mesh['material'];clone:THREE.Mesh['material']}>();
@@ -157,6 +161,8 @@ export class Preview3D {
         this.bloomShaderFailed=true;console.warn('Оптический ореол светоотражения недоступен на этом устройстве; сохраняем основное нанесение.',log);
       }else if(gl.getShaderSource(fragment)?.includes('cmlHeatProgress')){
         this.heatShaderFailed=true;console.warn('Прогрев недоступен на этом устройстве; показываем раскрытый принт.',log);
+      }else if(gl.getShaderSource(fragment)?.includes('cmlGlitterPosition')){
+        this.glitterShaderFailed=true;console.warn('Блёстки недоступны на этом устройстве; показываем исходный цвет и принт.',log);
       }else if(gl.getShaderSource(fragment)?.includes('cmlEffectActive')){
         this.effectShaderFailed=true;
         console.warn('Спецэффекты 3D недоступны на этом устройстве; сохраняем обычный вид.',log);
@@ -278,10 +284,16 @@ export class Preview3D {
    * viewer session (not the saved design or calculated effects). */
   private releaseReflectiveBloom(){this.reflectiveBloom?.dispose();this.reflectiveBloom=undefined;}
   private renderScene(flash=false){
-    try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed&&!this.heatShaderFailed)throw error;}
+    try{this.renderer.render(this.scene,this.camera);}catch(error){if(!this.effectShaderFailed&&!this.heatShaderFailed&&!this.glitterShaderFailed)throw error;}
     if(this.heatShaderFailed){
       this.heatShaderFailed=false;this.heatShadersAvailable=false;this.heatMotion=undefined;
       this.heatTarget=true;this.heatProgress=1;this.clearHeatMaterials();this.onHeatPreviewUnavailable();
+      this.renderer.render(this.scene,this.camera);
+      return true;
+    }
+    if(this.glitterShaderFailed){
+      this.glitterShaderFailed=false;this.glitterShadersAvailable=false;this.clearGlitterMaterials();
+      this.effectWarning.hidden=false;this.effectWarning.textContent='Блёстки 3D недоступны на этом устройстве. Цвет изделия и принт сохранены.';
       this.renderer.render(this.scene,this.camera);
       return true;
     }
@@ -630,6 +642,7 @@ export class Preview3D {
     this.highlightMeshes([]);
     this.highlight?.dispose();
     this.highlight = undefined;
+    this.clearGlitterMaterials();
     this.clearHeatMaterials();
     // Restore shared imported materials before disposal; temporary override
     // clones never belong to the imported GLB.
@@ -752,6 +765,18 @@ export class Preview3D {
     this.heatMaterials.clear();this.activeHeatMaterials.clear();
   }
 
+  private releaseGlitterMaterial(mat:THREE.Material){
+    const controller=this.glitterMaterials.get(mat);
+    if(controller){controller.dispose();this.glitterMaterials.delete(mat);}
+  }
+  private clearGlitterMaterials(){
+    for(const controller of this.glitterMaterials.values())controller.dispose();
+    this.glitterMaterials.clear();
+  }
+  private releaseHeatMaterial(mat:THREE.Material){
+    const controller=this.heatMaterials.get(mat);
+    if(controller){controller.dispose();this.heatMaterials.delete(mat);this.activeHeatMaterials.delete(controller);}
+  }
   private materialArray(m:THREE.Mesh['material']):THREE.Material[]{return Array.isArray(m)?m:[m];}
   private setMaterialColor(mat:THREE.Material,color:THREE.Color){
     const c=(mat as THREE.MeshStandardMaterial).color;
@@ -760,6 +785,7 @@ export class Preview3D {
   private zoneBackground(zone:PrintZone){
     const visual=this.visualOption;
     return visual?.heatReveal?.meshKeys.includes(zone.key)?visual.heatReveal.hotColor:
+      visual?.glitter?.meshKeys.includes(zone.key)?visual.glitter.color:
       visual?.meshColors?.find(c=>c.meshKey===zone.key)?.color??visual?.fixedColor??this.color;
   }
 
@@ -770,9 +796,10 @@ export class Preview3D {
   private applyOptionVisual(){
     if(!this.garmentModel||!this.product||productMode(this.product)!=='volume')return;
     if(this.originalMaterials.size)this.highlightMeshes([]);
-    const visual=this.visualOption, heat=visual?.heatReveal;
+    const visual=this.visualOption, heat=visual?.heatReveal,glitter=visual?.glitter;
     const colors=new Map(visual?.meshColors?.map(c=>[c.meshKey,c.color])??[]);
     const targets=new Set(heat?.meshKeys??[]);
+    const glitterTargets=new Set(glitter?.meshKeys??[]),activeGlitter=new Set<THREE.Material>();
     this.activeHeatMaterials.clear();
     for(const m of this.heatMaterials.values())m.setProgress(1);
     const box=new THREE.Box3();
@@ -781,23 +808,37 @@ export class Preview3D {
     const minY=box.isEmpty()?0:box.min.y, height=box.isEmpty()?1:Math.max(.001,box.max.y-box.min.y);
     const applyHeat=(mat:THREE.Material)=>{
       if(!heat||!this.heatShadersAvailable||!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial)return;
+      this.releaseGlitterMaterial(mat);
       let controller=this.heatMaterials.get(mat);
       if(!controller){controller=new HeatRevealMaterial(mat);this.heatMaterials.set(mat,controller);}
       controller.setBounds(minY,height);controller.setCold(heat.coldColor);controller.setProgress(this.heatProgress);
       this.activeHeatMaterials.add(controller);
     };
+    const applyGlitter=(mat:THREE.Material)=>{
+      if(!glitter||!this.glitterShadersAvailable||!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial)return;
+      // A former warmed/cooled variant may leave its inactive controller on
+      // the same material. Dispose it before creating the mutually exclusive
+      // glitter hook, so restoring either cannot detach the other's hook.
+      this.releaseHeatMaterial(mat);
+      let controller=this.glitterMaterials.get(mat);
+      if(!controller){controller=new VolumeGlitterMaterial(mat);this.glitterMaterials.set(mat,controller);}
+      controller.setColor(glitter.color);activeGlitter.add(mat);
+    };
     for(const [key,meshes] of this.unitMeshes){
       const heated=targets.has(key)&&!!heat;
-      const color=heated?heat!.hotColor:colors.get(key);
+      const sparkling=!heated&&glitterTargets.has(key)&&!!glitter;
+      const color=heated?heat!.hotColor:sparkling?glitter!.color:colors.get(key);
       const zone=this.printZones.find(z=>z.key===key);
       if(zone){
         if(heated)applyHeat(zone.mat);
+        else if(sparkling)applyGlitter(zone.mat);
         continue;
       }
       const generic=this.genericSurfaces.get(key);
       if(generic){
         this.setMaterialColor(generic.mat,new THREE.Color(color??visual?.fixedColor??this.color));
         if(heated)applyHeat(generic.mat);
+        else if(sparkling)applyGlitter(generic.mat);
         continue;
       }
       for(const mesh of meshes){
@@ -810,14 +851,23 @@ export class Preview3D {
           mesh.material=clone;
         }
         if(!pair)continue;
+        if(!color){
+          // Return to the exact GLB material rather than retain an override
+          // clone. Never dispose the source shared with unselected parts.
+          mesh.material=pair.source;
+          for(const mat of this.materialArray(pair.clone)){this.releaseGlitterMaterial(mat);this.releaseHeatMaterial(mat);mat.dispose();}
+          this.staticVariantMaterials.delete(mesh);continue;
+        }
         const source=this.materialArray(pair.source),clones=this.materialArray(pair.clone);
         clones.forEach((mat,i)=>{
           const original=(source[i] as THREE.MeshStandardMaterial).color;
           if(original?.isColor)this.setMaterialColor(mat,color?new THREE.Color(color):original);
           if(heated)applyHeat(mat);
+          else if(sparkling)applyGlitter(mat);
         });
       }
     }
+    for(const mat of this.glitterMaterials.keys())if(!activeGlitter.has(mat))this.releaseGlitterMaterial(mat);
     this.dirty=true;
   }
 
@@ -946,8 +996,9 @@ export class Preview3D {
       for(const zone of this.printZones)this.updateZone(zone);
       const hasRasterFailure=this.printZones.some(z=>z.effectFailed);
       const bloomWarning=this.flashlight.active&&this.effectShadersAvailable&&!this.bloomAvailable&&this.printZones.some(z=>z.effectMaterial?.reflectiveBloomSource);
-      this.effectWarning.hidden=(!activeZones||this.effectShadersAvailable)&&!hasRasterFailure&&!bloomWarning;
-      this.effectWarning.textContent=bloomWarning?'Оптический ореол 3D недоступен на этом устройстве; светоотражение сохранено.':hasRasterFailure&&this.effectShadersAvailable?'Часть спецэффектов не показана в 3D. На заказ и расчёт это не влияет.':'Спецэффекты 3D недоступны на этом устройстве. На заказ и расчёт это не влияет.';
+      const glitterWarning=!!this.visualOption?.glitter&&!this.glitterShadersAvailable;
+      this.effectWarning.hidden=(!activeZones||this.effectShadersAvailable)&&!hasRasterFailure&&!bloomWarning&&!glitterWarning;
+      this.effectWarning.textContent=glitterWarning?'Блёстки 3D недоступны на этом устройстве. Цвет изделия и принт сохранены.':bloomWarning?'Оптический ореол 3D недоступен на этом устройстве; светоотражение сохранено.':hasRasterFailure&&this.effectShadersAvailable?'Часть спецэффектов не показана в 3D. На заказ и расчёт это не влияет.':'Спецэффекты 3D недоступны на этом устройстве. На заказ и расчёт это не влияет.';
       if(!activeZones||!this.effectShadersAvailable)this.effectPainter.clear();
     }
     this.dirty=true;

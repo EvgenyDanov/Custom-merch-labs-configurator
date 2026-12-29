@@ -80,6 +80,23 @@ try {
   await heat.getByLabel('Цвет детали mug_handle',{exact:true}).fill('#151515');
   await heat.getByRole('button',{name:'Показать холодное покрытие'}).click();
   await heat.getByRole('button',{name:'Прогреть',exact:true}).click();
+  await add.click();
+  const glitter=page.locator('.option-card').nth(2);
+  await glitter.getByRole('textbox',{name:'Название варианта'}).fill('Золотая с глиттером');
+  for(const field of await glitter.locator('.variant-rates input').all())await field.fill('730');
+  await glitter.locator('summary').click();
+  await glitter.getByRole('checkbox',{name:'Покрытие с глиттером',exact:true}).check();
+  await glitter.getByLabel('Цвет глиттера',{exact:true}).fill('#d3a735');
+  assert.equal(await glitter.getByLabel('Цвет корпуса варианта',{exact:true}).inputValue(),'#d3a735');
+  assert.equal(await glitter.getByRole('checkbox',{name:'Глиттер mug_print',exact:true}).isChecked(),true);
+  assert.equal(await glitter.getByRole('checkbox',{name:'Демонстрация термохромного покрытия',exact:true}).isDisabled(),true);
+  await glitter.getByRole('checkbox',{name:'Глиттер mug_handle',exact:true}).check();
+  await glitter.getByRole('checkbox',{name:'Глиттер mug_inner',exact:true}).check();
+  await glitter.getByRole('checkbox',{name:'Глиттер mug_inner',exact:true}).uncheck();
+  await glitter.getByRole('combobox',{name:'Цвет в меню',exact:true}).selectOption('mug_handle');
+  assert.equal(await glitter.locator('.option-menu-preview').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(211, 167, 53)');
+  await glitter.getByRole('button',{name:'Показать на 3D'}).click();
+
   // Editable quantity breaks share one grid across all stock variants; price values stay independent.
   const tiers=page.locator('.garment-tiers');
   await tiers.locator('summary').click();
@@ -112,6 +129,9 @@ try {
   assert.equal(published.options[0].visual.menuColorMeshKey,'mug_handle');
   assert.equal(published.glbBindings.find(b=>b.mesh==='mug_handle').label,'Ручка кружки');
   assert.deepEqual(published.options[1].visual.heatReveal,{meshKeys:['mug_print','mug_body'],coldColor:'#1a1a1a',hotColor:'#ffffff'});
+  assert.deepEqual(published.options[2].visual.glitter,{meshKeys:['mug_print','mug_body','mug_handle'],color:'#d3a735'});
+  assert.equal(published.options[2].visual.fixedColor,'#d3a735');
+  assert.equal(published.options[2].visual.menuColorMeshKey,'mug_handle');
   assert.deepEqual(published.garmentTierStarts,[1,10,50,100,150]);
   assert.deepEqual(published.options[0].rates,[170,170,170,170,140]);
   assert.deepEqual(published.options[1].rates,[250,250,250,250,220]);
