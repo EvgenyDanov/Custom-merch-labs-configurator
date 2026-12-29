@@ -26,3 +26,27 @@ export function studioLight(out:Float64Array,x:number,y:number,z:number,finish:S
     +.44/(1+fourth((x-.59)/(finish.width*.72))));
   out[0]=diffuse;out[1]=Math.min(.34,highlight);
 }
+
+/** Fine coated microflakes, only on opted-in volume meshes. Hash a fragment
+ * with a stable seed rather than sampling randomness: reopening a snapshot
+ * gives identical previews and the per-fragment work has a fixed bound.
+ * Dark artwork gets weaker, mostly tonal reflections so ink remains legible.
+ * This changes the final shaded preview only, never its source texture. */
+export function studioGlitter(data:Uint8ClampedArray,offset:number,fragment:number,seed:number,
+  color:readonly number[],diffuse:number,gloss:number){
+  let bits=Math.imul(fragment^seed,0x45d9f3b);
+  bits=Math.imul(bits^(bits>>>16),0x45d9f3b);
+  bits=(bits^(bits>>>16))>>>0;
+  const grain=(bits&255)/255,flake=((bits>>>8)&255)/255,facet=((bits>>>16)&255)/255;
+  const lum=(data[offset]*.2126+data[offset+1]*.7152+data[offset+2]*.0722)/255;
+  // Dense muted grain plus a sparse bright glint. Use the actual studio
+  // lighting so the flecks fade in the shadows of the finished render.
+  const body=.92+.13*grain;
+  const sparkle=(flake<.085?.50+.30*facet:flake<.37?.09+.18*facet:0)*(.63+.27*diffuse+.25*gloss)
+    *(.26+.74*lum);
+  for(let ch=0;ch<3;ch++){
+    const shaded=data[offset+ch]*body;
+    const glint=255*.80+color[ch]*.20;
+    data[offset+ch]=shaded+(glint-shaded)*sparkle;
+  }
+}

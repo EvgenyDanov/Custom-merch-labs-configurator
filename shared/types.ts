@@ -60,6 +60,8 @@ export interface ProductOptionVisual {
   meshColors?: { meshKey:string; color:string }[];
   /** Optional configured mesh whose color is displayed in menus, never used for rendering or pricing. */
   menuColorMeshKey?: string;
+  /** Visual-only glitter finish; recolors selected named meshes, including printed surface. */
+  glitter?: { meshKeys:string[]; color:string };
   /** Visual-only heat demonstration; target outer meshes, including printed surface. */
   heatReveal?: { meshKeys:string[]; coldColor:string; hotColor:string };
 }

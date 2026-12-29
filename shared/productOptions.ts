@@ -34,21 +34,29 @@ const known=(o:Record<string,unknown>,keys:string[])=>Object.keys(o).every(k=>ke
 
 /** Structural validation at every untrusted catalogue boundary. */
 export function validOptionVisual(value:unknown):value is ProductOptionVisual {
-  if(!record(value)||!known(value,['fixedColor','meshColors','menuColorMeshKey','heatReveal']))return false;
+  if(!record(value)||!known(value,['fixedColor','meshColors','menuColorMeshKey','glitter','heatReveal']))return false;
   if(value.fixedColor!==undefined&&!hex(value.fixedColor))return false;
   const colors=value.meshColors;
   if(colors!==undefined){
     if(!Array.isArray(colors)||colors.length>100||colors.some(c=>!record(c)||!known(c,['meshKey','color'])||!meshKey(c.meshKey)||!hex(c.color)))return false;
     if(new Set(colors.map(c=>c.meshKey)).size!==colors.length)return false;
   }
-  // An indicator is a reference to an actual configured part, not a second color.
-  if(value.menuColorMeshKey!==undefined&&(!meshKey(value.menuColorMeshKey)||!Array.isArray(colors)||!colors.some(c=>c.meshKey===value.menuColorMeshKey)))return false;
+  const glitter=value.glitter;
+  if(glitter!==undefined){
+    if(!record(glitter)||!known(glitter,['meshKeys','color'])||!hex(glitter.color)||!Array.isArray(glitter.meshKeys)||
+      !glitter.meshKeys.length||glitter.meshKeys.length>100||!glitter.meshKeys.every(meshKey)||new Set(glitter.meshKeys).size!==glitter.meshKeys.length)return false;
+  }
+  // An indicator is a reference to a configured part, not a second color.
+  if(value.menuColorMeshKey!==undefined&&(!meshKey(value.menuColorMeshKey)||
+      !(Array.isArray(colors)&&colors.some(c=>c.meshKey===value.menuColorMeshKey))&&
+      !(glitter&&Array.isArray(glitter.meshKeys)&&glitter.meshKeys.includes(value.menuColorMeshKey))))return false;
   const heat=value.heatReveal;
   if(heat!==undefined){
     if(!record(heat)||!known(heat,['meshKeys','coldColor','hotColor'])||!hex(heat.coldColor)||!hex(heat.hotColor)||
       heat.coldColor.toLowerCase()===heat.hotColor.toLowerCase()||!Array.isArray(heat.meshKeys)||!heat.meshKeys.length||
       heat.meshKeys.length>100||!heat.meshKeys.every(meshKey)||new Set(heat.meshKeys).size!==heat.meshKeys.length)return false;
     if(Array.isArray(colors)&&colors.some(c=>(heat.meshKeys as string[]).includes(c.meshKey)))return false;
+    if(glitter&&Array.isArray(glitter.meshKeys)&&glitter.meshKeys.some(k=>(heat.meshKeys as string[]).includes(k)))return false;
     // The hot color is the base color of the permanent print. This also fixes
     // the 2D editor and exports to the printable (hot) state.
     if(!hex(value.fixedColor)||heat.hotColor.toLowerCase()!==value.fixedColor.toLowerCase())return false;
@@ -63,6 +71,7 @@ export function normalizedOptionVisual(value:ProductOptionVisual|undefined):Prod
     ...(value.fixedColor?{fixedColor:value.fixedColor.toLowerCase()}:{}),
     ...(value.meshColors?.length?{meshColors:value.meshColors.map(c=>({meshKey:c.meshKey,color:c.color.toLowerCase()}))}:{}),
     ...(value.menuColorMeshKey?{menuColorMeshKey:value.menuColorMeshKey}:{}),
+    ...(value.glitter?{glitter:{meshKeys:[...value.glitter.meshKeys],color:value.glitter.color.toLowerCase()}}:{}),
     ...(value.heatReveal?{heatReveal:{meshKeys:[...value.heatReveal.meshKeys],coldColor:value.heatReveal.coldColor.toLowerCase(),hotColor:value.heatReveal.hotColor.toLowerCase()}}:{})
   };
   return Object.keys(next).length?next:undefined;
@@ -81,6 +90,17 @@ export function optionVisualProblems(p:Pick<Product,'productMode'|'options'|'glb
     for(const c of v.meshColors??[]){
       const role=bindings.get(c.meshKey);
       if(role!=='fabric'&&role!=='static')out.push('Для цвета варианта «'+o.name+'» назначьте видимый меш без печати: '+c.meshKey+'.');
+    }
+    const glitter=v.glitter;
+    if(glitter){
+      for(const key of glitter.meshKeys) {
+        const role=bindings.get(key);
+        if(role!=='print'&&role!=='fabric'&&role!=='static')out.push('Для блёсток варианта «'+o.name+'» назначьте видимый меш: '+key+'.');
+      }
+      // A glitter print target and its printable base color must agree in the
+      // 2D editor, preview and frozen production assets.
+      if(glitter.meshKeys.some(k=>bindings.get(k)==='print')&&v.fixedColor?.toLowerCase()!==glitter.color.toLowerCase())
+        out.push('Для печатной части с блёстками варианта «'+o.name+'» задайте цвет корпуса, совпадающий с цветом блёсток.');
     }
     const heat=v.heatReveal;
     if(heat){
@@ -131,6 +151,8 @@ export function fixedOptionColor(p:Product,id?:string) {
 export function optionMenuColor(p:Product,id?:string):{hex:string;name:string}|undefined {
   const o=selectedOption(p,id),visual=optionVisual(p,id);
   if(!o||!visual)return undefined;
+  if(visual.menuColorMeshKey&&visual.glitter?.meshKeys.includes(visual.menuColorMeshKey)&&hex(visual.glitter.color))
+    return {hex:visual.glitter.color.toLowerCase(),name:o.name};
   const part=visual.menuColorMeshKey&&visual.meshColors?.find(c=>c.meshKey===visual.menuColorMeshKey);
   if(part&&hex(part.color))return {hex:part.color.toLowerCase(),name:o.name};
   const fixed=visual.fixedColor;

@@ -5,7 +5,7 @@ import type { Product, GlbBinding } from '../../shared/types';
 import { isApparel, productMode } from '../../shared/productMode';
 import { optionVisual } from '../../shared/productOptions';
 import { glbReader } from './glbGeometry';
-import { studioFinish, studioLight, type StudioFinish } from './volumeStudioLighting';
+import { studioFinish, studioLight, studioGlitter, type StudioFinish } from './volumeStudioLighting';
 
 type Texture = ReturnType<ReturnType<Canvas['getContext']>['getImageData']>;
 interface Surface {
@@ -17,6 +17,7 @@ interface Surface {
   indices?: Float64Array;
   texture?: Texture;
   finish?:StudioFinish;
+  glitter?:number[];
 }
 
 /** Два ортографических вида из снимка заявки, без браузера и внешних ресурсов. */
@@ -55,6 +56,9 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
   const meshColors=new Map((visual?.meshColors??[]).map(entry=>[entry.meshKey,entry.color]));
   const heatKeys=new Set(visual?.heatReveal?.meshKeys??[]);
   const hexRgb=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const glitterKeys=new Set(visual?.glitter?.meshKeys??[]);
+  const glitterColor=studio&&visual?.glitter?hexRgb(visual.glitter.color):undefined;
+  const glitterFinish=glitterColor?studioFinish(.31,.28,.22,.24,1):undefined;
   const { json, read } = glbReader(glb);
   const keys = glbMeshKeys((json.meshes ?? []).map(m => m.name));
   const taken = new Set<string>();
@@ -111,16 +115,17 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
           u0 = Math.min(u0, uv[i]); u1 = Math.max(u1, uv[i]);
           v0 = Math.min(v0, uv[i+1]); v1 = Math.max(v1, uv[i+1]);
         }
-        const override=visual?.heatReveal&&heatKeys.has(key)
+        const glitter=glitterColor&&glitterKeys.has(key)?glitterColor:undefined;
+        const override=glitter?visual!.glitter!.color:visual?.heatReveal&&heatKeys.has(key)
           ? (thumbnail?visual.heatReveal.coldColor:visual.heatReveal.hotColor) : meshColors.get(key);
         const base=override?hexRgb(override):
           binding.role === 'static' ? (json.materials?.[prim.material ?? -1]?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1])
             .map(n => Math.pow(n,1/2.2)*255) : undefined;
         const mat=json.materials?.[prim.material??-1];
         const coat=mat?.extensions?.KHR_materials_clearcoat;
-        const finish=studio?studioFinish(mat?.pbrMetallicRoughness?.roughnessFactor,mat?.pbrMetallicRoughness?.metallicFactor,
+        const finish=glitter?glitterFinish:studio?studioFinish(mat?.pbrMetallicRoughness?.roughnessFactor,mat?.pbrMetallicRoughness?.metallicFactor,
           coat?.clearcoatFactor,coat?.clearcoatRoughnessFactor,mat?.extensions?.KHR_materials_specular?.specularFactor):undefined;
-        batch.push({ pos, normals, uv, indices, base,finish });
+        batch.push({ pos, normals, uv, indices, base,finish,glitter });
       }
       const canvas = binding.role === 'print' && binding.pieceId ? textures.get(binding.pieceId) : undefined;
       if (canvas && u1 > u0 && v1 > v0) {
@@ -220,7 +225,7 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
     if (!pixels) throw new Error('Пустой ракурс.');
     if(studio&&owner&&fragments&&barycentric)for(let dst=0;dst<owner.length;dst++){
       if(!owner[dst])continue;
-      const {normals,indices,uv,texture,base,finish}=surfaces[owner[dst]-1];
+      const {normals,indices,uv,texture,base,finish,glitter}=surfaces[owner[dst]-1];
       const i=fragments[dst],a=indices?.[i]??i,b=indices?.[i+1]??i+1,c=indices?.[i+2]??i+2;
       const wa=barycentric[dst*2],wb=barycentric[dst*2+1],wc=1-wa-wb;
       // Interpolate true normals so softbox reflections remain continuous
@@ -244,6 +249,7 @@ function renderViews(glb:Buffer, product:Product, color:string, textures:Map<str
         const raw=base?.[ch]??fabric[ch],shaded=raw*lighting[0];
         frame.data[dst*4+ch]=shaded+(255-shaded)*lighting[1]+raw*lighting[1]*.23;
       }
+      if(glitter)studioGlitter(frame.data,dst*4,dst,Math.imul(owner[dst],0x9e3779b9),glitter,lighting[0],lighting[1]);
     }
     if(studio){
       // Tiny screen-space approximation of cavity/contact shading. Opposite
