@@ -1075,15 +1075,15 @@ function paintRecommendation(){
   };
   const review=requiredDtfRecommendation();
   if(review){
-    const over=review.group,photo=review.reason==='photo',limit=over.formLimit,indices=over.layerIndices,group=indices.length>1;
+    const over=review.group,photo=review.reason==='photo',complex=review.reason==='complex-references',limit=review.reason==='form-limit'?over.formLimit:undefined,indices=over.layerIndices,group=indices.length>1;
     const names=indices.map(i=>layerTitle(state.layers[i])).join(', ');
     const effects=indices.some(i=>{const app=screenApplication(state.layers[i]);return !!(app?.effects.length||app?.colorEffects?.length);});
-    const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':photo?'Рекомендация ДТФ: сложное полноцветное изображение':'Рекомендация ДТФ: превышен лимит форм'},
+    const offer=h('div',{id:'screen-recommendation',class:'screen-recommendation screen-recommendation--small-run ym-hide-content',role:'region','aria-label':photo?'Рекомендация ДТФ: сложное полноцветное изображение':complex?'Рекомендация ДТФ: сложное цветоделение':'Рекомендация ДТФ: превышен лимит форм'},
       h('div',{class:'screen-recommend-heading'},
-        h('strong',{},photo?'Для этого изображения лучше ДТФ':'Слишком много цветов для шелкографии'),
+        h('strong',{},photo?'Для этого изображения лучше ДТФ':complex?'Сложное цветоделение — рекомендуем ДТФ':'Слишком много цветов для шелкографии'),
         h('span',{class:'screen-recommend-target'},names),
-        photo?h('span',{class:'muted small-t'},'Сложное полноцветное изображение'):limit?h('span',{class:'screen-small-run-threshold'},(limit.atLeast?'От ':'')+fmt(limit.estimatedForms)+' / '+fmt(limit.maxForms)+' форм'):null),
-      h('span',{class:'muted screen-recommend-note'},(photo?'Непрерывные полутона и множество оттенков требуют отдельного цветоделения. Число печатных форм и качество шелкографии подтвердить автоматически нельзя. ДТФ лучше сохранит детали и переходы цвета.':'По предварительному расчёту требуется больше печатных форм, чем позволяет оборудование. ДТФ передаст многоцветный принт без ограничения по числу форм.')+
+        photo?h('span',{class:'muted small-t'},'Сложное полноцветное изображение'):complex?h('span',{class:'muted small-t'},'Число форм требует проверки'):limit?h('span',{class:'screen-small-run-threshold'},(limit.atLeast?'От ':'')+fmt(limit.estimatedForms)+' / '+fmt(limit.maxForms)+' форм'):null),
+      h('span',{class:'muted screen-recommend-note'},(photo?'Непрерывные полутона и множество оттенков требуют отдельного цветоделения. Число печатных форм и качество шелкографии подтвердить автоматически нельзя. ДТФ лучше сохранит детали и переходы цвета.':complex?'Предварительный список цветовых позиций больше лимита оборудования, но это не число печатных форм. Количество форм и пригодность шелкографии уточнит технолог. ДТФ передаст принт без ограничения по числу форм.':'По предварительному расчёту требуется больше печатных форм, чем позволяет оборудование. ДТФ передаст многоцветный принт без ограничения по числу форм.')+
         (group?' Рекомендация относится к указанной группе принтов.':'')+(effects?' Спецэффекты шелкографии будут сняты.':'')),
       h('div',{class:'screen-recommend-actions'},h('button',{class:'primary',type:'button','aria-label':'Перейти на ДТФ',onclick:()=>{
         if(currentRecommendationKey()!==key||busy||interacting)return;

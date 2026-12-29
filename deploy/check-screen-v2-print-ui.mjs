@@ -54,7 +54,12 @@ try{
    }else if(g.analysis.formCountsUnconfirmed){
      await page.locator('#price').getByText('Требуется цветоделение',{exact:true}).waitFor({timeout:20000});
      assert.equal(g.formLimit,undefined);assert.equal(g.forms,undefined);
-     assert.equal(await warning.count(),0,'unconfirmed inference must not invent a numeric or photo recommendation');
+     if(g.analysis.reviewCodes?.includes('photo')){
+       await warning.waitFor({timeout:20000});assert.match(await warning.innerText(),/Для этого изображения лучше ДТФ/);
+     }else if(g.analysis.reviewCodes?.includes('complex')&&g.analysis.inks.length>settings.maxForms){
+       await warning.waitFor({timeout:20000});assert.match(await warning.innerText(),/Сложное цветоделение — рекомендуем ДТФ/);
+       assert.doesNotMatch(await warning.innerText(),/\d+\s*\/\s*\d+ форм|Слишком много цветов для шелкографии/);
+     }else assert.equal(await warning.count(),0,'unrelated manual reason must not invent a DTF recommendation');
    }else{
      assert.ok(g.formLimit);
      await warning.waitFor({timeout:20000});

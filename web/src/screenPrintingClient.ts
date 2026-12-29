@@ -104,19 +104,32 @@ export function screenPhotoReviewGroup(groups:readonly ScreenGroupPlan[]|undefin
  * A missing/stale quote, hidden print or unrelated manual reason is not an
  * equipment warning. Prefer a selected affected print, then the worst group. */
 export function screenFormLimitGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):ScreenGroupPlan|undefined {
-  const valid=(groups??[]).filter(g=>!g.analysis?.reviewCodes?.includes('photo')&&g.formLimit?.maxForms===maxForms&&
+  const valid=(groups??[]).filter(g=>!g.analysis?.reviewCodes?.includes('photo')&&g.analysis?.formCountsUnconfirmed!==true&&g.formLimit?.maxForms===maxForms&&
     g.formLimit.estimatedForms>maxForms&&currentWarningGroup(g,state));
   const affected=selectedId?valid.filter(g=>g.layerIds.includes(selectedId)):valid;
   return (affected.length?affected:valid).sort((a,b)=>b.formLimit!.estimatedForms-a.formLimit!.estimatedForms)[0];
 }
+/** An excessive number of unconfirmed reference positions warrants offering
+ * DTF, not claiming a physical stencil count. The analysis list already has
+ * a single underbase row (including any whiteArtwork); do not add another. */
+export function screenComplexReferenceGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):ScreenGroupPlan|undefined {
+  if(!Number.isInteger(maxForms)||maxForms<=0)return undefined;
+  const valid=(groups??[]).filter(g=>g.analysis?.status==='manual'&&g.analysis.formCountsUnconfirmed===true&&
+    g.analysis.reviewCodes?.includes('complex')&&!g.analysis.reviewCodes.includes('photo')&&
+    g.analysis.inks.length>maxForms&&currentWarningGroup(g,state));
+  const affected=selectedId?valid.filter(g=>g.layerIds.includes(selectedId)):valid;
+  return (affected.length?affected:valid).sort((a,b)=>b.analysis!.inks.length-a.analysis!.inks.length)[0];
+}
 /** The selected affected print wins over another group's problem; otherwise
- * recommend the photographic alternative before a numerical equipment limit. */
-export function screenDtfReviewGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):{group:ScreenGroupPlan;reason:'photo'|'form-limit'}|undefined {
+ * prefer photo, then confirmed equipment overflow, then provisional complexity. */
+export function screenDtfReviewGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState,maxForms:number,selectedId?:string):{group:ScreenGroupPlan;reason:'photo'|'form-limit'|'complex-references'}|undefined {
   const photo=screenPhotoReviewGroup(groups,state,selectedId);
   const over=screenFormLimitGroup(groups,state,maxForms,selectedId);
-  if(photo&&(!selectedId||photo.layerIds.includes(selectedId)||!over?.layerIds.includes(selectedId)))
-    return {group:photo,reason:'photo'};
-  return over?{group:over,reason:'form-limit'}:undefined;
+  const complex=screenComplexReferenceGroup(groups,state,maxForms,selectedId);
+  const candidates=[...(photo?[{group:photo,reason:'photo' as const}]:[]),
+    ...(over?[{group:over,reason:'form-limit' as const}]:[]),
+    ...(complex?[{group:complex,reason:'complex-references' as const}]:[])];
+  return candidates.find(c=>selectedId&&c.group.layerIds.includes(selectedId))??candidates[0];
 }
 export function screenLimitText(equipment:ScreenEquipment):string {
   return `Максимум для шелкографии: ${equipment.widthMm/10} × ${equipment.heightMm/10} см (ширина × высота с учётом поворота).`;
