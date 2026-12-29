@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "inputs": [
+    {
+      "id": "multilayer-distinct-visible-r17",
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 230,
+        "cy": 200,
+        "rotation": 17,
+        "maxSideMm": 160,
+        "margin": 5
+      },
+      "sourceMode": "two overlapping distinct sources, both retain visible support, only actual composited geometry evidence",
+      "expectedForms": 0,
+      "referenceLabels": [
+        "#bb314d",
+        "#30837b",
+        "#e1ba5d"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": true,
+      "expectProcess": false,
+      "underGeometry": {
+        "cx": 170,
+        "cy": 200,
+        "rotation": -11,
+        "maxSideMm": 170,
+        "margin": 5
+      },
+      "sourceSha": "49f6a27b448de3f521d2c11bfeefa504f4290ab47757b6d24e717573116b98c6",
+      "underSha": "1d0cd163263c21dc203084bdba0caf94b9e1046467792f35e4429dbc65bd3f79"
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "schema": 1,
+  "inputs": [
+    {
+      "id": "literal-close-paints",
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -21,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "sourceMode": "literal",
+      "expectedForms": 4,
+      "referenceLabels": [
+        "#556833",
+        "#5b703a",
+        "#d7c793",
+        "#202721"
+      ],
+      "expectedBase": false,
+      "expectedWhiteArtwork": false,
+      "expectProcess": false,
+      "sourceSha": "4e51c585a591c885e10acb8f9ef9c4ef6de383d46f1ab4691faebdce33133246"
+    },
+    {
+      "id": "substrate-literal-black",
+      "fabric": "#000000",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 11,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "sourceMode": "literal",
+      "expectedForms": 3,
+      "referenceLabels": [
+        "#000000",
+        "#ffffff",
+        "#b53d33"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": true,
+      "expectProcess": false,
+      "sourceSha": "1d0cd163263c21dc203084bdba0caf94b9e1046467792f35e4429dbc65bd3f79"
+    },
+    {
+      "id": "thin-ink-1",
+      "fabric": "#253039",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -31,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "sourceMode": "literal",
+      "expectedForms": 5,
+      "referenceLabels": [
+        "#bb314d",
+        "#30837b",
+        "#e1ba5d",
+        "#455297"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": false,
+      "expectProcess": false,
+      "sourceSha": "e95ee066ed0131dff6e51cf6b35bd89006a60f9f535194cab242716454ab1e86"
+    },
+    {
+      "id": "safe-margin-removes-accent",
+      "fabric": "#263039",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 115,
+        "cy": 200,
+        "rotation": 0,
+        "margin": 15,
+        "maxSideMm": 300
+      },
+      "sourceMode": "literal",
+      "expectedForms": 3,
+      "referenceLabels": [
+        "#bb314d",
+        "#30837b"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": false,
+      "expectProcess": false,
+      "sourceSha": "2cd778e9d99fa7601b6d823e2c445300573b5b6f2964c80caf65d280906436b7"
+    },
+    {
+      "id": "continuous-control-0",
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 19,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "sourceMode": "continuous",
+      "expectedForms": 0,
+      "referenceLabels": [],
+      "expectedBase": false,
+      "expectedWhiteArtwork": false,
+      "expectProcess": true,
+      "sourceSha": "242c619cd0e7ff9d63a0503788e03cb97dfa50d31464ebfa66efc01c979c5d47"
+    },
+    {
+      "id": "gray-close-dark-r23",
+      "fabric": "#151515",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 23,
+        "maxSideMm": 200,
+        "margin": 5
+      },
+      "sourceMode": "frozen prior neutral independent gray author intent, manual acceptable",
+      "expectedForms": 4,
+      "referenceLabels": [
+        "#565656",
+        "#848484",
+        "#9d9d9d"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": false,
+      "sourceSha": "50283937bfd925106395e95ff234167300d13bb49aebf1574afd1a2ae18e685e"
+    },
+    {
+      "id": "multilayer-overlap-r17",
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "maxSideMm": 180,
+        "margin": 5
+      },
+      "sourceMode": "two authored source layers; identical placement rectangle, different oval silhouettes; only final composited visible area can authorize palette",
+      "expectedForms": 4,
+      "referenceLabels": [
+        "#bb314d",
+        "#30837b",
+        "#e1ba5d"
+      ],
+      "expectedBase": true,
+      "expectedWhiteArtwork": false,
+      "expectProcess": false,
+      "sourceSha": "49f6a27b448de3f521d2c11bfeefa504f4290ab47757b6d24e717573116b98c6",
+      "underSha": "5ae5b5be6eb043c1f3e5b9187b56f62b1b211318059ec43116bf89add9267c22"
+    }
+  ]
+}
