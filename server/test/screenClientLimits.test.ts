@@ -235,3 +235,51 @@ test('ДТФ: фото и лимит форм рекомендуют тольк�
   state.layers[0].application={technique:'screen',technology:'plastisol'};state.layers[0].id='changed';
   assert.equal(screenPhotoReviewGroup([photo],state),undefined);
 });
+
+test('ДТФ: сложное цветоделение с числом ориентиров выше лимита без фиктивного числа форм',async()=>{
+  const {screenDtfReviewGroup,screenFormLimitGroup}=await import('../../web/src/screenPrintingClient');
+  type Layer=import('../../shared/types').Layer;
+  type Group=import('../../shared/screenPricing').ScreenGroupPlan;
+  type Analysis=import('../../shared/screenAnalysis').ScreenAnalysis;
+  type Ink=import('../../shared/screenAnalysis').ScreenInk;
+  const ink=(i:number):Ink=>({role:'ink',sourceHex:'#'+(0x102030+i*0x010503).toString(16).padStart(6,'0'),hex:'#102030',name:'Ориентир '+i,coverage:1,deltaE:null,matchPercent:null});
+  const underbase:Ink={...ink(20),role:'underbase',sourceHex:'#ffffff',hex:'#ffffff',whiteArtwork:{sourceHex:'#ffffff',coverage:15}};
+  const layer=(id:string):Layer=>({id,pieceId:'front',type:'text',text:id,cx:110,cy:90,width:40,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}});
+  const state={technique:'Шелкография',layers:[layer('complex'),layer('photo'),layer('over')]};
+  const group=(i:number,qty:number):Group=>({size:'M',pieceId:'front',label:'Перед',layerIds:[state.layers[i].id],layerIndices:[i],quantity:qty,x0:10,y0:10,x1:30,y1:40,members:[],widthMm:20,heightMm:30,technology:'plastisol',effects:[],hasVisibleArtwork:true});
+  const complex=(inks:Ink[],qty=100,codes:Analysis['reviewCodes']=['complex']):Group=>({...group(0,qty),analysis:{status:'manual',inks,reviewCodes:codes,formCountsUnconfirmed:true}});
+  const six=Array.from({length:6},(_,i)=>ink(i)),seven=[...six,ink(6)];
+  for(const qty of [1,49,50,51,1000]){
+    const high=complex(seven,qty),exact=complex(six,qty);
+    assert.deepEqual(screenDtfReviewGroup([high],state,6),{group:high,reason:'complex-references'});
+    assert.equal(screenDtfReviewGroup([exact],state,6),undefined);
+    assert.equal(screenDtfReviewGroup([high],state,7),undefined);
+    const colored=complex([...six,underbase],qty),coloredSix=complex([...six.slice(0,5),underbase],qty);
+    assert.deepEqual(screenDtfReviewGroup([colored],state,6),{group:colored,reason:'complex-references'});
+    // White artwork on the same underbase row is not a second candidate.
+    assert.equal(screenDtfReviewGroup([coloredSix],state,6),undefined);
+  }
+  const high=complex(seven),stale={...high,formLimit:{estimatedForms:20,maxForms:6,atLeast:false}};
+  assert.equal(screenFormLimitGroup([stale],state,6),undefined);
+  assert.deepEqual(screenDtfReviewGroup([stale],state,6),{group:stale,reason:'complex-references'});
+  for(const codes of [['book'],['fabric'],['technology'],['alpha'],['invalid'],['form-limit'],[]] as Analysis['reviewCodes'][]){
+    assert.equal(screenDtfReviewGroup([complex(seven,100,codes)],state,6),undefined);
+  }
+  assert.equal(screenDtfReviewGroup([{...high,analysis:{...high.analysis!,formCountsUnconfirmed:undefined}}],state,6),undefined);
+  assert.equal(screenDtfReviewGroup([{...high,analysis:{...high.analysis!,status:'ok'}}],state,6),undefined);
+  assert.equal(screenDtfReviewGroup([{...high,quantity:0}],state,6),undefined);
+  assert.equal(screenDtfReviewGroup([{...high,hasVisibleArtwork:false}],state,6),undefined);
+  assert.equal(screenDtfReviewGroup([{...high,pieceId:'back'}],state,6),undefined);
+  state.layers[0].visible=false;
+  assert.equal(screenDtfReviewGroup([high],state,6),undefined);
+  state.layers[0].visible=true;state.layers[0].application={technique:'dtf'};
+  assert.equal(screenDtfReviewGroup([high],state,6),undefined);
+  state.layers[0].application={technique:'screen',technology:'plastisol'};
+  const photo:Group={...group(1,100),analysis:{status:'manual',inks:seven,reviewCodes:['complex','photo'],formCountsUnconfirmed:true}};
+  const over:Group={...group(2,100),formLimit:{estimatedForms:8,maxForms:6,atLeast:false}};
+  assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6),{group:photo,reason:'photo'});
+  assert.deepEqual(screenDtfReviewGroup([high,over],state,6),{group:over,reason:'form-limit'});
+  assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6,'complex'),{group:high,reason:'complex-references'});
+  assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6,'photo'),{group:photo,reason:'photo'});
+  assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6,'over'),{group:over,reason:'form-limit'});
+});

@@ -487,7 +487,7 @@ test('photo-review tech card labels unconfirmed color references and suppresses 
   assert.doesNotMatch(text,/Форм: [0-9+]|Оценка форм: \d|До эффектов: \d/);
 });
 
-test('unconfirmed oversized tonal reference palette has no numeric DTF trigger, tariff or physical form claim in the saved export',async t=>{
+test('unconfirmed oversized tonal reference palette offers nonnumeric DTF guidance without tariff or physical form claim in the saved export',async t=>{
   const {opts,group}=fixture(t);
   const {calcScreenOrder}=await import('../../shared/screenPricing');
   const {defaultScreenSettings}=await import('../../shared/screenSettings');
@@ -510,7 +510,7 @@ test('unconfirmed oversized tonal reference palette has no numeric DTF trigger, 
   assert.equal(priced.price,null);
   for(const field of ['forms','formLimit','formBreakdown','setupRub','printRub','minimumAdjustmentRub','sharedRunQty'] as const)assert.equal(frozen[field],undefined,field);
   assert.deepEqual(frozen.analysis?.inks,group.analysis.inks);
-  assert.equal(screenDtfReviewGroup(priced.screenGroups,opts.project,6),undefined);
+  assert.deepEqual(screenDtfReviewGroup(priced.screenGroups,opts.project,6),{group:frozen,reason:'complex-references'});
   assert.ok(priced.problems.some(p=>p.includes('количество форм уточнит технолог')));
 
   const result=await buildExport({...opts,price:priced}),zip=await JSZip.loadAsync(result.zip);
