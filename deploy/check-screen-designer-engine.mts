@@ -17,6 +17,7 @@ import {createV4RegisteredPrimary} from '../shared/screenV4HighRes';
 import {DEFAULT_PRICING} from '../server/lib/defaultPricing';
 import {SCREEN_NAME,defaultScreenSettings} from '../shared/screenSettings';
 import {planScreenGroups} from '../shared/screenPricing';
+import {MAX_PRINT_UPLOAD_BYTES,MAX_PRINT_UPLOAD_PIXELS} from '../shared/printUpload';
 import type {Geometry,NativeFixture} from './check-screen-literal-native-holdout.mts';
 import {layerExtent} from '../shared/prints';
 import type {Layer,Product,Project} from '../shared/types';
@@ -124,9 +125,9 @@ async function synthetic(f:Fixture,n:number){
  fs.unlinkSync(path.join(tmp,file));
 }
 async function real(f:Real,n:number){
- const ext=path.extname(f.file).toLowerCase();if(!['.png','.jpg','.jpeg'].includes(ext))throw Error('Unsupported private source type');
- const raw=fs.readFileSync(f.file);if(raw.length>20*1024*1024)throw Error('Private source exceeds actual upload limit; supply bounded labeled proxy');
- const before=sha(raw),image=await loadImage(raw),w=image.width,h=image.height;if(w*h>40_000_000)throw Error('Private source exceeds renderer bound');
+ const ext=path.extname(f.file).toLowerCase();if(!['.png','.jpg','.jpeg','.webp'].includes(ext))throw Error('Unsupported private source type');
+ const raw=fs.readFileSync(f.file);if(raw.length>MAX_PRINT_UPLOAD_BYTES)throw Error('Private source exceeds actual upload limit; supply bounded labeled proxy');
+ const before=sha(raw),image=await loadImage(raw),w=image.width,h=image.height;if(w*h>MAX_PRINT_UPLOAD_PIXELS)throw Error('Private source exceeds renderer bound');
  const file='cc171717-3210-1234-3210-'+String(n).padStart(12,'0')+(ext==='.jpeg'?'.jpg':ext);fs.writeFileSync(path.join(tmp,file),raw);
  const {g,list}=await groupSamples(file,w,h,f.fabric,f.technology);
  // Source-normalized native sampling is additional diagnostic, not equivalent

@@ -1,3 +1,4 @@
+import {findGrayPlateaus} from './screenGrayPlateaus';
 import {prepareTonalContext,type TonalContextSpot} from './screenTonalContext';
 import {screenTechnologyAllowed} from './printApplications';
 import {screenPhotographicRisk,SCREEN_PHOTOGRAPHIC_REASON} from './screenPhotoSuitability';
@@ -276,7 +277,7 @@ function tintedMaterialSplit(members:readonly Bin[],total:number,d:Uint8Array|Ui
     hardEdges<allEdges*.65||allEdges>(counts[1]+counts[2])*.16)return;
   return best;
 }
-function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,darkFabric:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
+function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,darkFabric:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean;grayPlateauAnchors?:string[]}|undefined {
   if(bins.length<8||w<12||h<12)return;
   type Family={neutral:boolean;minor:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number;intrinsic:boolean;axisSupport:number;legacyIntrinsic:boolean;coverageTone:Float64Array};
   const neutral:Bin[]=[],chromatic:Bin[]=[];
@@ -362,6 +363,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   const modeled=new Set<number>(),out:Cluster[]=[];
   const plans:{neutral:boolean;ids:Set<number>;clusters:Cluster[]}[]=[];
   let lightHighlights=false,uncertainTone=false;
+  const grayPlateauAnchors:string[]=[];
   for(const f of families){
     const coverageBands=Array.from(f.coverageTone).map((mass,i)=>({mass,i})).filter(x=>x.mass>=f.mass*.012);
     const coverageVariation=coverageBands.length>=5&&coverageBands.at(-1)!.i-coverageBands[0].i>=4;
@@ -436,10 +438,43 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
           if(!perceptualSplit)uncertainTone=true;
         }
       }
+      // A repeated narrow flat gray material can be swallowed by a tonal
+      // partition even when its source swatch is distinct from the existing
+      // dark gray. Preserve only source-supported bright plateau mode(s).
+      // Do not change continuous-ramp, chromatic or high-white roles.
+      let plateauSplit=false;
+      if(f.mass>=total*.8&&anchors.some((a,i)=>roles[i]==='neutral'&&brightness(a.rgb)>24)&&!hasHighlights&&!perceptualSplit){
+        const mids=anchors.filter((a,i)=>roles[i]==='neutral'&&brightness(a.rgb)>24);
+        if(mids.length===1){
+          const candidates=findGrayPlateaus(d,w,h,i=>familyAt(i)===f);
+          for(const p of candidates){
+            const avg=(rgb:RGB)=>(rgb[0]+rgb[1]+rgb[2])/3;
+            if(p.tone-avg(mids[0].rgb)<35||anchors.some(a=>Math.abs(avg(a.rgb)-p.tone)<35))continue;
+            const near=members.filter(b=>Math.abs(avg(b.rgb)-p.tone)<=5);
+            if(!near.length)continue;
+            const anchor=near.reduce((a,b)=>dist2(b.rgb,p.rgb)<dist2(a.rgb,p.rgb)?b:a);
+            anchors.push(anchor);roles.push('neutral');plateauSplit=true;grayPlateauAnchors.push(rgbHex(anchor.rgb));
+          }
+        }
+      }
       members=members.filter(b=>!stableIds.has(b.id)||anchors.some(a=>screenDeltaE2000(a.lab,b.lab)<=3));
       lightHighlights ||= weightOf(members.filter(b=>brightness(b.rgb)>=205))>=weightOf(members)*.08;
       const partitions=anchors.map(()=>[] as Bin[]);
-      for(const b of members)partitions[anchors.length===2&&(perceptualSplit?screenDeltaE2000(b.lab,anchors[1].lab)<screenDeltaE2000(b.lab,anchors[0].lab):brightness(b.rgb)>24)?1:0].push(b);
+      for(const b of members){
+        let index=0;
+        if(plateauSplit){
+          const blackIndex=roles.indexOf('black');
+          if(blackIndex>=0&&brightness(b.rgb)<=24)index=blackIndex;
+          else{
+            let best=Infinity;
+            for(let i=0;i<anchors.length;i++)if(i!==blackIndex){
+              const distance=screenDeltaE2000(b.lab,anchors[i].lab);
+              if(distance<best){best=distance;index=i;}
+            }
+          }
+        }else index=anchors.length===2&&(perceptualSplit?screenDeltaE2000(b.lab,anchors[1].lab)<screenDeltaE2000(b.lab,anchors[0].lab):brightness(b.rgb)>24)?1:0;
+        partitions[index].push(b);
+      }
       for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
     }else{
       // For a tonal ink, its best-supported lighter shade is a more useful
@@ -791,7 +826,7 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   // their *total* contribution is negligible, as in the flat-color analyzer.
   const tiny=remaining.filter(b=>b.weight<1&&b.maxAlpha<255);
   const noise=weightOf(tiny),tinyIds=new Set(tiny.map(b=>b.id));
-  return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:uncertainTone||noise>total*.002,lightHighlights};
+  return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:uncertainTone||noise>total*.002,lightHighlights,...(grayPlateauAnchors.length?{grayPlateauAnchors}:{})};
 }
 /** Discharge can use the cloth as the dark end of a textured ramp. A
  * frame-connected, substrate-like matte alone is NOT permission to omit black:
@@ -1595,8 +1630,13 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
     if(sourceHex===fabric&&!(white&&isArtworkWhite(c.rgb))&&!countedMatte&&!c.tonalRole&&!issues.includes('Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.'))issue('fabric','Часть рисунка совпадает с цветом ткани: нужно согласовать, печатать ли её.');
     inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:roundCoverage(c.weight,total),...(c.tonalRole?{tonalRole:c.tonalRole}:{})});
   }
+  // A recurrent gray plateau that survived the final neutral palette
+  // is a positive source witness. When the *only* issue is the press limit
+  // (not complex/continuous/photo/fabric/book), do not re-infer its count
+  // at another scale just because a smaller machine was selected.
+  const protectedGrayPlateau=tonal?.grayPlateauAnchors?.some(hex=>clusters.some(c=>c.tonalRole==='neutral'&&rgbHex(c.rgb)===hex))===true;
   if(inks.length>options.maxForms)issue('form-limit',`Предварительно выделено ${inks.length} ${complex?'или более ':''}кандидатов на формы, лимит оборудования — ${options.maxForms}. Число красок требует согласования.`);
-  return issues.length?{...manual([...issues,...warnings].join(' '),inks),...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),reviewCodes,resampleEligible:!independentOverLimit&&reviewCodes.length>0&&reviewCodes.every(c=>c==='complex'||c==='form-limit')}:{status:'ok',inks,...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),...(warnings.length?{reason:warnings.join(' ')}:{})};
+  return issues.length?{...manual([...issues,...warnings].join(' '),inks),...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),reviewCodes,resampleEligible:!independentOverLimit&&reviewCodes.length>0&&reviewCodes.every(c=>c==='complex'||c==='form-limit')&&!(protectedGrayPlateau&&!complex&&reviewCodes.every(c=>c==='form-limit'))}:{status:'ok',inks,...(singleTintRamp?{singleTintRamp:true as const}:{}),...(tonal?{mode:'tonal' as const}:{}),...(evidence?{evidence}:{}),...(warnings.length?{reason:warnings.join(' ')}:{})};
 }
 
 /** The established spot/tonal path remains the fast path for uncomplicated
