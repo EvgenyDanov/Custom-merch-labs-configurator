@@ -20,13 +20,14 @@ const text=(id:string,color:string,cx:number,cy:number,rotation=17):Layer=>({id,
 const colors=['#7f4617','#804718','#ffffff','#235578'];
 const book=colors.map((hex,i)=>({name:'Test '+i,hex}));
 const inkKeys=(a:ScreenJobResult['analysis'])=>screenSourceInks(a.inks).map(x=>x.sourceHex.toLowerCase()).sort();
-test('actual worker recognizes verified authored sources without double white underbase and preserves existing confirmed keys',async t=>{
+for(const clockJump of [undefined,'svg','text'] as const)test('actual worker recognizes verified authored sources without double white underbase and preserves existing confirmed keys'+(clockJump?' (elapsed-clock jump: '+clockJump+')':''),async t=>{
  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-authored-worker-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const piece={id:'front',name:'Перед',glbKey:'front',side:'front' as const,width:120,height:120,contour:[[0,0],[120,0],[120,120],[0,120]] as [number,number][]};
  const product:Product={id:'p',name:'Test',status:'published',version:1,patternId:'pat',baseSize:'M',pieces:[piece],colors:[{name:'Dark',hex:'#191919',dark:true}],sizes:[{name:'M',widthCm:12,lengthCm:12,scale:1}],techniques:[SCREEN_NAME],fabric:DEFAULT_PRICING.fabrics[0].name,createdAt:'2026-01-01',updatedAt:'2026-01-01'};
- const worker=new Worker(new URL('../lib/screenWorker.ts',import.meta.url),{execArgv:['--import','tsx'],resourceLimits:{maxOldGenerationSizeMb:180,stackSizeMb:4}});
+ const worker=new Worker(new URL(clockJump?'./helpers/screenAuthoredClockProbe.ts':'../lib/screenWorker.ts',import.meta.url),{execArgv:['--import','tsx'],workerData:clockJump,resourceLimits:{maxOldGenerationSizeMb:180,stackSizeMb:4}});
  t.after(()=>worker.terminate());
+ if(clockJump)await new Promise<void>((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('clock probe not ready')),12000);worker.once('message',r=>{clearTimeout(timeout);r==='ready'?resolve():reject(Error('unexpected clock probe response'));});worker.once('error',e=>{clearTimeout(timeout);reject(e);});});
  async function run(layers:Layer[],fabricHex:string,maxForms=6){
    const b=layers.map(layerExtent),project:Project={id:'o',productId:'p',productVersion:1,color:fabricHex,size:'M',technique:SCREEN_NAME,quantity:55,safeMarginMm:5,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers};
    const x0=Math.min(...b.map(x=>x.x0)),x1=Math.max(...b.map(x=>x.x1)),y0=Math.min(...b.map(x=>x.y0)),y1=Math.max(...b.map(x=>x.y1));
