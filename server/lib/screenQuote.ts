@@ -18,6 +18,7 @@ import { hasScreenLayers, isScreenLayer, layerApplication, printApplicationConfl
 import type { ScreenAnalysis, ScreenInkSample } from '../../shared/screenAnalysis';
 import { normalizedColorEffects, screenInkColors, type ScreenLayerPalette } from '../../shared/screenColorEffects';
 import { HttpError } from './guards';
+import {matchingUploadOpacityProof,type UploadOpacityProof} from './uploadOpacityProof';
 
 export const SCREEN_SETTINGS_KEY='screen-printing-v1';
 const settingKey=SCREEN_SETTINGS_KEY;
@@ -157,6 +158,8 @@ export interface ScreenJob {
   dataDir:string;uploadsDir:string;fontManifest:string|null;
   product:Product;project:Project;plan:ScreenGroupPlan;
   geometryKey:string;
+  /** Internal server-derived evidence, never copied from a Layer/request. */
+  opaqueUploadProof?:UploadOpacityProof;
   options:{fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge'};
 }
 export interface ScreenJobResult {analysis:ScreenAnalysis;designKey:string;visible:boolean}
@@ -286,7 +289,7 @@ export class ScreenQuoteEngine {
     const layers=group.layerIndices.map(i=>row.project.layers[i]);
     if(layers.some(l=>!l))return manual('Не удалось проверить состав макета.');
     // Limit native decoder allocations independently of the 512px proxy.
-    let totalPx=0;const statKeys:unknown[]=[];
+    let totalPx=0;const statKeys:unknown[]=[];let opaqueUploadProof:UploadOpacityProof|undefined;
     for(const l of layers)if(l.type==='image') {
       if(!l.file||!l.srcWidthPx||!l.srcHeightPx)return manual('Не удалось проверить исходное изображение.');
       try {
@@ -296,7 +299,11 @@ export class ScreenQuoteEngine {
         // Strict proxy keeps only a bounded decoded image cache. Count repeat
         // decodes conservatively even when the file is referenced by many layers.
         totalPx+=l.srcWidthPx*l.srcHeightPx;
-        statKeys.push([l.file,stat.size,stat.mtimeMs,stat.ctimeMs]);
+        statKeys.push([l.file,stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs]);
+        // Only a single eligible image group can consume this witness.
+        if(layers.length===1&&l.file.endsWith('.webp')){
+          opaqueUploadProof=matchingUploadOpacityProof(this.db.getUploadOpacityProof(l.file),l.file,l.srcWidthPx,l.srcHeightPx,stat.size);
+        }
       }catch{return manual('Исходное изображение не найдено.');}
     }
     if(totalPx>maxSourcePixels)return manual('Большой макет требует проверки технологом.');
@@ -305,10 +312,14 @@ export class ScreenQuoteEngine {
     catch{return manual('Не удалось проверить точную обрезку макета.');}
     const customFonts=layers.some(l=>l.typography&&CUSTOM_FONT_ID.test(l.typography.font));
     const fontManifest=customFonts?this.db.getSetting('custom-typography-fonts-v1'):null;
-    const key=checksum(JSON.stringify([bookKey,geometryKey,statKeys,fontManifest]));
+    // The property is server-only and changes the analysis cache identity.
+    // Absence retains the canonical older key; physical designKey is unchanged.
+    const proofKey=opaqueUploadProof?[opaqueUploadProof.revision,opaqueUploadProof.sha256,opaqueUploadProof.byteLength,opaqueUploadProof.widthPx,opaqueUploadProof.heightPx]:undefined;
+    const key=checksum(JSON.stringify([bookKey,geometryKey,statKeys,fontManifest,...(proofKey?[proofKey]:[])]));
     const input:ScreenJob={dataDir:this.db.dataDir,uploadsDir:this.db.uploadsDir,fontManifest,
       product:{...row.product,pieces:row.product.pieces.filter(p=>p.id===group.pieceId)},project:{...row.project,layers},
       plan:{...group,layerIndices:layers.map((_,i)=>i),layerIds:layers.map(l=>l.id)},geometryKey,
+      ...(opaqueUploadProof?{opaqueUploadProof}:{}),
       options:{fabricHex:item.project.color,maxForms:settings.maxForms,book:settings.book,technology:group.technology}};
     const result=await this.enqueue(key,input,!customFonts);
     if(!result)return manual('Не удалось автоматически проанализировать макет. Проверит технолог.');

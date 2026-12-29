@@ -1,20 +1,28 @@
-import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
+import { createCanvas, loadImage, type Image, type Canvas } from '@napi-rs/canvas';
 import { HttpError } from './guards';
 
 import { printBounds, stripHeight } from '../../shared/printBounds';
 import type {PrintUploadKind} from '../../shared/printUpload';
+import {opacityProofEligible} from './uploadOpacityProof';
 
-export async function trimPrint(img:Image, source:Buffer, kind:PrintUploadKind) {
+export async function trimPrint(img:Image, source:Buffer, kind:PrintUploadKind):Promise<{image:Image|Canvas;bytes?:Buffer;opaqueWebp?:true}> {
   if (kind==='jpg') return {image:img};
+  let opaqueWebp=kind==='webp'&&opacityProofEligible(img.width,img.height);
   const ctx=createCanvas(img.width,Math.min(stripHeight,img.height)).getContext('2d');
+  if(opaqueWebp)ctx.imageSmoothingEnabled=false;
   const crop=printBounds(img.width,img.height,(y,rows)=>{
     ctx.clearRect(0,0,img.width,rows);
     ctx.drawImage(img,0,y,img.width,rows,0,0,img.width,rows);
-    return ctx.getImageData(0,0,img.width,rows).data;
+    const pixels=ctx.getImageData(0,0,img.width,rows).data;
+    // Existing native strip readback, not a second canvas/readback/decode.
+    // Bounds alone do not witness opacity; inspect every alpha byte until
+    // the first defect. Keep returning the same array to printBounds.
+    if(opaqueWebp)for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255){opaqueWebp=false;break;}
+    return pixels;
   });
   if (!crop) throw new HttpError(400,'Изображение полностью прозрачное.');
   const {left,top,width,height}=crop;
-  if (width===img.width && height===img.height) return {image:img};
+  if (width===img.width && height===img.height) return {image:img,...(opaqueWebp?{opaqueWebp:true as const}:{})};
   if (kind==='svg') {
     // Оставляем исходную систему координат и векторные контуры внутри нового окна просмотра.
     const svg=source.toString('utf8').replace(/<!--[\s\S]*?-->/g,'');

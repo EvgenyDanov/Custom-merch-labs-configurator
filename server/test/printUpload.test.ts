@@ -65,6 +65,26 @@ test('static WebP header validates actual dimensions and rejects animation, over
  // Existing JPEG path now preflights dimensions too.
  const c=createCanvas(32,16);assert.deepEqual(preflightPrintRaster(c.toBuffer('image/jpeg',90),'jpg'),{width:32,height:16});
 });
+test('WebP FourCC is exact, rejecting high-bit RIFF, form, VP8L, ANIM and ALPH aliases but retaining ASCII unknown chunks',()=>{
+ const raw=still();
+ for(const off of [0,8]){
+  const alias=Buffer.from(raw);alias[off]|=0x80;
+  assert.equal(sniffImage(alias),null);assert.throws(()=>webpPrintDimensions(alias));
+ }
+ // Explicitly construct valid RIFF payloads with the aliases appended to a
+ // valid still frame. A high-bit pseudo-ANIM/ALPH must not be interpreted by
+ // one parser as a known chunk while another native decoder ignores it.
+ for(const type of ['VP8L','ANIM','ALPH']){
+  const alias=padRiff(raw,raw.length+8);alias.write(type,raw.length,4,'latin1');alias[raw.length]|=0x80;
+  assert.throws(()=>webpPrintDimensions(alias));
+ }
+ // Actual encoded frame may be lossy; make the lossless-header fixture
+ // with reviewed dimensions only. Mutated FourCC must reject before decode.
+ const header=Buffer.alloc(26);header.write('RIFF',0);header.writeUInt32LE(18,4);header.write('WEBPVP8L',8);header.writeUInt32LE(5,16);header[20]=0x2f;
+ assert.deepEqual(webpPrintDimensions(header),{width:1,height:1});
+ header[12]|=0x80;assert.throws(()=>webpPrintDimensions(header));
+ assert.deepEqual(webpPrintDimensions(padRiff(raw,raw.length+8)),{width:24,height:20});
+});
 test('print uploads preserve native WebP bytes and alpha, crop transparency losslessly, save quote/order and ZIP originals',async t=>{
  const a=await instance(t),source=still();
  // Extension/MIME spoof must not change actual stored type.

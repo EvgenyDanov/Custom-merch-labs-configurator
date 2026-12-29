@@ -29,12 +29,13 @@ const hashes=new Map<string,string>();
 // explicit rollback switch for comparative tests and staging.
 const v2Inference=new ScreenProxyInference();
 const analyze=process.env.SCREEN_SEPARATION_V2==='0'?analyzeScreenRgba:v2Inference.analyze.bind(v2Inference);
+const sourceStatKey=(full:string,stat:fs.Stats)=>JSON.stringify([full,stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs]);
 function sourceIdentity(job:ScreenJob,file:string) {
   if(!PRINT_UPLOAD_NAME.test(file))throw new Error('Invalid source');
   const full=path.join(job.uploadsDir,file);
   const stat=fs.lstatSync(full);
   if(!stat.isFile()||stat.size<1||stat.size>MAX_PRINT_UPLOAD_BYTES)throw new Error('Invalid source bytes');
-  const key=JSON.stringify([full,stat.size,stat.mtimeMs,stat.ctimeMs]);
+  const key=sourceStatKey(full,stat);
   return {full,key,size:stat.size};
 }
 function sourceDigest(job:ScreenJob,file:string) {
@@ -45,12 +46,15 @@ function sourceDigest(job:ScreenJob,file:string) {
   const digest=crypto.createHash('sha256'),buf=Buffer.allocUnsafe(Math.min(size,256*1024));
   const fd=fs.openSync(full,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));
   try{
+    const before=fs.fstatSync(fd);
+    if(!before.isFile()||sourceStatKey(full,before)!==key)throw new Error('Source changed');
     let pos=0;
     while(pos<size){
       const read=fs.readSync(fd,buf,0,Math.min(buf.length,size-pos),pos);
       if(!read)throw new Error('Source changed');
       digest.update(buf.subarray(0,read));pos+=read;
     }
+    if(sourceStatKey(full,fs.fstatSync(fd))!==key)throw new Error('Source changed');
   }finally{fs.closeSync(fd);}
   const hash=digest.digest('hex');
   if(sourceIdentity(job,file).key!==key)throw new Error('Source changed');
@@ -168,7 +172,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
       // The new large-alpha stream may spend at most one second and never
       // starts/continues beyond this worker-run checkpoint. The hard outer
       // 6s quote deadline and existing intrinsic/normal paths are unchanged.
-      const frame=await verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded,started+3000);
+      const frame=await verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded,started+3000,job.project.layers.length===1?sources[0]?.hash:undefined);
       if(frame){
         const contextual=analyze(proxy.rgba,proxy.width,proxy.height,{...job.options,sourceOpaqueFrame:frame});
         if(contextual.reviewCodes?.includes('photo')||contextual.continuousToneUnconfirmed||
