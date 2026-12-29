@@ -9,6 +9,7 @@
 | multer | 2.5.0 | MIT | сервер |
 | better-sqlite3 | 13.2.0 | MIT | сервер |
 | @napi-rs/canvas | 1.2.1 | MIT | сервер |
+| @napi-rs/image | 1.17.1 | MIT | сервер, точное чтение RGBA небольших lossless WebP |
 | pdf-lib | 1.17.1 | MIT | сервер |
 | @pdf-lib/fontkit | 1.1.1 | MIT | сервер |
 | jszip | 3.10.2 | (MIT OR GPL-3.0-or-later) | сервер |
@@ -19,6 +20,9 @@
 | vite | 8.3.8 | MIT | сборка |
 | tsx | 4.23.15 | MIT | сборка |
 | typescript | 7.0.2 | Apache-2.0 | сборка |
+
+
+Для точного чтения исходного RGBA WebP применяется локальный Node-API @napi-rs/image версии 1.17.1 ([исходный коммит](https://github.com/Brooooooklyn/Image/tree/1db830a98590b6ba214df0da7af67dfc657c2f5d), [лицензия и указание сторонних кодеков](https://image.napi.rs/docs/credits)). Декодирование этого пути основано на image 0.25.10 ([MIT/Apache-2.0](https://github.com/image-rs/image), исходный WebP backend [image-webp 0.2.5](https://github.com/image-rs/image-webp), MIT/Apache-2.0); преобразование/кодирование и браузерные функции пакета не используются. Версия и контрольные суммы нативных пакетов Linux/Windows зафиксированы в package-lock.json.
 
 JSZip выбран под лицензией MIT (пакет предлагает MIT или GPLv3 на выбор).
 SheetJS CE поставляется из [официального дистрибутива 0.20.3](https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz) с фиксированной версией и контрольной суммой в package-lock.json; лицензия Apache-2.0 входит в пакет. Для импорта файлов не используется устаревшая версия 0.18.5 из реестра npm.

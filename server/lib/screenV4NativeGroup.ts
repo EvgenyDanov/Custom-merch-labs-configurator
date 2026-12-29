@@ -13,9 +13,10 @@ import {proposeV4AlphaFamily,type V4AlphaFamilyProposal} from '../../shared/scre
 import {proposeV4AlphaComposite,type V4AlphaCompositeProposal} from '../../shared/screenV4AlphaComposite';
 import {validateV4Spatial} from '../../shared/screenV4SpatialValidation';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
+import {decodeScreenNativeDensityWebp} from './screenNativeDensityWebp';
 import {renderScreenProxy,screenGroupCrop,uploadPath} from './export';
 
-const FILE=/^[a-f0-9-]{36}\.png$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
+const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
 const digest=(data:Uint8Array)=>createHash('sha256').update(data).digest('hex');
 interface SourceRead {path:string;bytes:Buffer;hash:string}
 function readBoundedSource(dir:string,file:string):SourceRead{
@@ -195,6 +196,32 @@ export function inspectDiscreteNativeDensity(data:Uint8Array|Uint8ClampedArray,w
  const total=fits.reduce((s,f)=>s+f.mass,0);if(!total)return;
  return {palette,predicted,assignments,density,coverage:fits.map(f=>100*f.mass/total),straightPixels,densityPixels,validation,physicalInkCountCertified:false};
 }
+/** Require original independent opaque geometry for every retained ink.
+ * As in the native literal witness, an exact core is sufficient, but a
+ * thin 3-texel line or compact 2x2 accent must have an adjacent contrasting
+ * opaque pixel or transparency. Do not copy isolated raster-noise pixels
+ * into automatic physical ink rows. */
+function independentOpaqueAnchors(data:Uint8Array|Uint8ClampedArray,w:number,h:number,palette:V2Rgb[]):boolean{
+ const keys=new Set(palette.map(c=>c[0]*65536+c[1]*256+c[2]));
+ const k=(i:number)=>data[4*i]*65536+data[4*i+1]*256+data[4*i+2];
+ const same=(i:number,c:number)=>data[4*i+3]===255&&k(i)===c;
+ for(let y=0;y<h&&keys.size;y++)for(let x=0;x<w&&keys.size;x++){
+  const i=y*w+x,o=4*i;if(data[o+3]!==255)continue;const c=k(i);if(!keys.has(c))continue;
+  let core=x>0&&x+1<w&&y>0&&y+1<h;
+  for(let dy=-1;dy<=1&&core;dy++)for(let dx=-1;dx<=1;dx++)if(!same(i+dx+dy*w,c)){core=false;break;}
+  if(core){keys.delete(c);continue;}
+  let line=x+1<w&&y+1<h&&same(i+1,c)&&same(i+w,c)&&same(i+w+1,c);
+  if(!line)for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]])if(x-dx>=0&&x-dx<w&&x+dx>=0&&x+dx<w&&y-dy>=0&&y-dy<h&&y+dy>=0&&y+dy<h&&same(i-dx-dy*w,c)&&same(i+dx+dy*w,c)){line=true;break;}
+  if(!line)continue;
+  let contrast=false;
+  for(let dy=-1;dy<=1&&!contrast;dy++)for(let dx=-1;dx<=1;dx++){
+   if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;const q=4*(yy*w+xx);
+   if(!data[q+3]||data[q+3]>=240&&Math.max(Math.abs(data[o]-data[q]),Math.abs(data[o+1]-data[q+1]),Math.abs(data[o+2]-data[q+2]))>=15){contrast=true;break;}
+  }
+  if(contrast)keys.delete(c);
+ }
+ return keys.size===0;
+}
 /** Compare native proof and actual composed proxy. Every source pure endpoint's support must survive the actual transform,
  * including contour/seam clipping and finite plan bounds. */
 export async function inspectScreenV4NativeGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V4NativeGroupOptions={}):Promise<V4NativeGroupDiagnostic>{
@@ -227,10 +254,22 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  let source:SourceRead;
  try{source=readBoundedSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
- const png=decodeScreenV4NativePng(source.bytes,{cropVisibleAlpha:false,maxPixels,maxSide:2048,maxInputBytes:MAX_BYTES});
- if(!png.ok||png.emptyVisible){out.reason='unsupported-native';return out;}
- if(png.profileUncalibrated){out.reason='profile-unavailable';return out;}
- const {data,width:w,height:h}=png;
+ const isWebp=file.endsWith('.webp');
+ let raster:{data:Uint8Array|Uint8ClampedArray,width:number,height:number};
+ if(isWebp){
+  if(!alphaOnly){out.reason='unsupported-native';return out;}
+  // New format route never guesses which native anchors survive clipping.
+  if(!fullyPlaced){out.reason='clip-or-crop';return out;}
+  const raw=await decodeScreenNativeDensityWebp(source.bytes,maxPixels);
+  if(!raw){out.reason='unsupported-native';return out;}
+  raster=raw;
+ }else{
+  const png=decodeScreenV4NativePng(source.bytes,{cropVisibleAlpha:false,maxPixels,maxSide:2048,maxInputBytes:MAX_BYTES});
+  if(!png.ok||png.emptyVisible){out.reason='unsupported-native';return out;}
+  if(png.profileUncalibrated){out.reason='profile-unavailable';return out;}
+  raster=png;
+ }
+ const {data,width:w,height:h}=raster;
  out.nativeDimensions=[w,h];
  if((l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h)){
   out.reason='dimension-mismatch';return out;
@@ -256,16 +295,41 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  };
  const work=maxWork===undefined?{}:{maxWork};
  const largeDiscrete=alphaOnly&&w*h>262144;
- const localFamily=largeDiscrete?undefined:proposeV4AlphaFamily(data,w,h,work);
- // Reuse only the existing exact discrete native witness when the small
- // local-regression family could not explain visible RGB. Do not override
- // its explicit ambiguity, independent-structure, or budget failures.
- // Share the original native-work budget and keep composition replay,
- // source hash, visibility and all finalizer constraints unchanged.
- const remaining=(maxWork??30_000_000)-(localFamily?.work??0);
- const smallDiscrete=alphaOnly&&!largeDiscrete&&localFamily?.reason==='unexplained-visible'&&remaining>=24*w*h;
- const discrete=largeDiscrete?inspectDiscreteNativeDensity(data,w,h,maxWork):smallDiscrete?inspectDiscreteNativeDensity(data,w,h,remaining):undefined;
- const family=largeDiscrete?{reason:discrete?'accepted' as const:'unexplained-visible' as const,proposal:discrete}:discrete?{reason:'accepted' as const,proposal:discrete}:localFamily!,composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
+ let family:{reason:string;proposal?:V4AlphaFamilyProposal};
+ if(isWebp){
+  // The added format path is narrower than the PNG witness. Require the
+  // existing strict discrete replay AND independent opaque source geometry.
+  // For a small image, preserve the local rejection of coherent/ambiguous
+  // structures, and require equality with an accepted local palette.
+  // Reserve the existing discrete witness allowance before the second pass.
+  const allowance=maxWork??30_000_000;
+  const strict=inspectDiscreteNativeDensity(data,w,h,allowance);
+  if(!strict||!independentOpaqueAnchors(data,w,h,strict.palette)){
+   out.nativeReasons={family:'unexplained-visible',composite:'webp-strict-refusal'};out.reason='no-native-proof';return out;
+  }
+  if(!largeDiscrete){
+   const remaining=allowance-24*w*h;
+   if(remaining<1){out.reason='no-native-proof';return out;}
+   const local=proposeV4AlphaFamily(data,w,h,{maxWork:remaining});
+   const keys=(pal:V2Rgb[])=>pal.map(c=>c.join(',')).sort().join(';');
+   if(local.reason!=='unexplained-visible'&&(local.reason!=='accepted'||!local.proposal||keys(local.proposal.palette)!==keys(strict.palette))){
+    out.nativeReasons={family:local.reason,composite:'webp-strict-refusal'};out.reason='no-native-proof';return out;
+   }
+  }
+  family={reason:'accepted',proposal:strict};
+ }else{
+  const localFamily=largeDiscrete?undefined:proposeV4AlphaFamily(data,w,h,work);
+  // Reuse only the existing exact discrete native witness when the small
+  // local-regression family could not explain visible RGB. Do not override
+  // its explicit ambiguity, independent-structure, or budget failures.
+  // Share the original native-work budget and keep composition replay,
+  // source hash, visibility and all finalizer constraints unchanged.
+  const remaining=(maxWork??30_000_000)-(localFamily?.work??0);
+  const smallDiscrete=alphaOnly&&!largeDiscrete&&localFamily?.reason==='unexplained-visible'&&remaining>=24*w*h;
+  const discrete=largeDiscrete?inspectDiscreteNativeDensity(data,w,h,maxWork):smallDiscrete?inspectDiscreteNativeDensity(data,w,h,remaining):undefined;
+  family=largeDiscrete?{reason:discrete?'accepted' as const:'unexplained-visible' as const,proposal:discrete}:discrete?{reason:'accepted' as const,proposal:discrete}:localFamily!;
+ }
+ const composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
  out.nativeReasons={family:family.reason,composite:composite?.reason??'not-run'};
  const tryModels:({method:'alpha-family';proposal:V4AlphaFamilyProposal}|{method:'alpha-composite';proposal:V4AlphaCompositeProposal})[]=[];
  if(family.reason==='accepted'&&family.proposal)tryModels.push({method:'alpha-family',proposal:family.proposal});

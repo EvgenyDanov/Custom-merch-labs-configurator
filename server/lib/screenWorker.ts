@@ -145,14 +145,14 @@ async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Re
  return result;
 }
 
-// Original PNG may lose its local opacity ladder in the smooth proxy.
+// Original PNG or strict lossless WebP may lose its opacity ladder in the smooth proxy.
 // Actual source and geometry must be independently replayed before changing
 // the estimate. Composite/straight/color quantization are NOT activated.
 async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[]):Promise<ScreenAnalysis|undefined>{
  if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
    prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1)return;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
- if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!l.srcWidthPx||!l.srcHeightPx||job.project.layers.filter(x=>x.visible).length!==1)return;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!l.srcWidthPx||!l.srcHeightPx||job.project.layers.filter(x=>x.visible).length!==1)return;
  const pixels=l.srcWidthPx*l.srcHeightPx,smallLimit=262144,largeLimit=524288,large=pixels>smallLimit;
  // Larger inputs use ONLY the bounded discrete ladder witness, never the
  // general local/composite search. Skip already small confirmed palettes;
@@ -203,7 +203,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   // generic resampling or density rescue on the identical verified palette.
   if(literal)analysis=literal;
   // A proved literal or density source already independently replays the
-  // actual composed proxy. Try the bounded single-PNG density witness before
+  // actual composed proxy. Try the bounded single-source density witness before
   // generic resampling, with no elapsed-time-dependent palette decision.
   const nativeAlpha=visible&&!literal?await nativeAlphaProof(job,analysis,sources).catch(()=>undefined):undefined;
   if(nativeAlpha)analysis=nativeAlpha;
