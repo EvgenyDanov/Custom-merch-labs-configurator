@@ -19,9 +19,9 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 async function visualDiff(a,b){
   const [x,y]=await Promise.all([loadImage(a),loadImage(b)]);assert.equal(x.width,y.width);assert.equal(x.height,y.height);
   const canvas=createCanvas(x.width,x.height),c=canvas.getContext('2d');c.drawImage(x,0,0);const first=c.getImageData(0,0,x.width,x.height).data;c.clearRect(0,0,x.width,x.height);c.drawImage(y,0,0);const second=c.getImageData(0,0,x.width,x.height).data;
-  let changed=0,blue=0,blueRetained=0;for(let i=0;i<first.length;i+=4){if(Math.max(Math.abs(first[i]-second[i]),Math.abs(first[i+1]-second[i+1]),Math.abs(first[i+2]-second[i+2]))>=3)changed++;
-    if(first[i+2]>first[i]+22&&first[i+2]>first[i+1]+12&&first[i+2]<205){blue++;if(second[i+2]>second[i]+12&&second[i+2]>second[i+1]+6)blueRetained++;}}
-  return {changed,blue,blueRetained,pixels:x.width*x.height};
+  let changed=0,blue=0,blueRetained=0,strong=0,strongBlue=0,brightBlue=0;for(let i=0;i<first.length;i+=4){const delta=Math.max(Math.abs(first[i]-second[i]),Math.abs(first[i+1]-second[i+1]),Math.abs(first[i+2]-second[i+2]));if(delta>=3)changed++;if(delta>25)strong++;
+    if(first[i+2]>first[i]+22&&first[i+2]>first[i+1]+12&&first[i+2]<205){blue++;if(delta>25)strongBlue++;if(delta>80)brightBlue++;if(second[i+2]>second[i]+12&&second[i+2]>second[i+1]+6)blueRetained++;}}
+  return {changed,blue,blueRetained,strong,strongBlue,brightBlue,pixels:x.width*x.height};
 }
 let browser;
 try {
@@ -44,7 +44,7 @@ try {
  const saved=await send('/api/projects',{productId:p.id,productVersion:p.version,size:'Единый',sizeQuantities:{Единый:1},quantity:1,optionId:'plain',color:cyan,technique:'Сублимация',layers});
  assert.equal(saved.price.total,660);
  browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
- const page=await browser.newPage({viewport:{width:1500,height:950}}),errors=[];
+ const page=await browser.newPage({viewport:{width:1500,height:950},bypassCSP:true}),errors=[];
  page.on('pageerror',err=>errors.push(err.message));page.on('console',m=>{if(m.type()==='error'&&/shader|WebGL/i.test(m.text()))errors.push(m.text());});
  await page.goto(base+'/?debug#p='+saved.project.id);
  await page.waitForFunction(()=>window.__cm?.preview?.garmentModel&&window.__cm.preview.printZones.length===1&&window.__cm.preview.imageEpoch>0,{},{timeout:20000});
@@ -57,14 +57,14 @@ try {
  const select=async(id)=>{await page.getByLabel('Выбрать вариант изделия',{exact:true}).click();await page.locator('[data-catalog-id="'+id+'"]').click();await page.waitForFunction(id=>window.__cm.state.optionId===id,id);await page.waitForTimeout(100);};
  const originalLayers=await page.evaluate(()=>JSON.stringify(window.__cm.state.layers));
  const plain=await capture(0);await select('glitter');const glitter=await capture(0);assert.equal(glitter.modelId,plain.modelId);assert.ok(glitter.glitterAvailable&&glitter.glitterCount>=2);assert.equal(plain.glitterCount,0);assert.equal(glitter.texture,plain.texture,'artwork texture is unchanged by sparkle');
- const diff=await visualDiff(plain.png,glitter.png);assert.ok(diff.changed>500,'coating changes actual rendered pixels');assert.ok(diff.blue>50&&diff.blueRetained/diff.blue>.8,'dark blue print remains visually blue beneath glitter');
+ const diff=await visualDiff(plain.png,glitter.png);assert.ok(diff.changed>500,'coating changes actual rendered pixels');assert.ok(diff.blue>50&&diff.blueRetained/diff.blue>.8,'dark blue print remains visually blue beneath glitter');assert.ok(diff.strongBlue>diff.blue*.04&&diff.brightBlue>diff.blue*.007,'high-contrast sparkle is visible over real printed artwork');assert.ok(diff.brightBlue<diff.blue*.15,'highlights stay isolated, not a white blotch');
  const a=await capture(30),b=await capture(30);assert.equal(hash(a.png),hash(b.png),'same camera yields stationary flakes');assert.notEqual(hash(a.png),hash(glitter.png));
  await select('plain');const restore=await capture(0);assert.equal(restore.texture,plain.texture);assert.equal(restore.glitterCount,0);assert.equal(hash(restore.png),hash(plain.png),'ordinary material restored pixel-exactly');
  await select('gold');const goldCapture=await capture(0);assert.equal(goldCapture.mats[handle].color,gold.slice(1));assert.equal(await page.locator('.option-menu-swatch').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(211, 167, 53)');
- await select('handle');const onlyHandle=await capture(0);assert.ok(onlyHandle.glitterCount>=1);assert.equal(onlyHandle.mats[handle].color,gold.slice(1));assert.equal(onlyHandle.mats[body].color,'ffffff');assert.equal(onlyHandle.mats[inside].color,'ffffff');assert.equal(await page.evaluate(()=>window.__cm.state.color),'#ffffff');
+ await select('handle');const onlyHandle=await capture(0);assert.ok(onlyHandle.glitterCount>=1);assert.equal(onlyHandle.mats[handle].color,gold.slice(1));assert.equal(onlyHandle.mats[body].color,'ffffff');assert.equal(onlyHandle.mats[inside].color,plain.mats[inside].color,'unchanged native GLB interior material');assert.equal(await page.evaluate(()=>window.__cm.state.color),'#ffffff');
  await select('heat');await page.locator('#heat-preview-controls').waitFor();await page.evaluate(()=>{window.__cm.preview.setHeatPreview(true,false)});const heat=await capture(0);assert.equal(heat.mats[handle].color,gold.slice(1));
  assert.equal(await page.evaluate(()=>JSON.stringify(window.__cm.state.layers)),originalLayers);
  assert.deepEqual(errors,[]);
- if(process.env.GLITTER_TEST_IMAGES){fs.mkdirSync(process.env.GLITTER_TEST_IMAGES,{recursive:true});for(const [name,img] of Object.entries({plain,glitter,gold:goldCapture,handle:onlyHandle,heat}))fs.writeFileSync(path.join(process.env.GLITTER_TEST_IMAGES,name+'.png'),img.png);}
+ if(process.env.GLITTER_TEST_IMAGES){fs.mkdirSync(process.env.GLITTER_TEST_IMAGES,{recursive:true});for(const [name,img] of Object.entries({plain,glitter,glitter30:a,gold:goldCapture,handle:onlyHandle,heat}))fs.writeFileSync(path.join(process.env.GLITTER_TEST_IMAGES,name+'.png'),img.png);}
  console.log('PASS volume glitter browser:',diff,'deterministic flakes, texture preserved, gold/handle/heat, ordinary pixel restoration.');
 }finally{await browser?.close();await new Promise(r=>server.close(r));ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});}
