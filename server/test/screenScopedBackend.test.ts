@@ -178,3 +178,77 @@ test('photographic suitability cannot be hidden in a large grouped logo; a fully
   assert.ok(hidden.price,JSON.stringify(hidden));assert.equal(hidden.screenGroups?.[0].forms,2);
   assert.ok(!hidden.screenGroups?.[0].analysis?.reviewCodes?.includes('photo'));
 });
+
+test('v2 continuous-tone uncertainty in a small visible composition region blocks any plate price, but not when hidden',async t=>{
+  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip('V1 control does not expose V2 continuous-tone evidence');return;}
+  const a=await instance(t);
+  const c=createCanvas(384,340),ctx=c.getContext('2d'),im=ctx.createImageData(c.width,c.height);
+  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+    const u=x/c.width,v=y/c.height,light=108+42*Math.sin(u*5.2+v*.9)+31*Math.cos(v*6.8),a=4.2*Math.sin(u*8.4+v*1.1),b=3.8*Math.cos(v*8.7-u*.7);
+    im.data.set([light+9+a+b,light+3-a+b,light-3-2*b,255],(y*c.width+x)*4);
+  }
+  ctx.putImageData(im,0,0);
+  const form=new FormData();form.set('file',new Blob([new Uint8Array(c.toBuffer('image/png'))],{type:'image/png'}),'subdued-continuous-field.png');
+  const file=(await a.json<{file:string}>(await a.req('/api/uploads',{method:'POST',body:form}))).file;
+  const logoFile=await a.upload(['#e00000']),photo={...a.layer(file),cx:249,cy:90,width:27,height:24,srcWidthPx:384,srcHeightPx:340};
+  const logo={...a.layer(logoFile),cx:135,cy:150,width:180,height:240};
+  const isolated=await a.json<PriceResponse>(await a.send('/api/price',a.design([photo],100)));
+  assert.equal(isolated.price,null,JSON.stringify(isolated));
+  assert.ok(isolated.screenGroups?.[0].analysis?.formCountsUnconfirmed);
+  const grouped=await a.json<PriceResponse>(await a.send('/api/price',a.design([logo,photo],100)));
+  assert.equal(grouped.price,null,JSON.stringify(grouped));
+  assert.ok(grouped.screenGroups?.some(g=>g.analysis?.formCountsUnconfirmed&&g.forms===undefined&&g.formLimit===undefined));
+  const cover={...a.layer(logoFile),cx:photo.cx,cy:photo.cy,width:photo.width+4,height:photo.height+4};
+  const hidden=await a.json<PriceResponse>(await a.send('/api/price',a.design([photo,cover],100)));
+  assert.ok(hidden.price,JSON.stringify(hidden));assert.equal(hidden.screenGroups?.[0].forms,2);
+});
+
+test('v2 a localized low-chroma continuous-tone veto from the actual subregion survives an otherwise priced grouped proxy',async t=>{
+  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip('V1 control does not expose V2 continuous-tone evidence');return;}
+  const a=await instance(t);
+  const beige='#aca29b';a.settings.book.push({name:'Test beige',hex:beige});await a.save();
+  const c=createCanvas(384,384),ctx=c.getContext('2d'),im=ctx.createImageData(c.width,c.height);
+  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+    const u=(x-100)/77,v=(y-88)/77,light=168+21*Math.sin(u*5.2+v*.9)+15*Math.cos(v*6.8),chroma1=2.1*Math.sin(u*8.4+v*1.1),chroma2=1.9*Math.cos(v*8.7-u*.7);
+    im.data.set(x>=100&&x<177&&y>=88&&y<165?[light+9+chroma1+chroma2,light+3-chroma1+chroma2,light-3-2*chroma2,255]:[172,162,155,255],(y*c.width+x)*4);
+  }
+  ctx.putImageData(im,0,0);
+  const form=new FormData();form.set('file',new Blob([new Uint8Array(c.toBuffer('image/png'))],{type:'image/png'}),'localized-subdued-field.png');
+  const file=(await a.json<{file:string}>(await a.req('/api/uploads',{method:'POST',body:form}))).file;
+  const logoFile=await a.upload([beige]),logo={...a.layer(logoFile),cx:150,cy:150,width:240,height:240};
+  const inset={...a.layer(file),cx:100,cy:100,width:24,height:24,srcWidthPx:384,srcHeightPx:384};
+  const design=a.design([logo,inset],100,'#ffffff');
+  const quote=await a.json<PriceResponse>(await a.send('/api/price',design));
+  assert.equal(quote.screenGroups?.length,1,JSON.stringify(quote));
+  const group=quote.screenGroups![0];
+  const {renderScreenProxy}=await import('../lib/export');const {analyzeScreenRgbaV2}=await import('../../shared/screenAnalysisV2');
+  const project={...design,id:'localized-continuous-tone-test',createdAt:'',updatedAt:''} as Project;
+  const settings={technology:'plastisol' as const,fabricHex:design.color,maxForms:a.settings.maxForms,book:a.settings.book};
+  const proxy=await renderScreenProxy(a.product,project,group,a.db.uploadsDir);
+  const primary=analyzeScreenRgbaV2(proxy.rgba,proxy.width,proxy.height,settings);
+  assert.equal(primary.status,'ok',JSON.stringify({primary,proxy:[proxy.width,proxy.height]}));
+  const sub=await renderScreenProxy(a.product,project,{...group,x0:inset.cx-inset.width/2,x1:inset.cx+inset.width/2,y0:inset.cy-inset.height/2,y1:inset.cy+inset.height/2},a.db.uploadsDir,undefined,384);
+  const region=analyzeScreenRgbaV2(sub.rgba,sub.width,sub.height,settings);
+  assert.equal(region.continuousToneUnconfirmed,true,JSON.stringify({region,sub:[sub.width,sub.height]}));
+  assert.ok(!region.reviewCodes?.includes('photo'),JSON.stringify(region));
+  assert.equal(quote.price,null,JSON.stringify(quote));assert.equal(group.analysis?.continuousToneUnconfirmed,true,JSON.stringify(group));
+  assert.ok(group.analysis?.formCountsUnconfirmed);assert.ok(!group.analysis?.reviewCodes?.includes('photo'));
+  assert.equal(group.forms,undefined);assert.equal(group.formLimit,undefined);assert.equal(group.formBreakdown,undefined);
+  const cover={...a.layer(logoFile),cx:inset.cx,cy:inset.cy,width:inset.width+4,height:inset.height+4};
+  const hidden=await a.json<PriceResponse>(await a.send('/api/price',a.design([logo,inset,cover],100,'#ffffff')));
+  assert.ok(hidden.price,JSON.stringify(hidden));assert.equal(hidden.screenGroups?.[0].forms,1);
+});
+
+test('unchecked composite regions cannot produce a confirmed count or price',async t=>{
+  const a=await instance(t),file=await a.upload(['#ff0000','#ff0000']);
+  const base={...a.layer(file),cx:155,cy:150,width:260,height:240,srcWidthPx:30,srcHeightPx:40};
+  const overlays=Array.from({length:9},(_,i)=>({...a.layer(file),cx:70+45*(i%3),cy:75+45*Math.floor(i/3),width:38,height:38,srcWidthPx:40,srcHeightPx:40}));
+  const underBudget=await a.json<PriceResponse>(await a.send('/api/price',a.design([base,...overlays.slice(0,8)],100)));
+  assert.ok(underBudget.price,JSON.stringify(underBudget));assert.equal(underBudget.screenGroups?.[0].forms,2);
+  const overBudget=await a.json<PriceResponse>(await a.send('/api/price',a.design([base,...overlays],100)));
+  assert.equal(overBudget.screenGroups?.length,1,JSON.stringify(overBudget));
+  const group=overBudget.screenGroups![0];
+  assert.equal(overBudget.price,null,JSON.stringify(overBudget));assert.equal(group.analysis?.formCountsUnconfirmed,true,JSON.stringify(group));
+  assert.equal(group.forms,undefined);assert.equal(group.formLimit,undefined);assert.equal(group.formBreakdown,undefined);
+  assert.ok(group.analysis?.reviewCodes?.includes('complex'));assert.ok(!group.analysis?.reviewCodes?.includes('form-limit'));
+});

@@ -1,0 +1,128 @@
+{
+  "diagnosticOnly": true,
+  "warning": "Official paired educational PSD with separate highlight and underbase; opaque unprofiled source preview, six documented simulated-process roles not identical to Custom Merch pricing rules. No automatic claim of six inks. Worker-null is a deadline miss, not success. TeamScreen 17 candidate rows now unconfirmed; actual number not inferred.",
+  "priorEngine": "91e441929a3708091d0fb809a1ff53fc8084636b2d2d26d87d69e8e626b9ae7a",
+  "candidateEngine": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+  "rows": [
+    {
+      "stage": "previous",
+      "id": "tseps-Firefighter",
+      "sample": "actual512",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 32,
+      "confirmed": false,
+      "codes": [
+        "photo"
+      ],
+      "ms": 6853.8,
+      "physicalCountConfirmed": false
+    },
+    {
+      "stage": "previous",
+      "id": "tseps-Firefighter",
+      "sample": "worker",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "worker-null",
+      "count": null,
+      "confirmed": false,
+      "codes": [],
+      "ms": 6003.7,
+      "physicalCountConfirmed": false
+    },
+    {
+      "stage": "previous",
+      "id": "tseps-Eagle",
+      "sample": "actual512",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 11,
+      "confirmed": false,
+      "codes": [
+        "complex"
+      ],
+      "ms": 2043.35,
+      "physicalCountConfirmed": false
+    },
+    {
+      "stage": "previous",
+      "id": "tseps-Eagle",
+      "sample": "worker",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 11,
+      "confirmed": false,
+      "codes": [
+        "complex"
+      ],
+      "ms": 3393.74,
+      "physicalCountConfirmed": false
+    },
+    {
+      "stage": "previous",
+      "id": "tseps-TeamScreen",
+      "sample": "actual512",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 17,
+      "confirmed": true,
+      "codes": [
+        "form-limit",
+        "form-limit"
+      ],
+      "ms": 2155.2,
+      "physicalCountConfirmed": true
+    },
+    {
+      "stage": "previous",
+      "id": "tseps-TeamScreen",
+      "sample": "worker",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 17,
+      "confirmed": true,
+      "codes": [
+        "form-limit",
+        "form-limit"
+      ],
+      "ms": 2684.04,
+      "physicalCountConfirmed": true
+    },
+    {
+      "stage": "candidate",
+      "id": "tseps-TeamScreen",
+      "sample": "actual512",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 17,
+      "confirmed": false,
+      "codes": [
+        "complex"
+      ],
+      "ms": 2727.52,
+      "physicalCountConfirmed": false
+    },
+    {
+      "stage": "candidate",
+      "id": "tseps-TeamScreen",
+      "sample": "worker",
+      "sourceMode": "official RGB composite PSD, native channel coordinates; 768 diagnostic proxy; opaque RGB no assumed knockout",
+      "referenceCount": 6,
+      "status": "manual",
+      "count": 17,
+      "confirmed": false,
+      "codes": [
+        "complex"
+      ],
+      "ms": 3849.24,
+      "physicalCountConfirmed": false
+    }
+  ]
+}

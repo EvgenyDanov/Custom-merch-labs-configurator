@@ -1,0 +1,257 @@
+{
+  "caveat": "same native coordinate grids at distinct sample sizes; no profile conversion; explicit artwork ROI excludes technical marks; no independent-job holdout claim",
+  "records": [
+    {
+      "id": "Firefighter",
+      "side": 256,
+      "route": "dark-six-base1",
+      "activeNativePoints": 34441,
+      "multipleAllOver10": 0.7167910339421039,
+      "multipleNonwhiteOver10": 0.322696785807613,
+      "oracleExclusiveDensityMaeLowerBound8": 24.023231506347656
+    },
+    {
+      "id": "Firefighter",
+      "side": 256,
+      "route": "bright-six-base2",
+      "activeNativePoints": 36039,
+      "multipleAllOver10": 0.8073753433780072,
+      "multipleNonwhiteOver10": 0.30838813507589,
+      "oracleExclusiveDensityMaeLowerBound8": 26.61907386779785
+    },
+    {
+      "id": "Firefighter",
+      "side": 256,
+      "route": "light-six-with-black",
+      "activeNativePoints": 38127,
+      "multipleAllOver10": 0.48398772523408606,
+      "multipleNonwhiteOver10": 0.46662470165499514,
+      "oracleExclusiveDensityMaeLowerBound8": 8.873527526855469
+    },
+    {
+      "id": "Eagle",
+      "side": 256,
+      "route": "dark-six-base1",
+      "activeNativePoints": 18292,
+      "multipleAllOver10": 0.7890334572490706,
+      "multipleNonwhiteOver10": 0.2809424885195714,
+      "oracleExclusiveDensityMaeLowerBound8": 28.478151321411133
+    },
+    {
+      "id": "TeamScreen",
+      "side": 256,
+      "route": "dark-six-base1",
+      "activeNativePoints": 19113,
+      "multipleAllOver10": 0.8920106733636791,
+      "multipleNonwhiteOver10": 0.0005755245121121749,
+      "oracleExclusiveDensityMaeLowerBound8": 31.46341896057129
+    },
+    {
+      "id": "TeamScreen",
+      "side": 256,
+      "route": "bright-six-base2",
+      "activeNativePoints": 19169,
+      "multipleAllOver10": 0.889404768115186,
+      "multipleNonwhiteOver10": 0.0005738431843079972,
+      "oracleExclusiveDensityMaeLowerBound8": 31.4654483795166
+    },
+    {
+      "id": "TeamScreen",
+      "side": 256,
+      "route": "light-six-with-black",
+      "activeNativePoints": 27656,
+      "multipleAllOver10": 0.013957188313566677,
+      "multipleNonwhiteOver10": 0.013921029794619613,
+      "oracleExclusiveDensityMaeLowerBound8": 0.5107631683349609
+    },
+    {
+      "id": "Firefighter",
+      "side": 512,
+      "route": "dark-six-base1",
+      "activeNativePoints": 137627,
+      "multipleAllOver10": 0.7168651500069028,
+      "multipleNonwhiteOver10": 0.3224004010840896,
+      "oracleExclusiveDensityMaeLowerBound8": 24.047807693481445
+    },
+    {
+      "id": "Firefighter",
+      "side": 512,
+      "route": "bright-six-base2",
+      "activeNativePoints": 144006,
+      "multipleAllOver10": 0.8070427621071344,
+      "multipleNonwhiteOver10": 0.3081191061483549,
+      "oracleExclusiveDensityMaeLowerBound8": 26.62730598449707
+    },
+    {
+      "id": "Firefighter",
+      "side": 512,
+      "route": "light-six-with-black",
+      "activeNativePoints": 152100,
+      "multipleAllOver10": 0.4864431295200526,
+      "multipleNonwhiteOver10": 0.46967126890203814,
+      "oracleExclusiveDensityMaeLowerBound8": 8.898777961730957
+    },
+    {
+      "id": "Eagle",
+      "side": 512,
+      "route": "dark-six-base1",
+      "activeNativePoints": 72874,
+      "multipleAllOver10": 0.7878804511897247,
+      "multipleNonwhiteOver10": 0.2832011416966271,
+      "oracleExclusiveDensityMaeLowerBound8": 28.361995697021484
+    },
+    {
+      "id": "TeamScreen",
+      "side": 512,
+      "route": "dark-six-base1",
+      "activeNativePoints": 76506,
+      "multipleAllOver10": 0.8934070530415915,
+      "multipleNonwhiteOver10": 0.00024834653491229446,
+      "oracleExclusiveDensityMaeLowerBound8": 31.4230899810791
+    },
+    {
+      "id": "TeamScreen",
+      "side": 512,
+      "route": "bright-six-base2",
+      "activeNativePoints": 76729,
+      "multipleAllOver10": 0.8908105149291663,
+      "multipleNonwhiteOver10": 0.00024762475726257345,
+      "oracleExclusiveDensityMaeLowerBound8": 31.425506591796875
+    },
+    {
+      "id": "TeamScreen",
+      "side": 512,
+      "route": "light-six-with-black",
+      "activeNativePoints": 110474,
+      "multipleAllOver10": 0.013215779278382243,
+      "multipleNonwhiteOver10": 0.013161467856690262,
+      "oracleExclusiveDensityMaeLowerBound8": 0.4852484166622162
+    },
+    {
+      "id": "Firefighter",
+      "side": 768,
+      "route": "dark-six-base1",
+      "activeNativePoints": 310032,
+      "multipleAllOver10": 0.7166131238065748,
+      "multipleNonwhiteOver10": 0.3224441347989885,
+      "oracleExclusiveDensityMaeLowerBound8": 24.020029067993164
+    },
+    {
+      "id": "Firefighter",
+      "side": 768,
+      "route": "bright-six-base2",
+      "activeNativePoints": 324317,
+      "multipleAllOver10": 0.8069974746929701,
+      "multipleNonwhiteOver10": 0.3082416277900943,
+      "oracleExclusiveDensityMaeLowerBound8": 26.598087310791016
+    },
+    {
+      "id": "Firefighter",
+      "side": 768,
+      "route": "light-six-with-black",
+      "activeNativePoints": 342475,
+      "multipleAllOver10": 0.4867362581210307,
+      "multipleNonwhiteOver10": 0.4695846412146872,
+      "oracleExclusiveDensityMaeLowerBound8": 8.91042423248291
+    },
+    {
+      "id": "Eagle",
+      "side": 768,
+      "route": "dark-six-base1",
+      "activeNativePoints": 164581,
+      "multipleAllOver10": 0.7875453424149811,
+      "multipleNonwhiteOver10": 0.28069461237931476,
+      "oracleExclusiveDensityMaeLowerBound8": 28.363967895507812
+    },
+    {
+      "id": "TeamScreen",
+      "side": 768,
+      "route": "dark-six-base1",
+      "activeNativePoints": 171998,
+      "multipleAllOver10": 0.8941848161025128,
+      "multipleNonwhiteOver10": 0.000331399202316306,
+      "oracleExclusiveDensityMaeLowerBound8": 31.462875366210938
+    },
+    {
+      "id": "TeamScreen",
+      "side": 768,
+      "route": "bright-six-base2",
+      "activeNativePoints": 172490,
+      "multipleAllOver10": 0.8916342976404429,
+      "multipleNonwhiteOver10": 0.0003304539393588034,
+      "oracleExclusiveDensityMaeLowerBound8": 31.467031478881836
+    },
+    {
+      "id": "TeamScreen",
+      "side": 768,
+      "route": "light-six-with-black",
+      "activeNativePoints": 248669,
+      "multipleAllOver10": 0.012707655558191814,
+      "multipleNonwhiteOver10": 0.01264733440839027,
+      "oracleExclusiveDensityMaeLowerBound8": 0.46755659580230713
+    },
+    {
+      "id": "Firefighter",
+      "side": 1024,
+      "route": "dark-six-base1",
+      "activeNativePoints": 550764,
+      "multipleAllOver10": 0.7157203448300906,
+      "multipleNonwhiteOver10": 0.3219473313433703,
+      "oracleExclusiveDensityMaeLowerBound8": 24.010272979736328
+    },
+    {
+      "id": "Firefighter",
+      "side": 1024,
+      "route": "bright-six-base2",
+      "activeNativePoints": 576256,
+      "multipleAllOver10": 0.806618933251888,
+      "multipleNonwhiteOver10": 0.3077052559973345,
+      "oracleExclusiveDensityMaeLowerBound8": 26.586177825927734
+    },
+    {
+      "id": "Firefighter",
+      "side": 1024,
+      "route": "light-six-with-black",
+      "activeNativePoints": 608368,
+      "multipleAllOver10": 0.4870555321778923,
+      "multipleNonwhiteOver10": 0.4699080162007206,
+      "oracleExclusiveDensityMaeLowerBound8": 8.920572280883789
+    },
+    {
+      "id": "Eagle",
+      "side": 1024,
+      "route": "dark-six-base1",
+      "activeNativePoints": 292035,
+      "multipleAllOver10": 0.78743301316623,
+      "multipleNonwhiteOver10": 0.28050404917218824,
+      "oracleExclusiveDensityMaeLowerBound8": 28.394824981689453
+    },
+    {
+      "id": "TeamScreen",
+      "side": 1024,
+      "route": "dark-six-base1",
+      "activeNativePoints": 305013,
+      "multipleAllOver10": 0.8944635146698665,
+      "multipleNonwhiteOver10": 0.0003081835856176622,
+      "oracleExclusiveDensityMaeLowerBound8": 31.4609432220459
+    },
+    {
+      "id": "TeamScreen",
+      "side": 1024,
+      "route": "bright-six-base2",
+      "activeNativePoints": 305900,
+      "multipleAllOver10": 0.8918698921216084,
+      "multipleNonwhiteOver10": 0.0003072899640405361,
+      "oracleExclusiveDensityMaeLowerBound8": 31.463958740234375
+    },
+    {
+      "id": "TeamScreen",
+      "side": 1024,
+      "route": "light-six-with-black",
+      "activeNativePoints": 441989,
+      "multipleAllOver10": 0.012509361092696876,
+      "multipleNonwhiteOver10": 0.012418861102878126,
+      "oracleExclusiveDensityMaeLowerBound8": 0.45311272144317627
+    }
+  ]
+}

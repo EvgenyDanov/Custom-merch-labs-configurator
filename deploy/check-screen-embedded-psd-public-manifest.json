@@ -1,0 +1,266 @@
+[
+  {
+    "id": "Firefighter",
+    "path": "Firefighter.psd",
+    "substrateIndices": [
+      0,
+      1
+    ],
+    "routes": [
+      {
+        "id": "dark-six-base1",
+        "substrate": "black",
+        "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+        "selected": [
+          {
+            "index": 2,
+            "role": "underbase-white"
+          },
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          }
+        ]
+      },
+      {
+        "id": "bright-six-base2",
+        "substrate": "bright-colored",
+        "selectionEvidence": "official sample description states heavier alternate white underbase for bright colored shirts; not additive to base1; actual executed print unverified",
+        "selected": [
+          {
+            "index": 3,
+            "role": "underbase-white"
+          },
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          }
+        ]
+      },
+      {
+        "id": "light-six-with-black",
+        "substrate": "light",
+        "selectionEvidence": "official sample description states six colors on light shirts and separately named black for light shirt, omitted on black. Select four chromatic/gray, highlight white and black, no underbase; actual executed print unverified.",
+        "selected": [
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          },
+          {
+            "index": 9,
+            "role": "black-ink"
+          }
+        ]
+      }
+    ],
+    "artworkRegion": [
+      0,
+      0.045,
+      1,
+      0.95
+    ]
+  },
+  {
+    "id": "Eagle",
+    "path": "Eagle.psd",
+    "substrateIndices": [
+      0
+    ],
+    "routes": [
+      {
+        "id": "dark-six-base1",
+        "substrate": "black",
+        "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+        "selected": [
+          {
+            "index": 1,
+            "role": "underbase-white"
+          },
+          {
+            "index": 2,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 3,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 6,
+            "role": "highlight-white"
+          }
+        ]
+      }
+    ],
+    "artworkRegion": [
+      0,
+      0.1,
+      1,
+      0.92
+    ]
+  },
+  {
+    "id": "TeamScreen",
+    "path": "TeamScreen.psd",
+    "substrateIndices": [
+      0,
+      1
+    ],
+    "routes": [
+      {
+        "id": "dark-six-base1",
+        "substrate": "black",
+        "selectionEvidence": "official sample description states six colors on dark shirt; selected first named underbase, four chromatic/gray and highlight white; exclude shirt references, alternate base and optional light-shirt black. Actual executed print unverified.",
+        "selected": [
+          {
+            "index": 2,
+            "role": "underbase-white"
+          },
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "neutral-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          }
+        ]
+      },
+      {
+        "id": "bright-six-base2",
+        "substrate": "bright-colored",
+        "selectionEvidence": "official sample description states heavier alternate white underbase for bright colored shirts; not additive to base1; actual executed print unverified",
+        "selected": [
+          {
+            "index": 3,
+            "role": "underbase-white"
+          },
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "neutral-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          }
+        ]
+      },
+      {
+        "id": "light-six-with-black",
+        "substrate": "light",
+        "selectionEvidence": "official sample description states six colors on light shirts and separately named black for light shirt, omitted on black. Select four chromatic/gray, highlight white and black, no underbase; actual executed print unverified.",
+        "selected": [
+          {
+            "index": 4,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 5,
+            "role": "neutral-ink"
+          },
+          {
+            "index": 6,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 7,
+            "role": "chromatic-ink"
+          },
+          {
+            "index": 8,
+            "role": "highlight-white"
+          },
+          {
+            "index": 9,
+            "role": "black-ink"
+          }
+        ]
+      }
+    ],
+    "artworkRegion": [
+      0,
+      0.055,
+      1,
+      0.96
+    ]
+  }
+]

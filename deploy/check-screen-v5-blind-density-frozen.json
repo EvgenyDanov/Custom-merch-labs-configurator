@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "fixtureSha256": "13d2c9c0fe8e4a3f9b4d993d7b9dfd6148c9ed58a9fc8e8e4f81cbef89fbac20",
+  "corpusSha256": "01968467195b6275768666a1f219d25578be93ad16205d340b8f661356163c3f",
+  "entries": [
+    {
+      "id": "large-odd-vertical",
+      "w": 1091,
+      "h": 1001,
+      "rgbaSha": "ffa91aa8fafc33379f71c37c788fc0d322db4edfdd6475509fb7f4a60adac81a",
+      "latentHashes": [
+        "9579817a08b6c35535f5c49f873aa4143bbad6fe198c1a4d68b8cd51e990144a",
+        "dcbc0e239e49ebcb18d8962292f9411fe6d3ff4315f4e2f719a797f64fd96c35"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9"
+      ],
+      "expect": "ordinary",
+      "note": "Two vertically separated density fields; odd dimensions over one million."
+    },
+    {
+      "id": "large-zigzag-three",
+      "w": 1441,
+      "h": 757,
+      "rgbaSha": "4829661d6b710a97cd09ee8cbf8539d35200c06ed9cd047cff5e63a46abde751",
+      "latentHashes": [
+        "dee669c909a886680dbf302611e8fadd9590e23d92553b1d59e56f31a2c70e7e",
+        "841dde7ac32520d77c2bb89e9ffa99bb98c74fe889137eed08a6bebe65292788",
+        "4ba4c5b28ba136e896d5b442a4138693fec9b85ea93ff04f9352bb15ef72fb59"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9",
+        "#7bb53f"
+      ],
+      "expect": "ordinary",
+      "note": "Three hue density fields with nonlinear separating boundaries."
+    },
+    {
+      "id": "large-island-cream-white-gray",
+      "w": 1327,
+      "h": 827,
+      "rgbaSha": "208b08a500a072fbf2131c299eeb4e3973727f2a3993e2c56c3500ae14f537a9",
+      "latentHashes": [
+        "ffa0b3602cf156c39f8873794499de8a3041330acba50b7f9bb3f010c7cf61ca",
+        "85dc1905dd1b04950ad76128c82449b3c6b52f09f21835f27d0fa7a19e520932",
+        "c14b7b4013e0f904c6d9dc85e6be6b61c8c273651ba1f256270cf5a746e2a5fe"
+      ],
+      "ink": [
+        "#b9a38a",
+        "#9ba4b1",
+        "#ffffff"
+      ],
+      "expect": "ordinary",
+      "note": "Separate cream, blue-gray, explicit bright white; alpha ladder on each."
+    },
+    {
+      "id": "large-four-mosaic-varied",
+      "w": 1277,
+      "h": 991,
+      "rgbaSha": "2af6d1afc6bc6de50dc7c8124578997e7b91d62e9c0a3c68b596c1eb90f5e9e9",
+      "latentHashes": [
+        "f730a88096f6b41c6305b0cc61e6f30e8e190d81787891cd764603e07c9ce810",
+        "bc6a48c6e2727375a5ba2a40d91ebeb5cfcd11bce69890339d59eca51ff54ae6",
+        "b7cf1d13c28f15ddd3fdf809b2adb26db44850a58c807099efa2c8ed2701828f",
+        "ffd8f83e4e716dd6e9784e7d8b7fca60238a696a78de671fbea0cdb96d5f31d6"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9",
+        "#7bb53f",
+        "#b9a38a"
+      ],
+      "expect": "ordinary",
+      "note": "Four distinct local densities, crossing tile boundaries; periodic raw straight samples."
+    },
+    {
+      "id": "large-rare-independent-opacity",
+      "w": 1193,
+      "h": 899,
+      "rgbaSha": "03c544f4fbce2ed9a6c940c55b986d5287e76a36c6220f210ecb0db39a0570ea",
+      "latentHashes": [
+        "7aeccdc9cd073ad131b61de3c5a9a1bc150def9c2a622ba662251564d4efc91a",
+        "5adcb18a898b258524eb5bf40b36da5e0f324a150dae5235d083623fac042b86",
+        "2ee5a5f77feadb6345530642a49ac92239ad12dc0cc2199dd28e366b5d09e7f7"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9",
+        "#7bb53f"
+      ],
+      "expect": "ordinary",
+      "note": "True third color appears only as coherent low-opacity glyph-like support."
+    },
+    {
+      "id": "large-independent-opaque-same-ray",
+      "w": 1177,
+      "h": 955,
+      "rgbaSha": "9cd7d71490466344ae298e3fb8e07a8e4d85ebae2cce7af9ceba27b9248e99f0",
+      "latentHashes": [
+        "11ae7992a77f6edddcf55bc4af88168e895eaf0ab584a1a73b9f96d8ae17443e",
+        "87de50e4ad190f82c986628a96de07a8e3be8a97b540cc5bf417222fd56aa90b",
+        "b06b2892276e4e08f31cb3d779a970a69d8e84bd8aed7254bd4ef153d9b9d7bf"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9",
+        "#8a372b"
+      ],
+      "expect": "ordinary",
+      "note": "Independent opaque same-ray shade authored as broad separate plateau."
+    },
+    {
+      "id": "large-straight-translucent-wordmark",
+      "w": 1231,
+      "h": 911,
+      "rgbaSha": "0a1ed517848652be2cb19a451cd147eb6dac29f3627b7fe293aacdc61c511f29",
+      "latentHashes": [
+        "531eafb1ff9f7dfe2bbf9951a5f7e7ad9fc4a02013aafc9cbd40d031fae4263c",
+        "e25f4f9bdd35dcfeaa2e349be660a2b161e367cafa972f203cefbb8d476ea057"
+      ],
+      "ink": [
+        "#d45442",
+        "#2a7eb9"
+      ],
+      "expect": "ordinary",
+      "note": "Two large straight-RGB translucent regions, no opaque endpoint."
+    },
+    {
+      "id": "large-ambiguous-alpha-plateau",
+      "w": 1229,
+      "h": 873,
+      "rgbaSha": "97ba07d0b5d96a177fb4277f68dbff5f632b0a843a90199d0810750f08ff275f",
+      "latentHashes": [],
+      "ink": [],
+      "expect": "review",
+      "note": "Independent broad RGB/alpha swatches happen to lie on exact opacity-darkening line; no repeated within-region ladder."
+    },
+    {
+      "id": "large-independent-multiaxis",
+      "w": 1087,
+      "h": 1009,
+      "rgbaSha": "65c5bace63624474e888a18a7b09af78db351718d39846f0541cdd30181feb13",
+      "latentHashes": [],
+      "ink": [],
+      "expect": "review",
+      "note": "Continuous multiaxis RGB and independent alpha surface, not a few authored inks."
+    },
+    {
+      "id": "large-opaque-tone-texture-ambiguous",
+      "w": 1167,
+      "h": 925,
+      "rgbaSha": "04ddf02e168fcd333dad13ec55b7a80659aa510c145a214f3591573b8b1c991e",
+      "latentHashes": [],
+      "ink": [],
+      "expect": "review",
+      "note": "Opaque tiled values can be independent paints or a density proxy; do not pretend known physical ink count."
+    }
+  ]
+}

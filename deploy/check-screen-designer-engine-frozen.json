@@ -1,0 +1,788 @@
+{
+  "version": 1,
+  "fixtureSha256": "330692f89be4b872d13fca042c2f21657babe3ef7c170b71464a29b80930b6a8",
+  "corpusSha256": "50d81da797cbc99549c60a4824a19235ea64ccf744d096f3b91c00d3f0c2a180",
+  "entries": [
+    {
+      "id": "literal-0-light",
+      "category": "literal",
+      "w": 421,
+      "h": 337,
+      "rgba": "93a0fa2f48d0918241a4f95a88e0e86cb0a41216df9bed6c7a051b98080c28e5",
+      "latent": "a7711fc7bf21b63322a39b192811786d8dbd3abb0df406d7f5bf0ae1368029ec",
+      "truth": [
+        {
+          "rgb": [
+            26,
+            112,
+            143
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            197,
+            94,
+            49
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            213,
+            167
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "literal-0-dark",
+      "category": "literal",
+      "w": 421,
+      "h": 337,
+      "rgba": "93a0fa2f48d0918241a4f95a88e0e86cb0a41216df9bed6c7a051b98080c28e5",
+      "latent": "a7711fc7bf21b63322a39b192811786d8dbd3abb0df406d7f5bf0ae1368029ec",
+      "truth": [
+        {
+          "rgb": [
+            26,
+            112,
+            143
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            197,
+            94,
+            49
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            213,
+            167
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#26313b",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "literal-1-light",
+      "category": "literal",
+      "w": 421,
+      "h": 337,
+      "rgba": "7289ed57c92698d371db773fa7e6832b01e95d9607648beccd07da376e56abc5",
+      "latent": "a7711fc7bf21b63322a39b192811786d8dbd3abb0df406d7f5bf0ae1368029ec",
+      "truth": [
+        {
+          "rgb": [
+            153,
+            37,
+            91
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            59,
+            132,
+            88
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            222,
+            188,
+            77
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "literal-1-dark",
+      "category": "literal",
+      "w": 421,
+      "h": 337,
+      "rgba": "7289ed57c92698d371db773fa7e6832b01e95d9607648beccd07da376e56abc5",
+      "latent": "a7711fc7bf21b63322a39b192811786d8dbd3abb0df406d7f5bf0ae1368029ec",
+      "truth": [
+        {
+          "rgb": [
+            153,
+            37,
+            91
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            59,
+            132,
+            88
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            222,
+            188,
+            77
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#26313b",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "distress-straight-0",
+      "category": "distress",
+      "w": 751,
+      "h": 587,
+      "rgba": "90a35817e584fda5bd83ae17af3795aeb679500385369a7063cdf010ed570873",
+      "latent": "f640b54f239b7faab256cb897277f9385666c9397322b26da535c7fd4fe6b0d0",
+      "truth": [
+        {
+          "rgb": [
+            26,
+            112,
+            143
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            197,
+            94,
+            49
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            213,
+            167
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            31,
+            37,
+            43
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#20262c",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "distress-straight-1",
+      "category": "distress",
+      "w": 751,
+      "h": 587,
+      "rgba": "5fcdee18642b0d2288ca1ab551558455fe3818d91734e1f2c2be458abb5efb66",
+      "latent": "eab6cd873da70e640aa9dd2704cd74975651133dcd37d594dc19f261aaa7cad5",
+      "truth": [
+        {
+          "rgb": [
+            153,
+            37,
+            91
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            59,
+            132,
+            88
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            222,
+            188,
+            77
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            47,
+            50,
+            73
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#20262c",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "density-alpha-0",
+      "category": "density",
+      "w": 769,
+      "h": 543,
+      "rgba": "cc7c18f062c5d14f3e0113d846e8b8c1bda711df16ccbc65d8edc781c9a46213",
+      "latent": "e741ee46134e2410c0c0b74ea2e2572e48cdc04afbaa9117f21e89f4b8fedc8b",
+      "truth": [
+        {
+          "rgb": [
+            26,
+            112,
+            143
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            197,
+            94,
+            49
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            213,
+            167
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#25232c",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "density-alpha-1",
+      "category": "density",
+      "w": 769,
+      "h": 543,
+      "rgba": "21a5aff06e1e6e977c76c27f543446bc4651e1c34d9d92fe013872cf4dfbc363",
+      "latent": "e741ee46134e2410c0c0b74ea2e2572e48cdc04afbaa9117f21e89f4b8fedc8b",
+      "truth": [
+        {
+          "rgb": [
+            153,
+            37,
+            91
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            59,
+            132,
+            88
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            222,
+            188,
+            77
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#25232c",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "related-separate-shades",
+      "category": "related",
+      "w": 512,
+      "h": 401,
+      "rgba": "fca172fbe80618de7ec90f79b5965e9795581cd141f1cd18e81adb60ef9d7f97",
+      "latent": "48097237799b38f837866d6635fa4894442bb3ed20d4244040508bff2a6fd8b6",
+      "truth": [
+        {
+          "rgb": [
+            85,
+            131,
+            62
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            109,
+            160,
+            79
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            25,
+            42,
+            38
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "explicit-white-ffffff",
+      "category": "roles",
+      "w": 467,
+      "h": 301,
+      "rgba": "fe62a7b294582e06475aef1f05af5a4d72b5469d40192dc533d0a377d56dae1e",
+      "latent": "faa74900b04e89dc753e2409fe5abd6b900664481346cdcdbbf01b2350775da7",
+      "truth": [
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            224,
+            182
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            64,
+            117,
+            166
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "explicit-white-252d34",
+      "category": "roles",
+      "w": 467,
+      "h": 301,
+      "rgba": "fe62a7b294582e06475aef1f05af5a4d72b5469d40192dc533d0a377d56dae1e",
+      "latent": "faa74900b04e89dc753e2409fe5abd6b900664481346cdcdbbf01b2350775da7",
+      "truth": [
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            224,
+            182
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            64,
+            117,
+            166
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#252d34",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "explicit-white-704546",
+      "category": "roles",
+      "w": 467,
+      "h": 301,
+      "rgba": "fe62a7b294582e06475aef1f05af5a4d72b5469d40192dc533d0a377d56dae1e",
+      "latent": "faa74900b04e89dc753e2409fe5abd6b900664481346cdcdbbf01b2350775da7",
+      "truth": [
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            241,
+            224,
+            182
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            64,
+            117,
+            166
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#704546",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "water-three",
+      "category": "roles",
+      "w": 513,
+      "h": 379,
+      "rgba": "2f40960feb0ffbd3bc2e9a9d8fc610d4e7194550bc7460f8ee37c0a88cb92258",
+      "latent": "4ab6021d8bf1942ed0abe4e167269278bc2055526a0495e9834c10953ffd259a",
+      "truth": [
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            204,
+            102,
+            58
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            71,
+            157,
+            138
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#f6f1e7",
+      "technology": "water",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "discharge-separate-tone",
+      "category": "roles",
+      "w": 553,
+      "h": 441,
+      "rgba": "fa75b5a4f25c8ac45c645cb67b85a89c541cd1c20ee1fa6bcdcfb75b0e1770e4",
+      "latent": "e577384c873fb97b354341a5f94235b1676e18e5083be1cc6d74ec60c696befb",
+      "truth": [
+        {
+          "rgb": [
+            112,
+            115,
+            118
+          ],
+          "role": "shadow"
+        },
+        {
+          "rgb": [
+            185,
+            191,
+            193
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "white-last"
+        }
+      ],
+      "fabric": "#20242a",
+      "technology": "discharge",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "discharge-tone-ramp",
+      "category": "tonal",
+      "w": 771,
+      "h": 611,
+      "rgba": "a293fdea865a5765bfd356933c9d336073d3635d029c39ea4bf8a9c08629c773",
+      "latent": "a45333309cfb1aff8302228671bbfd4d5fac31bd88c10674a2b0cd2c782975f7",
+      "truth": [
+        {
+          "rgb": [
+            169,
+            144,
+            107
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "role": "white-last"
+        }
+      ],
+      "fabric": "#16191d",
+      "technology": "discharge",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "thin-foreign-accent",
+      "category": "accents",
+      "w": 801,
+      "h": 613,
+      "rgba": "2c30bafb6d2d79d619e26f2b9c8b17b29ae4ee1f676be4d071760706e5eadbcd",
+      "latent": "cda34ee934d7e9802d8f058ee09a0af17989767bd77ef088de3deef75858827d",
+      "truth": [
+        {
+          "rgb": [
+            139,
+            86,
+            170
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            52,
+            126,
+            150
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            249,
+            208,
+            64
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#1c2531",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "opaque-cloth-match",
+      "category": "ambiguous",
+      "w": 479,
+      "h": 359,
+      "rgba": "83d796a0d9dc2b65952e7d09c16d9802fc666af586333e17e921785aee2dc228",
+      "latent": "d7fe334d96a9958c46a7062d76795dd8dabec4b5e884732b769413985723604c",
+      "truth": [
+        {
+          "rgb": [
+            35,
+            39,
+            45
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            216,
+            170,
+            85
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#23272d",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "photo-like-0",
+      "category": "photo",
+      "w": 481,
+      "h": 371,
+      "rgba": "6ece11a487deff7178471f08af0e5c08205f110dfa32579ce6ab044cf397d515",
+      "latent": "aad878f13163cf057c12015b96ff25370a39b5a503a3aa04bcf86f673fbe64bc",
+      "truth": [],
+      "fabric": "#25272d",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "photo-like-1",
+      "category": "photo",
+      "w": 481,
+      "h": 371,
+      "rgba": "d45bf0201316ec6920bb4e0387485817afecc998448fc68ea983accea45e4d1d",
+      "latent": "aad878f13163cf057c12015b96ff25370a39b5a503a3aa04bcf86f673fbe64bc",
+      "truth": [],
+      "fabric": "#25272d",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "photo-like-2",
+      "category": "photo",
+      "w": 481,
+      "h": 371,
+      "rgba": "c8f0d7d64a9488a34d780af3f66ede34b597d062988ab28be9f67d8d0d2704ae",
+      "latent": "aad878f13163cf057c12015b96ff25370a39b5a503a3aa04bcf86f673fbe64bc",
+      "truth": [],
+      "fabric": "#25272d",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "continuous-multi-hue",
+      "category": "photo",
+      "w": 631,
+      "h": 477,
+      "rgba": "0b5d49ad7f995a87cf500c3671390ec495ce2b446f0fae560c165c85edd93935",
+      "latent": "3b60e167218ac156bdf64b891eb951fcb6ec4dbd4ee68c2317ec8a76b10c006b",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "seven-spot-cap",
+      "category": "equipment",
+      "w": 521,
+      "h": 417,
+      "rgba": "76149b7dab515396a07f5717dbee985a41abd98b788018267964eaf025c25747",
+      "latent": "e75d659cc41c2489e75503b1243ece56b5bfca5a9eff0d2db66013eb11bf7f73",
+      "truth": [
+        {
+          "rgb": [
+            234,
+            73,
+            53
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            88,
+            171,
+            109
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            64,
+            130,
+            204
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            219,
+            175,
+            63
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            164,
+            75,
+            179
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            215,
+            222,
+            230
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            34,
+            49,
+            61
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "empty-hidden-rgb",
+      "category": "empty",
+      "w": 323,
+      "h": 257,
+      "rgba": "06aa5954a0ed7c479a90c1c924501eaa1482a8fd4095d63f135b01d0e606b459",
+      "latent": "c84897b2bcd3cc615eca886b4bea2856d1de93c4681e7c7372939b384f13fcbc",
+      "truth": [],
+      "fabric": "#202020",
+      "technology": "plastisol",
+      "expect": "empty",
+      "base": true
+    }
+  ]
+}

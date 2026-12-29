@@ -104,3 +104,31 @@ test('гладкий белый полутоновый градиент с са�
     assert.ok(near(a,color)<=4,JSON.stringify(a));assert.ok(near(a,ramp)<=4,JSON.stringify(a));
   }
 });
+
+test('тональный остаток: связанная с прозрачной границей светлая примесь не превращается в самостоятельный цвет',()=>{
+  const base=grayTexture();
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<12||x>=W-20||y<8||y>=H-12)base[px(x,y)+3]=0;
+  // Irregular short segments along a coverage edge. The raw RGB gets
+  // lighter as coverage decreases, with multiple distinct alpha levels.
+  // The actual neutral ink remains the same.
+  const matte=base.slice();
+  for(let y=44;y<57;y++){
+    const v=base[px(12,y)];
+    for(const [x,a,k] of [[11,204,.14],[10,122,.35],[9,53,.64]]){
+      const t=clamp(v+(255-v)*k);
+      matte.set([t,clamp(t-6),clamp(t-2),a],px(x,y));
+    }
+  }
+  for(const maxForms of [2,6,12]){
+    const opts={...options('#191919'),maxForms};
+    const a=analyzeScreenRgba(matte,W,H,opts),b=analyzeScreenRgba(base,W,H,opts);
+    assert.equal(a.inks.length,b.inks.length,JSON.stringify(a));
+    assert.ok(inks(a).every(i=>chroma(rgb(i.sourceHex))<=14),JSON.stringify(a));
+    // A real chromatic wire in a tonal image has spatially independent
+    // support, even though its area is well below ordinary hue cutoffs.
+    const wire=matte.slice();
+    for(let i=0;i<18;i++)wire.set([235,28+i%3,34,255],px(180+i,93+Math.floor(i/4)));
+    const withWire=analyzeScreenRgba(wire,W,H,opts);
+    assert.ok(near(withWire,[235,28,34])<=5,JSON.stringify(withWire));
+  }
+});

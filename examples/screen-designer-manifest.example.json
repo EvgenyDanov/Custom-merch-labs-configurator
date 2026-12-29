@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "jobs": [
+    {
+      "id": "example-job",
+      "family": "example-artwork-family",
+      "source": "example/source.png",
+      "provenance": "unverified",
+      "fabricHex": "#191919",
+      "technology": "plastisol",
+      "style": "spot",
+      "canvas": { "width": 1200, "height": 1600 },
+      "physicalForms": [
+        {
+          "id": "white-base-and-artwork",
+          "role": "underbase-white",
+          "sourceHex": "#ffffff",
+          "mask": { "path": "example/white.png", "encoding": "black-on-white", "alphaBaked": true }
+        },
+        {
+          "id": "color-one",
+          "role": "ink",
+          "sourceHex": "#bd282f",
+          "referenceHex": "#bd3035",
+          "mask": { "path": "example/ink-one.png", "encoding": "black-on-white", "alphaBaked": true }
+        }
+      ]
+    }
+  ]
+}

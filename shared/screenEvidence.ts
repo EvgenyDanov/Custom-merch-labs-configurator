@@ -70,3 +70,20 @@ export function screenRescueConsistent(primary:ScreenAnalysis,other:ScreenAnalys
     return q.some(j=>difference(i,j)<=8||sameHue(a,lab(j)));
   });
 }
+
+/** A rounded-zero coverage by itself cannot erase even a tiny real ink.
+ * But several such supplemental rows with neither a tonal role nor a
+ * positively retained source spot do not establish a physical form count
+ * when the independent regional reconstruction also failed. This veto
+ * preserves every candidate as a reference and does not consult the press
+ * limit, garment color, estimated price or matching Pantone names. */
+export function hasUnsupportedLegacyTonalExtras(analysis:ScreenAnalysis,regionalAccepted:boolean):boolean {
+  if(regionalAccepted||analysis.mode!=='tonal'||analysis.status==='empty'||analysis.formCountsUnconfirmed||!analysis.evidence)return false;
+  const independent=new Set(analysis.evidence.independentSpots.map(c=>c.toLowerCase()));
+  const unsupported=new Set<string>();
+  for(const ink of analysis.inks){
+    const hex=ink.sourceHex.toLowerCase();
+    if(ink.role==='ink'&&ink.coverage===0&&!ink.tonalRole&&!independent.has(hex))unsupported.add(hex);
+  }
+  return unsupported.size>=2;
+}

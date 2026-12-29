@@ -1,0 +1,287 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "gray-islands-0",
+      "inks": [
+        "#444444",
+        "#aaaaaa"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "745cb67d4097c39ea7521cf5bc272fda8ff457d442b56f81c7e1e74f8e32085e",
+      "rgbaSha": "55a116d323773e673628c88bf21d566a4bbbda05606477a0094dcc51da983bb4"
+    },
+    {
+      "id": "gray-adjacent-0",
+      "inks": [
+        "#676665",
+        "#a3a2a1"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "5f37824c0a4dbcb2e0090724657741f5a10a2bc1d4a9a2768965582e6c9dacd0",
+      "rgbaSha": "04ffdd275ea0e549d01c45ffeeb7ba14170aec59adcfe20028effd7152191dab"
+    },
+    {
+      "id": "gray-fine-0",
+      "inks": [
+        "#323232",
+        "#898989",
+        "#c2c2c2"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "intentional separately drawn 3px stroke",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "167ad42654653206d0ce7c0715afb50431732a46b457dc0aae3bc06e6cf57f30",
+      "rgbaSha": "2ca969d2aa8ab6ac8a1b473ba6e5acab40b1765b2b1be37666367363ff9835b4"
+    },
+    {
+      "id": "gray-close-0",
+      "inks": [
+        "#565656",
+        "#848484",
+        "#9d9d9d"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "close but digital author intended separately drawn gray",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "50283937bfd925106395e95ff234167300d13bb49aebf1574afd1a2ae18e685e",
+      "rgbaSha": "4321d9ed9a31e832ae7cf3fe41b31d3b22f22f348aac76a3a7bd4578e639bda6"
+    },
+    {
+      "id": "gray-islands-1",
+      "inks": [
+        "#444444",
+        "#aaaaaa"
+      ],
+      "fabric": "#151515",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "745cb67d4097c39ea7521cf5bc272fda8ff457d442b56f81c7e1e74f8e32085e",
+      "rgbaSha": "55a116d323773e673628c88bf21d566a4bbbda05606477a0094dcc51da983bb4"
+    },
+    {
+      "id": "gray-adjacent-1",
+      "inks": [
+        "#676665",
+        "#a3a2a1"
+      ],
+      "fabric": "#151515",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "5f37824c0a4dbcb2e0090724657741f5a10a2bc1d4a9a2768965582e6c9dacd0",
+      "rgbaSha": "04ffdd275ea0e549d01c45ffeeb7ba14170aec59adcfe20028effd7152191dab"
+    },
+    {
+      "id": "gray-fine-1",
+      "inks": [
+        "#323232",
+        "#898989",
+        "#c2c2c2"
+      ],
+      "fabric": "#151515",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "intentional separately drawn 3px stroke",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "167ad42654653206d0ce7c0715afb50431732a46b457dc0aae3bc06e6cf57f30",
+      "rgbaSha": "2ca969d2aa8ab6ac8a1b473ba6e5acab40b1765b2b1be37666367363ff9835b4"
+    },
+    {
+      "id": "gray-close-1",
+      "inks": [
+        "#565656",
+        "#848484",
+        "#9d9d9d"
+      ],
+      "fabric": "#151515",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "close but digital author intended separately drawn gray",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "50283937bfd925106395e95ff234167300d13bb49aebf1574afd1a2ae18e685e",
+      "rgbaSha": "4321d9ed9a31e832ae7cf3fe41b31d3b22f22f348aac76a3a7bd4578e639bda6"
+    },
+    {
+      "id": "gray-lossy-0",
+      "inks": [
+        "#090909",
+        "#b1b1b1",
+        "#484947",
+        "#757674"
+      ],
+      "fabric": "#151515",
+      "category": "known-lossy-intent",
+      "encoding": "jpeg",
+      "quality": 78,
+      "notes": "independent neutral plateaus with lossy edges; count may be manual",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "465b62e6150dd6fb738a9aae9f90945710b142fe16513f2ede6d3c2fe3bf075d",
+      "rgbaSha": "0f858da7b500ea18587db8ed93d412e3f5c3a4bd40a3fb1088fc90cfd1bf99ce"
+    },
+    {
+      "id": "gray-lossy-1",
+      "inks": [
+        "#f1f1f1",
+        "#b1b1b1",
+        "#484947",
+        "#757674"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-lossy-intent",
+      "encoding": "jpeg",
+      "quality": 91,
+      "notes": "independent neutral plateaus with lossy edges; count may be manual",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "787affe70e894bcc7165233b66d91a442c1c74e57d703664eb17b6a3b20d6665",
+      "rgbaSha": "3db59632f6c3ef8367c9067a353e018878b37eef4fab6f8cfd72b0de7a16abc2"
+    },
+    {
+      "id": "gray-distressed-two",
+      "inks": [
+        "#5b5b5b",
+        "#a7a7a7"
+      ],
+      "fabric": "#151515",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "real second gray distinct from holes",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "1a43e09ce673108b5b8475c53253cadf08679f2fdd5559a241aef04e90bc723e",
+      "rgbaSha": "91c0796277a9bf63b69b68ed12c23f9e4055d6fdd3b9c2905cf59aa1f4dcc498"
+    },
+    {
+      "id": "gray-alpha-two",
+      "inks": [
+        "#5d5d5d",
+        "#b0b0b0"
+      ],
+      "fabric": "#ffffff",
+      "category": "known-alpha-intent",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "one variable-density gray and a distinct opaque second",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "218d17b8d74ec63e68c26274f739aa118bffeb91b198947bcb0809a268001588",
+      "rgbaSha": "29641acae35fb279856571983c410f48bbf97a7b231f1b7afcd78b20b90c1501"
+    },
+    {
+      "id": "gray-smooth-0",
+      "inks": [],
+      "fabric": "#ffffff",
+      "category": "ambiguous-tonal",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "706c33fcd490628bd9ffc32d833846217b1062244f6f69fccb013c08c3cf01c1",
+      "rgbaSha": "758f018da913ddfc529c10dfa781809be9d14e6bea66b8df296e30a9fdc9c516"
+    },
+    {
+      "id": "gray-optical-0",
+      "inks": [],
+      "fabric": "#ffffff",
+      "category": "ambiguous-tonal",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "12e532f03af26e6a841b2a83512e803a2e3115c27d692f0a5b328fff740cd83c",
+      "rgbaSha": "ea507c80e54dd363e66a71e8e9e805a9009d5b581455e5064982a066fb6d0541"
+    },
+    {
+      "id": "gray-smooth-1",
+      "inks": [],
+      "fabric": "#151515",
+      "category": "ambiguous-tonal",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "706c33fcd490628bd9ffc32d833846217b1062244f6f69fccb013c08c3cf01c1",
+      "rgbaSha": "758f018da913ddfc529c10dfa781809be9d14e6bea66b8df296e30a9fdc9c516"
+    },
+    {
+      "id": "gray-optical-1",
+      "inks": [],
+      "fabric": "#151515",
+      "category": "ambiguous-tonal",
+      "encoding": "jpeg",
+      "quality": 84,
+      "notes": "",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "e204dc5ceaa5f6e196a73253391e9802a573cf2fd68c70bc9be7885adc8e5716",
+      "rgbaSha": "84ed2cb61f70085ff378a0025edca0db2c4cbcdbbff1f67790b2e1924dd76f50"
+    },
+    {
+      "id": "gray-ordered-halftone",
+      "inks": [],
+      "fabric": "#ffffff",
+      "category": "ambiguous-tonal",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "regular chromatically neutral fine texture; no unique pigment interpretation",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "1a6cd37c848e161cf889b3b3e94668a5cd53b057a0c1f16de27437a5c84f512b",
+      "rgbaSha": "15c71c96513efcac82da0dc3c4f5210b26e0c1f68d0dab2e7f8ba6369dada9e5"
+    },
+    {
+      "id": "gray-black-white",
+      "inks": [
+        "#000000",
+        "#6d6d6d",
+        "#ffffff"
+      ],
+      "fabric": "#000000",
+      "category": "known-exact",
+      "encoding": "png",
+      "quality": 84,
+      "notes": "black source may use fabric; white merges underbase; do not treat as fixed count",
+      "w": 792,
+      "h": 704,
+      "sourceSha": "314baaec578ac32e2ef7fdf3a13989a8a95b6f1b9eb6dea3afa802577d415938",
+      "rgbaSha": "fb300655a960a8e505a173a4de98e77854ecc354759df6402710a2ea78cff336"
+    }
+  ]
+}

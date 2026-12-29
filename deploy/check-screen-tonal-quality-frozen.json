@@ -1,0 +1,392 @@
+{
+  "version": 1,
+  "fixtureSha256": "19142a0e3a26a013d78d2e2f53f776832adcbb5f7cc9ff6baf29274e4e615d2a",
+  "corpusSha256": "e0ed193e3baaec80f846980480839af552175bc4767ec43a40b1f6ae5be6c2e9",
+  "entries": [
+    {
+      "id": "glyph-alpha-paper",
+      "category": "known-single-ink",
+      "w": 487,
+      "h": 329,
+      "rgba": "a1a2ebb184e56efa09322c04f3828ebf9a09fc875add46857ca6a88e048f9aad",
+      "latent": "56f961dba762d21beef8e898d248f86fcb9a7a8d5cf1051326518037b0f38f8b",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "glyph-alpha-dark",
+      "category": "known-single-ink",
+      "w": 487,
+      "h": 329,
+      "rgba": "a1a2ebb184e56efa09322c04f3828ebf9a09fc875add46857ca6a88e048f9aad",
+      "latent": "56f961dba762d21beef8e898d248f86fcb9a7a8d5cf1051326518037b0f38f8b",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#18242e",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "authored-soft-density-paper",
+      "category": "known-single-ink",
+      "w": 439,
+      "h": 377,
+      "rgba": "328991879784fe104b7063391efa030c6819718b70a6a4566bdb4b78fcb8ad19",
+      "latent": "abc892533c325d20e76673c7bc72ea7b801f9deb39b93eaa4c54151ad2ba9940",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "authored-soft-density-dark",
+      "category": "known-single-ink",
+      "w": 439,
+      "h": 377,
+      "rgba": "328991879784fe104b7063391efa030c6819718b70a6a4566bdb4b78fcb8ad19",
+      "latent": "abc892533c325d20e76673c7bc72ea7b801f9deb39b93eaa4c54151ad2ba9940",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#48362e",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "authored-halftone-paper",
+      "category": "known-single-ink",
+      "w": 591,
+      "h": 419,
+      "rgba": "4e49de2504b3bede233c30e4bb40681fdaf6b36ce4b652141b821fe5533101cc",
+      "latent": "732092e4eac33d1dad4d6dd99c1a79bafa20a201c1de8ada836eec09dd62a0df",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "authored-halftone-dark",
+      "category": "known-single-ink",
+      "w": 591,
+      "h": 419,
+      "rgba": "4e49de2504b3bede233c30e4bb40681fdaf6b36ce4b652141b821fe5533101cc",
+      "latent": "732092e4eac33d1dad4d6dd99c1a79bafa20a201c1de8ada836eec09dd62a0df",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#252d34",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "independent-neutral-paper",
+      "category": "known-independent-spot",
+      "w": 547,
+      "h": 417,
+      "rgba": "40d1f71208705bd0c5177608bb56f6b29c15cb5092d40393dea7f93ecb5a41f9",
+      "latent": "e55ca0a4bb00e1c0ec837d48518da752ecccdeabec2a620e33746bd80277676a",
+      "truth": [
+        {
+          "rgb": [
+            44,
+            45,
+            47
+          ],
+          "role": "black"
+        },
+        {
+          "rgb": [
+            106,
+            108,
+            109
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            178,
+            180,
+            180
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            239,
+            227,
+            201
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "independent-neutral-dark",
+      "category": "known-independent-spot",
+      "w": 547,
+      "h": 417,
+      "rgba": "40d1f71208705bd0c5177608bb56f6b29c15cb5092d40393dea7f93ecb5a41f9",
+      "latent": "e55ca0a4bb00e1c0ec837d48518da752ecccdeabec2a620e33746bd80277676a",
+      "truth": [
+        {
+          "rgb": [
+            44,
+            45,
+            47
+          ],
+          "role": "black"
+        },
+        {
+          "rgb": [
+            106,
+            108,
+            109
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            178,
+            180,
+            180
+          ],
+          "role": "spot"
+        },
+        {
+          "rgb": [
+            239,
+            227,
+            201
+          ],
+          "role": "spot"
+        }
+      ],
+      "fabric": "#253036",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": true
+    },
+    {
+      "id": "authored-opaque-opacity-ramp",
+      "category": "known-monochrome-render",
+      "w": 593,
+      "h": 351,
+      "rgba": "5693c971789cb329cd4f29e4bf5a4a1860d55f08ac468b780240539d9e0306af",
+      "latent": "40843e98dfd56b74dfd13ada483903e2671ee94a9180a8bfa44974de743b433d",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "authored-opaque-stepped-ramp",
+      "category": "known-monochrome-render",
+      "w": 513,
+      "h": 403,
+      "rgba": "964734e423054aced56758fe275aefef6241b345a46ed2e9bf2df711f708e6ae",
+      "latent": "cf40f98e6b15ab346f4e880201039cbfe64b37ed608999bfc1dc72bd8ce3ab32",
+      "truth": [
+        {
+          "rgb": [
+            0,
+            0,
+            0
+          ],
+          "role": "black"
+        }
+      ],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "ordinary",
+      "base": false
+    },
+    {
+      "id": "opaque-optical-0-paper",
+      "category": "ambiguous-mono-light",
+      "w": 613,
+      "h": 467,
+      "rgba": "d43a0fb3121d701bd84b4ef1f62fa60801b97289941a4585aa0d0e0de308886a",
+      "latent": "b177841dc22ae209c9037cba9ab06b7c7ea8a0151a79f82615102d5c2f425c8f",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "opaque-optical-0-dark",
+      "category": "ambiguous-optical",
+      "w": 613,
+      "h": 467,
+      "rgba": "d43a0fb3121d701bd84b4ef1f62fa60801b97289941a4585aa0d0e0de308886a",
+      "latent": "b177841dc22ae209c9037cba9ab06b7c7ea8a0151a79f82615102d5c2f425c8f",
+      "truth": [],
+      "fabric": "#18222b",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "opaque-optical-1-paper",
+      "category": "ambiguous-optical",
+      "w": 565,
+      "h": 480,
+      "rgba": "06daa902f629a4fa0af0232d9f5f3b25185c9753945608650cf5bc89ab810be5",
+      "latent": "8af26c2eb40bcdc559a9df8926904ad59a9aed993455db2f514430c146bab3b8",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "opaque-optical-1-dark",
+      "category": "ambiguous-optical",
+      "w": 565,
+      "h": 480,
+      "rgba": "06daa902f629a4fa0af0232d9f5f3b25185c9753945608650cf5bc89ab810be5",
+      "latent": "8af26c2eb40bcdc559a9df8926904ad59a9aed993455db2f514430c146bab3b8",
+      "truth": [],
+      "fabric": "#18222b",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "opaque-optical-2-paper",
+      "category": "ambiguous-optical",
+      "w": 517,
+      "h": 493,
+      "rgba": "430e36c0b0df5b633c3ba80750b43811aabed4fd01c1e773b32ce3b7bf772f7a",
+      "latent": "89065692228466efc978a0f0c69b7ff29404863aefd86e55346fbe2b7185d501",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "opaque-optical-2-dark",
+      "category": "ambiguous-optical",
+      "w": 517,
+      "h": 493,
+      "rgba": "430e36c0b0df5b633c3ba80750b43811aabed4fd01c1e773b32ce3b7bf772f7a",
+      "latent": "89065692228466efc978a0f0c69b7ff29404863aefd86e55346fbe2b7185d501",
+      "truth": [],
+      "fabric": "#18222b",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "opaque-two-material-paper",
+      "category": "ambiguous-optical",
+      "w": 563,
+      "h": 491,
+      "rgba": "fb06f0ec79747a84c88e551cf87b79b4ba85523fa28971aee842f7e46090f2ab",
+      "latent": "3acc12eefd0506bcae8fa038a04c8ae54c62406045e452b19fb4e07ba058686d",
+      "truth": [],
+      "fabric": "#ffffff",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": false
+    },
+    {
+      "id": "opaque-two-material-dark",
+      "category": "ambiguous-optical",
+      "w": 563,
+      "h": 491,
+      "rgba": "fb06f0ec79747a84c88e551cf87b79b4ba85523fa28971aee842f7e46090f2ab",
+      "latent": "3acc12eefd0506bcae8fa038a04c8ae54c62406045e452b19fb4e07ba058686d",
+      "truth": [],
+      "fabric": "#322b25",
+      "technology": "plastisol",
+      "expect": "review",
+      "base": true
+    },
+    {
+      "id": "transparent-hidden-colors",
+      "category": "empty",
+      "w": 317,
+      "h": 247,
+      "rgba": "471a7f01d3a03a9c0a42716502785baa8fc5227f0dc90eb86b00508b7a2b3d2c",
+      "latent": "d7d4e208e4240c87d6bd79d99affc0967c1d9a4ab18d45994b3d1bfb7d68be68",
+      "truth": [],
+      "fabric": "#20262c",
+      "technology": "plastisol",
+      "expect": "empty",
+      "base": true
+    }
+  ]
+}

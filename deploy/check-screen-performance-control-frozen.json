@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "baselineCommit": "bb08328",
+  "cap": 6,
+  "directWarmup": 1,
+  "directRepeats": 3,
+  "workerWarmup": 0,
+  "workerRepeats": 2,
+  "cases": [
+    {
+      "cohort": "real",
+      "id": "portrait-dark",
+      "sha256": "597a166f24b0ce07f9e71edcb288f6b78d1aeb44c08670f19ba43fc3f6d326f9",
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "samples": [
+        "actual512",
+        "actual1024",
+        "worker"
+      ]
+    },
+    {
+      "cohort": "real",
+      "id": "beer-outline-dark",
+      "sha256": "4f49df588343da682ed5889943798c72013c65c5cbd9a844c6654624ffdcc3dc",
+      "fabric": "#191919",
+      "technology": "plastisol",
+      "samples": [
+        "actual512",
+        "actual1024",
+        "worker"
+      ]
+    },
+    {
+      "cohort": "synthetic",
+      "id": "distress-straight-0",
+      "fixtureSet": "designer",
+      "fixtureSha": "330692f89be4b872d13fca042c2f21657babe3ef7c170b71464a29b80930b6a8",
+      "corpusSha": "50d81da797cbc99549c60a4824a19235ea64ccf744d096f3b91c00d3f0c2a180",
+      "rgbaSha": "90a35817e584fda5bd83ae17af3795aeb679500385369a7063cdf010ed570873",
+      "latentSha": "f640b54f239b7faab256cb897277f9385666c9397322b26da535c7fd4fe6b0d0",
+      "width": 751,
+      "height": 587,
+      "fabric": "#20262c",
+      "technology": "plastisol",
+      "geometry": null,
+      "samples": [
+        "actual512",
+        "actual1024",
+        "worker"
+      ]
+    },
+    {
+      "cohort": "synthetic",
+      "id": "literal-blocks-5",
+      "fixtureSet": "literal-native",
+      "fixtureSha": "ed7f3b885d3feb3eccb8e43942107600af4ecea105891c912b39a004f0ca83dd",
+      "corpusSha": "7f0bfedcda378a02abbb057c20bd3aeb48cd3bc3ef7e9562c4dfd5108449a195",
+      "rgbaSha": "0916cc1f361fe5ad2a11d8153b8fe47386e6fdddbb9a050ffcf7a92b6a9e95b4",
+      "latentSha": "c937f3df4c0cd182d0e196c67f40e874761614225065a5b9b207f8bc214daa41",
+      "width": 1008,
+      "height": 726,
+      "fabric": "#25313b",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": 17,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "samples": [
+        "actual512",
+        "actual1024",
+        "worker"
+      ]
+    },
+    {
+      "cohort": "synthetic",
+      "id": "thin-ink-1",
+      "fixtureSet": "literal-native",
+      "fixtureSha": "ed7f3b885d3feb3eccb8e43942107600af4ecea105891c912b39a004f0ca83dd",
+      "corpusSha": "7f0bfedcda378a02abbb057c20bd3aeb48cd3bc3ef7e9562c4dfd5108449a195",
+      "rgbaSha": "b51e27c4913cd195c3ae61dc9f36b87385adf10b1b795b933e7accdf7b3db8cf",
+      "latentSha": "9717274b60dbc15dfdf9c66ecd654bf8707e09692d801351702f7f297f06f4af",
+      "width": 1177,
+      "height": 869,
+      "fabric": "#253039",
+      "technology": "plastisol",
+      "geometry": {
+        "cx": 200,
+        "cy": 200,
+        "rotation": -31,
+        "margin": 5,
+        "maxSideMm": 300
+      },
+      "samples": [
+        "actual512",
+        "actual1024",
+        "worker"
+      ]
+    }
+  ]
+}

@@ -486,3 +486,39 @@ test('photo-review tech card labels unconfirmed color references and suppresses 
     assert.ok(text.includes(phrase),phrase+' not found in PDF');
   assert.doesNotMatch(text,/Форм: [0-9+]|Оценка форм: \d|До эффектов: \d/);
 });
+
+test('unconfirmed oversized tonal reference palette has no numeric DTF trigger, tariff or physical form claim in the saved export',async t=>{
+  const {opts,group}=fixture(t);
+  const {calcScreenOrder}=await import('../../shared/screenPricing');
+  const {defaultScreenSettings}=await import('../../shared/screenSettings');
+  const {screenDtfReviewGroup}=await import('../../web/src/screenPrintingClient');
+  const settings=defaultScreenSettings();settings.enabled=true;settings.book=[{name:'Red',hex:'#ff0000'},{name:'Green',hex:'#00ff00'}];
+  // A diagnostic may retain many reference colors. They are not confirmed
+  // physical plates, even if an earlier cached group had a numeric estimate.
+  const source=group.analysis!;
+  const references=Array.from({length:14},(_,i)=>{
+    const sourceHex='#'+(0x304060+i*0x080503).toString(16).padStart(6,'0');
+    return {...source.inks[1],sourceHex,hex:sourceHex,name:'Reference '+i,coverage:0};
+  });
+  group.analysis={...source,inks:[...source.inks,...references],status:'manual',mode:'tonal',reviewCodes:['complex'],formCountsUnconfirmed:true,reason:'Цветовые ориентиры, количество форм уточнит технолог.'};
+  assert.equal(group.analysis.inks.length,17);
+  group.hasVisibleArtwork=true;
+  group.formLimit={estimatedForms:17,maxForms:6,atLeast:false}; // deliberately stale input, must be cleared
+  opts.product.screenPrinting={enabled:true};
+  const priced=calcScreenOrder([{id:'p',product:opts.product,project:opts.project,planning:{groups:[group],problems:[],warnings:[]},dtf:null}],DEFAULT_PRICING,settings).get('p')!;
+  const frozen=priced.screenGroups![0];
+  assert.equal(priced.price,null);
+  for(const field of ['forms','formLimit','formBreakdown','setupRub','printRub','minimumAdjustmentRub','sharedRunQty'] as const)assert.equal(frozen[field],undefined,field);
+  assert.deepEqual(frozen.analysis?.inks,group.analysis.inks);
+  assert.equal(screenDtfReviewGroup(priced.screenGroups,opts.project,6),undefined);
+  assert.ok(priced.problems.some(p=>p.includes('количество форм уточнит технолог')));
+
+  const result=await buildExport({...opts,price:priced}),zip=await JSZip.loadAsync(result.zip);
+  const manifest=JSON.parse(await zip.file('screen-printing.json')!.async('string'));
+  assert.ok(manifest.unconfirmedFormNote);
+  assert.deepEqual(manifest.groups[0].group.analysis,frozen.analysis);
+  for(const field of ['forms','formLimit','formBreakdown','setupRub','printRub','minimumAdjustmentRub','sharedRunQty'])assert.equal(manifest.groups[0].group[field],undefined,field);
+  const text=(await allText(result.pdf)).replace(/\s+/g,' ');
+  for(const phrase of ['Требуется проверка дизайнером','Формы: уточнить','Цветовой ориентир / Pantone'])assert.ok(text.includes(phrase),phrase);
+  assert.doesNotMatch(text,/Форм: [0-9+]|Оценка форм: \d|До эффектов: \d|Формы \(доля\):|Итого печать с формами:/);
+});

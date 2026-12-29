@@ -1,0 +1,142 @@
+/** Strict, bounded static SVG evidence. This is intentionally NOT an upload sanitizer.
+ * Only literal opaque vector paint is supported; nothing external is resolved. */
+const NS='http://www.w3.org/2000/svg';
+const MAX_BYTES=2*1024*1024,MAX_ELEMENTS=5000,MAX_PARAMS=100_000,MAX_DEPTH=48;
+const NUMBER='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+const NUM_FULL=new RegExp(`^${NUMBER}$`),NUM_TOKEN=new RegExp(NUMBER,'y');
+const SPACE=/[ \t\r\n]/;
+const SHAPES=new Set(['path','rect','circle','ellipse','polygon','polyline','line']);
+const GEOMETRY:Record<string,string[]>={svg:['width','height','viewBox','preserveAspectRatio'],g:[],path:['d'],rect:['x','y','width','height','rx','ry'],circle:['cx','cy','r'],ellipse:['cx','cy','rx','ry'],polygon:['points'],polyline:['points'],line:['x1','y1','x2','y2'],title:[],desc:[]};
+const PRESENT=new Set(['fill','stroke','stroke-width','fill-rule','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset','opacity','fill-opacity','stroke-opacity','display','visibility','transform']);
+const STYLE=new Set([...PRESENT].filter(v=>v!=='transform'));
+const COLOR:Record<string,string>={black:'#000000',white:'#ffffff',red:'#ff0000',green:'#008000',blue:'#0000ff',yellow:'#ffff00',lime:'#00ff00',cyan:'#00ffff',aqua:'#00ffff',magenta:'#ff00ff',fuchsia:'#ff00ff',gray:'#808080',grey:'#808080',navy:'#000080',teal:'#008080',purple:'#800080',maroon:'#800000',olive:'#808000',silver:'#c0c0c0',orange:'#ffa500'};
+const OWN=(a:object,k:string)=>Object.hasOwn(a,k);
+function assert(ok:unknown,reason:string):asserts ok {if(!ok)throw new Error(reason);}
+interface Node {name:string;attrs:Record<string,string>;children:Node[];text:string}
+interface State {fill:string|null;stroke:string|null;fillOpacity:number;strokeOpacity:number;strokeWidth:number;hidden:boolean;visibility:string;matrix:Matrix;transformed:boolean}
+type Matrix=[number,number,number,number,number,number];
+interface Rect {x:number;y:number;w:number;h:number}
+interface Paint {node:Node;fill:string|null;stroke:string|null;rect?:Rect;fullyCovered:boolean;directRoot:boolean}
+export interface V5AuthoredPaint {sourceHex:string;fillCommands:number;strokeCommands:number;allCommandsCovered:boolean;firstRectangleHypothesis:boolean}
+export interface V5VectorDocument {width:number;height:number;paints:V5AuthoredPaint[];canonical:string;recolor: (fn:(hex:string)=>string)=>string;pathParameters:number}
+function num(v:string){assert(NUM_FULL.test(v),'invalid-number');const n=Number(v);assert(Number.isFinite(n)&&Math.abs(n)<=1e6,'unbounded-number');return n;}
+function nums(v:string,max=MAX_PARAMS):number[]{
+ const out:number[]=[];let i=0;
+ while(i<v.length){while(i<v.length&&(SPACE.test(v[i])||v[i]===','))i++;if(i===v.length)break;NUM_TOKEN.lastIndex=i;const m=NUM_TOKEN.exec(v);assert(m,'invalid-number-list');out.push(num(m[0]));assert(out.length<=max,'number-budget');i=NUM_TOKEN.lastIndex;}
+ return out;
+}
+function length(v:string,nonnegative=false){const m=new RegExp(`^(${NUMBER})(px|pt|pc|mm|cm|in)?$`).exec(v.trim());assert(m,'unsupported-length');const n=num(m[1])*({'':1,px:1,pt:96/72,pc:16,mm:96/25.4,cm:96/2.54,in:96}[m[2]??'']??NaN);assert(Number.isFinite(n)&&Math.abs(n)<=1e6&&(!nonnegative||n>=0),'invalid-length');return n;}
+function color(v:string,previous:string|null):string|null{
+ v=v.trim().toLowerCase();if(v==='inherit')return previous;if(v==='none')return null;if(OWN(COLOR,v))return COLOR[v];
+ if(/^#[abcdef0-9]{6}$/.test(v))return v;if(/^#[abcdef0-9]{3}$/.test(v))return '#'+[...v.slice(1)].map(c=>c+c).join('');
+ const m=/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(v);if(m&&m.slice(1).every(c=>Number(c)<=255))return '#'+m.slice(1).map(c=>Number(c).toString(16).padStart(2,'0')).join('');
+ throw new Error('unsupported-paint');
+}
+function binaryOpacity(v:string,previous?:number){if(v==='inherit'&&previous!==undefined)return previous;assert(v==='0'||v==='1'||/^0(?:\.0+)?$|^1\.0+$/.test(v),'fractional-opacity');return Number(v);}
+function multiply(m:Matrix,n:Matrix):Matrix {const [a,b,c,d,e,f]=m,[A,B,C,D,E,F]=n;const r:Matrix=[a*A+c*B,b*A+d*B,a*C+c*D,b*C+d*D,a*E+c*F+e,b*E+d*F+f];assert(r.every((v,i)=>Number.isFinite(v)&&Math.abs(v)<=(i<4?10000:1e6)),'unbounded-transform');return r;}
+const ID:Matrix=[1,0,0,1,0,0];
+function transform(v:string):Matrix {
+ let i=0,n=0,out:Matrix=ID;
+ while(i<v.length){while(i<v.length&&(SPACE.test(v[i])||v[i]===','))i++;if(i===v.length)break;const m=/^([A-Za-z]+)\s*\(([^()]*)\)/.exec(v.slice(i));assert(m,'invalid-transform');const a=nums(m[2],6),r=m[1];const c=Math.cos((a[0]??0)*Math.PI/180),s=Math.sin((a[0]??0)*Math.PI/180);let p:Matrix;
+ if(r==='matrix'&&a.length===6)p=a as Matrix;
+ else if(r==='translate'&&[1,2].includes(a.length))p=[1,0,0,1,a[0],a[1]??0];
+ else if(r==='scale'&&[1,2].includes(a.length))p=[a[0],0,0,a[1]??a[0],0,0];
+ else if(r==='rotate'&&[1,3].includes(a.length)){const x=a[1]??0,y=a[2]??0;p=[c,s,-s,c,x-c*x+s*y,y-s*x-c*y];}
+ else if(r==='skewX'&&a.length===1)p=[1,0,Math.tan(a[0]*Math.PI/180),1,0,0];
+ else if(r==='skewY'&&a.length===1)p=[1,Math.tan(a[0]*Math.PI/180),0,1,0,0];
+ else throw new Error('invalid-transform');
+ out=multiply(out,p);i+=m[0].length;assert(++n<=64,'transform-budget');
+ }
+ assert(n>0,'empty-transform');return out;
+}
+function pathParams(v:string){
+ // Complete SVG command groups; compressed arc flags deliberately unsupported.
+ const toks:string[]=[];let i=0;while(i<v.length){const t=v[i];if(SPACE.test(t)||t===','){i++;continue;}if(/[MmLlHhVvCcSsQqTtAaZz]/.test(t)){toks.push(t);i++;}else{NUM_TOKEN.lastIndex=i;const m=NUM_TOKEN.exec(v);assert(m,'invalid-path');toks.push(m[0]);i=NUM_TOKEN.lastIndex;}assert(toks.length<=MAX_PARAMS,'path-budget');}
+ assert(toks.length>0&&/^[Mm]$/.test(toks[0]),'invalid-path-move');
+ const counts:Record<string,number>={M:2,L:2,H:1,V:1,C:6,S:4,Q:4,T:2,A:7,Z:0};i=0;let cmd='',cursor=[0,0],start=[0,0];
+ // Absolute and cumulative relative coordinates are bounded, including control points.
+ while(i<toks.length){const t=toks[i];if(/^[A-Za-z]$/.test(t)){cmd=t;i++;if(cmd.toUpperCase()==='Z'){cursor=[...start];cmd='';continue;}}assert(cmd,'invalid-path-command');const upper=cmd.toUpperCase(),n=counts[upper];assert(n&&i+n<=toks.length,'incomplete-path');const a=toks.slice(i,i+n).map(num);const rel=cmd!==upper;
+ if(upper==='A'){assert(a[0]>=0&&a[1]>=0&&['0','1'].includes(toks[i+3])&&['0','1'].includes(toks[i+4]),'invalid-arc');}
+ const pairs=upper==='H'?[[a[0],rel?0:cursor[1]]]:upper==='V'?[[rel?0:cursor[0],a[0]]]:upper==='A'?[[a[5],a[6]]]:Array.from({length:n/2},(_,j)=>[a[2*j],a[2*j+1]]);
+ for(const [x,y] of pairs)assert(Math.abs(x+(rel?cursor[0]:0))<=1e6&&Math.abs(y+(rel?cursor[1]:0))<=1e6,'unbounded-path');
+ const p=pairs.at(-1)!;cursor=[p[0]+(rel?cursor[0]:0),p[1]+(rel?cursor[1]:0)];if(upper==='M'){start=[...cursor];cmd=rel?'l':'L';}i+=n;
+ }
+ return toks.length;
+}
+function xml(raw:Uint8Array):Node{
+ assert(raw.length>0&&raw.length<=MAX_BYTES,'source-byte-budget');let s=new TextDecoder('utf-8',{fatal:true}).decode(raw);
+ assert(!/[\0-\x08\x0b\x0c\x0e-\x1f&]/.test(s),'unsupported-xml-character-or-entity');
+ s=s.replace(/^\s*<\?xml\s+version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[Uu][Tt][Ff]-8"|'[Uu][Tt][Ff]-8'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>/,'');
+ const stack:Node[]=[];let root:Node|undefined,i=0,total=0;
+ while(i<s.length){
+  if(s.startsWith('<!--',i)){const end=s.indexOf('-->',i+4);assert(end>=0&&!s.slice(i+4,end).includes('--'),'invalid-comment');i=end+3;continue;}
+  if(s[i]!=='<'){const e=s.indexOf('<',i),end=e<0?s.length:e,value=s.slice(i,end);const node=stack.at(-1);if(node&&(node.name==='title'||node.name==='desc'))node.text+=value;else assert(!value.trim(),'unexpected-text');i=end;continue;}
+  if(s.startsWith('</',i)){const m=/^<\/([a-zA-Z][a-zA-Z0-9]*)\s*>/.exec(s.slice(i));assert(m&&stack.at(-1)?.name===m[1],'unbalanced-xml');stack.pop();i+=m[0].length;continue;}
+  const tag=/^<([a-zA-Z][a-zA-Z0-9]*)/.exec(s.slice(i));assert(tag&&OWN(GEOMETRY,tag[1]),'unsupported-tag');
+  const name=tag[1];assert(++total<=MAX_ELEMENTS&&stack.length<=MAX_DEPTH,'xml-tree-budget');i+=tag[0].length;
+  const attrs:Record<string,string>=Object.create(null);let closed=false;
+  while(i<s.length){const before=i;while(i<s.length&&SPACE.test(s[i]))i++;if(s.startsWith('/>',i)){i+=2;closed=true;break;}if(s[i]==='>'){i++;break;}assert(i>before,'missing-attribute-space');const a=/^([A-Za-z][A-Za-z0-9:-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/.exec(s.slice(i));assert(a&&!OWN(attrs,a[1]),'invalid-or-duplicate-attribute');attrs[a[1]]=a[2]??a[3];i+=a[0].length;assert(Object.keys(attrs).length<=40,'attribute-budget');}
+  const node:Node={name,attrs,children:[],text:''};const parent=stack.at(-1);if(parent){assert(parent.name==='svg'||parent.name==='g','unexpected-child');assert(name!=='svg','nested-viewport-unsupported');parent.children.push(node);}else{assert(!root&&name==='svg'&&attrs.xmlns===NS,'invalid-root');root=node;}
+  if(!closed)stack.push(node);
+ }
+ assert(root&&stack.length===0,'unbalanced-xml');return root;
+}
+const unitless=(v:string|undefined,def=0)=>v===undefined?def:NUM_FULL.test(v.trim())?num(v.trim()):undefined;
+function rectOf(a:Record<string,string>):Rect|undefined{
+ const x=unitless(a.x),y=unitless(a.y),w=unitless(a.width),h=unitless(a.height),rx=unitless(a.rx),ry=unitless(a.ry);
+ if(x===undefined||y===undefined||w===undefined||h===undefined||rx!==0||ry!==0||w<=0||h<=0)return;
+ return {x,y,w,h};
+}
+function serialize(root:Node,overrides?:Map<Node,{fill:string;stroke:string}>):string{
+ function visit(node:Node):string{const a={...node.attrs};const change=overrides?.get(node);
+  if(change)for(const kind of ['fill','stroke'] as const){
+   const re=new RegExp(`(^|;)\\s*${kind}\\s*:[^;]*`);
+   if(a.style!==undefined&&re.test(a.style))a.style=a.style.replace(re,(_,prefix:string)=>`${prefix}${kind}:${change[kind]}`);else a[kind]=change[kind];
+  }
+  const head='<'+node.name+Object.entries(a).map(([k,v])=>` ${k}="${v.replaceAll('"','&quot;')}"`).join('');return node.children.length||node.text?head+'>'+node.text+node.children.map(visit).join('')+`</${node.name}>`:head+'/>';}
+ return visit(root);
+}
+export function inspectV5VectorDocument(raw:Uint8Array):V5VectorDocument {
+ const root=xml(raw);const ra=root.attrs,viewportWidth=length(ra.width??'',true),viewportHeight=length(ra.height??'',true);
+ assert(viewportWidth>=1&&viewportHeight>=1&&viewportWidth<=2048&&viewportHeight<=2048&&viewportWidth*viewportHeight<=2_097_152,'viewport-budget');
+ const vb=ra.viewBox===undefined?[0,0,viewportWidth,viewportHeight]:nums(ra.viewBox,4);assert(vb.length===4&&vb[2]>=.001&&vb[3]>=.001,'invalid-viewbox');
+ const gain=Math.max(1,viewportWidth/vb[2],viewportHeight/vb[3]);assert(gain<=10000,'unbounded-viewport-scale');
+ const paints:Paint[]=[];let params=0;
+ function walk(node:Node,s:State,depth=0){
+  const a={...node.attrs},n=node.name;for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
+  if(a.style!==undefined){const seen=new Set<string>();for(const decl of a.style.split(';')){if(!decl.trim())continue;const m=/^\s*([a-z-]+)\s*:\s*([^:;]+?)\s*$/.exec(decl);assert(m&&STYLE.has(m[1])&&!seen.has(m[1]),'unsupported-inline-style');seen.add(m[1]);a[m[1]]=m[2];}delete a.style;}
+  if(n==='title'||n==='desc'){assert(!Object.keys(a).some(k=>k!=='id'),'unsupported-metadata-style');return;}
+  for(const k of Object.keys(a))if(GEOMETRY[n].includes(k)&&!['d','points','viewBox','preserveAspectRatio'].includes(k))length(a[k],['width','height','r','rx','ry'].includes(k));
+  if(n==='svg'&&a.preserveAspectRatio!==undefined)assert(/^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)$/.test(a.preserveAspectRatio.trim()),'unsupported-aspect-policy');
+  if(n==='path')params+=pathParams(a.d??'');if(n==='polygon'||n==='polyline'){const v=nums(a.points??'');assert(v.length%2===0&&v.length>=(n==='polygon'?6:4),'invalid-points');params+=v.length;}
+  assert(params<=MAX_PARAMS,'geometry-budget');
+  const st={...s};for(const k of ['fill','stroke'] as const)if(a[k]!==undefined)st[k]=color(a[k],st[k]);
+  if(a['fill-opacity']!==undefined)st.fillOpacity=binaryOpacity(a['fill-opacity'].trim(),s.fillOpacity);
+  if(a['stroke-opacity']!==undefined)st.strokeOpacity=binaryOpacity(a['stroke-opacity'].trim(),s.strokeOpacity);
+  if(a.opacity!==undefined)st.hidden=st.hidden||binaryOpacity(a.opacity.trim())===0;
+  if(a.display!==undefined){assert(['none','inline','block','inherit'].includes(a.display.trim()),'unsupported-display');st.hidden=st.hidden||a.display.trim()==='none';}
+  if(a.visibility!==undefined){const v=a.visibility.trim();assert(['visible','hidden','collapse','inherit'].includes(v),'unsupported-visibility');if(v!=='inherit')st.visibility=v;}
+  if(a['stroke-width']!==undefined&&a['stroke-width'].trim()!=='inherit')st.strokeWidth=length(a['stroke-width'],true);
+  for(const [k,allowed] of [['fill-rule',['nonzero','evenodd','inherit']],['stroke-linecap',['butt','round','square','inherit']],['stroke-linejoin',['miter','round','bevel','inherit']]] as const)if(a[k]!==undefined)assert((allowed as readonly string[]).includes(a[k].trim()),'unsupported-presentation');
+  for(const k of ['stroke-miterlimit','stroke-dashoffset'])if(a[k]!==undefined&&a[k].trim()!=='inherit')length(a[k],k==='stroke-miterlimit');
+  if(a['stroke-dasharray']!==undefined&&!['none','inherit'].includes(a['stroke-dasharray'].trim())){const d=nums(a['stroke-dasharray'],64);assert(d.length&&d.some(x=>x>0)&&d.every(x=>x>=0),'invalid-dash');}
+  if(a.transform!==undefined){st.matrix=multiply(s.matrix,transform(a.transform));st.transformed=true;}
+  assert(gain*Math.max(1,...st.matrix.slice(0,4).map(Math.abs))<=10000,'viewport-transform-budget');
+  if(SHAPES.has(n)&&!st.hidden&&st.visibility==='visible'){
+   const fill=st.fillOpacity&&n!=='line'?st.fill:null,stroke=st.strokeOpacity&&st.strokeWidth?st.stroke:null;
+   if(fill||stroke)paints.push({node,fill,stroke,rect:n==='rect'&&!st.transformed&&!stroke&&fill?rectOf(a):undefined,fullyCovered:false,directRoot:depth===1});
+  }
+  for(const child of node.children)walk(child,st,depth+1);
+ }
+ walk(root,{fill:'#000000',stroke:null,fillOpacity:1,strokeOpacity:1,strokeWidth:1,hidden:false,visibility:'visible',matrix:ID,transformed:false});
+ assert(paints.length>0,'no-authored-paint');
+ // Only strict analytic occlusion: an earlier rectangular fill entirely
+ // inside a later opaque rect, both axis-aligned same root coordinates,
+ // with >1 source-pixel clearance to prevent antialias fringe ambiguity.
+ const pad=2*Math.max(vb[2]/viewportWidth,vb[3]/viewportHeight);
+ for(let i=0;i<paints.length;i++){const a=paints[i].rect;if(!a)continue;for(let j=i+1;j<paints.length;j++){const b=paints[j].rect;if(b&&b.x+pad<=a.x&&b.y+pad<=a.y&&b.x+b.w-pad>=a.x+a.w&&b.y+b.h-pad>=a.y+a.h){paints[i].fullyCovered=true;break;}}}
+ const map=new Map<string,V5AuthoredPaint>();for(const p of paints)for(const kind of ['fill','stroke'] as const){const hex=p[kind];if(!hex)continue;const o=map.get(hex)??{sourceHex:hex,fillCommands:0,strokeCommands:0,allCommandsCovered:true,firstRectangleHypothesis:false};o[kind==='fill'?'fillCommands':'strokeCommands']++;o.allCommandsCovered&&=p.fullyCovered;map.set(hex,o);}
+ assert(map.size<=32,'paint-budget');const first=paints[0],r=first.rect;
+ if(r&&first.directRoot&&first.fill){const cover=Math.max(0,Math.min(vb[0]+vb[2],r.x+r.w)-Math.max(vb[0],r.x))*Math.max(0,Math.min(vb[1]+vb[3],r.y+r.h)-Math.max(vb[1],r.y))/(vb[2]*vb[3]);const m=map.get(first.fill)!;m.firstRectangleHypothesis=cover>=.95&&m.fillCommands===1&&m.strokeCommands===0&&(ra.preserveAspectRatio==='none'||Math.abs(vb[2]/vb[3]/(viewportWidth/viewportHeight)-1)<.01);}
+ return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>();for(const p of paints){const fill=p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert([fill,stroke].every(c=>c==='none'||/^#[0-9a-f]{6}$/.test(c)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides);}};
+}

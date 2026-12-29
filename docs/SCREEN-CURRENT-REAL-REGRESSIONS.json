@@ -1,0 +1,1007 @@
+[
+  {
+    "cohort": "literal-native-final-user-art",
+    "engineManifestSha": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+    "metrics": {
+      "real:actual512": {
+        "n": 14,
+        "ordinary": 0,
+        "review": 0,
+        "countCorrect": 2,
+        "modelCorrect": 0,
+        "autoCorrect": 2,
+        "overCapCorrect": 0,
+        "unsafeAuto": 2,
+        "unsafeConfirmed": 2,
+        "reviewSafe": 0,
+        "emptyCorrect": 0,
+        "workerNull": 0,
+        "mutated": 0,
+        "sourceChanged": 0,
+        "capInvariant": 0,
+        "capChecked": 0,
+        "p50": 819.55,
+        "p95": 1959.62
+      }
+    },
+    "rows": [
+      {
+        "id": "pickle-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 10,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#020202",
+              "#132309",
+              "#345a0f",
+              "#4e8125",
+              "#669c2d",
+              "#97d13e",
+              "#aa231a",
+              "#b1cde5",
+              "#e9fed3",
+              "#f7f6f3"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1959.62
+          }
+        ]
+      },
+      {
+        "id": "pickle-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 11,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#020202",
+              "#132309",
+              "#345a0f",
+              "#4e8125",
+              "#669c2d",
+              "#97d13e",
+              "#aa231a",
+              "#b1cde5",
+              "#e9fed3",
+              "#f7f6f3"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1525.79
+          }
+        ]
+      },
+      {
+        "id": "portrait-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 3,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#130500",
+              "#4c1a03",
+              "#a33d13"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1268.3
+          }
+        ]
+      },
+      {
+        "id": "portrait-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 4,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#130500",
+              "#4c1a03",
+              "#a33d13"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1388.14
+          }
+        ]
+      },
+      {
+        "id": "soyuz-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#003420",
+              "#9e1003",
+              "#9e946f"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 733.95
+          }
+        ]
+      },
+      {
+        "id": "soyuz-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 4,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#003420",
+              "#9e1003",
+              "#9e946f"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1086.23
+          }
+        ]
+      },
+      {
+        "id": "beer-fill-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 9,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#6d828e",
+              "#b16d28",
+              "#c6b499",
+              "#c88229",
+              "#e6ad3e",
+              "#f3e9cc",
+              "#f9db9e",
+              "#ffffff"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 680.3
+          }
+        ]
+      },
+      {
+        "id": "beer-fill-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 9,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#6d828e",
+              "#b16d28",
+              "#c6b499",
+              "#c88229",
+              "#e6ad3e",
+              "#f3e9cc",
+              "#f9db9e",
+              "#ffffff"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 819.55
+          }
+        ]
+      },
+      {
+        "id": "beer-outline-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 9,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#6d828e",
+              "#b16d28",
+              "#c6b499",
+              "#c88229",
+              "#e6ad3e",
+              "#f3e9cc",
+              "#f9db9e",
+              "#ffffff"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 511.64
+          }
+        ]
+      },
+      {
+        "id": "beer-outline-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 9,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#6d828e",
+              "#b16d28",
+              "#c6b499",
+              "#c88229",
+              "#e6ad3e",
+              "#f3e9cc",
+              "#f9db9e",
+              "#ffffff"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 398.72
+          }
+        ]
+      },
+      {
+        "id": "gloves-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 6,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#5a5c5b",
+              "#6a252b",
+              "#889082",
+              "#8f4b4d",
+              "#9e9e9e"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 546.16
+          }
+        ]
+      },
+      {
+        "id": "gloves-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 7,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#5a5c5b",
+              "#6a252b",
+              "#889082",
+              "#8f4b4d",
+              "#9e9e9e"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 541.95
+          }
+        ]
+      },
+      {
+        "id": "newspaper-white",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 4,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#0b0b0b",
+              "#232323",
+              "#b40c0b",
+              "#fe0d09"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 573.75
+          }
+        ]
+      },
+      {
+        "id": "newspaper-dark",
+        "sample": "actual512",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 5,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#0b0b0b",
+              "#232323",
+              "#b40c0b",
+              "#fe0d09"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 931.34
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "cohort": "literal-native-final-designer",
+    "engineManifestSha": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+    "metrics": {
+      "real:worker": {
+        "n": 8,
+        "ordinary": 0,
+        "review": 0,
+        "countCorrect": 5,
+        "modelCorrect": 0,
+        "autoCorrect": 5,
+        "overCapCorrect": 0,
+        "unsafeAuto": 0,
+        "unsafeConfirmed": 0,
+        "reviewSafe": 0,
+        "emptyCorrect": 0,
+        "workerNull": 0,
+        "mutated": 0,
+        "sourceChanged": 0,
+        "capInvariant": 0,
+        "capChecked": 0,
+        "p50": 2483.03,
+        "p95": 4087.7
+      }
+    },
+    "rows": [
+      {
+        "id": "cs-print",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 6,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#010101",
+              "#3b2364",
+              "#7c55a2",
+              "#9c9c9c",
+              "#c42323"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 4087.7
+          }
+        ]
+      },
+      {
+        "id": "top-dog",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#151619",
+              "#541514",
+              "#7b0b01"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 1466.32
+          }
+        ]
+      },
+      {
+        "id": "mozart",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#646464",
+              "#c5c5c5",
+              "#dbdbdb"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2228.62
+          }
+        ]
+      },
+      {
+        "id": "arctida",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 28,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#000022",
+              "#000055",
+              "#000b14",
+              "#001423",
+              "#005555",
+              "#1c3443",
+              "#25494c",
+              "#333b3c",
+              "#6d3e3b",
+              "#6d4434",
+              "#725d54",
+              "#81553a",
+              "#836d62",
+              "#865042",
+              "#897f4f",
+              "#8b6e4b",
+              "#945b54",
+              "#94653d",
+              "#9b7e42",
+              "#a18b5e",
+              "#a38259",
+              "#a47c6a",
+              "#ab6d63",
+              "#ad7b43",
+              "#b58845",
+              "#c6935a",
+              "#c7a75e"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 3074.17
+          }
+        ]
+      },
+      {
+        "id": "scotch",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#333333",
+              "#545454"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 716.76
+          }
+        ]
+      },
+      {
+        "id": "mafanya",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 8,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#153d1d",
+              "#2a1810",
+              "#d2825d",
+              "#e0b940",
+              "#e53e1e",
+              "#ea1414"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2483.03
+          }
+        ]
+      },
+      {
+        "id": "attack",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 2,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#655945",
+              "#faf9f5"
+            ],
+            "countCorrect": true,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 3896.81
+          }
+        ]
+      },
+      {
+        "id": "kurchatov",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 9,
+            "confirmed": false,
+            "codes": [
+              "complex"
+            ],
+            "colors": [
+              "#000000",
+              "#110909",
+              "#37535b",
+              "#43565c",
+              "#5c97a5",
+              "#8cbe52",
+              "#b5a286",
+              "#e8e7dc"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2473.54
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "cohort": "literal-native-final-magic",
+    "engineManifestSha": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+    "metrics": {
+      "real:worker": {
+        "n": 9,
+        "ordinary": 0,
+        "review": 0,
+        "countCorrect": 0,
+        "modelCorrect": 0,
+        "autoCorrect": 0,
+        "overCapCorrect": 0,
+        "unsafeAuto": 4,
+        "unsafeConfirmed": 4,
+        "reviewSafe": 0,
+        "emptyCorrect": 0,
+        "workerNull": 0,
+        "mutated": 0,
+        "sourceChanged": 0,
+        "capInvariant": 0,
+        "capChecked": 0,
+        "p50": 2022.13,
+        "p95": 3541.54
+      }
+    },
+    "rows": [
+      {
+        "id": "Cat",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 6,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#241b13",
+              "#5b442c",
+              "#947b5b",
+              "#9cb47c",
+              "#a59691"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 3541.54
+          }
+        ]
+      },
+      {
+        "id": "De_Niro",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 25,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#010000",
+              "#334c6c",
+              "#5b7ca3",
+              "#78703c",
+              "#7b7a75",
+              "#83543c",
+              "#868b57",
+              "#8c3644",
+              "#adb587",
+              "#bb6177",
+              "#bd5362",
+              "#d27b9c",
+              "#d47b8c",
+              "#d55464",
+              "#d5637b",
+              "#d7e7b4",
+              "#dc93ac",
+              "#e3ac8c",
+              "#eb8c9b",
+              "#ed7a9c",
+              "#edacc3",
+              "#fa9dc9",
+              "#fba5b3",
+              "#fbbec9"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 3271.13
+          }
+        ]
+      },
+      {
+        "id": "Alien",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 33,
+            "confirmed": false,
+            "codes": [
+              "photo",
+              "fabric"
+            ],
+            "colors": [
+              "#000000",
+              "#1b1423",
+              "#2b233b",
+              "#331524",
+              "#342c5b",
+              "#343244",
+              "#3b233b",
+              "#3b3353",
+              "#3c323c",
+              "#44424d",
+              "#44447c",
+              "#4b243c",
+              "#4b3354",
+              "#4b445c",
+              "#4b446b",
+              "#54536c",
+              "#54537c",
+              "#5b435c",
+              "#5b446c",
+              "#5c5c93",
+              "#5c6384",
+              "#625c6c",
+              "#634c83",
+              "#635374",
+              "#6b5b8c",
+              "#6b6384",
+              "#6b6b9b",
+              "#735374",
+              "#747393",
+              "#7b6484",
+              "#7c6b9c",
+              "#847bb4"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2434.19
+          }
+        ]
+      },
+      {
+        "id": "Face",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 1,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#000000"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 1023.54
+          }
+        ]
+      },
+      {
+        "id": "Panther",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 1,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#000000"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 968.02
+          }
+        ]
+      },
+      {
+        "id": "Propeller",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#010101",
+              "#303030"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 1153.12
+          }
+        ]
+      },
+      {
+        "id": "Avatar",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 21,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#000000",
+              "#2d032a",
+              "#344b6c",
+              "#421d35",
+              "#452b64",
+              "#50153f",
+              "#544333",
+              "#5c2a51",
+              "#644463",
+              "#6ba4eb",
+              "#84536d",
+              "#856385",
+              "#95637c",
+              "#9b6693",
+              "#a4011c",
+              "#a47b9b",
+              "#b28bb3",
+              "#c39dc4",
+              "#e8bad8",
+              "#f2ac2b"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2022.13
+          }
+        ]
+      },
+      {
+        "id": "Hopkins",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "manual",
+            "count": 33,
+            "confirmed": false,
+            "codes": [
+              "photo"
+            ],
+            "colors": [
+              "#04030d",
+              "#0b1324",
+              "#0c1a25",
+              "#140313",
+              "#1b1c23",
+              "#241b2b",
+              "#242433",
+              "#242a34",
+              "#2b050c",
+              "#2b0b15",
+              "#332b34",
+              "#332d43",
+              "#333443",
+              "#3c434c",
+              "#433b44",
+              "#434453",
+              "#440e19",
+              "#4d5a64",
+              "#535463",
+              "#5c6474",
+              "#6b636b",
+              "#6b7383",
+              "#74737b",
+              "#75758b",
+              "#7b8394",
+              "#837d84",
+              "#845b4b",
+              "#845c63",
+              "#8594aa",
+              "#8b8ca4",
+              "#948b94",
+              "#cb9374"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": true,
+            "wrongConfirmed": false,
+            "wrongAuto": false,
+            "ms": 2456.6
+          }
+        ]
+      },
+      {
+        "id": "Terminator",
+        "sample": "worker",
+        "checks": [
+          {
+            "cap": 6,
+            "status": "ok",
+            "count": 3,
+            "confirmed": true,
+            "codes": [],
+            "colors": [
+              "#040404",
+              "#2f2f2f"
+            ],
+            "countCorrect": false,
+            "roleShapeCorrect": false,
+            "wrongConfirmed": true,
+            "wrongAuto": true,
+            "ms": 667.82
+          }
+        ]
+      }
+    ]
+  }
+]

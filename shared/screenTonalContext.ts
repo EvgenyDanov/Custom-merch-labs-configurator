@@ -3,17 +3,18 @@
  * geometry in the actual artwork/export is changed. */
 export type TonalContextSpot={rgb:readonly [number,number,number];weight:number;matte?:boolean;approximate?:boolean};
 export type TonalContext={rgba:Uint8ClampedArray;spots:TonalContextSpot[];opaqueDarkMatte:boolean;overflow:boolean};
-export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:number,adaptive=false):TonalContext|undefined {
+export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:number,adaptive=false,sourceFrame?:readonly number[]):TonalContext|undefined {
   const n=w*h;if(w<12||h<12)return;
   const queue=new Int32Array(n),visited=new Uint8Array(n),reserved=new Uint8Array(n);
   const spots=new Map<number,TonalContextSpot>();
   const maxSpots=32;let overflow=false;
   const key=(p:number)=>{const i=p*4;return d[i]*65536+d[i+1]*256+d[i+2];};
   const add=(rgb:number,weight:number,matte=false,approximate=false)=>{
-    const prior=spots.get(rgb);
+    const spotKey=matte?rgb+0x1000000:rgb;
+    const prior=spots.get(spotKey);
     if(prior){prior.weight+=weight;prior.matte ||= matte;}
     else if(spots.size>=maxSpots)overflow=true;
-    else spots.set(rgb,{rgb:[rgb>>16,(rgb>>8)&255,rgb&255],weight,...(matte?{matte:true}:{}),...(approximate?{approximate:true}:{})});
+    else spots.set(spotKey,{rgb:[rgb>>16,(rgb>>8)&255,rgb&255],weight,...(matte?{matte:true}:{}),...(approximate?{approximate:true}:{})});
   };
   // An opaque, frame-connected, near-black matte is not photographic tone
   // evidence. It may still be intentionally printed, so retain its actual
@@ -22,8 +23,21 @@ export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:nu
   // grayscale raster. Never infer transparency or a knockout from the matte.
   const nearBlack=(p:number)=>d[p*4+3]>=248&&Math.max(d[p*4],d[p*4+1],d[p*4+2])<=12;
   const frame:number[]=[];
-  for(let x=0;x<w;x++){frame.push(x,(h-1)*w+x);}
-  for(let y=1;y<h-1;y++){frame.push(y*w,y*w+w-1);}
+  let matteSupport=n;
+  if(Array.isArray(sourceFrame)&&sourceFrame.length>=Math.min(w,h)&&sourceFrame.length<=8*(w+h)&&
+    new Set(sourceFrame).size===sourceFrame.length&&sourceFrame.every(p=>{
+      if(!Number.isSafeInteger(p)||p<0||p>=n||d[p*4+3]<248)return false;
+      const x=p%w,y=Math.floor(p/w);
+      return x===0||x===w-1||y===0||y===h-1||d[(p-1)*4+3]<248||d[(p+1)*4+3]<248||d[(p-w)*4+3]<248||d[(p+w)*4+3]<248;
+    })){
+   frame.push(...sourceFrame);
+   // Worker verified that the opaque support is the full original image,
+   // so use its area rather than transparent rotation padding.
+   matteSupport=0;for(let p=0;p<n;p++)if(d[p*4+3]>=248)matteSupport++;
+  }else{
+   for(let x=0;x<w;x++){frame.push(x,(h-1)*w+x);}
+   for(let y=1;y<h-1;y++){frame.push(y*w,y*w+w-1);}
+  }
   let opaqueDarkMatte=false;
   const seeds=frame.filter(nearBlack);
   if(seeds.length>=frame.length*.6){
@@ -34,7 +48,7 @@ export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:nu
     while(head<tail){const p=queue[head++],x=p%w,a=d[p*4+3]/255,k=key(p);weight+=a;counts.set(k,(counts.get(k)??0)+a);
       if(x>0)visit(p-1);if(x<w-1)visit(p+1);if(p>=w)visit(p-w);if(p<n-w)visit(p+w);
     }
-    if(weight>=n*.12&&weight<n*.98){
+    if(weight>=matteSupport*.12&&weight<matteSupport*.98){
       let best=0,mass=0;for(const [k,v] of counts)if(v>mass){best=k;mass=v;}
       for(let j=0;j<tail;j++)reserved[queue[j]]=1;
       add(best,weight,true);opaqueDarkMatte=true;
@@ -132,7 +146,7 @@ export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:nu
           let best=0,mass=0;for(const [k,v] of counts)if(v>mass){best=k;mass=v;}
           // Similar independently extracted noisy components can share the
           // same genuine pigment; don't reserve extra shade bins as spots.
-          const prior=[...spots.entries()].find(([,s])=>Math.max(Math.abs(s.rgb[0]-(best>>16)),Math.abs(s.rgb[1]-((best>>8)&255)),Math.abs(s.rgb[2]-(best&255)))<=8);
+          const prior=[...spots.entries()].find(([,s])=>!s.matte&&Math.max(Math.abs(s.rgb[0]-(best>>16)),Math.abs(s.rgb[1]-((best>>8)&255)),Math.abs(s.rgb[2]-(best&255)))<=8);
           for(let j=0;j<tail;j++)reserved[queue[j]]=1;
           add(prior?.[0]??best,weight,false,true);
           if(overflow)break;

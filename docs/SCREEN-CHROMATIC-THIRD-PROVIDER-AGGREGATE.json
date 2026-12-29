@@ -1,0 +1,1034 @@
+{
+  "physical_form_count": null,
+  "price": null,
+  "holdout_provider": "PhotoshopSilkScreen",
+  "frozen_basis": "soft-relative-hsv-lab-nonnegative-1",
+  "HSV_coefficients_training_only": [
+    0.17738,
+    -0.078797,
+    0.109726,
+    0.330984,
+    0.21853,
+    0.200879,
+    0.265391,
+    0.176458,
+    0.019821,
+    -0.134741,
+    -0.040323,
+    -0.06299,
+    -0.038985,
+    -0.895042,
+    0.211404,
+    0.314577,
+    0.099619,
+    -0.05877,
+    0.049262,
+    -0.161954,
+    -0.546511,
+    0.121426,
+    -0.75547,
+    0.289405,
+    -0.253482,
+    0.335764,
+    -1.186092,
+    0.192065,
+    0.743245,
+    0.320282,
+    0.099466,
+    -0.471104,
+    -0.259208,
+    -3.007108,
+    0.0,
+    0.284319,
+    0.250909,
+    -0.366944,
+    0.422675,
+    0.0,
+    0.0,
+    0.266048,
+    0.152374,
+    0.117303,
+    0.007025,
+    -0.017265,
+    -0.007339,
+    0.014351,
+    -0.105517,
+    0.02336,
+    0.00598
+  ],
+  "jobs": [
+    {
+      "id": "BobMarley",
+      "channels": [
+        {
+          "index": 3,
+          "name": "Yelow 2/6 | Solidity: 30 %",
+          "display_rgb": [
+            0.949004,
+            0.831357,
+            0.168643
+          ],
+          "role": "chromatic",
+          "basis": "declared-display-rgb"
+        },
+        {
+          "index": 4,
+          "name": "Red 3/6 | Solidity: 30 %",
+          "display_rgb": [
+            0.811765,
+            0.054902,
+            0.101961
+          ],
+          "role": "chromatic",
+          "basis": "declared-display-rgb"
+        },
+        {
+          "index": 5,
+          "name": "Green 4/6 | Solidity: 30 %",
+          "display_rgb": [
+            0.317662,
+            0.576471,
+            0.345098
+          ],
+          "role": "chromatic",
+          "basis": "declared-display-rgb"
+        },
+        {
+          "index": 6,
+          "name": "Ligth Brown 5/6 | Solidity: 60 %",
+          "display_rgb": [
+            0.733333,
+            0.601682,
+            0.50902
+          ],
+          "role": "chromatic",
+          "basis": "declared-display-hsb"
+        }
+      ],
+      "source_variants": {
+        "rgb": {
+          "visible_samples": 16145,
+          "reference_active_samples": 4666,
+          "green_samples": null,
+          "actual_overlap_visible": 0.010034,
+          "actual_overlap_active": 0.034719,
+          "plateau_samples": 0,
+          "actual_positive_targets_conflicting_plateau": 0,
+          "actual_positive_predictions_suppressed": 0,
+          "false_positive_predictions_suppressed": 0,
+          "models": {
+            "hsv": {
+              "visible": {
+                "MAE": 21.157523,
+                "AP": 0.713337,
+                "posMAE": 102.118717,
+                "negMAE": 16.530727
+              },
+              "active": {
+                "MAE": 47.596775,
+                "AP": 0.713579,
+                "posMAE": 102.118717,
+                "negMAE": 35.861667
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 15.911634,
+                    "AP": 0.901124,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.085296
+                  },
+                  "active": {
+                    "MAE": 44.161121,
+                    "AP": 0.901857,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.252408
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 11.747646,
+                    "AP": 0.951115,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.076089
+                  },
+                  "active": {
+                    "MAE": 34.03918,
+                    "AP": 0.951131,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.237319
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 21.059731,
+                    "AP": 0.785738,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.071741
+                  },
+                  "active": {
+                    "MAE": 35.472717,
+                    "AP": 0.785828,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.101416
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 35.911079,
+                    "AP": 0.215372,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.121375
+                  },
+                  "active": {
+                    "MAE": 76.714081,
+                    "AP": 0.215501,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.233356
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.17188,
+              "pred_overlap_active": 0.594299
+            },
+            "soft-hue": {
+              "visible": {
+                "MAE": 9.743019,
+                "AP": 0.795126,
+                "posMAE": 92.286481,
+                "negMAE": 5.00617
+              },
+              "active": {
+                "MAE": 32.884327,
+                "AP": 0.796144,
+                "posMAE": 92.286481,
+                "negMAE": 19.842241
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 8.716345,
+                    "AP": 0.971503,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.064666
+                  },
+                  "active": {
+                    "MAE": 29.532528,
+                    "AP": 0.971826,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.221293
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 5.105172,
+                    "AP": 0.997314,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.059149
+                  },
+                  "active": {
+                    "MAE": 16.973372,
+                    "AP": 0.997374,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.20191
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 5.571067,
+                    "AP": 0.993511,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.014292
+                  },
+                  "active": {
+                    "MAE": 17.817711,
+                    "AP": 0.996941,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.043568
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 19.579492,
+                    "AP": 0.218175,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.051597
+                  },
+                  "active": {
+                    "MAE": 67.213696,
+                    "AP": 0.218433,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.17631
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.17157,
+              "pred_overlap_active": 0.592585
+            },
+            "soft-hue-flat-adaptive": {
+              "visible": {
+                "MAE": 9.743019,
+                "AP": 0.795126,
+                "posMAE": 92.286481,
+                "negMAE": 5.00617
+              },
+              "active": {
+                "MAE": 32.884327,
+                "AP": 0.796144,
+                "posMAE": 92.286481,
+                "negMAE": 19.842241
+              },
+              "pred_overlap_visible": 0.17157,
+              "pred_overlap_active": 0.592585
+            },
+            "soft-hue-exclusive": {
+              "visible": {
+                "MAE": 5.986542,
+                "AP": 0.870301,
+                "posMAE": 96.890447,
+                "negMAE": 0.677462
+              },
+              "active": {
+                "MAE": 20.128178,
+                "AP": 0.882443,
+                "posMAE": 96.890447,
+                "negMAE": 2.100256
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0
+            }
+          }
+        },
+        "rgb_srgb": {
+          "visible_samples": 16145,
+          "reference_active_samples": 4666,
+          "green_samples": null,
+          "actual_overlap_visible": 0.010034,
+          "actual_overlap_active": 0.034719,
+          "plateau_samples": 0,
+          "actual_positive_targets_conflicting_plateau": 0,
+          "actual_positive_predictions_suppressed": 0,
+          "false_positive_predictions_suppressed": 0,
+          "models": {
+            "hsv": {
+              "visible": {
+                "MAE": 21.745178,
+                "AP": 0.721507,
+                "posMAE": 86.974555,
+                "negMAE": 18.004311
+              },
+              "active": {
+                "MAE": 49.204767,
+                "AP": 0.722083,
+                "posMAE": 86.974555,
+                "negMAE": 41.428529
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 16.067522,
+                    "AP": 0.886726,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.092911
+                  },
+                  "active": {
+                    "MAE": 44.22833,
+                    "AP": 0.887879,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.276904
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 12.673029,
+                    "AP": 0.952575,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.088544
+                  },
+                  "active": {
+                    "MAE": 36.365072,
+                    "AP": 0.952593,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.276983
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 20.625447,
+                    "AP": 0.829983,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.076377
+                  },
+                  "active": {
+                    "MAE": 33.708744,
+                    "AP": 0.831016,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.11643
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 37.614712,
+                    "AP": 0.216742,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.131599
+                  },
+                  "active": {
+                    "MAE": 82.516924,
+                    "AP": 0.216845,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.268372
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.178012,
+              "pred_overlap_active": 0.615517
+            },
+            "soft-hue": {
+              "visible": {
+                "MAE": 9.594962,
+                "AP": 0.797101,
+                "posMAE": 91.271135,
+                "negMAE": 5.06905
+              },
+              "active": {
+                "MAE": 32.904476,
+                "AP": 0.798072,
+                "posMAE": 91.271135,
+                "negMAE": 20.762144
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 8.107506,
+                    "AP": 0.962202,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.065704
+                  },
+                  "active": {
+                    "MAE": 27.866902,
+                    "AP": 0.962433,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.226612
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 5.400496,
+                    "AP": 0.993133,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.063676
+                  },
+                  "active": {
+                    "MAE": 18.327858,
+                    "AP": 0.993203,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.218879
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 5.894273,
+                    "AP": 0.99051,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.010668
+                  },
+                  "active": {
+                    "MAE": 19.96054,
+                    "AP": 0.99396,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.035084
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 18.977572,
+                    "AP": 0.242558,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.053911
+                  },
+                  "active": {
+                    "MAE": 65.462607,
+                    "AP": 0.242693,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.185624
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.176463,
+              "pred_overlap_active": 0.60973
+            },
+            "soft-hue-flat-adaptive": {
+              "visible": {
+                "MAE": 9.594962,
+                "AP": 0.797101,
+                "posMAE": 91.271135,
+                "negMAE": 5.06905
+              },
+              "active": {
+                "MAE": 32.904476,
+                "AP": 0.798072,
+                "posMAE": 91.271135,
+                "negMAE": 20.762144
+              },
+              "pred_overlap_visible": 0.176463,
+              "pred_overlap_active": 0.60973
+            },
+            "soft-hue-exclusive": {
+              "visible": {
+                "MAE": 5.792001,
+                "AP": 0.865793,
+                "posMAE": 96.330234,
+                "negMAE": 0.654711
+              },
+              "active": {
+                "MAE": 19.823794,
+                "AP": 0.879465,
+                "posMAE": 96.330234,
+                "negMAE": 2.466789
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0
+            }
+          }
+        },
+        "rgb_original_proxy": {
+          "visible_samples": 16145,
+          "reference_active_samples": 4666,
+          "green_samples": null,
+          "actual_overlap_visible": 0.010034,
+          "actual_overlap_active": 0.034719,
+          "plateau_samples": 9,
+          "actual_positive_targets_conflicting_plateau": 0,
+          "actual_positive_predictions_suppressed": 0,
+          "false_positive_predictions_suppressed": 9,
+          "models": {
+            "hsv": {
+              "visible": {
+                "MAE": 24.823612,
+                "AP": 0.51122,
+                "posMAE": 118.485996,
+                "negMAE": 19.333718
+              },
+              "active": {
+                "MAE": 54.104701,
+                "AP": 0.577776,
+                "posMAE": 118.485996,
+                "negMAE": 39.661125
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 22.230671,
+                    "AP": 0.617315,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.090947
+                  },
+                  "active": {
+                    "MAE": 59.355265,
+                    "AP": 0.659898,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.245802
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 17.494318,
+                    "AP": 0.717999,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.086482
+                  },
+                  "active": {
+                    "MAE": 44.635938,
+                    "AP": 0.796956,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.236882
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 22.156234,
+                    "AP": 0.513305,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.075082
+                  },
+                  "active": {
+                    "MAE": 35.55903,
+                    "AP": 0.630961,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.098434
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 37.413224,
+                    "AP": 0.196259,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.129491
+                  },
+                  "active": {
+                    "MAE": 76.868573,
+                    "AP": 0.223288,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.241662
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.202292,
+              "pred_overlap_active": 0.608444
+            },
+            "soft-hue": {
+              "visible": {
+                "MAE": 14.58887,
+                "AP": 0.526302,
+                "posMAE": 125.022565,
+                "negMAE": 8.223841
+              },
+              "active": {
+                "MAE": 43.230904,
+                "AP": 0.61893,
+                "posMAE": 125.022565,
+                "negMAE": 25.029395
+              },
+              "per_channel": {
+                "Yelow 2/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 16.001262,
+                    "AP": 0.664246,
+                    "mean_true": 0.067028,
+                    "mean_pred": 0.068783
+                  },
+                  "active": {
+                    "MAE": 48.762094,
+                    "AP": 0.709352,
+                    "mean_true": 0.231923,
+                    "mean_pred": 0.212098
+                  }
+                },
+                "Red 3/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 12.733509,
+                    "AP": 0.711376,
+                    "mean_true": 0.052361,
+                    "mean_pred": 0.067805
+                  },
+                  "active": {
+                    "MAE": 32.890289,
+                    "AP": 0.838101,
+                    "mean_true": 0.181135,
+                    "mean_pred": 0.190804
+                  }
+                },
+                "Green 4/6 | Solidity: 30 %": {
+                  "visible": {
+                    "MAE": 7.881804,
+                    "AP": 0.528703,
+                    "mean_true": 0.0281,
+                    "mean_pred": 0.013394
+                  },
+                  "active": {
+                    "MAE": 22.874872,
+                    "AP": 0.699181,
+                    "mean_true": 0.097064,
+                    "mean_pred": 0.029075
+                  }
+                },
+                "Ligth Brown 5/6 | Solidity: 60 %": {
+                  "visible": {
+                    "MAE": 21.738906,
+                    "AP": 0.200881,
+                    "mean_true": 0.047936,
+                    "mean_pred": 0.062268
+                  },
+                  "active": {
+                    "MAE": 68.396361,
+                    "AP": 0.229087,
+                    "mean_true": 0.165693,
+                    "mean_pred": 0.188569
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.203035,
+              "pred_overlap_active": 0.604158
+            },
+            "soft-hue-flat-adaptive": {
+              "visible": {
+                "MAE": 14.577571,
+                "AP": 0.526496,
+                "posMAE": 125.022565,
+                "negMAE": 8.211733
+              },
+              "active": {
+                "MAE": 43.191809,
+                "AP": 0.619194,
+                "posMAE": 125.022565,
+                "negMAE": 24.978533
+              },
+              "pred_overlap_visible": 0.202478,
+              "pred_overlap_active": 0.602229
+            },
+            "soft-hue-exclusive": {
+              "visible": {
+                "MAE": 10.169508,
+                "AP": 0.568022,
+                "posMAE": 131.667741,
+                "negMAE": 3.049171
+              },
+              "active": {
+                "MAE": 30.503943,
+                "AP": 0.687351,
+                "posMAE": 131.667741,
+                "negMAE": 6.774438
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Butterfly",
+      "channels": [
+        {
+          "index": 2,
+          "name": "Light Blue — 2/5 — Solidity: 80%",
+          "display_rgb": [
+            0.0,
+            0.658824,
+            1.0
+          ],
+          "role": "chromatic",
+          "basis": "declared-display-hsb"
+        },
+        {
+          "index": 3,
+          "name": "Yellow — 3/5 — Solidity: 5%",
+          "display_rgb": [
+            1,
+            1,
+            0
+          ],
+          "role": "chromatic",
+          "basis": "declared-hue-name"
+        }
+      ],
+      "source_variants": {
+        "rgb": {
+          "visible_samples": 16416,
+          "reference_active_samples": 8541,
+          "green_samples": 598,
+          "actual_overlap_visible": 0.047576,
+          "actual_overlap_active": 0.091441,
+          "plateau_samples": 1229,
+          "actual_positive_targets_conflicting_plateau": 0,
+          "actual_positive_predictions_suppressed": 0,
+          "false_positive_predictions_suppressed": 0,
+          "models": {
+            "hsv": {
+              "visible": {
+                "MAE": 20.209753,
+                "AP": 0.777512,
+                "posMAE": 132.343206,
+                "negMAE": 7.264508
+              },
+              "active": {
+                "MAE": 29.723614,
+                "AP": 0.836084,
+                "posMAE": 132.343206,
+                "negMAE": 3.798195
+              },
+              "per_channel": {
+                "Light Blue — 2/5 — Solidity: 80%": {
+                  "visible": {
+                    "MAE": 26.973992,
+                    "AP": 0.806362,
+                    "mean_true": 0.14303,
+                    "mean_pred": 0.118189
+                  },
+                  "active": {
+                    "MAE": 35.066698,
+                    "AP": 0.909747,
+                    "mean_true": 0.274906,
+                    "mean_pred": 0.161367
+                  }
+                },
+                "Yellow — 3/5 — Solidity: 5%": {
+                  "visible": {
+                    "MAE": 13.445515,
+                    "AP": 0.748661,
+                    "mean_true": 0.069383,
+                    "mean_pred": 0.034076
+                  },
+                  "active": {
+                    "MAE": 24.38053,
+                    "AP": 0.762422,
+                    "mean_true": 0.133355,
+                    "mean_pred": 0.05976
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.986622,
+                "MAE8": 232.853461
+              }
+            },
+            "soft-hue": {
+              "visible": {
+                "MAE": 36.898048,
+                "AP": 0.646832,
+                "posMAE": 162.412382,
+                "negMAE": 22.293971
+              },
+              "active": {
+                "MAE": 40.926245,
+                "AP": 0.719644,
+                "posMAE": 162.412382,
+                "negMAE": 9.028918
+              },
+              "per_channel": {
+                "Light Blue — 2/5 — Solidity: 80%": {
+                  "visible": {
+                    "MAE": 59.323539,
+                    "AP": 0.694037,
+                    "mean_true": 0.14303,
+                    "mean_pred": 0.193073
+                  },
+                  "active": {
+                    "MAE": 55.216543,
+                    "AP": 0.833829,
+                    "mean_true": 0.274906,
+                    "mean_pred": 0.140485
+                  }
+                },
+                "Yellow — 3/5 — Solidity: 5%": {
+                  "visible": {
+                    "MAE": 14.472557,
+                    "AP": 0.599626,
+                    "mean_true": 0.069383,
+                    "mean_pred": 0.029423
+                  },
+                  "active": {
+                    "MAE": 26.635948,
+                    "AP": 0.605458,
+                    "mean_true": 0.133355,
+                    "mean_pred": 0.051923
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.986622,
+                "MAE8": 239.660449
+              }
+            },
+            "soft-hue-flat-adaptive": {
+              "visible": {
+                "MAE": 36.84935,
+                "AP": 0.647045,
+                "posMAE": 162.412382,
+                "negMAE": 22.241387
+              },
+              "active": {
+                "MAE": 40.926245,
+                "AP": 0.719644,
+                "posMAE": 162.412382,
+                "negMAE": 9.028918
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.986622,
+                "MAE8": 239.660449
+              }
+            },
+            "soft-hue-exclusive": {
+              "visible": {
+                "MAE": 36.569233,
+                "AP": 0.605723,
+                "posMAE": 163.263963,
+                "negMAE": 21.84884
+              },
+              "active": {
+                "MAE": 40.884576,
+                "AP": 0.678275,
+                "posMAE": 163.263963,
+                "negMAE": 8.789163
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.986622,
+                "MAE8": 241.523124
+              }
+            }
+          }
+        },
+        "rgb_original_proxy": {
+          "visible_samples": 16416,
+          "reference_active_samples": 8541,
+          "green_samples": 593,
+          "actual_overlap_visible": 0.047576,
+          "actual_overlap_active": 0.091441,
+          "plateau_samples": 1401,
+          "actual_positive_targets_conflicting_plateau": 0,
+          "actual_positive_predictions_suppressed": 0,
+          "false_positive_predictions_suppressed": 0,
+          "models": {
+            "hsv": {
+              "visible": {
+                "MAE": 20.218066,
+                "AP": 0.77651,
+                "posMAE": 132.16094,
+                "negMAE": 7.306913
+              },
+              "active": {
+                "MAE": 29.726916,
+                "AP": 0.835837,
+                "posMAE": 132.16094,
+                "negMAE": 3.876329
+              },
+              "per_channel": {
+                "Light Blue — 2/5 — Solidity: 80%": {
+                  "visible": {
+                    "MAE": 26.977471,
+                    "AP": 0.802092,
+                    "mean_true": 0.14303,
+                    "mean_pred": 0.118766
+                  },
+                  "active": {
+                    "MAE": 35.048563,
+                    "AP": 0.907379,
+                    "mean_true": 0.274906,
+                    "mean_pred": 0.162379
+                  }
+                },
+                "Yellow — 3/5 — Solidity: 5%": {
+                  "visible": {
+                    "MAE": 13.458662,
+                    "AP": 0.750927,
+                    "mean_true": 0.069383,
+                    "mean_pred": 0.034109
+                  },
+                  "active": {
+                    "MAE": 24.40527,
+                    "AP": 0.764294,
+                    "mean_true": 0.133355,
+                    "mean_pred": 0.059822
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.984823,
+                "MAE8": 232.525948
+              }
+            },
+            "soft-hue": {
+              "visible": {
+                "MAE": 36.88969,
+                "AP": 0.646734,
+                "posMAE": 162.335264,
+                "negMAE": 22.302362
+              },
+              "active": {
+                "MAE": 40.892779,
+                "AP": 0.719608,
+                "posMAE": 162.335264,
+                "negMAE": 9.024567
+              },
+              "per_channel": {
+                "Light Blue — 2/5 — Solidity: 80%": {
+                  "visible": {
+                    "MAE": 59.301319,
+                    "AP": 0.692578,
+                    "mean_true": 0.14303,
+                    "mean_pred": 0.193304
+                  },
+                  "active": {
+                    "MAE": 55.142671,
+                    "AP": 0.832477,
+                    "mean_true": 0.274906,
+                    "mean_pred": 0.140807
+                  }
+                },
+                "Yellow — 3/5 — Solidity: 5%": {
+                  "visible": {
+                    "MAE": 14.47806,
+                    "AP": 0.60089,
+                    "mean_true": 0.069383,
+                    "mean_pred": 0.029376
+                  },
+                  "active": {
+                    "MAE": 26.642888,
+                    "AP": 0.606739,
+                    "mean_true": 0.133355,
+                    "mean_pred": 0.051818
+                  }
+                }
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.984823,
+                "MAE8": 239.445208
+              }
+            },
+            "soft-hue-flat-adaptive": {
+              "visible": {
+                "MAE": 36.834085,
+                "AP": 0.646977,
+                "posMAE": 162.335264,
+                "negMAE": 22.242321
+              },
+              "active": {
+                "MAE": 40.892779,
+                "AP": 0.719608,
+                "posMAE": 162.335264,
+                "negMAE": 9.024567
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.984823,
+                "MAE8": 239.445208
+              }
+            },
+            "soft-hue-exclusive": {
+              "visible": {
+                "MAE": 36.562568,
+                "AP": 0.605926,
+                "posMAE": 163.192449,
+                "negMAE": 21.8581
+              },
+              "active": {
+                "MAE": 40.856183,
+                "AP": 0.678272,
+                "posMAE": 163.192449,
+                "negMAE": 8.788844
+              },
+              "pred_overlap_visible": 0.0,
+              "pred_overlap_active": 0.0,
+              "green": {
+                "both_predicted": 0.0,
+                "both_true": 0.984823,
+                "MAE8": 241.345365
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

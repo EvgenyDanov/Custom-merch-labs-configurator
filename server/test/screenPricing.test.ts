@@ -335,3 +335,24 @@ test('Лимит форм не подменяет обычную неопред�
   g.hasVisibleArtwork=false;
   assert.equal(quote(item).get('manual')?.screenGroups?.[0].formLimit,undefined);
 });
+
+test('Неподтверждённая палитра v2 не объявляет лимит форм и не получает цену после замены краски',()=>{
+  const cfg=settings();
+  const colors=['#dd0000','#00aa00','#0000cc','#eeaa00','#880088','#888888','#111111'];
+  const source:ScreenAnalysis={status:'manual',inks:colors.map((sourceHex,i)=>ink({sourceHex,hex:sourceHex,name:'Reference '+i})),
+    reviewCodes:['complex','form-limit'],formCountsUnconfirmed:true,reason:'Цветовые ориентиры, требуется проверка'};
+  for(const qty of [1,50,1000]){
+    const pr=project([layer('a',180,250,200,300,{application:{technique:'screen',technology:'plastisol',
+      colorEffects:[{effectId:'foil',mode:'replace',colors:colors.slice(0,3)}]}})],{quantity:qty});
+    const item=input('unknown',qty,'same',product(),pr,source);
+    item.planning.groups[0].hasVisibleArtwork=true;
+    const r=calcScreenOrder([item],DEFAULT_PRICING,cfg).get('unknown')!;
+    assert.equal(r.price,null);
+    const group=r.screenGroups![0];
+    assert.equal(group.forms,undefined);
+    assert.equal(group.formLimit,undefined);
+    assert.equal(group.formBreakdown,undefined);
+    assert.equal(group.effectOperations?.[0]?.formCountsUnconfirmed,true);
+    assert.deepEqual(group.effectOperations?.[0]?.colors,colors.slice(0,3).sort());
+  }
+});
