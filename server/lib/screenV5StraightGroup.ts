@@ -14,7 +14,7 @@ import {layerExtent} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {webpPrintDimensions} from './printUpload';
-import {renderScreenProxy,screenGroupCrop} from './export';
+import {renderScreenProxy,screenGroupIsUnclippedForProof} from './export';
 
 const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
 interface Source {bytes:Buffer;hash:string}
@@ -107,7 +107,7 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  try{
   const piece=product.pieces.find(p=>p.id===l.pieceId),b=layerExtent(l);
   if(!piece||![l.cx,l.cy,l.rotation,l.width,l.height,plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||l.width<=0||l.height<=0||!inside(l,piece.contour)||
-    plan.x0>b.x0+1e-7||plan.x1<b.x1-1e-7||plan.y0>b.y0+1e-7||plan.y1<b.y1-1e-7||screenGroupCrop(product,project,plan))return finish('clip-or-crop');
+    plan.x0>b.x0+1e-7||plan.x1<b.x1-1e-7||plan.y0>b.y0+1e-7||plan.y1<b.y1-1e-7||!screenGroupIsUnclippedForProof(product,project,plan,maxSide))return finish('clip-or-crop');
  }catch{return finish('clip-or-crop');}
  let source:Source;try{source=readSource(uploadsDir,file);}catch{return finish('invalid-source');}
  out.sourceHash=source.hash;

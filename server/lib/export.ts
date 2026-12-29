@@ -354,6 +354,43 @@ export function screenGroupCrop(product:Product,project:Project,plan:DtfGroupPla
   return groupCrop(product,project,entry.group,sizeScale(product,project.size),new Map());
 }
 
+/** A flat product always installs its safe-zone clip, even on a group
+ * entirely inside it. A clip object alone is not evidence that the actual
+ * rendered artwork is clipped. Existing source proofs may treat that
+ * particular geometry as uncut only if the WHOLE proxy frame, buffered by
+ * two pixels, is strictly in the even-odd safe zone. A concavity, separate
+ * island, inner hole or boundary contact makes this witness unavailable.
+ * The actual painter still uses the original clip and replays ALL pixels.
+ */
+export function screenGroupIsUnclippedForProof(product:Product,project:Project,plan:DtfGroupPlan,maxSide=512):boolean {
+  try {
+    const crop=screenGroupCrop(product,project,plan);
+    if(!crop)return true; // Keep existing no-clip behavior.
+    const {x0,y0,x1,y1}=plan,scale=sizeScale(product,project.size);
+    if(![x0,y0,x1,y1,scale].every(Number.isFinite)||x1<=x0||y1<=y0||scale<=0||
+      !Number.isInteger(maxSide)||maxSide<1||maxSide>1024)return false;
+    const rings=crop.inner;
+    if(!rings.length||rings.reduce((n,r)=>n+r.length,0)>4096||
+      rings.some(r=>r.length<3||r.some(p=>p.length!==2||!p.every(Number.isFinite))))return false;
+    // In coordinates of the same group painter: density <= 300 dpi and
+    // <= maxSide pixels along the longer axis. The buffer conservatively
+    // excludes antialias fringe and geometry-rounding uncertainty.
+    const pad=2*Math.max(1/(PX_PER_MM*scale),Math.max(x1-x0,y1-y0)/maxSide,0.001),a=x0-pad,b=y0-pad,c=x1+pad,d=y1+pad;
+    if(![a,b,c,d].every(Number.isFinite))return false;
+    if(![[a,b],[a,d],[c,b],[c,d]].every(([x,y])=>rings.reduce((inside,r)=>inside!==pointInPolygon(x,y,r),false)))return false;
+    const touches=(u:Pt,v:Pt)=>{
+      let lo=0,hi=1;const dx=v[0]-u[0],dy=v[1]-u[1];
+      for(const [p,q] of [[-dx,u[0]-a],[dx,c-u[0]],[-dy,u[1]-b],[dy,d-u[1]]]){
+        if(p===0){if(q<0)return false;continue;}
+        const t=q/p;if(p<0)lo=Math.max(lo,t);else hi=Math.min(hi,t);
+        if(lo>hi)return false;
+      }
+      return true;
+    };
+    return !rings.some(r=>r.some((p,i)=>touches(p,r[(i+1)%r.length])));
+  }catch{return false;}
+}
+
 export type ScreenDecodedSourceInfo={width:number;height:number};
 export interface ScreenProxyOptions {
   /** Nearest sampling is optional evidence, not the production raster. */

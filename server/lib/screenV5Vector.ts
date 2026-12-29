@@ -5,7 +5,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createCanvas,loadImage,type Image} from '@napi-rs/canvas';
 import type {DtfGroupPlan,Product,Project} from '../../shared/types';
-import {renderScreenProxy,screenGroupCrop,uploadPath} from './export';
+import {renderScreenProxy,screenGroupCrop,screenGroupIsUnclippedForProof,uploadPath} from './export';
 import {layerExtent} from '../../shared/prints';
 import type {TypographyFontId} from '../../shared/textTypography';
 import {literalTextLayerReason,literalTextFontRegistrar} from './screenV5TextGroup';
@@ -138,7 +138,7 @@ export async function inspectScreenV5VectorComposition(product:Product,project:P
  let work=0;
  const spend=(n:number)=>{work+=n;if(work>maxWork)throw Error('work-budget');};
  try{
-  if(screenGroupCrop(product,project,plan))return;
+  if(!screenGroupIsUnclippedForProof(product,project,plan,side))return;
   type Prepared={source:Source;doc:V5VectorDocument;native?:Plane;replay?:Replay};
   const byPath=new Map<string,Prepared>();
   const entries:{layer:Project['layers'][number];entry:Prepared}[]=[];
@@ -259,7 +259,7 @@ export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:
  product=structuredClone(product);project=structuredClone(project);plan=structuredClone(plan);
  let work=0;const spend=(n:number)=>{work+=n;if(work>maxWork)throw Error('work-budget');};
  try{
-  if(screenGroupCrop(product,project,plan))return;
+  if(!screenGroupIsUnclippedForProof(product,project,plan,side))return;
   let sourceLayerIndex:number|undefined,chars=0;
   const custom=new Map<TypographyFontId,string>(),palette=new Set<string>();
   for(let j=0;j<plan.layerIndices.length;j++){
