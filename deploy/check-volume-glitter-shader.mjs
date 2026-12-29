@@ -22,7 +22,25 @@ const deltaMask=(a,b,threshold=10)=>{const mask=new Uint8Array(a.length/4);for(l
 l1.position.set(-75,25,100);l2.position.set(90,20,60);const sideBase=capture(),c2=new VolumeGlitterMaterial(mat);c2.setColor('#d9ad39');const sideGlitter=capture();c2.dispose();
 const frontMask=deltaMask(base,gold),sideMask=deltaMask(sideBase,sideGlitter);let changed=0;for(let i=0;i<frontMask.length;i++)if(frontMask[i]!==sideMask[i])changed++;
 const frontBright=deltaMask(base,gold,80),sideBright=deltaMask(sideBase,sideGlitter,80);let brightChanged=0;for(let i=0;i<frontBright.length;i++)if(frontBright[i]!==sideBright[i])brightChanged++;
-const stats={glitter:diff(base,gold),repeat:diff(gold,repeat),lightsOff:diff(lightsOff,offBase),restore:diff(base,restored),rotatedLampGlittersChanged:changed,rotatedBrightGlittersChanged:brightChanged,errors};
+// Compare the SAME surface locations, not screen pixels that move with camera.
+const points=[];
+for(let y=-10;y<=11;y+=.63)for(let a=-.70;a<=.70;a+=.029)points.push(new THREE.Vector3(Math.sin(a)*23,y,Math.cos(a)*23));
+const axis=new THREE.Vector3(0,1,0),origin=new THREE.Vector3(0,0,122),key=new THREE.Vector3(50,65,112),fill=new THREE.Vector3(-80,10,75);
+const orbit=(degrees)=>{
+const angle=THREE.MathUtils.degToRad(degrees);
+camera.position.copy(origin).applyAxisAngle(axis,angle);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+l1.position.copy(key).applyAxisAngle(axis,angle);l2.position.copy(fill).applyAxisAngle(axis,angle);
+const ordinary=capture(),coating=new VolumeGlitterMaterial(mat);coating.setColor('#d9ad39');const sparkling=capture();coating.dispose();
+const deltaAt=(x,y)=>{const j=(Math.min(size-1,Math.max(0,y))*size+Math.min(size-1,Math.max(0,x)))*4;return Math.max(0,sparkling[j]-ordinary[j],sparkling[j+1]-ordinary[j+1],sparkling[j+2]-ordinary[j+2]);};
+return points.map(point=>{
+const q=point.clone().project(camera),x=(q.x+1)*size/2-.5,y=(q.y+1)*size/2-.5,i=Math.floor(x),j=Math.floor(y),fx=x-i,fy=y-j;
+return (1-fx)*(1-fy)*deltaAt(i,j)+fx*(1-fy)*deltaAt(i+1,j)+(1-fx)*fy*deltaAt(i,j+1)+fx*fy*deltaAt(i+1,j+1);
+});
+};
+const p0=orbit(0),p6=orbit(6),p15=orbit(15),p0Again=orbit(0);
+const turnover=(a,b)=>{let from=0,to=0,union=0,changed=0,sum=0;for(let i=0;i<a.length;i++){const x=a[i]>25,y=b[i]>25;if(x)from++;if(y)to++;if(x||y)union++;if(x!==y)changed++;sum+=Math.abs(a[i]-b[i]);}return {from,to,union,changed,fraction:changed/Math.max(1,union),meanDelta:sum/a.length};};
+const surfaceOrbit={six:turnover(p0,p6),fifteen:turnover(p0,p15),returnToStart:turnover(p0,p0Again)};
+const stats={surfaceOrbit,glitter:diff(base,gold),repeat:diff(gold,repeat),lightsOff:diff(lightsOff,offBase),restore:diff(base,restored),rotatedLampGlittersChanged:changed,rotatedBrightGlittersChanged:brightChanged,errors};
 mat.dispose();texture.dispose();cyl.geometry.dispose();renderer.dispose();return stats;};`,resolveDir:cwd,loader:'ts'},bundle:true,format:'iife',write:false,platform:'browser'});
 const browser=await chromium.launch({executablePath:process.env.SCREEN_PREVIEW_CHROMIUM||undefined,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
@@ -32,16 +50,23 @@ try {
   const mobile=await page.evaluate(()=>window.checkGlitter(160));
   assert.deepEqual(errors,[]);assert.deepEqual(stats.errors,[]);
   assert.ok(stats.glitter.n>20,'the coating must visibly catch studio light');
-  assert.ok(stats.glitter.strongDark>500&&stats.glitter.brightDark>100,'distinct bright glints remain visible over printed navy artwork');
-  assert.ok(stats.glitter.brightDark/stats.glitter.navy<.15,'isolated glints do not bleach the navy print');
-  assert.ok(stats.rotatedBrightGlittersChanged>100,'intense highlights themselves change as lamps rotate');
+  assert.ok(stats.glitter.strongDark>100&&stats.glitter.brightDark>20,'distinct bright glints remain visible over printed navy artwork');
+  assert.ok(stats.glitter.strongDark/stats.glitter.navy<.10&&stats.glitter.brightDark/stats.glitter.navy<.035,'quieter isolated glints do not bleach the navy print');
+  assert.ok(stats.rotatedBrightGlittersChanged>40,'intense highlights themselves change as lamps rotate');
   assert.ok(stats.rotatedLampGlittersChanged>20,'different lamp direction changes which fixed flakes glint');
   assert.equal(stats.repeat.n,0,'at rest the flakes do not animate');
   assert.equal(stats.lightsOff.n,0,'without directional light the gloss does not emit');
   assert.equal(stats.restore.n,0,'restoring the ordinary material reproduces its original render');
   assert.deepEqual(mobile.errors,[]);
-  assert.ok(mobile.glitter.strongDark>100&&mobile.glitter.brightDark>20&&mobile.rotatedBrightGlittersChanged>20,'small preview retains distinct light-dependent sparkle');
-  assert.ok(mobile.glitter.brightDark/mobile.glitter.navy<.15,'small preview does not bleach art');
+  assert.ok(mobile.glitter.strongDark>30&&mobile.glitter.brightDark>5&&mobile.rotatedBrightGlittersChanged>10,'small preview retains distinct light-dependent sparkle');
+  assert.ok(mobile.glitter.strongDark/mobile.glitter.navy<.09&&mobile.glitter.brightDark/mobile.glitter.navy<.035,'small preview does not bleach art');
+  for(const sample of [stats,mobile]){
+    const {six,fifteen,returnToStart}=sample.surfaceOrbit;
+    assert.ok(six.from>15&&six.to>15&&six.fraction>.60,'a small camera orbit swaps which physical flakes flash');
+    assert.ok(fifteen.from>15&&fifteen.to>15&&fifteen.fraction>.80,'a fifteen-degree orbit swaps most visible glints');
+    assert.equal(returnToStart.changed,0,'returning to the same angle restores the same material-point glints');
+    assert.equal(returnToStart.meanDelta,0);
+  }
   assert.equal(mobile.repeat.n,0);assert.equal(mobile.restore.n,0);
   console.log('PASS volume glitter WebGL shader:',JSON.stringify({desktop:stats,mobile}));
 } finally {await browser.close();}
