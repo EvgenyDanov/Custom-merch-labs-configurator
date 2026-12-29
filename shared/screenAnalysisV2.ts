@@ -12,6 +12,7 @@ import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import {screenV2Suitability,type V2Suitability} from './screenV2Suitability';
 import {reduceV2Palette} from './screenV2Reduction';
 import {proposeV4AlphaFamily,type V4AlphaFamilyProposal,type V4AlphaFamilyDiagnostic} from './screenV4AlphaFamily';
+import {assessScreenTonalQuality} from './screenTonalQuality';
 
 const HEX=/^#[0-9a-f]{6}$/i;
 const rgb=(s:string):V2Rgb=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)) as unknown as V2Rgb;
@@ -30,7 +31,9 @@ export interface V2InferenceMemo {
   density?(build:()=>V4AlphaFamilyDiagnostic|undefined):V4AlphaFamilyDiagnostic|undefined;
 }
 export type V2Diagnostic={analysis:ScreenAnalysis;decision:V2Decision;legacy:ScreenAnalysis;regional?:ScreenAnalysis;
-  regions?:V2Regions;reconstruction?:V2Reconstruction;suitability?:V2Suitability};
+  regions?:V2Regions;reconstruction?:V2Reconstruction;suitability?:V2Suitability;
+  /** Optional offline model-quality comparison, never a physical count certificate. */
+  tonalQuality?:ReturnType<typeof assessScreenTonalQuality>};
 
 function validInput(data:Uint8Array|Uint8ClampedArray,w:number,h:number,o:ScreenAnalysisOptions){
   return Number.isInteger(w)&&Number.isInteger(h)&&w>=1&&h>=1&&w*h<=MAX_SCREEN_ANALYSIS_PIXELS&&
@@ -348,10 +351,24 @@ function nativeDensityAnalysis(d:Uint8Array|Uint8ClampedArray,w:number,h:number,
  if(reliable(base.analysis)&&samePalette(base.analysis,candidate))return;
  return {...base,analysis:candidate,regional:candidate,reconstruction:model,decision:'region-certified'};
 }
-export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
+export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo,includeTonalQuality=true):V2Diagnostic {
  const base=diagnoseRegionalScreenRgbaV2(data,w,h,options,precomputedLegacy,memo);
  if(!validInput(data,w,h,options))return base;
- return nativeDensityAnalysis(data,w,h,options,base,memo)??base;
+ const verifiedDensity=nativeDensityAnalysis(data,w,h,options,base,memo);
+ const result=verifiedDensity??base;
+ // A quality comparison may suggest another raster recipe, but that is not
+ // an independently authored source pigment or an actual calibrated press
+ // curve. Keep it strictly outside the quote until the positive model
+ // survives an independent validation of its scope and quality tradeoffs.
+ // The ordinary price entry points opt out entirely. Never reinterpret
+ // photographic/continuous-tone vetoes or a proven literal-density source.
+ if(includeTonalQuality&&!verifiedDensity&&w*h<=262144&&result.analysis.status!=='empty'&&!result.analysis.continuousToneUnconfirmed&&
+   !result.analysis.reviewCodes?.some(c=>c==='photo'||c==='invalid')&&result.suitability&&
+   (result.suitability.kind==='tonal'||result.suitability.singleAxisProof||result.analysis.mode==='tonal'||result.legacy.mode==='tonal')&&
+   screenSourceInks(result.analysis.inks).some(i=>HEX.test(i.sourceHex)&&Math.max(...rgb(i.sourceHex))-Math.min(...rgb(i.sourceHex))<=18)){
+   return {...result,tonalQuality:assessScreenTonalQuality(data,w,h,{fabricHex:options.fabricHex,technology:options.technology,currentInks:result.analysis.inks})};
+ }
+ return result;
 }
 
 // Small literal palettes are fast only if there is no plausible intermediate
@@ -393,8 +410,8 @@ export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h
       const old=new Set(screenSourceInks(legacy.inks).map(p=>p.sourceHex));
       if((!hasPartial||!hasRawDensityCandidate(data))&&!exactPaletteMayMix(colors)&&colors.size===old.size&&[...colors].every(c=>old.has('#'+c.toString(16).padStart(6,'0')))&&
         !legacy.reviewCodes?.some(c=>c==='complex'||c==='photo'))return legacy;
-      return diagnoseScreenRgbaV2(data,w,h,options,legacy,memo).analysis;
+      return diagnoseScreenRgbaV2(data,w,h,options,legacy,memo,false).analysis;
     }
   }
-  return diagnoseScreenRgbaV2(data,w,h,options,undefined,memo).analysis;
+  return diagnoseScreenRgbaV2(data,w,h,options,undefined,memo,false).analysis;
 }

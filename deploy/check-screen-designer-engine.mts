@@ -8,8 +8,9 @@ import path from 'node:path';
 import os from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
-import {fixtures,truthEntry,sha,hex,type Fixture,type RGB} from './check-screen-designer-engine-fixtures.mts';
-import {analyzeScreenRgbaV2} from '../shared/screenAnalysisV2';
+import {fixtures as originalFixtures,truthEntry,sha,hex,type Fixture,type RGB} from './check-screen-designer-engine-fixtures.mts';
+import {analyzeScreenRgbaV2,diagnoseScreenRgbaV2} from '../shared/screenAnalysisV2';
+import {buildScreenTonalRoleDiagnostic} from '../shared/screenTonalRoleCurves';
 import {screenSourceInks,screenRgbToLab,screenDeltaE2000,type ScreenAnalysis,type ScreenInkSample,type ScreenAnalysisOptions} from '../shared/screenAnalysis';
 import {renderScreenProxy} from '../server/lib/export';
 import {createV4RegisteredPrimary} from '../shared/screenV4HighRes';
@@ -22,11 +23,17 @@ import type {ScreenJob,ScreenJobResult} from '../server/lib/screenQuote';
 const arg=new Map(process.argv.slice(2).map(s=>{const [key,...v]=s.split('=');return [key,v.join('=')||'1']}));
 const manifestFile=arg.get('--manifest'),out=arg.get('--out'),realFile=arg.get('--real'),subset=arg.get('--cases')?.split(',')??[];
 const selectedSamples=new Set(arg.get('--samples')?.split(',')??[]),want=(sample:string)=>!selectedSamples.size||selectedSamples.has(sample);
-const fixtureSha256=sha(fs.readFileSync(new URL('./check-screen-designer-engine-fixtures.mts',import.meta.url))),entries=Array.from(fixtures(),truthEntry),frozen={version:1,fixtureSha256,corpusSha256:sha(JSON.stringify(entries)),entries};
+const tonalQuality=arg.get('--fixture-set')==='tonal-quality';
+if(arg.has('--fixture-set')&&!tonalQuality)throw Error('Unknown fixed fixture set');
+const fixtures=tonalQuality?(await import('./check-screen-tonal-quality-holdout.mts')).fixtures:originalFixtures;
+const fixtureFile=tonalQuality?'./check-screen-tonal-quality-holdout.mts':'./check-screen-designer-engine-fixtures.mts';
+const fixtureSha256=sha(fs.readFileSync(new URL(fixtureFile,import.meta.url))),entries=Array.from(fixtures(),truthEntry),frozen={version:1,fixtureSha256,corpusSha256:sha(JSON.stringify(entries)),entries};
 if(!manifestFile||!out)throw Error('Use --manifest=frozen.json --out=result.json [--real=private-manifest.json] [--caps] [--real-only] [--cases=id,...]');
 if(JSON.stringify(JSON.parse(fs.readFileSync(manifestFile,'utf8')))!==JSON.stringify(frozen))throw Error('Frozen data changed');
 const engineFiles=['../shared/screenAnalysis.ts','../shared/screenAnalysisV2.ts','../shared/screenV2Regions.ts','../shared/screenV2Reconstruction.ts','../shared/screenV2Reduction.ts','../shared/screenV2Suitability.ts','../shared/screenTonalContext.ts','../shared/screenPhotoSuitability.ts','../server/lib/screenWorker.ts','../server/lib/screenProxyInference.ts'];
 const engineManifest=engineFiles.map(p=>({file:p,sha:sha(fs.readFileSync(new URL(p,import.meta.url)))})),engineManifestSha=sha(JSON.stringify(engineManifest));
+const optionalEngineFiles=['../shared/screenTonalQuality.ts','../shared/screenTonalRoleCurves.ts','../server/lib/screenV4NativeGroup.ts','../shared/screenV4AlphaFamily.ts','../shared/screenV4AlphaComposite.ts'];
+const supplementalEngineManifest=optionalEngineFiles.filter(p=>fs.existsSync(new URL(p,import.meta.url))).map(p=>({file:p,sha:sha(fs.readFileSync(new URL(p,import.meta.url)))}));
 const book:ScreenInkSample[]=[];for(const r of [0,64,128,192,255])for(const g of [0,64,128,192,255])for(const b of [0,64,128,192,255])book.push({name:'Diagnostic RGB '+hex([r,g,b]),hex:hex([r,g,b])});
 type Pix={rgba:Uint8ClampedArray;width:number;height:number};
 type Real={id:string;file:string;sourceMode:string;fabric:string;technology:Fixture['technology'];expectedForms:number;referenceLabels:string[];expectedBase:boolean;expectedWhiteArtwork?:boolean;expectProcess?:boolean};
@@ -41,10 +48,11 @@ function assess(f:Fixture,a:ScreenAnalysis|null,cap:number){
  const ordinary=f.expect==='ordinary',countCorrect=ordinary&&s.count===n,modelCorrect=countCorrect&&roles&&source.total===source.matched&&s.colors.length===source.total&&s.confirmed;
  const autoCorrect=modelCorrect&&n!==null&&n<=cap&&s.status==='ok',overCapCorrect=modelCorrect&&n!==null&&n>cap&&s.status==='manual'&&s.codes.includes('form-limit');
  // Manual but numeric incorrect physical forms are unsafe separately.
- const unsafeAuto=ordinary?s.status==='ok'&&!autoCorrect:f.expect==='review'?s.status==='ok':s.status==='ok';
- const unsafeConfirmed=ordinary?s.confirmed&&!modelCorrect:f.expect==='review'&&f.id!=='opaque-cloth-match'?s.confirmed:false;
- const reviewSafe=f.expect==='review'&&s.status==='manual'&&!unsafeAuto&&!unsafeConfirmed,emptyCorrect=f.expect==='empty'&&s.status==='empty';
- return {...s,expectedForms:n,expected:f.expect,countCorrect,source,roles,modelCorrect,autoCorrect,overCapCorrect,unsafeAuto,unsafeConfirmed,reviewSafe,emptyCorrect};
+ const indeterminate=tonalQuality&&(f.category==='ambiguous-mono-light'||f.category==='known-monochrome-render');
+ const unsafeAuto=!indeterminate&&(ordinary?s.status==='ok'&&!autoCorrect:f.expect==='review'?s.status==='ok':s.status==='ok');
+ const unsafeConfirmed=!indeterminate&&(ordinary?s.confirmed&&!modelCorrect:f.expect==='review'&&f.id!=='opaque-cloth-match'?s.confirmed:false);
+ const reviewSafe=f.expect==='review'&&!indeterminate&&s.status==='manual'&&!unsafeAuto&&!unsafeConfirmed,emptyCorrect=f.expect==='empty'&&s.status==='empty';
+ return {...s,expectedForms:n,expected:f.expect,countCorrect,source,roles,modelCorrect,autoCorrect,overCapCorrect,unsafeAuto,unsafeConfirmed,reviewSafe,emptyCorrect,policyIndeterminate:indeterminate};
 }
 function assessReal(f:Real,a:ScreenAnalysis|null,cap:number){const s=summary(a),bases=a?.inks.filter(i=>i.role==='underbase')??[],baseCorrect=bases.length===Number(f.expectedBase),whiteArtworkCorrect=f.expectedWhiteArtwork==null?null:!!bases[0]?.whiteArtwork===f.expectedWhiteArtwork;
  const topWhite=s.inks.some(x=>x.role==='ink'&&gray(parse(x.sourceHex)));
@@ -68,6 +76,18 @@ function group(file:string,w:number,h:number,fabric:string,technology:Fixture['t
 }
 const opts=(fabricHex:string,technology:Fixture['technology'],maxForms:number):ScreenAnalysisOptions=>({fabricHex,technology,maxForms,book});
 function log(row:any){rows.push(row);console.log(JSON.stringify(row));}
+function tonalQualityProbe(sample:string,p:Pix,o:ScreenAnalysisOptions){
+ if(!arg.has('--tonal-quality')||!(sample==='actual512'||arg.has('--tonal-quality-sources')&&['source512','source-native','native-authored','registered512','source-registered512'].includes(sample)))return undefined;
+ if(p.width*p.height>262144)return {status:'not-evaluated',reason:'diagnostic-pixel-budget'};
+ const digest=sha(p.rgba),t=performance.now(),d=diagnoseScreenRgbaV2(p.rgba,p.width,p.height,o),q=d.tonalQuality;
+ const elapsedMs=+(performance.now()-t).toFixed(2),r=summary(d.analysis);
+ const recipe=(c:NonNullable<typeof q>['current'])=>c?{forms:c.formCount,reconstructionError:c.reconstructionError,unstableDotBurden:c.unstableDotBurden,unstableImportantToneBurden:c.unstableImportantToneBurden,score:c.score,fabricAreaShare:c.illustrativeFabricShare,scenarioWins:c.scenarioWins,improvingTiles:c.improvingTiles,
+  inks:c.anchors.map(a=>({sourceHex:a.sourceHex,role:a.role,existing:a.existing,digitalAreaShare:a.illustrativeAreaShare,useTiles:a.illustrativeUseTiles}))}:undefined;
+ // The separately reconstructed public-PSD role curves are only an
+ // illustrative diagnostic. Never use their masks or densities for a quote.
+ const roleCurves=arg.has('--tonal-role-curves')&&q?.status==='quality-preferred'&&o.technology==='plastisol'?buildScreenTonalRoleDiagnostic(p.rgba,p.width,p.height,{quality:q,fabricHex:o.fabricHex,controls:{recipe:o.fabricHex.toLowerCase()==='#ffffff'?'light-neutral':'dark-neutral'}}):undefined;
+ return {status:q?.status??'not-evaluated',phenotype:q?.phenotype,reason:q?undefined:'not-eligible',elapsedMs,mutated:digest!==sha(p.rgba),analysis:{status:r.status,count:r.count,confirmed:r.confirmed,decision:d.decision},evidence:q?.evidence,current:recipe(q?.current),preferred:recipe(q?.preferred),scenarioCount:q?.scenarioCount,robustGain:q?.robustGain,physicalInkCountCertified:q?.physicalInkCountCertified??false,roleCurves};
+}
 async function groupSamples(file:string,w:number,h:number,fabric:string,technology:Fixture['technology']){
  const g=group(file,w,h,fabric,technology),list:[string,Pix][]=[];
  if(want('actual512'))list.push(['actual512',await renderScreenProxy(g.product,g.project,g.plan,tmp,undefined,512,{imageSmoothingEnabled:true})]);
@@ -81,7 +101,7 @@ async function synthetic(f:Fixture,n:number){
  const bytes=canvas.toBuffer('image/png'),before=sha(bytes);fs.writeFileSync(path.join(tmp,file),bytes);
  const {g,list}=await groupSamples(file,f.w,f.h,f.fabric,f.technology);if(want('native-authored'))list.push(['native-authored',{rgba:f.rgba,width:f.w,height:f.h}]);
  for(const [sample,p] of list){const caps=sample==='actual512'&&arg.has('--caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),digest=sha(p.rgba),r=analyzeScreenRgbaV2(p.rgba,p.width,p.height,opts(f.fabric,f.technology,cap));checks.push({cap,ms:+(performance.now()-t).toFixed(2),mutated:digest!==sha(p.rgba),...assess(f,r,cap)});}
-  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample,dimensions:[p.width,p.height],checks,capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
+  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample,dimensions:[p.width,p.height],checks,tonalQualityProbe:tonalQualityProbe(sample,p,opts(f.fabric,f.technology,6)),capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
  }
  if(want('worker')){const caps=arg.has('--worker-caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),r=await runWorker({dataDir:tmp,uploadsDir:tmp,fontManifest:null,...g,geometryKey:sha(JSON.stringify(g.plan)),options:opts(f.fabric,f.technology,cap)});checks.push({cap,ms:+(performance.now()-t).toFixed(2),visible:r?.visible??null,...assess(f,r?.analysis??null,cap)});}
  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'synthetic',id:f.id,category:f.category,sample:'worker',checks,capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});}
@@ -100,7 +120,7 @@ async function real(f:Real,n:number){
  if(!want('source1024')){const i=list.findIndex(x=>x[0]==='source1024');if(i>=0)list.splice(i,1);}
  if(w*h<=1_048_576&&want('source-native')){const c=createCanvas(w,h),ctx=c.getContext('2d');ctx.drawImage(image,0,0);list.push(['source-native',{rgba:ctx.getImageData(0,0,w,h).data,width:w,height:h}]);}
  for(const [sample,p] of list){const caps=sample==='actual512'&&arg.has('--caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),digest=sha(p.rgba),r=analyzeScreenRgbaV2(p.rgba,p.width,p.height,opts(f.fabric,f.technology,cap));checks.push({cap,ms:+(performance.now()-t).toFixed(2),mutated:digest!==sha(p.rgba),...assessReal(f,r,cap)});}
-  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'real',id:f.id,sample,dimensions:[p.width,p.height],checks,capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
+  const signatures=checks.map(c=>JSON.stringify([c.count,c.confirmed,c.colors,c.inks.map(i=>[i.role,i.whiteArtwork??null]),c.unconfirmed]));log({cohort:'real',id:f.id,sample,dimensions:[p.width,p.height],checks,tonalQualityProbe:tonalQualityProbe(sample,p,opts(f.fabric,f.technology,6)),capInvariant:checks.length===3?new Set(signatures).size===1:null,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});
  }
  if(want('worker')){const caps=arg.has('--worker-caps')?[2,6,12]:[6],checks=[];for(const cap of caps){const t=performance.now(),r=await runWorker({dataDir:tmp,uploadsDir:tmp,fontManifest:null,...g,geometryKey:sha(JSON.stringify(g.plan)),options:opts(f.fabric,f.technology,cap)});checks.push({cap,ms:+(performance.now()-t).toFixed(2),visible:r?.visible??null,...assessReal(f,r?.analysis??null,cap)});}
  log({cohort:'real',id:f.id,sample:'worker',checks,sourceUnchanged:before===sha(fs.readFileSync(path.join(tmp,file)))});}
@@ -110,5 +130,5 @@ function metrics(rows:any[]){const result:Record<string,any>={};for(const cohort
 try{
  let i=0;if(!arg.has('--real-only'))for(const f of fixtures())if(!subset.length||subset.includes(f.id))await synthetic(f,i++);
  if(realFile){const jobs=JSON.parse(fs.readFileSync(realFile,'utf8')) as Real[];if(!Array.isArray(jobs)||jobs.length>100)throw Error('invalid private manifest');for(const j of jobs)if(!subset.length||subset.includes(j.id)){try{await real(j,i++);}catch(e){log({cohort:'real',id:j.id,skipped:true,reason:e instanceof Error?e.message:'failed'});}}}
- const m=metrics(rows.filter(r=>r.checks));fs.writeFileSync(out,JSON.stringify({engineManifestSha,engineManifest,fixtureSha256,corpusSha256:frozen.corpusSha256,metrics:m,rows},null,2),{flag:'wx'});console.log(JSON.stringify({engineManifestSha,metrics:m}));
+ const m=metrics(rows.filter(r=>r.checks));fs.writeFileSync(out,JSON.stringify({engineManifestSha,engineManifest,supplementalEngineManifest,fixtureSha256,corpusSha256:frozen.corpusSha256,metrics:m,rows},null,2),{flag:'wx'});console.log(JSON.stringify({engineManifestSha,metrics:m}));
 }finally{await worker?.terminate();fs.rmSync(tmp,{recursive:true,force:true});}

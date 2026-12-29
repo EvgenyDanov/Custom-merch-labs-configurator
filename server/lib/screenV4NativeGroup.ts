@@ -11,6 +11,7 @@ import {layerExtent} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {proposeV4AlphaFamily,type V4AlphaFamilyProposal} from '../../shared/screenV4AlphaFamily';
 import {proposeV4AlphaComposite,type V4AlphaCompositeProposal} from '../../shared/screenV4AlphaComposite';
+import {validateV4Spatial} from '../../shared/screenV4SpatialValidation';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {renderScreenProxy,screenGroupCrop,uploadPath} from './export';
 
@@ -88,6 +89,112 @@ function alphaDiff(a:Proxy,b:Proxy){
  }
  return {maxAlphaError,maxPremultipliedError,meanPremultipliedError:total/Math.max(1,n)};
 }
+/** Strict discrete-density witness. Original RGBA is used throughout: no
+ * resampling or opaque endpoint inference. Fit a quantization interval for
+ * each anchor independently, then require a single slope reconstructing every
+ * assigned code exactly, repeated compact texels, and local opacity diversity.
+ * This is a more restrictive alternative to the existing local regression,
+ * intended for discrete repeated density ladders with wider texel spacing. */
+export function inspectDiscreteNativeDensity(data:Uint8Array|Uint8ClampedArray,w:number,h:number,maxWork=30_000_000):V4AlphaFamilyProposal|undefined {
+ const n=w*h;if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||n<1||n>524288||w<1||h<1||w>2048||h>2048||data.length!==n*4||!Number.isSafeInteger(maxWork)||maxWork<24*n||maxWork>64_000_000)return;
+ const key=(p:number)=>((data[4*p]*256+data[4*p+1])*256+data[4*p+2])*256+data[4*p+3];
+ const rgb=(k:number):V2Rgb=>[Math.floor(k/65536),(k>>8)&255,k&255];
+ const codes=new Map<number,number>(),anchors=new Map<number,number>();
+ for(let p=0;p<n;p++)if(data[4*p+3]){
+  const k=key(p);codes.set(k,(codes.get(k)??0)+1);if(codes.size>512)return;
+  if(k%256===255){const c=Math.floor(k/256);if(!anchors.has(c)){if(anchors.size>=8)return;anchors.set(c,anchors.size);}}
+ }
+ if(!anchors.size||codes.size===anchors.size)return;
+ const palette=Array.from(anchors.keys(),rgb);
+ // The two admissible fixed encodings are straight integer RGB and the
+ // standard rounded premultiplied 8-bit compositor storage roundtrip.
+ // Fit one route across all source codes, never a per-pixel tolerance.
+ const fitCodes=(roundtrip:boolean)=>{
+  const fits=palette.map(()=>({lo:.25,hi:1.10,levels:new Set<number>(),mass:0}));
+  const decoded=new Map<number,{owner:number;darkness:number;isDensity:boolean;replayed:V2Rgb}>();
+  const store=(p:number,a:number)=>roundtrip?Math.round(Math.round(p*a/255)*255/a):p;
+  // Monotonic storage quantizer permits exact inversion to a finite
+  // integer interval. Build each alpha table once; never infer a channel
+  // by dividing raw RGB by alpha or widening its photometric error.
+  const inverse=new Map<number,Int16Array>();
+  const bounds=(a:number,q:number):[number,number]=>{
+   if(!roundtrip)return [q,q];
+   let b=inverse.get(a);if(!b){b=new Int16Array(512).fill(-1);for(let p=0;p<256;p++){const z=store(p,a);if(b[2*z]<0)b[2*z]=p;b[2*z+1]=p;}inverse.set(a,b);}
+   return [b[2*q],b[2*q+1]];
+  };
+  for(const [k,count] of codes){
+   const a=k%256,c=rgb(Math.floor(k/256)),direct=palette.flatMap((ink,j)=>ink.every((v,i)=>store(v,a)===c[i])?[j]:[]);
+   if(direct.length>1)return;
+   if(direct.length===1){const j=direct[0],ink=palette[j];decoded.set(k,{owner:j,darkness:0,isDensity:false,replayed:[store(ink[0],a),store(ink[1],a),store(ink[2],a)]});fits[j].mass+=count*a/255;continue;}
+   if(a<24||a>248)return;
+   const intervals=c.map(z=>bounds(a,z));if(intervals.some(([lo])=>lo<0))return;
+   const possible:{j:number;lo:number;hi:number}[]=[];
+   for(let j=0;j<palette.length;j++){
+    const ink=palette[j],u=1-a/255;if(Math.max(...ink)<55)continue;
+    let lo=.25,hi=1.10;
+    for(let i=0;i<3;i++){
+     const v=ink[i],[l,h]=intervals[i];if(!v){if(l!==0)lo=Infinity;continue;}
+     // Exact latent Math.round(v*(1-s*u)) lies in [l,h]. Lower
+     // slope bound is open; an inward epsilon excludes half ties.
+     lo=Math.max(lo,(v-h-.5)/(v*u)+1e-10);hi=Math.min(hi,(v-l+.5)/(v*u));
+    }
+    if(lo<=hi)possible.push({j,lo,hi});
+   }
+   if(possible.length!==1)return;
+   const {j,lo,hi}=possible[0],f=fits[j];f.lo=Math.max(f.lo,lo);f.hi=Math.min(f.hi,hi);if(f.lo>f.hi)return;
+   f.levels.add(a);f.mass+=count*a/255;decoded.set(k,{owner:j,darkness:0,isDensity:true,replayed:[0,0,0]});
+  }
+  if(!fits.some(f=>f.levels.size))return;
+  for(const f of fits)if(f.levels.size&&(f.levels.size<5||Math.max(...f.levels)-Math.min(...f.levels)<64))return;
+  // A single slope fitted from all quantized intervals must replay every
+  // original stored RGB code exactly along the selected encoding route.
+  for(const [k,v] of decoded)if(v.isDensity){
+   const a=k%256,c=rgb(Math.floor(k/256)),ink=palette[v.owner],f=fits[v.owner],s=(f.lo+f.hi)/2,t=1-s*(1-a/255);
+   v.replayed=[store(Math.round(t*ink[0]),a),store(Math.round(t*ink[1]),a),store(Math.round(t*ink[2]),a)];if(c.some((z,i)=>v.replayed[i]!==z))return;v.darkness=Math.max(1,Math.round(255*(1-t)));
+  }
+  return {fits,decoded};
+ };
+ const model=fitCodes(false)??fitCodes(true);if(!model)return;
+ const {fits,decoded}=model;
+ const assignments=new Int16Array(n).fill(-1),density=new Uint8Array(n),predicted=new Uint8ClampedArray(data),queue=new Int32Array(n),visited=new Uint8Array(n);
+ // Local grids are an independent coverage check, not fitting inputs.
+ // 48-pixel cells support repeated texels up to 32px. Adjacent cells must
+ // include pure ink and several distinct coverage levels.
+ const size=48,cols=Math.ceil(w/size),rows=Math.ceil(h/size),cells=cols*rows;
+ const local=new Uint16Array(cells*palette.length),parts=new Map<number,number>(),compactParts=new Map<number,number>();
+ let straightPixels=0,densityPixels=0;
+ const cell=(x:number,y:number,j:number)=>(Math.floor(y/size)*cols+Math.floor(x/size))*palette.length+j;
+ for(let p=0;p<n;p++){const a=data[4*p+3];if(!a)continue;const v=decoded.get(key(p))!;assignments[p]=v.owner;density[p]=v.darkness;predicted.set(v.replayed,4*p);
+  local[cell(p%w,Math.floor(p/w),v.owner)]|=(a===255?1:1<<(1+Math.min(11,Math.floor(a/22))));
+  if(v.isDensity)densityPixels++;else straightPixels++;
+ }
+ if(densityPixels<128)return;
+ // Require repeated connected equal-code components, neither broad fills
+ // nor long single-shade strokes. Every density component borders another
+ // alpha level of its own ink and has locally visible opaque support.
+ for(let p=0;p<n;p++)if(density[p]&&!visited[p]){
+  const k=key(p),j=assignments[p],alpha=data[4*p+3];let head=0,tail=1,x0=w,x1=-1,y0=h,y1=-1,attached=false;
+  queue[0]=p;visited[p]=1;
+  while(head<tail){const q=queue[head++],x=q%w,y=Math.floor(q/w);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+   const visit=(r:number)=>{if(assignments[r]===j&&data[4*r+3]!==alpha)attached=true;if(!visited[r]&&density[r]&&key(r)===k){visited[r]=1;queue[tail++]=r;}};
+   if(x)visit(q-1);if(x+1<w)visit(q+1);if(y)visit(q-w);if(y+1<h)visit(q+w);
+   if(tail>1024||x1-x0>=32||y1-y0>=32)return;
+  }
+  const cw=x1-x0+1,ch=y1-y0+1;
+  // The footprint may be clipped to a narrow strip at an ink boundary,
+  // but a long authored line inside the ink remains an independent feature.
+  if(!attached)return;
+  if(Math.max(cw,ch)>4*Math.min(cw,ch)&&tail>=5){let boundary=0;for(let i=0;i<tail;i++){const q=queue[i],x=q%w,y=Math.floor(q/w);if(!x||!y||x+1===w||y+1===h||assignments[q-1]!==j||assignments[q+1]!==j||assignments[q-w]!==j||assignments[q+w]!==j)boundary++;}if(boundary<.9*Math.max(cw,ch))return;}else if(cw>=2&&ch>=2){compactParts.set(k,(compactParts.get(k)??0)+1);}
+  const cx=Math.floor((x0+x1)/2/size),cy=Math.floor((y0+y1)/2/size);let bits=0;
+  for(let yy=Math.max(0,cy-1);yy<=Math.min(rows-1,cy+1);yy++)for(let xx=Math.max(0,cx-1);xx<=Math.min(cols-1,cx+1);xx++)bits|=local[(yy*cols+xx)*palette.length+j];
+  if(!(bits&1))return;let distinct=0;for(let b=1;b<13;b++)if(bits&(1<<b))distinct++;if(distinct<4)return;
+  parts.set(k,(parts.get(k)??0)+1);
+ }
+ for(const [k,v] of decoded)if(v.isDensity&&((parts.get(k)??0)<3||(compactParts.get(k)??0)<3))return;
+ const validation=validateV4Spatial(data,predicted,w,h);if(!validation.accepted)return;
+ const total=fits.reduce((s,f)=>s+f.mass,0);if(!total)return;
+ return {palette,predicted,assignments,density,coverage:fits.map(f=>100*f.mass/total),straightPixels,densityPixels,validation,physicalInkCountCertified:false};
+}
 /** Compare native proof and actual composed proxy. Every source pure endpoint's support must survive the actual transform,
  * including contour/seam clipping and finite plan bounds. */
 export async function inspectScreenV4NativeGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V4NativeGroupOptions={}):Promise<V4NativeGroupDiagnostic>{
@@ -148,7 +255,9 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   supportGeometry[i]=Number(ok);return ok;
  };
  const work=maxWork===undefined?{}:{maxWork};
- const family=proposeV4AlphaFamily(data,w,h,work),composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
+ const largeDiscrete=alphaOnly&&w*h>262144;
+ const discrete=largeDiscrete?inspectDiscreteNativeDensity(data,w,h,maxWork):undefined;
+ const family=largeDiscrete?{reason:discrete?'accepted' as const:'unexplained-visible' as const,proposal:discrete}:proposeV4AlphaFamily(data,w,h,work),composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
  out.nativeReasons={family:family.reason,composite:composite?.reason??'not-run'};
  const tryModels:({method:'alpha-family';proposal:V4AlphaFamilyProposal}|{method:'alpha-composite';proposal:V4AlphaCompositeProposal})[]=[];
  if(family.reason==='accepted'&&family.proposal)tryModels.push({method:'alpha-family',proposal:family.proposal});

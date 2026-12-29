@@ -222,6 +222,60 @@ function tonalAxisSupport(bins:readonly Bin[],neutral:boolean) {
   }
   return covered/total;
 }
+/** Two authored textured materials may have the same hue but very different
+ * chromatic strength at the same lightness. Hue family alone cannot decide
+ * whether a muted bone/gray-tinted area is the shadow of a vivid ink.
+ * Require both a genuine chroma gap (not a continuous tint ramp) AND
+ * separate opaque spatial interiors meeting across a hard chroma edge.
+ * This is a conservative source-material certificate, not a physical
+ * recipe for diffuse photographic tone layers or a minimum-area filter. */
+function tintedMaterialSplit(members:readonly Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean) {
+  const mass=weightOf(members);if(members.length<12||mass<total*.12)return;
+  const chroma=(b:Bin)=>Math.hypot(b.lab[1],b.lab[2]);
+  let best:{cut:number;low:Bin[];vivid:Bin[];bridge:number}|undefined;
+  for(let cut=20;cut<=40;cut+=4){
+    const low=members.filter(b=>chroma(b)<cut),vivid=members.filter(b=>chroma(b)>=cut);
+    const lo=weightOf(low),hi=weightOf(vivid);
+    if(lo<mass*.16||hi<mass*.16||lo<total*.025||hi<total*.025)continue;
+    const bridge=weightOf(members.filter(b=>Math.abs(chroma(b)-cut)<7))/mass;
+    if(bridge>.035||best&&bridge>=best.bridge)continue;
+    if(quantile(low,.50,chroma)>26||quantile(vivid,.50,chroma)<40||
+      quantile(vivid,.10,chroma)-quantile(low,.90,chroma)<18)continue;
+    // Same-hue shades separated only by luminance may be one dark-to-light
+    // ramp. The muted and vivid axes must both exist in corresponding
+    // perceptual lightness bands.
+    const hist=(bs:Bin[],m:number)=>{const a=new Float64Array(20);for(const b of bs)a[Math.min(19,Math.floor(b.lab[0]/5))]+=b.weight/m;return a;};
+    const a=hist(low,lo),b=hist(vivid,hi);
+    let common=0,bands=0;for(let i=0;i<20;i++){common+=Math.min(a[i],b[i]);if(a[i]>=.025&&b[i]>=.025)bands++;}
+    if(common<.12||bands<2)continue;
+    best={cut,low,vivid,bridge};
+  }
+  if(!best)return;
+  const labels=new Map<number,{kind:1|2;l:number;c:number}>();
+  for(const [kind,group] of [[1,best.low],[2,best.vivid]] as const)for(const b of group)
+    labels.set(b.id,{kind,l:b.lab[0],c:chroma(b)});
+  const idAt=(i:number)=>exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3);
+  const ownAt=(i:number)=>d[i+3]>=240?labels.get(idAt(i)):undefined;
+  const counts=[0,0,0],interiors=[0,0,0];let hardEdges=0,allEdges=0;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=(y*w+x)*4,v=ownAt(i);if(!v)continue;
+    counts[v.kind]++;
+    let same=0;
+    for(const j of [i-4,i+4,i-w*4,i+w*4]){const n=ownAt(j);if(n?.kind===v.kind)same++;}
+    if(same>=3)interiors[v.kind]++;
+    for(const j of [i+4,i+w*4]){
+      const n=ownAt(j);if(!n||n.kind===v.kind)continue;
+      allEdges++;
+      if(Math.abs(n.c-v.c)>=18&&Math.abs(n.l-v.l)<=19)hardEdges++;
+    }
+  }
+  const lowMass=weightOf(best.low),vividMass=weightOf(best.vivid);
+  if(counts[1]<lowMass*.75||counts[2]<vividMass*.75||
+    interiors[1]<counts[1]*.70||interiors[2]<counts[2]*.70||
+    hardEdges<Math.max(8,Math.sqrt(Math.min(counts[1],counts[2]))*.08)||
+    hardEdges<allEdges*.65||allEdges>(counts[1]+counts[2])*.16)return;
+  return best;
+}
 function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:number,h:number,exactMode:boolean,darkFabric:boolean):{clusters:Cluster[];remaining:Bin[];uncertain:boolean;lightHighlights:boolean}|undefined {
   if(bins.length<8||w<12||h<12)return;
   type Family={neutral:boolean;minor:boolean;members:Bin[];mass:number;linked:number;all:number;texture:number;intrinsic:boolean;axisSupport:number;legacyIntrinsic:boolean;coverageTone:Float64Array};
@@ -392,27 +446,42 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       // physical ink candidate than a middle/dark histogram mode that may
       // itself be a shadow. Pick an actual modal source bin within the
       // supported upper tone range, not a synthetic brightened RGB.
-      const upper=quantile(members,.50,b=>brightness(b.rgb));
-      const strength=quantile(members,.55,b=>Math.hypot(b.lab[1],b.lab[2]));
-      const pigment=members.filter(b=>brightness(b.rgb)>=upper&&Math.hypot(b.lab[1],b.lab[2])>=strength);
+      const material=f.minor?undefined:tintedMaterialSplit(members,total,d,w,h,exactMode);
+      const vivid=material?.vivid??members;
+      const upper=quantile(vivid,.50,b=>brightness(b.rgb));
+      const strength=quantile(vivid,.55,b=>Math.hypot(b.lab[1],b.lab[2]));
+      const pigment=vivid.filter(b=>brightness(b.rgb)>=upper&&Math.hypot(b.lab[1],b.lab[2])>=strength);
       const weightedAnchor=(list:Bin[])=>list.reduce((a,b)=>b.weight*(b.lab[1]**2+b.lab[2]**2)>a.weight*(a.lab[1]**2+a.lab[2]**2)?b:a);
-      const main=f.minor?weightedAnchor(members):pigment.length?weightedAnchor(pigment):weightedAnchor(members);
+      const main=f.minor?weightedAnchor(vivid):pigment.length?weightedAnchor(pigment):weightedAnchor(vivid);
       const bright=brightness(main.rgb);
       // A substantial darker tail within this hue warrants a distinct shadow
       // ink instead of pretending that dozens of lightness values are inks.
       // Modest brightness variation can be a single spot ink halftone.
-      const cut=bright-Math.max(25,bright*.18),shadow=members.filter(b=>brightness(b.rgb)<=cut);
+      const cut=bright-Math.max(25,bright*.18),shadow=vivid.filter(b=>brightness(b.rgb)<=cut);
       let anchors:Bin[]=[main],roles:NonNullable<ScreenInk['tonalRole']>[]=['main'];
       if(!f.minor&&f.intrinsic&&shadow.length>=3&&weightOf(shadow)>=f.mass*.08){
         const target=quantile(shadow,.5,b=>brightness(b.rgb));
         const chosen=strongest(shadow.filter(b=>Math.abs(brightness(b.rgb)-target)<=12));
         if(screenDeltaE2000(main.lab,chosen.lab)>=8){anchors.push(chosen);roles.push('shadow');}
       }
+      const shadowIndex=anchors.length===2?1:0;
+      const lowIndex=material?anchors.length:-1;
+      if(material){
+        // Pick an observed low-chroma midtone, not a desaturated version
+        // of the yellow anchor. The light material is independent of the
+        // vivid ink's luminance shadow partition.
+        const mid=quantile(material.low,.55,b=>b.lab[0]);
+        anchors.push(strongest(material.low.filter(b=>Math.abs(b.lab[0]-mid)<=6)));
+        roles.push('main');
+      }
       // An independently stable flat swatch not matching either tonal ink
       // still needs its own form, even when it shares the hue family.
       members=members.filter(b=>!stableIds.has(b.id)||anchors.some(a=>screenDeltaE2000(a.lab,b.lab)<=3));
       const partitions=anchors.map(()=>[] as Bin[]);
-      for(const b of members)partitions[anchors.length===2&&brightness(b.rgb)<=cut?1:0].push(b);
+      for(const b of members){
+        const index=material&&Math.hypot(b.lab[1],b.lab[2])<material.cut?lowIndex:brightness(b.rgb)<=cut?shadowIndex:0;
+        partitions[index].push(b);
+      }
       for(const [i,anchor] of anchors.entries())if(partitions[i].length)out.push(makeTonal(anchor,partitions[i],roles[i]));
     }
     for(const b of members)modeled.add(b.id);

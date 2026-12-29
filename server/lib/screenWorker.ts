@@ -86,16 +86,20 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   return result;
 }
 
-// Small original PNG may lose its local opacity ladder in the smooth proxy.
+// Original PNG may lose its local opacity ladder in the smooth proxy.
 // Actual source and geometry must be independently replayed before changing
 // the estimate. Composite/straight/color quantization are NOT activated.
 async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],start:number):Promise<ScreenAnalysis>{
  if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
-   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||performance.now()-start>2200)return prior;
+   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1)return prior;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
- if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!l.srcWidthPx||!l.srcHeightPx||
-   l.srcWidthPx*l.srcHeightPx>262144||job.project.layers.filter(x=>x.visible).length!==1)return prior;
- const q=await inspectScreenV4NativeGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxDiagnosticColors:8,maxNativeWork:15_000_000,maxPixels:262144,alphaFamilyOnly:true});
+ if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!l.srcWidthPx||!l.srcHeightPx||job.project.layers.filter(x=>x.visible).length!==1)return prior;
+ const pixels=l.srcWidthPx*l.srcHeightPx,smallLimit=262144,largeLimit=524288,large=pixels>smallLimit;
+ // Larger inputs use ONLY the bounded discrete ladder witness, never the
+ // general local/composite search. Skip already small confirmed palettes;
+ // the cost guard is independent of the configured press limit.
+ if(!Number.isSafeInteger(pixels)||pixels<1||pixels>largeLimit||large&&prior.inks.length<5&&!prior.formCountsUnconfirmed||!large&&performance.now()-start>2200)return prior;
+ const q=await inspectScreenV4NativeGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxDiagnosticColors:8,maxNativeWork:15_000_000,maxPixels:large?largeLimit:smallLimit,alphaFamilyOnly:true});
  const h=q.hypotheses.find(x=>x.method==='alpha-family');
  if(q.reason!=='accepted'||q.sourceHash!==source.hash||!h||h.inkWitnesses.some(x=>!x.nativePurePixels||!x.proxyPurePixels||!x.proxyContributionPixels))return prior;
  const total=h.inkWitnesses.reduce((s,x)=>s+x.proxyContributionMass,0);if(!Number.isFinite(total)||total<=0)return prior;
@@ -115,6 +119,17 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
+  // Try the deterministic, bounded LARGE source ladder before potentially
+  // expensive generic resampling. Do not select different confirmed palettes
+  // merely because an otherwise identical worker started under load. The
+  // outer quote deadline still applies; a timed-out job returns no result.
+  // Only a single visible PNG can take this route (nativeAlphaProof checks
+  // technology, photo/continuous veto, source identity, actual placement).
+  const nativeLayer=job.plan.layerIndices.length===1?job.project.layers[job.plan.layerIndices[0]]:undefined;
+  const nativePixels=(nativeLayer?.srcWidthPx??0)*(nativeLayer?.srcHeightPx??0);
+  const largeNativeAttempt=visible&&nativeLayer?.visible&&nativeLayer.type==='image'&&nativeLayer.file?.endsWith('.png')&&
+    nativePixels>262144&&nativePixels<=524288&&job.project.layers.filter(x=>x.visible).length===1;
+  if(largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);
   // A small original scaled UP can show several interpolated RGB bands on
   // the smooth proxy. If the two analyses corroborate the exact source
   // swatches at native-or-higher resolution, use the unfiltered result.
@@ -188,7 +203,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
         reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
-  if(visible){analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);}
+  if(visible){analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);if(!largeNativeAttempt)analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);}
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};

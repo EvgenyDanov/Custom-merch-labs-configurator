@@ -35,3 +35,10 @@ function q(a:number[],p:number){const z=a.slice().sort((x,y)=>x-y);return z.leng
 for(const s of Object.values(aggregates)){s.p50Before=q(s.msBefore,.50);s.p50After=q(s.msAfter,.50);s.p95Before=q(s.msBefore,.95);s.p95After=q(s.msAfter,.95);delete s.msBefore;delete s.msAfter;}
 const report={corpusSha256:base.corpusSha256,baselineEngine:base.engineManifestSha,candidateEngine:cand.engineManifestSha,rowsMissingInCandidate:[...b.keys()].filter(k=>!a.has(k)),rowsMissingInBaseline:[...a.keys()].filter(k=>!b.has(k)),aggregates,diff};
 fs.writeFileSync(arg.get('--out')!,JSON.stringify(report,null,2),{flag:'wx'});console.log(JSON.stringify({aggregates,rowsMissingInCandidate:report.rowsMissingInCandidate.length,rowsMissingInBaseline:report.rowsMissingInBaseline.length}));
+if(arg.has('--strict')){
+ const failed=report.rowsMissingInCandidate.length>0||report.rowsMissingInBaseline.length>0||
+  Object.values(aggregates).some(s=>s.correctLost||s.unsafeAutoIntroduced||s.unsafeConfirmedIntroduced||s.sourceChanged||
+   s.workerNullAfter>s.workerNullBefore||s.capInvariantAfter<s.capInvariantBefore)||
+  diff.some(d=>d.before.safeReview&&!d.after.safeReview||d.before.empty&&!d.after.empty);
+ if(failed){console.error('Regression gate failed: see complete paired report');process.exitCode=1;}
+}
