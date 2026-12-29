@@ -9,7 +9,7 @@ import {renderScreenProxy,screenGroupCrop,screenGroupIsUnclippedForProof,uploadP
 import {layerExtent} from '../../shared/prints';
 import type {TypographyFontId} from '../../shared/textTypography';
 import {literalTextLayerReason,literalTextFontRegistrar} from './screenV5TextGroup';
-import {inspectV5VectorDocument,type V5AuthoredPaint,type V5VectorDocument} from './screenV5VectorDocument';
+import {inspectV5DisjointRectInventory,inspectV5VectorDocument,type V5AuthoredPaint,type V5VectorDocument} from './screenV5VectorDocument';
 const FILE=/^[a-f0-9-]{36}\.svg$/,MAX_BYTES=2*1024*1024,MAX_PIXELS=2_097_152;
 const digest=(v:Uint8Array)=>createHash('sha256').update(v).digest('hex');
 interface Source {filePath:string;bytes:Buffer;hash:string}
@@ -317,5 +317,63 @@ export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:
   const done=mixed.finish();
   if(!done||!replayOk(done.error,palette.size)||readSource(uploadsDir,l.file!).hash!==source.hash)return;
   return {sourceHash:source.hash,sourceLayerIndex,paints:done.witnesses};
+ }catch{return;}
+}
+
+/** Experimental bounded geometry-backed exact label-mask replay. Actual
+ * group proxy is provided by caller; every expected pixel is derived from
+ * independently proven source geometry. No additional image decoding,
+ * native-size masks, candidate image renders, or tolerance. */
+export async function inspectScreenV5DisjointRectGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,actual:Plane,decoded:ReadonlyMap<string,{width:number;height:number}>,expectedHash:string,confirmedSourceKeys?:readonly string[],side=512):Promise<{sourceHash:string;paints:{sourceHex:string;state:'visible';composed:Visibility}[];replay:ReplayError}|undefined>{
+ try{
+  if(plan.layerIndices.length!==1||plan.layerIds.length!==1||project.layers.filter(l=>l.visible).length!==1||plan.size!==project.size||
+   !Number.isInteger(side)||side<64||side>1024||!Number.isSafeInteger(actual.width)||!Number.isSafeInteger(actual.height)||
+   actual.width<1||actual.height<1||actual.width>side||actual.height>side||
+   !(actual.rgba instanceof Uint8ClampedArray)||actual.rgba.length!==4*actual.width*actual.height)return;
+  const l=project.layers[plan.layerIndices[0]];
+  if(!l?.visible||l.id!==plan.layerIds[0]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.file||!FILE.test(l.file)||
+   product.id!==project.productId||product.version!==project.productVersion||!l.srcWidthPx||!l.srcHeightPx||
+   l.srcWidthPx*l.srcHeightPx<=262144)return;
+  if(![l.cx,l.cy,l.rotation,l.width,l.height,plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||l.width<=0||l.height<=0||
+   l.rotation!==0||!screenGroupIsUnclippedForProof(product,project,plan,side))return;
+  const b=layerExtent(l);
+  if(plan.x0!==b.x0||plan.y0!==b.y0||plan.x1!==b.x1||plan.y1!==b.y1||actual.width*l.height!==actual.height*l.width)return;
+  const source=readSource(uploadsDir,l.file);
+  if(source.hash!==expectedHash||source.bytes.length>32768)return;
+  const proof=inspectV5DisjointRectInventory(source.bytes,Math.min(side,512));
+  if(!proof)return;
+  // Existing vector parser still validates lexical grammar and strict static paint.
+  const doc=inspectV5VectorDocument(source.bytes);
+  const meta=decoded.get(source.filePath);
+  if(!meta||meta.width!==l.srcWidthPx||meta.height!==l.srcHeightPx||proof.width!==meta.width||proof.height!==meta.height||
+   doc.paints.length!==proof.paints.length||doc.paints.some(p=>!proof.paints.includes(p.sourceHex)))return;
+  if(confirmedSourceKeys&&confirmedSourceKeys.length===proof.paints.length&&proof.paints.every(p=>confirmedSourceKeys.includes(p)))return;
+  // Every canonical rectangle is mapped to exact integer proxy bounds.
+  // This is a complete label-mask replay, not palette clustering: expected
+  // alpha and RGB of EVERY pixel are fixed by the independent source geometry.
+  // Only fully opaque expected interiors, and fully transparent exterior,
+  // may pass. No antialias/filter/color discrepancy tolerated.
+  const labels=new Uint8Array(actual.width*actual.height),counts=new Uint32Array(proof.paints.length);
+  for(const rect of proof.rects){
+   const [x,y,w,h]:[number,number,number,number]=[rect.x*actual.width/proof.canonicalWidth,rect.y*actual.height/proof.canonicalHeight,rect.w*actual.width/proof.canonicalWidth,rect.h*actual.height/proof.canonicalHeight];
+   if(![x,y,w,h].every(Number.isSafeInteger)||x<0||y<0||x+w>actual.width||y+h>actual.height||w<4||h<4)return;
+   const label=proof.paints.indexOf(rect.hex)+1;
+   if(label<1)return;
+   for(let j:number=y;j<y+h;j++)for(let i:number=x;i<x+w;i++){
+    const off=j*actual.width+i;if(labels[off]!==0)return;labels[off]=label;
+   }
+  }
+  const rgbs=proof.paints.map(sourceRgb);
+  for(let i=0;i<labels.length;i++){
+   const label=labels[i],o=i*4,a=actual.rgba[o+3];
+   if(label===0){if(a!==0)return;continue;}
+   const rgb=rgbs[label-1];
+   if(a!==255||actual.rgba[o]!==rgb[0]||actual.rgba[o+1]!==rgb[1]||actual.rgba[o+2]!==rgb[2])return;
+   counts[label-1]++;
+  }
+  if(counts.some(n=>n<16)||readSource(uploadsDir,l.file).hash!==source.hash)return;
+  const paints=proof.paints.map((sourceHex,i)=>({sourceHex,state:'visible' as const,composed:{positivePixels:counts[i],purePairedPixels:counts[i],contributionMass:counts[i],maxContribution:255}}));
+  const replay={maxAlphaError:0,maxPremultipliedError:0,meanPremultipliedError:0};
+  return {sourceHash:source.hash,paints,replay};
  }catch{return;}
 }

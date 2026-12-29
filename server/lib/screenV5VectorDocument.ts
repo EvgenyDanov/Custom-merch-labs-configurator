@@ -153,3 +153,39 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
  if(r&&first.directRoot&&first.fill){const cover=Math.max(0,Math.min(vb[0]+vb[2],r.x+r.w)-Math.max(vb[0],r.x))*Math.max(0,Math.min(vb[1]+vb[3],r.y+r.h)-Math.max(vb[1],r.y))/(vb[2]*vb[3]);const m=map.get(first.fill)!;m.firstRectangleHypothesis=cover>=.95&&m.fillCommands===1&&m.strokeCommands===0&&(ra.preserveAspectRatio==='none'||Math.abs(vb[2]/vb[3]/(viewportWidth/viewportHeight)-1)<.01);}
  return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,...(fractionalPaintOpacity?{fractionalPaintOpacity:true as const}:{}),recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>();for(const p of paints){const fill=p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert([fill,stroke].every(c=>c==='none'||/^#[0-9a-f]{6}$/.test(c)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides);}};
 }
+
+/** Restricted opaque rect theorem: explicit integer geometry, exact uniform
+ * viewport map, no overlap (including AA neighbor support), no hidden/implicit
+ * paint, and a full native interior for every authored rectangle. Canonical
+ * dimensions divide the original exactly; all edges land on integer pixels
+ * at BOTH sizes. No source pixels or color clusters are used to infer roles. */
+export function inspectV5DisjointRectInventory(raw:Uint8Array,maxSide=512):{width:number;height:number;canonicalWidth:number;canonicalHeight:number;paints:string[];rects:readonly {x:number;y:number;w:number;h:number;hex:string}[]}|undefined {
+ if(raw.length>32768)return;
+ const root=xml(raw),a=root.attrs;
+ const int=(v:string|undefined)=>v!==undefined&&/^-?(?:0|[1-9][0-9]{0,5})$/.test(v)?Number(v):NaN;
+ const w=int(a.width),h=int(a.height),v=(a.viewBox||'').trim().split(/[ ,]+/).map(int);
+ if(Object.keys(a).length!==4||!['xmlns','width','height','viewBox'].every(k=>OWN(a,k))||
+  ![w,h,...v].every(Number.isSafeInteger)||w<1||h<1||w>2048||h>2048||w*h>2097152||
+  v.length!==4||v[2]<=0||v[3]<=0||w*v[3]!==h*v[2]||!Number.isInteger(maxSide)||maxSide<64||maxSide>1024||
+  root.children.length<1||root.children.length>24)return;
+ let d=1;while(d<=Math.max(w,h)&&!(w%d===0&&h%d===0&&Math.max(w,h)/d<=maxSide))d++;
+ if(d>Math.max(w,h)||Math.min(w,h)/d<64)return;
+ const cw=w/d,ch=h/d;
+ const rects:{x:number;y:number;w:number;h:number;hex:string}[]=[];
+ for(const node of root.children){
+  const r=node.attrs;
+  if(node.name!=='rect'||node.children.length||node.text||Object.keys(r).length!==5||
+   !['x','y','width','height','fill'].every(k=>OWN(r,k))||!/^#[0-9a-fA-F]{6}$/.test(r.fill))return;
+  const x=int(r.x),y=int(r.y),rw=int(r.width),rh=int(r.height);
+  if(![x,y,rw,rh].every(Number.isSafeInteger)||rw<=0||rh<=0||x<v[0]||y<v[1]||x+rw>v[0]+v[2]||y+rh>v[1]+v[3])return;
+  const [X,Y,W,H]=[(x-v[0])*cw/v[2],(y-v[1])*ch/v[3],rw*cw/v[2],rh*ch/v[3]];
+  if(![X,Y,W,H].every(Number.isSafeInteger)||X<0||Y<0||X+W>cw||Y+H>ch||W<4||H<4)return;
+  // Positive two-pixel canonical gap on at least one axis implies disjoint
+  // native interiors with a strictly wider separation (d >= 1).
+  if(rects.some(b=>!(X+W+2<=b.x||b.x+b.w+2<=X||Y+H+2<=b.y||b.y+b.h+2<=Y)))return;
+  rects.push({x:X,y:Y,w:W,h:H,hex:r.fill.toLowerCase()});
+ }
+ const paints=[...new Set(rects.map(r=>r.hex))];
+ if(paints.length>8)return;
+ return {width:w,height:h,canonicalWidth:cw,canonicalHeight:ch,paints,rects};
+}

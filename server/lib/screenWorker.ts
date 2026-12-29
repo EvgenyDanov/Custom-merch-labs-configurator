@@ -11,7 +11,7 @@ import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from 
 import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
 import {finalizeVerifiedV2SourcePalette} from '../../shared/screenAnalysisV2';
 import {inspectScreenV5TextGroup} from './screenV5TextGroup';
-import {inspectScreenV5VectorGroup,inspectScreenV5VectorComposition,inspectScreenV5MixedAuthoredGroup} from './screenV5Vector';
+import {inspectScreenV5DisjointRectGroup,inspectScreenV5VectorGroup,inspectScreenV5VectorComposition,inspectScreenV5MixedAuthoredGroup} from './screenV5Vector';
 import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
 import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
 import type {V2Rgb} from '../../shared/screenV2Regions';
@@ -78,7 +78,7 @@ function literalPalette(paints:readonly PaintWitness[]){
 // pricing engine. Structural work limits, replay and the outer whole-job
 // deadline apply; wall-clock progress must never select a cheaper palette.
 // Any unsupported/costly/incomplete source falls back.
-async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],fontCatalog:FontCatalog):Promise<ScreenAnalysis>{
+async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],fontCatalog:FontCatalog,proxy:Awaited<ReturnType<typeof renderScreenProxy>>,decoded:ReadonlyMap<string,ScreenDecodedSourceInfo>):Promise<ScreenAnalysis>{
   if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
     prior.reviewCodes?.some(code=>code==='photo'||code==='invalid'))return prior;
   const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
@@ -94,10 +94,15 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
     // Native source identity and dimensions are known by the actual quote
     // path. Do not spend a worker deadline on an unbounded SVG proof.
     if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.svg')||!source||
-      !l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx*l.srcHeightPx>262144)return prior;
+      !l.srcWidthPx||!l.srcHeightPx)return prior;
+    if(l.srcWidthPx*l.srcHeightPx>262144){
+      const a=await inspectScreenV5DisjointRectGroup(job.product,job.project,job.plan,job.uploadsDir,proxy,decoded,source.hash,confirmed(prior)?sourceKeys(prior).split(','):undefined);
+      if(a&&a.sourceHash===source.hash)palette=literalPalette(a.paints);
+    }else{
     const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true});
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay){palette=literalPalette(a.paints);fractionalVector=a.fractionalPaintOpacity===true;}
+    }
   }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
     const a=await inspectScreenV5VectorComposition(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,...(confirmed(prior)?{confirmedSourceKeys:sourceKeys(prior).split(',')}: {})});
@@ -281,7 +286,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
         reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
-  if(visible&&!nativeVerified)analysis=await authoredProof(job,analysis,sources,fontCatalog).catch(()=>analysis);
+  if(visible&&!nativeVerified)analysis=await authoredProof(job,analysis,sources,fontCatalog,proxy,primaryDecoded).catch(()=>analysis);
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};
