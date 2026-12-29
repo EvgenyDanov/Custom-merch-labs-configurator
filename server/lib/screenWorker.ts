@@ -124,14 +124,23 @@ async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Re
  if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||job.project.layers.filter(x=>x.visible).length!==1)return;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
- const limit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
- if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit)return;
- const q=await inspectScreenV5StraightGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxColors:8,maxPixels:limit});
+ const smallLimit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
+ const large=pixels>smallLimit,limit=large?2097152:smallLimit;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit||large&&!l.file.endsWith('.png'))return;
+ // Larger source is a deliberately narrower PRICE-abstention rescue:
+ // never revise an already confirmed count, never add or merge colors,
+ // and never use this to override photo/material/ink-book conflicts.
+ // The complete exact source palette must have been detected already,
+ // and the independent source+actual composition replay must agree.
+ if(large&&(prior.status!=='manual'||!prior.formCountsUnconfirmed||!prior.reviewCodes?.length||!prior.reviewCodes.every(c=>c==='complex'||c==='form-limit')))return;
+ const keys=large?sourceKeys(prior).split(','):undefined;
+ if(keys&&(!keys.length||keys.length>4||keys.some(k=>!/^#[0-9a-f]{6}$/.test(k))))return;
+ const q=await inspectScreenV5StraightGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxColors:large?4:8,maxPixels:limit,...(keys?{binaryAlphaOnly:true,coherentSourceKeys:keys}: {})});
  if(q.reason!=='accepted'||q.sourceHash!==source.hash||!q.witnesses.length||q.witnesses.some(w=>!w.nativeIndependent||!w.nativeOpaquePixels||!w.proxyPositivePixels||!w.proxyOpaquePositivePixels||!Number.isFinite(w.proxyMass)||w.proxyMass<=0))return;
  const total=q.witnesses.reduce((sum,w)=>sum+w.proxyMass,0);
  if(!Number.isFinite(total)||total<=0)return;
  const result=finalizeVerifiedV2SourcePalette(q.witnesses.map(w=>({rgb:w.rgb,coverage:100*w.proxyMass/total})),job.options,'native-literal');
- if(!result)return;
+ if(!result||large&&(sourceKeys(prior)!==sourceKeys(result)||prior.inks.length!==result.inks.length))return;
  if(confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
  return result;
 }

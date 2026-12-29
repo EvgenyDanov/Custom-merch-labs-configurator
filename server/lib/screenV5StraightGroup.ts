@@ -10,7 +10,7 @@ import {deflateSync} from 'node:zlib';
 import {createCanvas,loadImage,type Image} from '@napi-rs/canvas';
 import type {DtfGroupPlan,Layer,Product,Project,Pt} from '../../shared/types';
 import type {V2Rgb} from '../../shared/screenV2Regions';
-import {layerExtent} from '../../shared/prints';
+import {layerExtent,sizeScale} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {webpPrintDimensions} from './printUpload';
@@ -93,7 +93,7 @@ export interface V5StraightGroupDiagnostic {
  sourceHash?:string;nativeDimensions?:[number,number];proxyDimensions?:[number,number];
  palette:V2Rgb[];witnesses:Witness[];renderPasses:number;elapsedMs:number;maxAlphaError?:number;maxPremultipliedError?:number;meanPremultipliedError?:number;
 }
-export async function inspectScreenV5StraightGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:{maxSide?:number;maxColors?:number;maxPixels?:number}={}):Promise<V5StraightGroupDiagnostic>{
+export async function inspectScreenV5StraightGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:{maxSide?:number;maxColors?:number;maxPixels?:number;binaryAlphaOnly?:boolean;coherentSourceKeys?:readonly string[]}={}):Promise<V5StraightGroupDiagnostic>{
  const start=performance.now(),out:V5StraightGroupDiagnostic={diagnosticOnly:true,canPrice:false,physicalInkCountCertified:false,reason:'invalid-options',palette:[],witnesses:[],renderPasses:0,elapsedMs:0};
  const finish=(reason:V5StraightGroupDiagnostic['reason'])=>{out.reason=reason;out.elapsedMs=performance.now()-start;return out;};
  if(!options||typeof options!=='object')return out;
@@ -128,9 +128,43 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  if((l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h))return finish('dimension-mismatch');
  const lookup=new Map<number,number>(),stats:Witness[]=[];
  for(let i=0;i<data.length;i+=4){
-  const a=data[i+3];if(!a)continue;const k=key(data,i);let j=lookup.get(k);
+  const a=data[i+3];if(!a)continue;if(options.binaryAlphaOnly&&a!==255)return finish('partial-only-color');const k=key(data,i);let j=lookup.get(k);
   if(j===undefined){if(stats.length>=maxColors)return finish('palette-limit');j=stats.length;lookup.set(k,j);stats.push({rgb:rgb(k),nativePixels:0,nativeOpaquePixels:0,nativeIndependent:false,nativeMass:0,proxyPositivePixels:0,proxyOpaquePositivePixels:0,proxyMass:0});}
   const p=stats[j];p.nativePixels++;p.nativeMass+=a/255;if(a===255)p.nativeOpaquePixels++;
+ }
+ // Optional strict large-source rescue: literal colors must be EXACTLY
+ // the already detected unresolved palette. It is not a new inference
+ // or merging route. Require every source paint to have predominantly
+ // solid native geometry and at least one resolvable fully opaque square
+ // spanning 2 mm in both print axes, not a few chance halftone-dot pixels.
+ // The 2 mm square is a conservative positive scope restriction, not a
+ // rule for deciding that small true accents are absent.
+ if(options.coherentSourceKeys){
+  const wanted=[...options.coherentSourceKeys].sort().join(','),found=stats.map(p=>'#'+p.rgb.map(v=>v.toString(16).padStart(2,'0')).join('')).sort().join(',');
+  if(wanted!==found)return finish('palette-limit');
+  if(!options.binaryAlphaOnly)return finish('invalid-options');
+  const scale=sizeScale(product,project.size);
+  const side=Math.max(3,Math.ceil(2*Math.max(w/(l.width*scale),h/(l.height*scale))));
+  if(!Number.isSafeInteger(side)||side>Math.min(w,h))return finish('no-independent-geometry');
+  const row=new Uint16Array(w+1),core=new Uint32Array(stats.length),square=new Uint16Array(stats.length);
+  const sameRgb=(i:number,color:number)=>data[4*i+3]===255&&key(data,4*i)===color;
+  for(let y=0;y<h;y++){
+   let previousDiagonal=0;
+   for(let x=0;x<w;x++){
+    const i=y*w+x,oldUp=row[x+1],a=data[4*i+3];
+    if(a!==255){row[x+1]=0;previousDiagonal=oldUp;continue;}
+    const color=key(data,4*i),j=lookup.get(color)!;
+    row[x+1]=1;
+    if(x>0&&y>0&&sameRgb(i-1,color)&&sameRgb(i-w,color)&&sameRgb(i-w-1,color))row[x+1]=1+Math.min(row[x],oldUp,previousDiagonal);
+    previousDiagonal=oldUp;
+    square[j]=Math.max(square[j],row[x+1]);
+    // A native 3x3 homogeneous core is the smallest positive solid
+    // witness. Require it for a majority of each independent paint,
+    // alongside the physical-size square. No threshold on hue/deltaE.
+    if(x>0&&x+1<w&&y>0&&y+1<h&&sameRgb(i-1,color)&&sameRgb(i+1,color)&&sameRgb(i-w,color)&&sameRgb(i+w,color)&&sameRgb(i-w-1,color)&&sameRgb(i-w+1,color)&&sameRgb(i+w-1,color)&&sameRgb(i+w+1,color))core[j]++;
+   }
+  }
+  if(stats.some((p,j)=>square[j]<side||core[j]*2<p.nativeOpaquePixels))return finish('no-independent-geometry');
  }
  // No partial-only color may be guessed as an independent ink; route to the
  // alpha-family/other algorithm instead. Every retained RGB has a real opaque sample.
