@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {createCanvas} from '@napi-rs/canvas';
 import {Worker} from 'node:worker_threads';
 import {inspectScreenV4NativeGroup,inspectDiscreteNativeDensity} from '../lib/screenV4NativeGroup';
+import {proposeV4AlphaFamily} from '../../shared/screenV4AlphaFamily';
 import {renderScreenProxy} from '../lib/export';
 import {screenSourceInks} from '../../shared/screenAnalysis';
 import type {ScreenJob,ScreenJobResult} from '../lib/screenQuote';
@@ -98,4 +99,30 @@ test('large quantized PNG through the production worker recovers independent ink
   assert.equal(!!r.analysis.reviewCodes?.includes('form-limit'),maxForms<4);
  }
  assert.deepEqual(fs.readFileSync(path.join(f.dir,file)),f.bytes);
+});
+
+// Regression for the small-source fallback, after the independent frozen
+// worker cohort. The geometry is rotated, and the same exact native witness
+// must pass the unchanged group compositor/pure visibility verification.
+test('small discrete density fallback replays actual rotated composition and refuses a coherent partial fill',async t=>{
+ const w=425,h=238,rgb=[220,146,34] as V2Rgb,tile=11,s=.93,variant=6;
+ const a=new Uint8ClampedArray(w*h*4),levels=[63,91,124,159,193,226];
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  if(((x-w*.5)/(w*.47))**8+((y-h*.5)/(h*.45))**8>=1)continue;
+  const tx=Math.floor((x+2)/tile),ty=Math.floor((y+1)/tile),mod=(tx*13+ty*17+2*variant)%11;
+  const alpha=[2,5,8,10].includes(mod)?levels[(tx*11+ty*7+variant)%6]:255,t=1-s*(1-alpha/255);
+  a.set([...rgb.map(v=>Math.round(t*v)),alpha],4*(y*w+x));
+ }
+ assert.equal(proposeV4AlphaFamily(a,w,h,{maxWork:15_000_000}).reason,'unexplained-visible','exercise fallback rather than the ordinary local proof');
+ const original=Buffer.from(a),f=fixture(t,w,h,a,{rotation:17,width:65,height:65*h/w});
+ const q=await inspectScreenV4NativeGroup(f.product,f.project,f.plan,f.dir,{alphaFamilyOnly:true,maxNativeWork:15_000_000,maxPixels:262144});
+ assert.equal(q.reason,'accepted',JSON.stringify(q));assert.deepEqual(q.hypotheses[0].palette,[rgb]);
+ assert.ok(q.hypotheses[0].inkWitnesses.every(v=>v.nativePurePixels>0&&v.proxyPurePixels>0&&v.proxyContributionMass>0));assert.equal(q.sourceHash,createHash('sha256').update(f.bytes).digest('hex'));
+ assert.equal(q.canPrice,false);assert.equal(q.hypotheses[0].physicalInkCountCertified,false);
+ assert.deepEqual(Buffer.from(a),original);assert.deepEqual(fs.readFileSync(path.join(f.dir,file)),f.bytes);
+ const blockedBudget=await inspectScreenV4NativeGroup(f.product,f.project,f.plan,f.dir,{alphaFamilyOnly:true,maxNativeWork:1,maxPixels:262144});assert.notEqual(blockedBudget.reason,'accepted');
+ const bad=new Uint8ClampedArray(a),alpha=124,tone=1-s*(1-alpha/255),shade=[...rgb.map(v=>Math.round(v*tone)),alpha];
+ for(let y=75;y<132;y++)for(let x=92;x<137;x++)bad.set(shade,4*(y*w+x));
+ const badFixture=fixture(t,w,h,bad,{rotation:17,width:65,height:65*h/w});
+ const reject=await inspectScreenV4NativeGroup(badFixture.product,badFixture.project,badFixture.plan,badFixture.dir,{alphaFamilyOnly:true,maxNativeWork:15_000_000,maxPixels:262144});assert.notEqual(reject.reason,'accepted',JSON.stringify(reject));
 });

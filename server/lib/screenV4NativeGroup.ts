@@ -256,8 +256,16 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  };
  const work=maxWork===undefined?{}:{maxWork};
  const largeDiscrete=alphaOnly&&w*h>262144;
- const discrete=largeDiscrete?inspectDiscreteNativeDensity(data,w,h,maxWork):undefined;
- const family=largeDiscrete?{reason:discrete?'accepted' as const:'unexplained-visible' as const,proposal:discrete}:proposeV4AlphaFamily(data,w,h,work),composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
+ const localFamily=largeDiscrete?undefined:proposeV4AlphaFamily(data,w,h,work);
+ // Reuse only the existing exact discrete native witness when the small
+ // local-regression family could not explain visible RGB. Do not override
+ // its explicit ambiguity, independent-structure, or budget failures.
+ // Share the original native-work budget and keep composition replay,
+ // source hash, visibility and all finalizer constraints unchanged.
+ const remaining=(maxWork??30_000_000)-(localFamily?.work??0);
+ const smallDiscrete=alphaOnly&&!largeDiscrete&&localFamily?.reason==='unexplained-visible'&&remaining>=24*w*h;
+ const discrete=largeDiscrete?inspectDiscreteNativeDensity(data,w,h,maxWork):smallDiscrete?inspectDiscreteNativeDensity(data,w,h,remaining):undefined;
+ const family=largeDiscrete?{reason:discrete?'accepted' as const:'unexplained-visible' as const,proposal:discrete}:discrete?{reason:'accepted' as const,proposal:discrete}:localFamily!,composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
  out.nativeReasons={family:family.reason,composite:composite?.reason??'not-run'};
  const tryModels:({method:'alpha-family';proposal:V4AlphaFamilyProposal}|{method:'alpha-composite';proposal:V4AlphaCompositeProposal})[]=[];
  if(family.reason==='accepted'&&family.proposal)tryModels.push({method:'alpha-family',proposal:family.proposal});
