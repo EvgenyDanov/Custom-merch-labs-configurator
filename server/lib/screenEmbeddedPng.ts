@@ -52,18 +52,23 @@ interface NormalizedCropEnvelope {inner:Buffer;sourceWidth:number;sourceHeight:n
  * statement of upload provenance or proof that anything was transparent.
  * No recursive recognition; the caller must independently verify the inner
  * content/dimensions, true alpha bounds and original renderer replay. */
-export function normalizedScreenCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined{
- if(bytes.length<150||bytes.length>MAX_WRAPPER)return;
+function exactNormalizedEnvelope(bytes:Buffer,maxBytes:number,maxPixels:number):NormalizedCropEnvelope|undefined{
+ if(bytes.length<150||bytes.length>maxBytes)return;
  const head=bytes.subarray(0,512).toString('latin1');
  const m=/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="([1-9][0-9]{0,3})" height="([1-9][0-9]{0,3})" viewBox="(0|[1-9][0-9]{0,3}) (0|[1-9][0-9]{0,3}) ([1-9][0-9]{0,3}) ([1-9][0-9]{0,3})"><svg width="([1-9][0-9]{0,3})" height="([1-9][0-9]{0,3})">/.exec(head);
  if(!m||bytes.subarray(-12).toString('latin1')!=='</svg></svg>')return;
  const [width,height,left,top,vw,vh,sourceWidth,sourceHeight]=m.slice(1).map(Number);
- if(vw!==width||vh!==height||sourceWidth>MAX_SIDE||sourceHeight>MAX_SIDE||sourceWidth*sourceHeight>MAX_PIXELS||
+ if(vw!==width||vh!==height||sourceWidth>MAX_SIDE||sourceHeight>MAX_SIDE||sourceWidth*sourceHeight>maxPixels||
   left+width>sourceWidth||top+height>sourceHeight||width===sourceWidth&&height===sourceHeight)return;
  const inner=bytes.subarray(m[0].length,bytes.length-12);
  if(inner.length<100)return;
  return {inner,sourceWidth,sourceHeight,crop:{left,top,width,height}};
 }
+/** The embedded PNG path retains its existing stricter resource limits. */
+export function normalizedScreenCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined {return exactNormalizedEnvelope(bytes,MAX_WRAPPER,MAX_PIXELS);}
+/** Syntax gate only for the existing bounded vector rectangle theorem.
+ * Unlike the raster witness it never decodes or allocates source-size pixels. */
+export function normalizedScreenVectorCropEnvelope(bytes:Buffer):NormalizedCropEnvelope|undefined {return exactNormalizedEnvelope(bytes,32768,2_097_152);}
 export function embeddedScreenPng(bytes:Buffer,maxPixels:number):ScreenPngWrapperDescriptor|undefined{
  const direct=singleScreenPng(bytes,maxPixels);if(direct)return direct;
  const env=normalizedScreenCropEnvelope(bytes);if(!env)return;

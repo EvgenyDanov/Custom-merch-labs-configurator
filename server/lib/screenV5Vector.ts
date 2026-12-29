@@ -10,6 +10,7 @@ import {layerExtent} from '../../shared/prints';
 import type {TypographyFontId} from '../../shared/textTypography';
 import {literalTextLayerReason,literalTextFontRegistrar} from './screenV5TextGroup';
 import {inspectV5DisjointRectInventory,inspectV5VectorDocument,type V5AuthoredPaint,type V5VectorDocument} from './screenV5VectorDocument';
+import {normalizedScreenVectorCropEnvelope} from './screenEmbeddedPng';
 const FILE=/^[a-f0-9-]{36}\.svg$/,MAX_BYTES=2*1024*1024,MAX_PIXELS=2_097_152;
 const digest=(v:Uint8Array)=>createHash('sha256').update(v).digest('hex');
 interface Source {filePath:string;bytes:Buffer;hash:string}
@@ -320,6 +321,36 @@ export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:
  }catch{return;}
 }
 
+/** The one exact trimPrint envelope is not a new SVG syntax. Prove the
+ * unchanged inner document through the existing strict rectangle theorem;
+ * the only admissible crop is its complete native opaque union bbox.
+ * Project original canonical integer coordinates into the cropped viewport,
+ * preserving the original divisor, rectangle dimensions, gaps and colors. */
+export function inspectV5NormalizedDisjointRectInventory(raw:Buffer,maxSide=512):{
+ proof:NonNullable<ReturnType<typeof inspectV5DisjointRectInventory>>;
+ documentSource:Buffer;originalWidth:number;originalHeight:number;
+}|undefined {
+ const env=normalizedScreenVectorCropEnvelope(raw);if(!env)return;
+ // trimPrint starts at the original SVG root and removes all XML comments.
+ // A declaration, leading text or comment-bearing hand-built envelope is
+ // not an output of that narrow normalizer and gets no rect proof.
+ if(!/^<svg[ \t\r\n>]/.test(env.inner.subarray(0,6).toString('latin1'))||env.inner.includes(Buffer.from('<!--')))return;
+ let original:ReturnType<typeof inspectV5DisjointRectInventory>;
+ try{original=inspectV5DisjointRectInventory(env.inner,maxSide);}catch{return;}
+ if(!original||original.width!==env.sourceWidth||original.height!==env.sourceHeight)return;
+ const divisor=original.width/original.canonicalWidth;
+ if(!Number.isSafeInteger(divisor)||divisor<1||original.height!==divisor*original.canonicalHeight)return;
+ const {left,top,width,height}=env.crop;
+ const x0=Math.min(...original.rects.map(r=>r.x))*divisor,y0=Math.min(...original.rects.map(r=>r.y))*divisor;
+ const x1=Math.max(...original.rects.map(r=>r.x+r.w))*divisor,y1=Math.max(...original.rects.map(r=>r.y+r.h))*divisor;
+ if(x0!==left||y0!==top||x1-x0!==width||y1-y0!==height)return;
+ const cx=left/divisor,cy=top/divisor,cw=width/divisor,ch=height/divisor;
+ if(![cx,cy,cw,ch].every(Number.isSafeInteger)||cw<64||ch<64||cw>maxSide||ch>maxSide)return;
+ const rects=original.rects.map(r=>({...r,x:r.x-cx,y:r.y-cy}));
+ if(rects.some(r=>r.x<0||r.y<0||r.x+r.w>cw||r.y+r.h>ch))return;
+ return {proof:{...original,width,height,canonicalWidth:cw,canonicalHeight:ch,rects},documentSource:env.inner,originalWidth:original.width,originalHeight:original.height};
+}
+
 /** Experimental bounded geometry-backed exact label-mask replay. Actual
  * group proxy is provided by caller; every expected pixel is derived from
  * independently proven source geometry. No additional image decoding,
@@ -340,10 +371,14 @@ export async function inspectScreenV5DisjointRectGroup(product:Product,project:P
   if(plan.x0!==b.x0||plan.y0!==b.y0||plan.x1!==b.x1||plan.y1!==b.y1||actual.width*l.height!==actual.height*l.width)return;
   const source=readSource(uploadsDir,l.file);
   if(source.hash!==expectedHash||source.bytes.length>32768)return;
-  const proof=inspectV5DisjointRectInventory(source.bytes,Math.min(side,512));
+  const cropProof=inspectV5NormalizedDisjointRectInventory(source.bytes,Math.min(side,512));
+  const proof=cropProof?.proof??inspectV5DisjointRectInventory(source.bytes,Math.min(side,512));
   if(!proof)return;
-  // Existing vector parser still validates lexical grammar and strict static paint.
-  const doc=inspectV5VectorDocument(source.bytes);
+  // Existing vector parser still validates the original strict inner grammar.
+  // No extra rendering: real cropped viewport dimensions and ALL actual
+  // composition pixels are independently attested below.
+  const doc=inspectV5VectorDocument(cropProof?.documentSource??source.bytes);
+  if(cropProof&&(doc.width!==cropProof.originalWidth||doc.height!==cropProof.originalHeight))return;
   const meta=decoded.get(source.filePath);
   if(!meta||meta.width!==l.srcWidthPx||meta.height!==l.srcHeightPx||proof.width!==meta.width||proof.height!==meta.height||
    doc.paints.length!==proof.paints.length||doc.paints.some(p=>!proof.paints.includes(p.sourceHex)))return;
