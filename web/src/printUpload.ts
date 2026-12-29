@@ -1,9 +1,14 @@
 import { printBounds, stripHeight } from '../../shared/printBounds';
+import { MAX_PRINT_UPLOAD_BYTES, MAX_PRINT_UPLOAD_MB } from '../../shared/printUpload';
 import { api, ApiError } from './api';
 
 type Uploaded = {file:string; widthPx:number; heightPx:number; trimmed?:boolean; palette:string[]};
 
+export const PRINT_UPLOAD_ACCEPT = '.png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp';
+export const PRINT_UPLOAD_FORMATS = `PNG, JPG, SVG или WebP, до ${MAX_PRINT_UPLOAD_MB} МБ.`;
+
 async function send(file:Blob,name:string) {
+  if (file.size > MAX_PRINT_UPLOAD_BYTES) throw new ApiError(`Размер файла не должен превышать ${MAX_PRINT_UPLOAD_MB} МБ.`, 413);
   const fd=new FormData();
   fd.append('file',file,name);
   return api<Uploaded>('/api/uploads',{method:'POST',body:fd});

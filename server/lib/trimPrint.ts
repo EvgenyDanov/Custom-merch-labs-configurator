@@ -2,8 +2,9 @@ import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
 import { HttpError } from './guards';
 
 import { printBounds, stripHeight } from '../../shared/printBounds';
+import type {PrintUploadKind} from '../../shared/printUpload';
 
-export async function trimPrint(img:Image, source:Buffer, kind:'png'|'jpg'|'svg') {
+export async function trimPrint(img:Image, source:Buffer, kind:PrintUploadKind) {
   if (kind==='jpg') return {image:img};
   const ctx=createCanvas(img.width,Math.min(stripHeight,img.height)).getContext('2d');
   const crop=printBounds(img.width,img.height,(y,rows)=>{

@@ -41,6 +41,8 @@ import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
 import { buildExport, buildPdf, slug, uploadPath } from './lib/export';
 import { analyzePalette } from './lib/palette';
 import { trimPrint } from './lib/trimPrint';
+import { MAX_PRINT_UPLOAD_MB,MAX_PRINT_UPLOAD_BYTES } from '../shared/printUpload';
+import { sniffImage,preflightPrintRaster,validatePrintDimensions } from './lib/printUpload';
 import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './lib/guards';
 import { pageHtml, saveSeo, seoSettings } from './lib/seo';
 import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
@@ -65,16 +67,9 @@ export interface AppOptions {
   trustProxy?: string | number | boolean;
 }
 
-const MAX_SIDE = 12000;
 const ORDER_STATUSES: OrderStatus[] = ['new', 'in_work', 'done', 'cancelled'];
 const DAY = 86_400_000;
 
-function sniffImage(buf: Buffer): 'png' | 'jpg' | 'svg' | null {
-  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
-  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
-  if (/<svg[\s>]/i.test(buf.subarray(0, 2048).toString('utf8'))) return 'svg';
-  return null;
-}
 
 export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
@@ -90,6 +85,10 @@ export function createApp(opts: AppOptions) {
   const deliverySlot = limiter(1);
   let closed = false;
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1, fields:8, fieldSize:4096 } });
+  // Busboy marks the file truncated at its byte limit; admit the exact
+  // advertised limit and explicitly reject any extra byte below.
+  const printUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PRINT_UPLOAD_BYTES+1, files: 1, fields:8, fieldSize:4096 } });
+  const maxPrintUploads=3;let printDecodes=0;
   const ttlDays = opts.projectTtlDays ?? 180;
 
   app.disable('x-powered-by');
@@ -336,30 +335,45 @@ export function createApp(opts: AppOptions) {
     res.set('Cache-Control','public, max-age=0, must-revalidate').type('image/png').send(png);
   });
 
-  app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), uploadSlots(3), upload.single('file'), async (req, res) => {
+  app.post('/api/uploads', rateLimit({ windowMs: 3600_000, max: 120, message: 'Слишком много загрузок. Попробуйте позже.' }), uploadSlots(maxPrintUploads), printUpload.single('file'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'Файл не передан.');
+    if(req.file.buffer.length>MAX_PRINT_UPLOAD_BYTES)throw new HttpError(400,`Файл больше ${MAX_PRINT_UPLOAD_MB} МБ.`);
     const kind = sniffImage(req.file.buffer);
-    if (!kind) throw new HttpError(400, 'Допустимы PNG, JPG и SVG.');
-    if (kind==='png' && req.file.buffer.length>=24) {
-      const w=req.file.buffer.readUInt32BE(16), h=req.file.buffer.readUInt32BE(20);
-      if (w>MAX_SIDE || h>MAX_SIDE || w*h>40_000_000) throw new HttpError(400,'PNG превышает 40 Мп или 12 000 px по стороне.');
-    }
+    if (!kind) throw new HttpError(400, 'Допустимы PNG, JPG, WebP и SVG.');
+    const dimensions=preflightPrintRaster(req.file.buffer,kind);
     if (kind==='svg' && /<!ENTITY|<(?:script|foreignObject)\b|\son\w+\s*=|\bhref\s*=\s*["'](?!#|data:image\/(?:png|jpeg);base64,)|@import|url\(\s*["']?\s*(?:https?:|file:|\/\/)/i.test(req.file.buffer.toString('utf8')))
       throw new HttpError(400,'Удалите скрипты и внешние ссылки из SVG.');
-    const name = `${uuid()}.${kind}`;
-    const full = path.join(db.uploadsDir, name);
+    // The request slot is released on disconnect; keep an independent
+    // processing slot until the asynchronous decoder actually finishes.
+    // Do not queue completed upload buffers when all decoder slots are busy.
+    if(printDecodes>=maxPrintUploads)throw new HttpError(429,'Сервер обрабатывает файлы. Повторите загрузку позже.');
+    printDecodes++;
+    let full:string|undefined,created=false;
     try {
       const original = await loadImage(req.file.buffer);
-      if (original.width > MAX_SIDE || original.height > MAX_SIDE) throw new HttpError(400, `Изображение больше ${MAX_SIDE} px по стороне.`);
+      validatePrintDimensions(original);
+      // The WebP canvas must match its sole still-image frame. JPEG EXIF
+      // orientation may legitimately exchange width/height.
+      if(kind==='webp'&&dimensions&&(original.width!==dimensions.width||original.height!==dimensions.height))
+        throw new HttpError(400,'Не удалось прочитать размеры WebP.');
       const { image:img, bytes } = await trimPrint(original,req.file.buffer,kind);
+      validatePrintDimensions(img);
+      // Native untrimmed WebP bytes are preserved. Cropping transparent
+      // margins uses the existing lossless PNG path, never a lossy WebP
+      // re-encode or a PNG payload with a misleading .webp extension.
+      const storedKind=kind==='webp'&&bytes?'png':kind,stored=bytes??req.file.buffer;
+      if(stored.length>MAX_PRINT_UPLOAD_BYTES)throw new HttpError(400,`Изображение после обрезки больше ${MAX_PRINT_UPLOAD_MB} МБ. Уменьшите разрешение или обрежьте прозрачные края перед загрузкой.`);
+      const name=`${uuid()}.${storedKind}`;
+      full=path.join(db.uploadsDir,name);
       const { palette } = analyzePalette(img);
-      fs.writeFileSync(full,bytes ?? req.file.buffer);
+      const fd=fs.openSync(full,'wx');created=true;
+      try{fs.writeFileSync(fd,stored);}finally{fs.closeSync(fd);}
       db.insertUpload({ file: name, widthPx: img.width, heightPx: img.height, palette, createdAt: nowIso() });
-      res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind, palette, trimmed:!!bytes });
+      res.json({ file: name, url: `/uploads/${name}`, widthPx: img.width, heightPx: img.height, kind:storedKind, palette, trimmed:!!bytes });
     } catch (e) {
-      fs.rmSync(full, { force: true });
+      if(full&&created)fs.rmSync(full, { force: true });
       throw e instanceof HttpError ? e : new HttpError(400, 'Не удалось прочитать изображение.');
-    }
+    }finally{printDecodes--;}
   });
 
   app.post('/api/admin/textile',...adminGuard,uploadSlots(1),upload.single('file'),async(req,res)=>{
@@ -1423,7 +1437,7 @@ export function createApp(opts: AppOptions) {
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else if (err instanceof multer.MulterError) {
-      const limit = _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : _req.path.startsWith('/api/admin/supplier-palettes') ? 3 : 20;
+      const limit = _req.path === '/api/uploads' ? MAX_PRINT_UPLOAD_MB : _req.path === transferUrl ? 256 : _req.path === '/api/admin/fonts' ? 5 : _req.path.startsWith('/api/admin/supplier-palettes') ? 3 : 20;
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше '+limit+' МБ.' : 'Ошибка загрузки файла.' });
     } else if ((err as any)?.type === 'entity.too.large') {
       res.status(413).json({error:'Превышен размер запроса.'});
