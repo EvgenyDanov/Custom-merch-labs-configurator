@@ -10,10 +10,11 @@ export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:nu
   const maxSpots=32;let overflow=false;
   const key=(p:number)=>{const i=p*4;return d[i]*65536+d[i+1]*256+d[i+2];};
   const add=(rgb:number,weight:number,matte=false,approximate=false)=>{
-    const prior=spots.get(rgb);
+    const spotKey=matte?rgb+0x1000000:rgb;
+    const prior=spots.get(spotKey);
     if(prior){prior.weight+=weight;prior.matte ||= matte;}
     else if(spots.size>=maxSpots)overflow=true;
-    else spots.set(rgb,{rgb:[rgb>>16,(rgb>>8)&255,rgb&255],weight,...(matte?{matte:true}:{}),...(approximate?{approximate:true}:{})});
+    else spots.set(spotKey,{rgb:[rgb>>16,(rgb>>8)&255,rgb&255],weight,...(matte?{matte:true}:{}),...(approximate?{approximate:true}:{})});
   };
   // An opaque, frame-connected, near-black matte is not photographic tone
   // evidence. It may still be intentionally printed, so retain its actual
@@ -132,7 +133,7 @@ export function prepareTonalContext(d:Uint8Array|Uint8ClampedArray,w:number,h:nu
           let best=0,mass=0;for(const [k,v] of counts)if(v>mass){best=k;mass=v;}
           // Similar independently extracted noisy components can share the
           // same genuine pigment; don't reserve extra shade bins as spots.
-          const prior=[...spots.entries()].find(([,s])=>Math.max(Math.abs(s.rgb[0]-(best>>16)),Math.abs(s.rgb[1]-((best>>8)&255)),Math.abs(s.rgb[2]-(best&255)))<=8);
+          const prior=[...spots.entries()].find(([,s])=>!s.matte&&Math.max(Math.abs(s.rgb[0]-(best>>16)),Math.abs(s.rgb[1]-((best>>8)&255)),Math.abs(s.rgb[2]-(best&255)))<=8);
           for(let j=0;j<tail;j++)reserved[queue[j]]=1;
           add(prior?.[0]??best,weight,false,true);
           if(overflow)break;

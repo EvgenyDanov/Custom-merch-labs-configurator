@@ -125,3 +125,21 @@ test('v2 fast bitmask dilation matches direct rectangular neighborhood at all cl
     assert.deepEqual(v2LocalSeedMasks(seeds,w,h),expected,`dimensions ${w} x ${h}`);
   }
 });
+
+test('virtual white is a dark plastisol edge endpoint only, not a discharge or water ink',()=>{
+ const w=60,h=60,ink:V2Rgb=[175,23,37],white:V2Rgb=[255,255,255],edge:V2Rgb=[215,139,146];
+ const f=fixture(w,h,(x,y)=>x<5||x>=55||y<5||y>=55?{rgb:white,alpha:0}:x===5||x===54||y===5||y===54?{rgb:edge,alpha:240}:{rgb:ink,label:0},[candidate(ink,2200)]);
+ const p=verifyV2Palette(f.rgba,w,h,f.regions,'#191919','plastisol');
+ assert.equal(p.accepted,true,p.reason);assert.deepEqual(p.masks!.background,white);
+ assert.equal(p.masks!.secondary[5+30*w],-2);
+ const d=verifyV2Palette(f.rgba,w,h,f.regions,'#191919','discharge');
+ assert.equal(d.accepted,false,d.reason);assert.deepEqual(d.masks!.background,[25,25,25]);
+ assert.notEqual(d.masks!.secondary[5+30*w],-2);
+ const water=verifyV2Palette(f.rgba,w,h,f.regions,'#eeeeee','water');
+ assert.deepEqual(water.masks!.background,[238,238,238]);
+ const bright=verifyV2Palette(f.rgba,w,h,f.regions,'#ffffff','plastisol');
+ assert.deepEqual(bright.masks!.background,white);
+ const authored=fixture(w,h,(x)=>x<30?{rgb:white,label:1}:{rgb:ink,label:0},[candidate(ink,1800),candidate(white,1800)]);
+ const dWhite=verifyV2Palette(authored.rgba,w,h,authored.regions,'#191919','discharge');
+ assert.equal(dWhite.accepted,true,dWhite.reason);assert.deepEqual(dWhite.palette.map(c=>c.rgb),[ink,white]);
+});

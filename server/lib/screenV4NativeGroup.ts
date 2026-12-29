@@ -54,7 +54,7 @@ function rectInsideContour(l:Layer,contour:Pt[]):boolean{
  return !contour.some((p,i)=>touches(local(p),local(contour[(i+1)%contour.length])));
 }
 
-export interface V4NativeGroupOptions {maxSide?:number;maxNativeWork?:number;/** Offline render-work budget, not press capacity. */ maxDiagnosticColors?:number}
+export interface V4NativeGroupOptions {maxSide?:number;maxNativeWork?:number;/** Render-work budget, not press capacity. */ maxDiagnosticColors?:number;/** Only the bounded positive raw alpha-family witness, skipping research-only composite and proxy hypotheses. */ alphaFamilyOnly?:boolean;maxPixels?:number}
 type Proxy=Awaited<ReturnType<typeof renderScreenProxy>>;
 type Method='alpha-family'|'alpha-composite';
 export interface V4NativeGroupInkWitness {
@@ -93,9 +93,9 @@ function alphaDiff(a:Proxy,b:Proxy){
 export async function inspectScreenV4NativeGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V4NativeGroupOptions={}):Promise<V4NativeGroupDiagnostic>{
  const out:V4NativeGroupDiagnostic={diagnosticOnly:true,canPrice:false,reason:'invalid-options',hypotheses:[],trials:[]};
  if(!options||typeof options!=='object')return out;
- const side=options.maxSide??512,maxColors=options.maxDiagnosticColors??8,maxWork=options.maxNativeWork;
+ const side=options.maxSide??512,maxColors=options.maxDiagnosticColors??8,maxWork=options.maxNativeWork,maxPixels=options.maxPixels??MAX_PIXELS,alphaOnly=options.alphaFamilyOnly??false;
  if(!Number.isInteger(side)||side<1||side>1024||!Number.isInteger(maxColors)||maxColors<1||maxColors>16||
- (maxWork!==undefined&&(!Number.isSafeInteger(maxWork)||maxWork<1||maxWork>64_000_000)))return out;
+ (maxWork!==undefined&&(!Number.isSafeInteger(maxWork)||maxWork<1||maxWork>64_000_000))||!Number.isSafeInteger(maxPixels)||maxPixels<1||maxPixels>MAX_PIXELS||typeof alphaOnly!=='boolean')return out;
  // Immutable snapshot for async rendering; caller's object and any cache
  // owned by the production worker are never changed.
  product=structuredClone(product);project=structuredClone(project);plan=structuredClone(plan);
@@ -120,7 +120,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  let source:SourceRead;
  try{source=readBoundedSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
- const png=decodeScreenV4NativePng(source.bytes,{cropVisibleAlpha:false,maxPixels:MAX_PIXELS,maxSide:2048,maxInputBytes:MAX_BYTES});
+ const png=decodeScreenV4NativePng(source.bytes,{cropVisibleAlpha:false,maxPixels,maxSide:2048,maxInputBytes:MAX_BYTES});
  if(!png.ok||png.emptyVisible){out.reason='unsupported-native';return out;}
  if(png.profileUncalibrated){out.reason='profile-unavailable';return out;}
  const {data,width:w,height:h}=png;
@@ -148,18 +148,18 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   supportGeometry[i]=Number(ok);return ok;
  };
  const work=maxWork===undefined?{}:{maxWork};
- const family=proposeV4AlphaFamily(data,w,h,work),composite=proposeV4AlphaComposite(data,w,h,work);
- out.nativeReasons={family:family.reason,composite:composite.reason};
+ const family=proposeV4AlphaFamily(data,w,h,work),composite=alphaOnly?undefined:proposeV4AlphaComposite(data,w,h,work);
+ out.nativeReasons={family:family.reason,composite:composite?.reason??'not-run'};
  const tryModels:({method:'alpha-family';proposal:V4AlphaFamilyProposal}|{method:'alpha-composite';proposal:V4AlphaCompositeProposal})[]=[];
  if(family.reason==='accepted'&&family.proposal)tryModels.push({method:'alpha-family',proposal:family.proposal});
- if((composite.reason==='accepted'||composite.reason==='straight-only')&&composite.proposal)tryModels.push({method:'alpha-composite',proposal:composite.proposal});
+ if(composite&&(composite.reason==='accepted'||composite.reason==='straight-only')&&composite.proposal)tryModels.push({method:'alpha-composite',proposal:composite.proposal});
  if(!tryModels.length){out.reason='no-native-proof';return out;}
  const render=async(img:Image):Promise<Proxy>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.path,img]]),imageSmoothingEnabled:true});
  try {
   const img=await loadImage(source.bytes);
   if(img.width!==w||img.height!==h){out.reason='dimension-mismatch';return out;}
   const original=await render(img);out.proxyDimensions=[original.width,original.height];
-  out.proxyReasons={family:proposeV4AlphaFamily(original.rgba,original.width,original.height,work).reason,
+  if(!alphaOnly)out.proxyReasons={family:proposeV4AlphaFamily(original.rgba,original.width,original.height,work).reason,
    composite:proposeV4AlphaComposite(original.rgba,original.width,original.height,work).reason};
   out.reason='reconstruction-mismatch';
   for(const model of tryModels){

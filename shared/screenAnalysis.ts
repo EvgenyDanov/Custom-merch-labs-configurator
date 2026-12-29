@@ -623,6 +623,99 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
       target.weight+=bin.weight;target.core+=bin.core;target.sourceBins?.push(bin);modeled.add(bin.id);
     }
   }
+  // Residual colors are not a second standalone picture. The residual
+  // histogram can exaggerate a narrow matte/fringe into a full spot color.
+  // Compare actual neighboring source samples with the established tonal
+  // family before clustering that residual. Keep coherent flat accents,
+  // isolated pixels and anything lacking a local transition witness.
+  const ownerByBin=new Map<number,Cluster>();
+  for(const c of out)for(const b of c.sourceBins??[])ownerByBin.set(b.id,c);
+  const residualBins=bins.filter(b=>!modeled.has(b.id)&&b.core<Math.max(1,b.weight*.25));
+  const residualWeight=weightOf(residualBins);
+  if(residualBins.length&&residualBins.length<=1024&&residualWeight<=total*.045){
+    const evidence=new Map(residualBins.map(b=>[b.id,{b,covered:0,opaque:0,opaqueCovered:0,weights:new Map<Cluster,number>()}]));
+    const binAt=(i:number)=>exactMode?d[i]*65536+d[i+1]*256+d[i+2]:(d[i]>>3)*1024+(d[i+1]>>3)*32+(d[i+2]>>3);
+    const rgbAt=(i:number):RGB=>[d[i],d[i+1],d[i+2]];
+    const lum=(r:RGB)=>.2126*r[0]+.7152*r[1]+.0722*r[2];
+    const cRange=(r:RGB)=>Math.max(...r)-Math.min(...r);
+    const compatibleHue=(a:RGB,b:RGB)=>cRange(a)<=24&&cRange(b)<=28||cRange(a)>10&&cRange(b)>10&&hueDistance(hue(a),hue(b))<=32;
+    const matteCompatible=(dense:RGB,thin:RGB)=>{
+      if(compatibleHue(dense,thin))return true;
+      if(cRange(dense)<20&&cRange(thin)<=42)return true;
+      const a=chromaVector(dense),b=chromaVector(thin),len=Math.hypot(...a),mag=Math.hypot(...b);
+      if(!len)return false;
+      const projection=b.reduce((n,x,k)=>n+x*a[k],0)/len;
+      return projection>=0&&mag<=len+4&&Math.sqrt(Math.max(0,mag*mag-projection*projection))<=Math.max(14,.55*mag);
+    };
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4,alpha=d[i+3];if(alpha<16)continue;
+      const e=evidence.get(binAt(i));if(!e)continue;if(alpha>=240)e.opaque+=alpha/255;
+      const color=rgbAt(i),light=lum(color);
+      let best:Cluster|undefined,bestDistance=Infinity;
+      const local=new Map<Cluster,{rgb:RGB;alpha:number;distance:number;dx:number;dy:number}[]>();
+      let transparent=false;
+      const emptySide:{dx:number;dy:number}[]=[];
+      const nearby:{rgb:RGB;alpha:number;dx:number;dy:number}[]=[];
+      for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+        if((!dx&&!dy)||x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
+        const j=((y+dy)*w+x+dx)*4,a=d[j+3];
+        if(a<=8){transparent=true;if(Math.abs(dx)<=2&&Math.abs(dy)<=2)emptySide.push({dx,dy});continue;}
+        const r=rgbAt(j),owner=ownerByBin.get(binAt(j));
+        nearby.push({rgb:r,alpha:a,dx,dy});
+        if(owner){const list=local.get(owner)??[];list.push({rgb:r,alpha:a,distance:dist2(r,color),dx,dy});local.set(owner,list);}
+      }
+      for(const [owner,samples] of local){
+        // A chromatic tint or near-neutral tonal texture: require close
+        // actual family samples at similar opacity and distinct tones in
+        // the neighborhood. Flat separately authored marks have no such
+        // local tonal continuation merely because the anchor is nearby.
+        const close=samples.filter(s=>Math.abs(s.alpha-alpha)<=20&&s.distance<=22*22&&compatibleHue(s.rgb,color));
+        const bracket=close.some(a=>close.some(b=>
+          a.dx*b.dx+a.dy*b.dy<0&&dist2(a.rgb,b.rgb)>=8*8&&chordDistance(color,a.rgb,b.rgb)<=7&&
+          lum(color)>=Math.min(lum(a.rgb),lum(b.rgb))-3&&lum(color)<=Math.max(lum(a.rgb),lum(b.rgb))+3));
+        const blend=close.length>=3&&bracket&&close.some(s=>s.distance<=13*13);
+        // Alpha-linked lightening/fringe: the underlying family gets more
+        // saturated/darker as opacity rises. Require a zero-opacity edge,
+        // two distinctly different partial coverage levels of related hue,
+        // and a higher-opacity source-family witness. Never infer absence
+        // from transparency alone (semi-transparent authored accents exist).
+        const high=samples.filter(s=>s.alpha>=Math.min(240,alpha+12)&&s.alpha>=96&&matteCompatible(s.rgb,color)&&lum(s.rgb)<=light+9);
+        const low=nearby.filter(s=>s.alpha>=12&&s.alpha<=alpha-12&&matteCompatible(color,s.rgb)&&lum(s.rgb)>=light-9);
+        const rising=nearby.filter(s=>s.alpha>=alpha+12&&matteCompatible(s.rgb,color)&&lum(s.rgb)<=light+9);
+        const alphaFringe=transparent&&high.length>0&&low.length>0&&(rising.length>0||alpha>=240)&&
+          high.some(a=>low.some(b=>lum(b.rgb)-lum(a.rgb)>=16))&&
+          // The observed color must move toward the pale matte, not
+          // introduce a new saturated pigment as opacity falls.
+          high.some(s=>cRange(color)<=cRange(s.rgb)+18&&light>=lum(s.rgb)-5);
+        // Terminal pixels in a coverage ramp have no lower-alpha
+        // visible sample to inspect. Require two ordered brighter-alpha
+        // witnesses, an opposite empty side, and contraction toward the
+        // pale matte; do not extend the rule to opaque isolated colors.
+        const terminal=alpha<=160&&high.some(a=>emptySide.some(z=>a.dx*z.dx+a.dy*z.dy<0)&&
+          rising.some(b=>b.alpha<a.alpha-12&&b.alpha>=alpha+12&&
+            b.dx*a.dx+b.dy*a.dy>0&&lum(b.rgb)>=lum(a.rgb)-8&&lum(b.rgb)<=light+9&&
+            matteCompatible(a.rgb,b.rgb)&&cRange(color)<=cRange(a.rgb)+18));
+        if(blend||alphaFringe||terminal){
+          const nearest=samples.reduce((m,s)=>Math.min(m,s.distance),Infinity);
+          if(nearest<bestDistance){bestDistance=nearest;best=owner;}
+        }
+      }
+      if(best){const weight=alpha/255;e.covered+=weight;if(alpha>=240)e.opaqueCovered+=weight;e.weights.set(best,(e.weights.get(best)??0)+weight);}
+    }
+    let ambiguousMass=0,ambiguousEvidence=0;
+    for(const {b,covered,opaque,opaqueCovered,weights} of evidence.values()){
+      if(covered<b.weight*.85||opaqueCovered<opaque-.001||!weights.size){
+        // Some positive matte evidence, but no proof of an entire bin.
+        // Keep the unresolved residual visible and do not confirm a
+        // physical form count based on its isolated histogram.
+        if(opaqueCovered>=opaque-.001&&covered>0){ambiguousMass+=b.weight;ambiguousEvidence+=covered;}
+        continue;
+      }
+      const target=[...weights.entries()].sort((a,b)=>b[1]-a[1])[0][0];
+      target.weight+=b.weight;target.core+=b.core;target.sourceBins?.push(b);modeled.add(b.id);
+    }
+    if(ambiguousEvidence>=2&&ambiguousEvidence>=ambiguousMass*.35)uncertainTone=true;
+  }
   const remaining=bins.filter(b=>!modeled.has(b.id));
   // A genuinely opaque one-pixel accent is still meaningful. Only ignore
   // extremely weak partially transparent quantization specks, and only if
@@ -630,6 +723,71 @@ function tonalPlan(bins:Bin[],total:number,d:Uint8Array|Uint8ClampedArray,w:numb
   const tiny=remaining.filter(b=>b.weight<1&&b.maxAlpha<255);
   const noise=weightOf(tiny),tinyIds=new Set(tiny.map(b=>b.id));
   return {clusters:out,remaining:remaining.filter(b=>!tinyIds.has(b.id)),uncertain:uncertainTone||noise>total*.002,lightHighlights};
+}
+/** Discharge can use the cloth as the dark end of a textured ramp. A
+ * frame-connected, substrate-like matte alone is NOT permission to omit black:
+ * require established tonal evidence, a single ink direction, a substantial
+ * continuous range and definite pale highlights. Preserve all separate flat
+ * components; alternative physical film recipes still require a test strike. */
+function dischargeRampPlan(bins:Bin[],total:number,original:ReturnType<typeof tonalPlan>,spots:TonalContextSpot[],fabric:RGB):ReturnType<typeof tonalPlan> {
+  const matte=spots.find(s=>s.matte);
+  if(!original||original.uncertain||!matte||screenDeltaE2000(screenRgbToLab(fabric),screenRgbToLab(matte.rgb))>9||Math.max(...fabric)-Math.min(...fabric)>16)return;
+  if(spots.some(s=>!s.matte&&brightness(s.rgb)<40))return; // true disconnected dark pigment
+  const chroma=(b:Bin)=>Math.hypot(...chromaVector(b.rgb));
+  // The missing pale tail is exactly the role the old estimate cannot
+  // represent. Permit it only if the residual is a nonflat, near-neutral
+  // bright extension, not an unexplained independent ink.
+  const unsupported=original.remaining.filter(b=>brightness(b.rgb)<190||chroma(b)>22||b.core>=2&&b.core>=b.weight*.65);
+  if(weightOf(unsupported)>total*.002||bins.length<32)return;
+  const mid=bins.filter(b=>brightness(b.rgb)>=70&&brightness(b.rgb)<190);
+  const high=bins.filter(b=>brightness(b.rgb)>=205&&chroma(b)<=22);
+  const dark=bins.filter(b=>brightness(b.rgb)<60);
+  if(weightOf(mid)<total*.12||weightOf(dark)<total*.10||weightOf(high)<total*.006)return;
+  const band=new Float64Array(16);for(const b of bins)band[Math.min(15,Math.floor(brightness(b.rgb)/16))]+=b.weight;
+  if([...band].filter(m=>m>=total*.005).length<10)return;
+  const neutral=weightOf(bins.filter(b=>chroma(b)<=7))>=total*.985;
+  let anchors:Bin[]=[];
+  const residual=new Set(unsupported.map(b=>b.id));
+  const white=strongest(high.filter(b=>brightness(b.rgb)>=quantile(high,.80,b=>brightness(b.rgb))));
+  if(neutral){
+    // Support two ink-bearing gray ranges in addition to the pale highlight
+    // if the artwork contains a wide textured neutral excursion. The gray
+    // anchors are actual source shades, not preset Pantone codes.
+    const low=mid.filter(b=>brightness(b.rgb)<128),light=bins.filter(b=>brightness(b.rgb)>=128&&brightness(b.rgb)<205);
+    if(weightOf(low)<total*.12||weightOf(light)<total*.12)return;
+    const q=quantile(low,.45,b=>brightness(b.rgb));
+    const gray=strongest(low.filter(b=>Math.abs(brightness(b.rgb)-q)<=10)),silver=strongest(light);
+    if(screenDeltaE2000(gray.lab,silver.lab)<15||screenDeltaE2000(silver.lab,white.lab)<5)return;
+    anchors=[gray,silver,white];
+  }else{
+    const midMass=weightOf(mid),v=mid.reduce((a,b)=>{const u=chromaVector(b.rgb);return a.map((n,k)=>n+u[k]*b.weight) as unknown as RGB;},[0,0,0] as RGB);
+    const len=Math.hypot(...v);if(!len||len/midMass<9||len/midMass>48)return;
+    // A single low-chroma ink direction may be darkened by cloth or diluted
+    // with the light pigment. Do not apply to independent saturated colors.
+    const onAxis=(b:Bin)=>{const u=chromaVector(b.rgb),mag=Math.hypot(...u),projection=u.reduce((s,n,k)=>s+n*v[k],0)/len;
+      return projection>=-3&&Math.sqrt(Math.max(0,mag*mag-projection*projection))<=Math.max(6,mag*.25);};
+    if(weightOf(bins.filter(onAxis))<total*.99||quantile(bins,.98,chroma)>55)return;
+    for(const b of bins)if(!onAxis(b))residual.add(b.id);
+    const strongestMid=mid.filter(b=>chroma(b)>=quantile(mid,.65,chroma));
+    anchors=[strongest(strongestMid),white];
+  }
+  // Independently stable source swatches are retained outside this plan;
+  // reject when an unmatched one would falsely become a cloth/shading role.
+  for(const s of spots.filter(s=>!s.matte)){
+    const lab=screenRgbToLab(s.rgb);
+    if(isArtworkWhite(s.rgb)){anchors[anchors.length-1]={rgb:s.rgb,lab,id:-1,weight:s.weight,core:s.weight,maxAlpha:255};continue;}
+    const i=anchors.findIndex(a=>screenDeltaE2000(a.lab,lab)<=5);
+    if(i<0)return;
+    anchors[i]={rgb:s.rgb,lab,id:-1,weight:s.weight,core:s.weight,maxAlpha:255};
+  }
+  const partitions=anchors.map(()=>[] as Bin[]);
+  for(const b of bins){
+    if(residual.has(b.id))continue;
+    const i=brightness(b.rgb)>=205&&chroma(b)<=22?anchors.length-1:neutral&&brightness(b.rgb)>=128?1:0;
+    partitions[i].push(b);
+  }
+  if(partitions.some(p=>!p.length))return;
+  return {clusters:anchors.map((a,i)=>makeTonal(a,partitions[i],neutral||i===anchors.length-1?'neutral':'main')),remaining:bins.filter(b=>residual.has(b.id)),uncertain:false,lightHighlights:true};
 }
 function nearestCluster(bin:Bin,clusters:readonly Cluster[]):{index:number;distance:number} {
   let index=-1,distance=Infinity;
@@ -1212,7 +1370,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
     // approximate noisy-mode estimates within a narrow perceptual radius.
     const combined:TonalContextSpot[]=[];
     for(const s of context.spots.slice().sort((a,b)=>Number(!!a.approximate)-Number(!!b.approximate)||b.weight-a.weight)){
-      const prior=s.approximate?combined.find(p=>screenDeltaE2000(screenRgbToLab(p.rgb),screenRgbToLab(s.rgb))<=4.5):undefined;
+      const prior=s.approximate&&!s.matte?combined.find(p=>!p.matte&&screenDeltaE2000(screenRgbToLab(p.rgb),screenRgbToLab(s.rgb))<=4.5):undefined;
       if(prior)prior.weight+=s.weight;else combined.push({...s});
     }
     context.spots=combined;
@@ -1223,12 +1381,18 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   let active:Uint8Array|Uint8ClampedArray=rgba,activeExact=exactMode;
   let retained:TonalContextSpot[]=[];
   let tonal:ReturnType<typeof tonalPlan>;
-  let singleTintRamp=false;
+  let singleTintRamp=false,dischargeMatteWeight=0;
   if(context&&!context.overflow&&!graphic){
     const sample=collect(context.rgba,width,height);
     if(sample.total){
       tonal=tonalPlan(sample.bins,sample.total,context.rgba,width,height,sample.exact,darkFabric);
-      if(tonal){active=context.rgba;activeExact=sample.exact;retained=context.spots;}
+      if(tonal){
+        active=context.rgba;activeExact=sample.exact;retained=context.spots;
+        if(options.technology==='discharge'&&darkFabric){
+          const estimate=dischargeRampPlan(sample.bins,sample.total,tonal,retained,rgbFromHex(fabric));
+          if(estimate){tonal=estimate;dischargeMatteWeight=retained.filter(s=>s.matte).reduce((sum,s)=>sum+s.weight,0);retained=retained.filter(s=>!s.matte);}
+        }
+      }
     }
   }else if(!context&&(!rawRamp||rawRamp.remaining.length))tonal=tonalPlan(bins,total,rgba,width,height,exactMode,darkFabric);
   let clusters:Cluster[],complex:boolean;
@@ -1248,7 +1412,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
     }
     clusters=[...tonal.clusters,...rest.clusters];complex=tonal.uncertain||rest.complex;
     const independentlyRetained:string[]=[];
-    const modeledMass=tonal.clusters.reduce((sum,c)=>sum+c.weight,0)+retained.reduce((sum,s)=>sum+s.weight,0);
+    const modeledMass=dischargeMatteWeight+tonal.clusters.reduce((sum,c)=>sum+c.weight,0)+retained.reduce((sum,s)=>sum+s.weight,0);
     for(const spot of retained){
       const rgb=spot.rgb,lab=screenRgbToLab(rgb);
       independentlyRetained.push(rgbHex(rgb));
@@ -1256,11 +1420,18 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
       // Never merge distinct independent spots with each other merely to
       // satisfy the budget. A frame-connected matte is still counted as ink;
       // its original dark RGB can share the already planned black ink.
-      const reusable=clusters.find(c=>rgbHex(c.rgb)===rgbHex(rgb)||c.tonalRole&&screenDeltaE2000(c.lab,lab)<=(spot.matte&&brightness(c.rgb)<=28?5:1.75));
+      // JPEG/resampling may leave unprotected near-black residuals a byte
+      // or two from a positively identified frame matte. They are the same
+      // preliminary black paint, not two extra forms; keep the matte ink and
+      // total coverage. Never use this shortcut for distinct independent
+      // non-matte components or generic nearby colors.
+      const matteByteNeighbor=(c:Cluster)=>spot.matte&&!c.tonalRole&&Math.max(...c.rgb.map((v,k)=>Math.abs(v-rgb[k])))<=2&&
+        !retained.some(s=>!s.matte&&rgbHex(s.rgb)===rgbHex(c.rgb));
+      const reusable=clusters.find(c=>rgbHex(c.rgb)===rgbHex(rgb)||matteByteNeighbor(c)||c.tonalRole&&screenDeltaE2000(c.lab,lab)<=(spot.matte&&brightness(c.rgb)<=28?5:1.75));
       if(reusable){reusable.weight+=spot.weight;if(spot.matte){reusable.rgb=rgb;reusable.lab=lab;}}
       else clusters.push({rgb,lab,weight:spot.weight,core:spot.weight,maxAlpha:255,anchorWeight:spot.weight,anchorCore:spot.weight});
     }
-    evidence={modeledCoverage:roundCoverage(modeledMass,total),independentSpots:independentlyRetained,...(context?.opaqueDarkMatte&&retained.length?{opaqueDarkMatte:true}:{})};
+    evidence={modeledCoverage:roundCoverage(modeledMass,total),independentSpots:independentlyRetained,...(retained.some(s=>s.matte)?{opaqueDarkMatte:true}:{})};
     if(evidence.modeledCoverage>100)evidence.modeledCoverage=100;
   }else if(rawRamp&&!context){
     // Even when a smooth ramp lacks the texture needed by tonalPlan, the
@@ -1307,6 +1478,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   const issue=(code:NonNullable<ScreenAnalysis['reviewCodes']>[number],text:string)=>{reviewCodes.push(code);issues.push(text);};
   const warnings:string[]=[];
   if(tonal)warnings.push('Растр: оттенки передаются полутонами. '+(tonal.lightHighlights?(white?'Светлые участки используют фон белой ткани. ':options.technology==='plastisol'?'Светлые участки могут использовать белую подложку. ':'Светлые участки зависят от краски и ткани. '):'')+'Число форм и краски уточнит технолог.');
+  if(dischargeMatteWeight)warnings.push('Для вытравки связанный с краями фон предварительно принят за цвет ткани; светлые полутона выделены отдельной краской. Проверить на образце ткани.');
   if(evidence?.opaqueDarkMatte)warnings.push('Непрозрачный тёмный фон учтён как печатная краска. Возможность исключить фон уточнит технолог.');
   if(complex)issue('complex','Промежуточные оттенки требуют проверки цветоделения.');
   if(context?.overflow)issue('form-limit',`Выделено более ${MAX_DETECTED} самостоятельных плашечных оттенков; необходима ручная проверка.`);

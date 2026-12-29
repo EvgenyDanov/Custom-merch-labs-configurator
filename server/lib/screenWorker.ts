@@ -7,7 +7,12 @@ import { FontCatalog } from './fonts';
 import { renderScreenProxy } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
-import { analyzeScreenRgba } from '../../shared/screenAnalysis';
+import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
+import {finalizeVerifiedV2SourcePalette} from '../../shared/screenAnalysisV2';
+import {inspectScreenV5TextGroup} from './screenV5TextGroup';
+import {inspectScreenV5VectorGroup} from './screenV5Vector';
+import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
+import type {V2Rgb} from '../../shared/screenV2Regions';
 import { ScreenProxyInference } from './screenProxyInference';
 import {canTryExactSourceSampling,exactSourceSamplingProof} from './screenExactSampling';
 import { SCREEN_PHOTOGRAPHIC_REASON } from '../../shared/screenPhotoSuitability';
@@ -39,7 +44,68 @@ function sourceDigest(job:ScreenJob,file:string) {
   return {key,hash};
 }
 
+const sourceKeys=(a:ScreenAnalysis)=>screenSourceInks(a.inks).map(c=>c.sourceHex.toLowerCase()).sort().join(',');
+const confirmed=(a:ScreenAnalysis)=>a.status!=='empty'&&!a.formCountsUnconfirmed&&!a.reviewCodes?.includes('complex')&&!a.reviewCodes?.includes('invalid');
+const literalRgb=(hex:string):V2Rgb=>[parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)];
+type PaintWitness={sourceHex:string;state:string;composed:{contributionMass:number}};
+function literalPalette(paints:readonly PaintWitness[]){
+  const live=paints.filter(p=>p.state==='visible'),total=live.reduce((sum,p)=>sum+p.composed.contributionMass,0);
+  if(!Number.isFinite(total)||total<=0)return [];
+  return live.map(p=>({rgb:literalRgb(p.sourceHex),coverage:p.composed.contributionMass*100/total}));
+}
+// The positive authored-source proof is scoped to the already rendered
+// composition and uses only actual surviving literal paint contributions.
+// This is an evidence route inside the current estimator, not a second
+// pricing engine. Any unsupported/costly/incomplete source falls back.
+async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],fontCatalog:FontCatalog,start:number):Promise<ScreenAnalysis>{
+  if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
+    prior.reviewCodes?.some(code=>code==='photo'||code==='invalid')||performance.now()-start>1800)return prior;
+  const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
+  let palette:ReturnType<typeof literalPalette>=[];
+  if(layers.length>0&&layers.length<=8&&layers.every(l=>l?.visible&&l.type==='text'&&!l.file)){
+    const declared=[...new Set(layers.map(l=>l.color?.toLowerCase()))].sort().join(',');
+    if(confirmed(prior)&&sourceKeys(prior)===declared)return prior;
+    const a=await inspectScreenV5TextGroup(job.product,job.project,job.plan,job.uploadsDir,
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:4_000_000,retryHigher:false},id=>fontCatalog.ensureRegistered(id));
+    if(a.reason==='accepted'&&a.completeVisibilityWitness&&a.composedReplay)palette=literalPalette(a.paints);
+  }else if(layers.length===1){
+    const l=layers[0],source=sources[job.plan.layerIndices[0]];
+    // Native source identity and dimensions are known by the actual quote
+    // path. Do not spend a worker deadline on an unbounded SVG proof.
+    if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.svg')||!source||
+      !l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx*l.srcHeightPx>262144)return prior;
+    const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000});
+    if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay)palette=literalPalette(a.paints);
+  }
+  if(!palette.length)return prior;
+  const result=finalizeVerifiedV2SourcePalette(palette,job.options,'authored');
+  // Do not perturb previously confirmed source keys or effect references
+  // where the actual source palette and physical form rows agree.
+  if(!result||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
+  return result;
+}
+
+// Small original PNG may lose its local opacity ladder in the smooth proxy.
+// Actual source and geometry must be independently replayed before changing
+// the estimate. Composite/straight/color quantization are NOT activated.
+async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],start:number):Promise<ScreenAnalysis>{
+ if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
+   prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1||performance.now()-start>2200)return prior;
+ const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
+ if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.png')||!source||!l.srcWidthPx||!l.srcHeightPx||
+   l.srcWidthPx*l.srcHeightPx>262144||job.project.layers.filter(x=>x.visible).length!==1)return prior;
+ const q=await inspectScreenV4NativeGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxDiagnosticColors:8,maxNativeWork:15_000_000,maxPixels:262144,alphaFamilyOnly:true});
+ const h=q.hypotheses.find(x=>x.method==='alpha-family');
+ if(q.reason!=='accepted'||q.sourceHash!==source.hash||!h||h.inkWitnesses.some(x=>!x.nativePurePixels||!x.proxyPurePixels||!x.proxyContributionPixels))return prior;
+ const total=h.inkWitnesses.reduce((s,x)=>s+x.proxyContributionMass,0);if(!Number.isFinite(total)||total<=0)return prior;
+ const result=finalizeVerifiedV2SourcePalette(h.inkWitnesses.map(x=>({rgb:x.rgb,coverage:100*x.proxyContributionMass/total})),job.options,'alpha-density');
+ if(!result||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
+ return result;
+}
+
 async function run(job:ScreenJob):Promise<ScreenJobResult> {
+  const started=performance.now();
   const fontCatalog=new FontCatalog({dataDir:job.dataDir,getSetting:()=>job.fontManifest} as unknown as Db);
   // Read only trusted canonical project/group data supplied by the main process.
   const sources=job.project.layers.map(layer=>layer.type==='image'&&layer.file?sourceDigest(job,layer.file):null);
@@ -115,13 +181,14 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
           reason:['В отдельной области макета не подтверждено воспроизведение непрерывных цветовых переходов; требуется проверка технологом.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
       }
     }
-    if(unique.length>MAX_REGIONS&&!analysis.reviewCodes?.includes('photo')&&(analysis.status==='ok'||analysis.reviewCodes?.every(c=>c==='form-limit'))){
+    if(unique.length>MAX_REGIONS&&!analysis.reviewCodes?.includes('photo')&&!analysis.formCountsUnconfirmed){
       // Never approve a group after leaving potentially relevant image
       // regions unexamined. This applies only to unusually large composites.
-      analysis={...analysis,status:'manual',reviewCodes:[...new Set([...(analysis.reviewCodes??[]),'complex' as const])],
+      analysis={...analysis,status:'manual',formCountsUnconfirmed:true,inference:undefined,reviewCodes:[...new Set([...(analysis.reviewCodes??[]).filter(code=>code!=='form-limit'),'complex' as const])],
         reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
+  if(visible){analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);analysis=await nativeAlphaProof(job,analysis,sources,started).catch(()=>analysis);}
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};

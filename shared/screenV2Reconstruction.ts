@@ -1,4 +1,5 @@
 import {screenRgbToLabD50} from './screenColorLab';
+import type {ScreenAnalysisOptions} from './screenAnalysis';
 import type {V2Rgb,V2Candidate,V2Regions} from './screenV2Regions';
 
 /** A digital, analysis-only coverage model; not a calibrated ink mixture,
@@ -228,10 +229,10 @@ function densitySupport(rgba:Uint8Array|Uint8ClampedArray,p:number,w:number,h:nu
  * any resulting nonlocal or coherent unexplained residual forces review.
  * Inputs, including alpha, are not modified; returned masks are temporary. */
 export function verifyV2Palette(
-  rgba:Uint8Array|Uint8ClampedArray,w:number,h:number,regions:V2Regions,fabricHex:string
+  rgba:Uint8Array|Uint8ClampedArray,w:number,h:number,regions:V2Regions,fabricHex:string,technology:ScreenAnalysisOptions['technology']='plastisol'
 ):V2Reconstruction {
   const n=w*h;
-  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||n>MAX_PIXELS||!Number.isSafeInteger(n)||rgba.length!==n*4||regions.labels.length!==n||!Array.isArray(regions.candidates)||regions.candidates.length>MAX_PALETTE||!/^#[0-9a-f]{6}$/i.test(fabricHex))return failure('Некорректные данные для пробного восстановления.');
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||n>MAX_PIXELS||!Number.isSafeInteger(n)||rgba.length!==n*4||regions.labels.length!==n||!Array.isArray(regions.candidates)||regions.candidates.length>MAX_PALETTE||!/^#[0-9a-f]{6}$/i.test(fabricHex)||!['plastisol','water','discharge'].includes(technology))return failure('Некорректные данные для пробного восстановления.');
   if(!regions.candidates.every(c=>rgbOk(c.rgb)))return failure('Некорректные опорные оттенки.');
   // Independently supported flat regions, lines and tiny accents are never
   // dropped to fit an arbitrary press capacity. Weak candidates are tested
@@ -248,12 +249,13 @@ export function verifyV2Palette(
     palette=[withLab(strongest,strongest.originalIndex)];
   }
   const background:V2Rgb=[parseInt(fabricHex.slice(1,3),16),parseInt(fabricHex.slice(3,5),16),parseInt(fabricHex.slice(5,7),16)];
-  // White is the known proof substrate in the common white-fabric case.
-  // On dark fabric we do NOT use a hypothetical unprinted white pigment to
-  // reconstruct arbitrary visible flat white regions. For true edge fringes,
-  // white underbase may support antialiasing but is not a new color anchor.
+  // Only dark plastisol has a virtual white underbase endpoint. Retain the
+  // existing bright-substrate proof and the dark-plastisol edge proof.
+  // Discharge and water have no implicit white form: their transparent
+  // edge may blend with the known substrate, never a fictional white base.
+  // Opaque flat white still needs an independent source anchor in all cases.
   const brightBackground=Math.min(...background)>=235;
-  const mixBackground:V2Rgb=brightBackground?background:[255,255,255];
+  const mixBackground:V2Rgb=brightBackground||technology!=='plastisol'?background:[255,255,255];
   const mapping=new Int16Array(regions.candidates.length).fill(-1);
   palette.forEach((v,i)=>mapping[v.originalIndex]=i);
   const primary=new Int16Array(n).fill(-1),secondary=new Int16Array(n).fill(-1),mix=new Uint8Array(n),residual=new Uint8Array(n),seeds=new Uint32Array(n);
@@ -374,9 +376,9 @@ export function verifyV2Palette(
         if(local.gradient||local.transparent){
           for(let a=0;a<endpoints.length;a++)for(let b=a+1;b<endpoints.length;b++)consider(endpoints[a],endpoints[b]);
         }
-        // White underbase/background is virtual, and must have a real alpha
-        // boundary or a coherent tonal ramp. On dark fabric this cannot
-        // explain an opaque region merely because it is white.
+        // The substrate/technology-appropriate virtual endpoint requires
+        // a real alpha boundary or bright-substrate coherent tonal ramp.
+        // On dark fabric neither endpoint can explain arbitrary flat white.
         if(local.transparent||brightBackground&&local.gradient&&near(nearest))for(const j of endpoints)consider(j,-2);
         if(fit.secondary!==-1&&fit.error<=6.5)accepted=true;
         if(!accepted&&edgeFit){

@@ -238,3 +238,17 @@ test('v2 a localized low-chroma continuous-tone veto from the actual subregion s
   const hidden=await a.json<PriceResponse>(await a.send('/api/price',a.design([logo,inset,cover],100,'#ffffff')));
   assert.ok(hidden.price,JSON.stringify(hidden));assert.equal(hidden.screenGroups?.[0].forms,1);
 });
+
+test('unchecked composite regions cannot produce a confirmed count or price',async t=>{
+  const a=await instance(t),file=await a.upload(['#ff0000','#ff0000']);
+  const base={...a.layer(file),cx:155,cy:150,width:260,height:240,srcWidthPx:30,srcHeightPx:40};
+  const overlays=Array.from({length:9},(_,i)=>({...a.layer(file),cx:70+45*(i%3),cy:75+45*Math.floor(i/3),width:38,height:38,srcWidthPx:40,srcHeightPx:40}));
+  const underBudget=await a.json<PriceResponse>(await a.send('/api/price',a.design([base,...overlays.slice(0,8)],100)));
+  assert.ok(underBudget.price,JSON.stringify(underBudget));assert.equal(underBudget.screenGroups?.[0].forms,2);
+  const overBudget=await a.json<PriceResponse>(await a.send('/api/price',a.design([base,...overlays],100)));
+  assert.equal(overBudget.screenGroups?.length,1,JSON.stringify(overBudget));
+  const group=overBudget.screenGroups![0];
+  assert.equal(overBudget.price,null,JSON.stringify(overBudget));assert.equal(group.analysis?.formCountsUnconfirmed,true,JSON.stringify(group));
+  assert.equal(group.forms,undefined);assert.equal(group.formLimit,undefined);assert.equal(group.formBreakdown,undefined);
+  assert.ok(group.analysis?.reviewCodes?.includes('complex'));assert.ok(!group.analysis?.reviewCodes?.includes('form-limit'));
+});

@@ -1,5 +1,5 @@
 import {screenRgbToLabD50} from './screenColorLab';
-import {screenDeltaE2000} from './screenAnalysis';
+import {screenDeltaE2000,type ScreenAnalysisOptions} from './screenAnalysis';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import type {V2Rgb,V2Regions} from './screenV2Regions';
 
@@ -354,8 +354,8 @@ function localFit(data:Pixels,original:V2Regions,removed:Set<number>,model:V2Rec
 /** Reduce only positively proved dependent candidates, at most one extra
  * masked reconstruction. Input labels and source alpha/RGB stay untouched.
  * No image/press-limit-specific heuristics, no forced target count. */
-export function reduceV2Palette(data:Pixels,w:number,h:number,regions:V2Regions,fabricHex:string,initial?:V2Reconstruction):V2Reduction {
-  const baseline=initial??verifyV2Palette(data,w,h,regions,fabricHex);
+export function reduceV2Palette(data:Pixels,w:number,h:number,regions:V2Regions,fabricHex:string,initial?:V2Reconstruction,technology:ScreenAnalysisOptions['technology']='plastisol'):V2Reduction {
+  const baseline=initial??verifyV2Palette(data,w,h,regions,fabricHex,technology);
   const unchanged:V2Reduction={regions,reconstruction:baseline,removed:[],ambiguousDependent:[]};
   const n=w*h;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||n>MAX_PIXELS||data.length!==n*4||regions.labels.length!==n||regions.overflow||regions.candidates.length>MAX_CANDIDATES||regions.candidates.filter(c=>c.protected).length<2)return unchanged;
@@ -399,7 +399,7 @@ export function reduceV2Palette(data:Pixels,w:number,h:number,regions:V2Regions,
   const labels=regions.labels.slice();let stableWeight=regions.stableWeight;
   for(let p=0;p<n;p++)if(removed.has(labels[p])){labels[p]=-1;stableWeight-=data[p*4+3]/255;}
   const reduced={...regions,candidates,labels,stableWeight:Math.max(0,stableWeight)};
-  const verified=verifyV2Palette(data,w,h,reduced,fabricHex);
+  const verified=verifyV2Palette(data,w,h,reduced,fabricHex,technology);
   if(baseline.accepted&&!verified.accepted||verified.unexplainedAccent&&!baseline.unexplainedAccent||verified.modeledCoverage<baseline.modeledCoverage-.35||verified.p95Error>baseline.p95Error+1||verified.residualLargest>Math.max(baseline.residualLargest,Math.ceil(regions.visibleWeight*.0005),5)||!localFit(data,regions,removed,verified))return {...unchanged,ambiguousDependent:ambiguousDependencies(data,w,h,regions)};
   return {regions:reduced,reconstruction:verified,removed:regions.candidates.flatMap((c,i)=>removed.has(i)?[c.rgb]:[]),ambiguousDependent:ambiguousDependencies(data,w,h,reduced)};
 }

@@ -11,6 +11,7 @@ import {extractV2Regions,type V2Rgb,type V2Regions} from './screenV2Regions';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import {screenV2Suitability,type V2Suitability} from './screenV2Suitability';
 import {reduceV2Palette} from './screenV2Reduction';
+import {proposeV4AlphaFamily,type V4AlphaFamilyProposal,type V4AlphaFamilyDiagnostic} from './screenV4AlphaFamily';
 
 const HEX=/^#[0-9a-f]{6}$/i;
 const rgb=(s:string):V2Rgb=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)) as unknown as V2Rgb;
@@ -26,6 +27,7 @@ export type V2RegionalStage={regions:V2Regions;reconstruction:V2Reconstruction;s
 export interface V2InferenceMemo {
   regions(build:()=>V2Regions):V2Regions;
   regional(build:()=>V2RegionalStage):V2RegionalStage;
+  density?(build:()=>V4AlphaFamilyDiagnostic|undefined):V4AlphaFamilyDiagnostic|undefined;
 }
 export type V2Diagnostic={analysis:ScreenAnalysis;decision:V2Decision;legacy:ScreenAnalysis;regional?:ScreenAnalysis;
   regions?:V2Regions;reconstruction?:V2Reconstruction;suitability?:V2Suitability};
@@ -46,9 +48,12 @@ function spatialCertificate(regions:V2Regions,model:V2Reconstruction,s:V2Suitabi
 /** Convert accepted source pigments into physical rows, independently of the
  * form budget. Replicate v1's production semantics (Pantone match after
  * inference, white underbase sharing only with actual neutral white). */
-function finalize(regions:V2Regions, model:V2Reconstruction, suitability:V2Suitability, o:ScreenAnalysisOptions):ScreenAnalysis {
-  const palette=model.palette;
-  const total=regions.visibleWeight;
+function finalize(regions:V2Regions, model:V2Reconstruction, suitability:V2Suitability, o:ScreenAnalysisOptions, verifiedAlphaSource=false):ScreenAnalysis {
+  const confirmed=verifiedAlphaSource||spatialCertificate(regions,model,suitability);
+  return finalizePalette(model.palette,regions.visibleWeight,o,{confirmed,modeledCoverage:model.modeledCoverage,p95Error:model.p95Error,coherentCoverage:suitability.coherentCoverage,densityCoverage:model.densityCoverage,regional:true});
+}
+function finalizePalette(palette:V2Reconstruction['palette'],total:number,o:ScreenAnalysisOptions,
+ meta:{confirmed:boolean;modeledCoverage:number;p95Error?:number;coherentCoverage?:number;densityCoverage?:number;regional?:boolean;sourceMethod?:'authored'|'alpha-density'}):ScreenAnalysis {
   const base=o.fabricHex.toLowerCase()!=='#ffffff'&&o.technology==='plastisol';
   const sharedWhite=base?palette.filter(c=>white(c.rgb)).sort((a,b)=>Math.max(...b.rgb)-Math.max(...a.rgb)||b.weight-a.weight)[0]:undefined;
   const codes:ReviewCode[]=[],notes:string[]=[],warnings:string[]=[];
@@ -84,13 +89,29 @@ function finalize(regions:V2Regions, model:V2Reconstruction, suitability:V2Suita
     inks.push({role:'ink',sourceHex,hex:nearest?.hex??sourceHex,name:nearest?.name??'Подбор краски',
       deltaE:nearest?Math.round(delta*100)/100:null,matchPercent:nearest?screenMatchPercent(delta):null,coverage:portion(pigment.weight,total)});
   }
-  const confirmed=spatialCertificate(regions,model,suitability);
+  const confirmed=meta.confirmed;
   if(!confirmed)issue('complex','Не удалось подтвердить палитру по реконструкции изображения; количество форм уточнит технолог.');
   else if(inks.length>o.maxForms)issue('form-limit',`Предварительно выделено ${inks.length} кандидатов на формы, лимит оборудования — ${o.maxForms}. Число красок требует согласования.`);
-  if(confirmed&&(model.densityCoverage??0)>0)warnings.push('Потёртости и изменение плотности восстановлены по опорным краскам; точный растр проверит технолог.');
-  const evidence={modeledCoverage:Math.max(0,Math.min(100,model.modeledCoverage)),independentSpots:palette.filter(p=>p.protected).map(p=>hex(p.rgb))};
-  return {status:codes.length?'manual':'ok',inks,evidence,...(confirmed?{inference:{method:'regional-v2' as const,modeledCoverage:model.modeledCoverage,p95Error:model.p95Error,coherentCoverage:suitability.coherentCoverage}}:{}),...(codes.length?{reviewCodes:codes,resampleEligible:false}:{}),
+  if(confirmed&&(meta.densityCoverage??0)>0)warnings.push('Потёртости и изменение плотности восстановлены по опорным краскам; точный растр проверит технолог.');
+  if(meta.sourceMethod==='authored')warnings.push('Исходные цвета подтверждены авторскими элементами и фактическим размещением.');
+  if(meta.sourceMethod==='alpha-density')warnings.push('Исходные оттенки и плотности проверены по оригинальному PNG и фактическому размещению.');
+  const evidence={modeledCoverage:Math.max(0,Math.min(100,meta.modeledCoverage)),independentSpots:palette.filter(p=>p.protected).map(p=>hex(p.rgb))};
+  return {status:codes.length?'manual':'ok',inks,evidence,...(confirmed&&meta.regional?{inference:{method:'regional-v2' as const,modeledCoverage:meta.modeledCoverage,p95Error:meta.p95Error??0,coherentCoverage:meta.coherentCoverage??0}}:{}),...(codes.length?{reviewCodes:codes,resampleEligible:false}:{}),
     ...(!confirmed?{formCountsUnconfirmed:true as const}:{}),...((notes.length||warnings.length)?{reason:[...notes,...warnings].join(' ')}:{})};
+}
+
+/** Internal source-proof finishing path: only the worker's verified
+ * original source + actual composition witnesses can call this. This shares
+ * the existing business rules, catalog matching and cap; no separate version
+ * or alternate pricing formula. Source proof route is intentionally limited
+ * to plastisol pending physical validation of discharge/water roles. */
+export function finalizeVerifiedV2SourcePalette(pigments:readonly {rgb:V2Rgb;coverage:number}[],o:ScreenAnalysisOptions,method:'authored'|'alpha-density'):ScreenAnalysis|undefined{
+ if(!o||o.technology!=='plastisol'||typeof o.fabricHex!=='string'||!HEX.test(o.fabricHex)||!Number.isInteger(o.maxForms)||o.maxForms<1||o.maxForms>32||
+ !Array.isArray(pigments)||!pigments.length||pigments.length>32||!['authored','alpha-density'].includes(method)||
+ pigments.some(p=>!p||!Array.isArray(p.rgb)||p.rgb.length!==3||p.rgb.some((c:number)=>!Number.isInteger(c)||c<0||c>255)||!Number.isFinite(p.coverage)||p.coverage<=0||p.coverage>100)||
+ new Set(pigments.map(p=>hex(p.rgb))).size!==pigments.length)return;
+ const total=pigments.reduce((n,p)=>n+p.coverage,0);
+ return finalizePalette(pigments.map(p=>({rgb:p.rgb,weight:p.coverage,protected:true})),total,o,{confirmed:true,modeledCoverage:100,sourceMethod:method});
 }
 
 function manualUnknown(legacy:ScreenAnalysis,regional:ScreenAnalysis|undefined):ScreenAnalysis {
@@ -132,7 +153,7 @@ function hasCorroboratedLegacyPalette(a:ScreenAnalysis,regional:ScreenAnalysis) 
  * cap on the new palette. A larger palette is not justified by a lower global
  * error alone. This comparison is only used for conflicts with fully supported
  * legacy spot estimates; it never manufactures a cheaper model to fit a press. */
-function verifyLegacyHypothesis(data:Uint8Array|Uint8ClampedArray,w:number,h:number,regions:V2Regions,legacy:ScreenAnalysis,fabricHex:string) {
+function verifyLegacyHypothesis(data:Uint8Array|Uint8ClampedArray,w:number,h:number,regions:V2Regions,legacy:ScreenAnalysis,fabricHex:string,technology:ScreenAnalysisOptions['technology']) {
   const pigments=screenSourceInks(legacy.inks);
   if(!pigments.length||pigments.length>32)return undefined;
   const candidates=pigments.map(ink=>({rgb:rgb(ink.sourceHex),weight:regions.visibleWeight*ink.coverage/100,protected:true,
@@ -145,7 +166,7 @@ function verifyLegacyHypothesis(data:Uint8Array|Uint8ClampedArray,w:number,h:num
   });
   const labels=new Int16Array(regions.labels.length).fill(-1);
   for(let i=0;i<labels.length;i++){const id=regions.labels[i];if(id>=0&&id<map.length)labels[i]=map[id];}
-  return verifyV2Palette(data,w,h,{...regions,candidates,labels,overflow:false},fabricHex);
+  return verifyV2Palette(data,w,h,{...regions,candidates,labels,overflow:false},fabricHex,technology);
 }
 /** The old calibrated-by-evidence tonal route is not contradicted merely by
  * a rejected regional reconstruction splitting one pigment into brightness
@@ -177,19 +198,19 @@ function samePalette(a:ScreenAnalysis,b:ScreenAnalysis){
 /** Runs independently of the press limit (the limit is applied only to the
  * final estimated pigments). Exposes debug intermediates to offline tools,
  * but only the small ScreenAnalysis is returned by the worker. */
-export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
+function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
   const legacy=precomputedLegacy??analyzeScreenRgba(data,w,h,options);
   if(!validInput(data,w,h,options)||legacy.status==='empty')return {analysis:legacy,legacy,decision:'legacy-invalid'};
   const buildRegions=()=>extractV2Regions(data,w,h);
   const buildRegional=():V2RegionalStage=>{
     const original=memo?memo.regions(buildRegions):buildRegions();
-    const initial=verifyV2Palette(data,w,h,original,options.fabricHex);
+    const initial=verifyV2Palette(data,w,h,original,options.fabricHex,options.technology);
     // Assess the source phenotype independently of any proposed removal.
     const suitability=screenV2Suitability(data,w,h,original,initial);
     // Don't spend a second reconstruction on a confidently continuous-tone
     // image. For graphics, a removal must prove local dependency AND fidelity.
     if(suitability.kind==='photo'||suitability.lowChromaConflict)return {regions:original,reconstruction:initial,suitability,removed:[],ambiguousDependent:[]};
-    const reduced=reduceV2Palette(data,w,h,original,options.fabricHex,initial);
+    const reduced=reduceV2Palette(data,w,h,original,options.fabricHex,initial,options.technology);
     return {...reduced,suitability:reduced.reconstruction.accepted!==initial.accepted?
       screenV2Suitability(data,w,h,original,reduced.reconstruction):suitability};
   };
@@ -213,7 +234,7 @@ export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,
     if(reliable(legacy)&&samePalette(legacy,regional))return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
     const oldSource=screenSourceInks(legacy.inks),newSource=screenSourceInks(regional.inks);
     if(reliable(legacy)&&(legacy.evidence?.independentSpots.length??0)>=oldSource.length&&newSource.length>oldSource.length){
-      const oldProof=verifyLegacyHypothesis(data,w,h,regions,legacy,options.fabricHex);
+      const oldProof=verifyLegacyHypothesis(data,w,h,regions,legacy,options.fabricHex,options.technology);
       // A fully evidenced old palette passes a direct reconstruction check;
       // added close shades must make a meaningful difference to be counted.
       // Retain every genuinely new independent hue, even if its area is tiny.
@@ -261,22 +282,116 @@ export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,
   if(legacy.reviewCodes?.some(c=>c==='form-limit'||c==='complex'))return {...diagnostic,analysis:manualUnknown(legacy,regional),decision:'uncertain-review'};
   return {...diagnostic,analysis:legacy,decision:'legacy-compatible'};
 }
+/** A separate literal opaque source ink plus locally linked alpha density
+ * can explain many distinct RGB values. Reuse the bounded source witness
+ * developed earlier, within the *existing* estimator and finalizer. No
+ * equipment-dependent reduction, no generic RGB hull and no photo override. */
+function hasRawDensityCandidate(d:Uint8Array|Uint8ClampedArray):boolean{
+ const opaque=new Set<number>(),partial=new Set<number>();
+ for(let i=0;i<d.length;i+=4){const a=d[i+3];if(!a)continue;const k=d[i]*65536+d[i+1]*256+d[i+2];
+  if(a===255){opaque.add(k);if(opaque.size>16)return false;}
+  else if(partial.size<=17)partial.add(k);
+ }
+ return opaque.size>0&&[...partial].some(k=>!opaque.has(k));
+}
+function nearProvenColor(c:V2Rgb,proof:V4AlphaFamilyProposal){return proof.palette.some(a=>screenDeltaE2000(screenRgbToLab(a),screenRgbToLab(c))<=3);}
+function retainedOrDependency(d:Uint8Array|Uint8ClampedArray,proof:V4AlphaFamilyProposal,prior:ScreenAnalysis){
+ for(const ink of screenSourceInks(prior.inks)){
+  const c=rgb(ink.sourceHex);if(nearProvenColor(c,proof))continue;
+  let witnessed=0;
+  for(let p=0;p<d.length/4;p++){const i=p*4,a=d[i+3];if(!a||Math.max(Math.abs(d[i]-c[0]),Math.abs(d[i+1]-c[1]),Math.abs(d[i+2]-c[2]))>6)continue;
+   if(a===255||proof.assignments[p]<0||proof.density[p]===0)return false;witnessed++;
+  }
+  if(!witnessed)return false;
+ }
+ return true;
+}
+function retainedEvidence(d:Uint8Array|Uint8ClampedArray,proof:V4AlphaFamilyProposal,regions:V2Regions){
+ const unresolved=new Set<number>();
+ for(let i=0;i<regions.candidates.length;i++)if(regions.candidates[i].protected&&!nearProvenColor(regions.candidates[i].rgb,proof))unresolved.add(i);
+ if(!unresolved.size)return true;
+ const found=new Set<number>();
+ for(let i=0;i<regions.labels.length;i++){
+  const label=regions.labels[i];if(!unresolved.has(label))continue;
+  // A protected source line/flat color cannot disappear unless each of its
+  // positively labelled pixels is explained as partial, locally linked density.
+  if(d[4*i+3]===255||proof.assignments[i]<0||!proof.density[i])return false;
+  found.add(label);
+ }
+ return [...unresolved].every(i=>found.has(i));
+}
+function nativeDensityAnalysis(d:Uint8Array|Uint8ClampedArray,w:number,h:number,o:ScreenAnalysisOptions,base:V2Diagnostic,memo?:V2InferenceMemo):V2Diagnostic|undefined{
+ // Normal quote proxy ≤512². Larger samples keep existing bounded runtime;
+ // their actual source replay is a distinct, composition-aware operation.
+ const s=base.suitability,r=base.regions;
+ if(o.technology!=='plastisol'||w*h>262144||!s||!r||!base.reconstruction||
+  base.analysis.status==='empty'||base.analysis.reviewCodes?.includes('photo')||base.analysis.continuousToneUnconfirmed||
+  s.kind==='photo'||s.broadPhoto||s.lowChromaConflict||s.localPhotoConflict)return;
+ const build=()=>hasRawDensityCandidate(d)?proposeV4AlphaFamily(d,w,h):undefined;
+ const result=memo?.density?memo.density(build):build(),proof=result?.proposal;
+ if(result?.reason!=='accepted'||!proof||!proof.validation.accepted||!proof.densityPixels||!retainedEvidence(d,proof,r)||
+  !retainedOrDependency(d,proof,base.analysis)||!retainedOrDependency(d,proof,base.legacy))return;
+ // All original alpha remains unchanged. A source model cannot certify a
+ // missing independent spot merely because it has the same hue or little area.
+ let densityMass=0;for(let i=0;i<proof.density.length;i++)if(proof.density[i])densityMass+=d[4*i+3]/255;
+ const model:V2Reconstruction={...base.reconstruction,masks:undefined,
+  palette:proof.palette.map((color,i)=>({rgb:color,weight:proof.coverage[i]*r.visibleWeight/100,protected:true})),
+  modeledCoverage:proof.validation.coverage,p95Error:proof.validation.p95,maxError:proof.validation.max,
+  accepted:true,residualWeight:0,residualLargest:0,residualLargestAny:0,edgeResidualWeight:0,residualComponents:0,unexplainedAccent:false,
+  densityCoverage:Math.min(100,100*densityMass/Math.max(Number.MIN_VALUE,r.visibleWeight)),reason:'All visible source pixels explained by independently verified opacity-linked RGB.'};
+ // A strict complete source proof can supply positive density evidence
+ // even if the ordinary mutually exclusive regional model was inconclusive.
+ const candidate=finalize(r,model,s,o,true);
+ if(candidate.formCountsUnconfirmed||candidate.reviewCodes?.includes('invalid'))return;
+ // Preserve established scoped source hex IDs when an already reliable
+ // previous palette is equivalent. This is not a cheap-count shortcut.
+ if(reliable(base.analysis)&&samePalette(base.analysis,candidate))return;
+ return {...base,analysis:candidate,regional:candidate,reconstruction:model,decision:'region-certified'};
+}
+export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
+ const base=diagnoseRegionalScreenRgbaV2(data,w,h,options,precomputedLegacy,memo);
+ if(!validInput(data,w,h,options))return base;
+ return nativeDensityAnalysis(data,w,h,options,base,memo)??base;
+}
+
+// Small literal palettes are fast only if there is no plausible intermediate
+// between separate supported pigments. Potential mixtures use the existing
+// local interleaving witness, not a global chord or a cap-based reduction.
+function exactPaletteMayMix(keys:ReadonlySet<number>):boolean{
+ if(keys.size<3)return false;
+ const a=[...keys].map(k=>[k>>16,k>>8&255,k&255] as V2Rgb),labs=a.map(screenRgbToLabD50);
+ const distances=labs.map((x,i)=>labs.map((y,j)=>i===j?0:screenDeltaE2000(x,y)));
+ for(let i=0;i<a.length;i++){
+  const p=a[i];if(Math.max(...p)<=16||white(p))continue;
+  for(let j=0;j<a.length;j++)for(let k=j+1;k<a.length;k++){
+   if(i===j||i===k||distances[j][k]<15||distances[i][j]<5||distances[i][k]<5)continue;
+   const x=a[j],y=a[k],v=y.map((c,z)=>c-x[z]),den=v.reduce((n,c)=>n+c*c,0);
+   if(den>0){const t=v.reduce((n,c,z)=>n+c*(p[z]-x[z]),0)/den;
+    if(t>=.10&&t<=.90&&p.reduce((n,c,z)=>n+(c-x[z]-v[z]*t)**2,0)<=81)return true;
+   }
+   const mul:V2Rgb=[x[0]*y[0]/255,x[1]*y[1]/255,x[2]*y[2]/255];
+   if(Math.hypot(p[0]-mul[0],p[1]-mul[1],p[2]-mul[2])<=12)return true;
+  }
+ }
+ return false;
+}
 export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,memo?:V2InferenceMemo):ScreenAnalysis {
   // For a small exact palette we can prove that each visible source RGB
   // is already represented by a separate old source anchor. No second
   // per-pixel pass is needed. This is a palette identity check, not a
   // minimum-area or maximum-equipment-colors shortcut.
   if(validInput(data,w,h,options)){
-    const colors=new Set<number>();
+    const colors=new Set<number>();let hasPartial=false;
     for(let i=0;i<data.length;i+=4){
       if(!data[i+3])continue;
+      hasPartial||=data[i+3]!==255;
       colors.add(data[i]*65536+data[i+1]*256+data[i+2]);
       if(colors.size>12)break;
     }
     if(colors.size<=12){
       const legacy=analyzeScreenRgba(data,w,h,options);
       const old=new Set(screenSourceInks(legacy.inks).map(p=>p.sourceHex));
-      if(colors.size===old.size&&[...colors].every(c=>old.has('#'+c.toString(16).padStart(6,'0')))&&
+      if((!hasPartial||!hasRawDensityCandidate(data))&&!exactPaletteMayMix(colors)&&colors.size===old.size&&[...colors].every(c=>old.has('#'+c.toString(16).padStart(6,'0')))&&
         !legacy.reviewCodes?.some(c=>c==='complex'||c==='photo'))return legacy;
       return diagnoseScreenRgbaV2(data,w,h,options,legacy,memo).analysis;
     }

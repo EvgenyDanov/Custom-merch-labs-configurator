@@ -164,3 +164,12 @@ test('marks repeated replicated intermediate patches at their measured local sca
   oneEdge.regions.candidates[2].largestComponent=patch*patch;
   assert.deepEqual(reduceV2Palette(oneEdge.rgba,w,h,oneEdge.regions,'#ffffff').ambiguousDependent,[]);
 });
+
+test('palette reduction propagates the technology-specific virtual substrate on a fresh proof',()=>{
+ const w=60,h=60,ink:V2Rgb=[175,23,37],white:V2Rgb=[255,255,255],edge:V2Rgb=[215,139,146];
+ const f=fixture(w,h,(x,y)=>x<5||x>=55||y<5||y>=55?{rgb:white,alpha:0}:x===5||x===54||y===5||y===54?{rgb:edge,alpha:240}:{rgb:ink,label:0},[candidate(ink,2200)]);
+ const p=reduceV2Palette(f.rgba,w,h,f.regions,'#191919',undefined,'plastisol');
+ assert.equal(p.reconstruction.accepted,true,p.reconstruction.reason);assert.deepEqual(p.reconstruction.masks!.background,white);
+ const d=reduceV2Palette(f.rgba,w,h,f.regions,'#191919',undefined,'discharge');
+ assert.equal(d.reconstruction.accepted,false,d.reconstruction.reason);assert.deepEqual(d.reconstruction.masks!.background,[25,25,25]);
+});
