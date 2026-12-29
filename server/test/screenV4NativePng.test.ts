@@ -115,3 +115,25 @@ test('V5 indexed data rejects missing/oversize/duplicate ordering, bad index and
  err([chunk('PLTE',Buffer.alloc(9))],0,1);
  const r=decodeScreenV4NativePng(native(1,1,Buffer.from([0,0]),[pal],3,1));assert.ok(r.ok);assert.deepEqual(r.data,Uint8Array.of(1,2,3,255));
 });
+
+test('opt-in RGB8 color-key is byte exact for all filters; legacy decoder remains strict',()=>{
+ const w=17,h=10,key=[1,3,7],data=new Uint8Array(w*h*3),expected=new Uint8Array(w*h*4);
+ for(let i=0;i<w*h;i++){const rgb=i%5===0?key:i%5===1?[1,3,8]:i%5===2?[1,4,7]:i%5===3?[2,3,7]:[255,0,254];data.set(rgb,i*3);expected.set([...rgb,i%5===0?0:255],i*4);}
+ const trns=chunk('tRNS',Buffer.of(0,1,0,3,0,7)),bytes=native(w,h,filtered(data,w,h,3),[trns],2);
+ const before=Buffer.from(bytes);
+ assert.equal(decodeScreenV4NativePng(bytes).ok,false);
+ const decoded=decodeScreenV4NativePng(bytes,{allowRgbColorKey:true});assert.ok(decoded.ok);assert.deepEqual(decoded.data,expected);assert.deepEqual(bytes,before);
+ // Optional truecolor palette before key is legal; it does not determine RGB.
+ const pal=chunk('PLTE',Buffer.of(255,255,255)),s=filtered(data,w,h,3);
+ assert.ok(decodeScreenV4NativePng(native(w,h,s,[pal,trns],2),{allowRgbColorKey:true}).ok);
+ const bad=[
+  native(w,h,s,[trns,trns],2),native(w,h,s,[trns,pal],2),
+  native(w,h,s,[chunk('tRNS',Buffer.of(1,1,0,3,0,7))],2),
+  native(w,h,s,[chunk('tRNS',Buffer.of(0,1,0,3,0))],2),
+  native(w,h,s,[chunk('tRNS',Buffer.of(0,1,0,3,0,7,0))],2),
+  Buffer.concat([sig,header(w,h,2),chunk('IDAT',deflateSync(s)),trns,chunk('IEND')]),
+  native(1,1,Buffer.of(0,1),[chunk('tRNS',Buffer.of(0,1))],0),
+  native(1,1,Buffer.of(0,1,3,7,255),[trns],6)
+ ];
+ for(const file of bad)assert.equal(decodeScreenV4NativePng(file,{allowRgbColorKey:true}).ok,false);
+});

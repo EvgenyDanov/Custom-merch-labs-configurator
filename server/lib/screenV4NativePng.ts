@@ -8,6 +8,8 @@ export interface NativePngOptions {
   maxPixels?:number;
   maxSide?:number;
   maxInputBytes?:number;
+  /** Opt-in only for the existing opaque-geometry literal-source witness. */
+  allowRgbColorKey?:boolean;
 }
 export interface NativePngColorMetadata {
   srgbIntent?:number;
@@ -36,7 +38,7 @@ export interface NativePngSuccess {
 export type NativePngResult=NativePngSuccess|{ok:false;reason:NativePngFailure;detail?:string};
 const SIGNATURE=Uint8Array.of(137,80,78,71,13,10,26,10);
 const HARD_MAX_PIXELS=16_777_216,HARD_MAX_SIDE=8192,HARD_MAX_INPUT=64*1024*1024,MAX_CHUNKS=16_384;
-const DEFAULTS={maxPixels:HARD_MAX_PIXELS,maxSide:HARD_MAX_SIDE,maxInputBytes:HARD_MAX_INPUT,cropVisibleAlpha:false};
+const DEFAULTS={maxPixels:HARD_MAX_PIXELS,maxSide:HARD_MAX_SIDE,maxInputBytes:HARD_MAX_INPUT,cropVisibleAlpha:false,allowRgbColorKey:false};
 const CRC=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
 function crc(d:Uint8Array,start:number,end:number):number{let c=0xffffffff;for(let i=start;i<end;i++)c=CRC[(c^d[i])&255]^(c>>>8);return (c^0xffffffff)>>>0;}
 const u32=(d:Uint8Array,p:number)=>d[p]*0x1000000+d[p+1]*0x10000+d[p+2]*256+d[p+3];
@@ -45,7 +47,7 @@ const paeth=(a:number,b:number,c:number)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Mat
 const fail=(reason:NativePngFailure,detail?:string):NativePngResult=>({ok:false,reason,...(detail?{detail}:{})});
 function optionsOf(o:NativePngOptions):Required<NativePngOptions>|undefined{
  if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).some(k=>!Object.hasOwn(DEFAULTS,k)))return;
- const v={...DEFAULTS,...o};if(typeof v.cropVisibleAlpha!=='boolean')return;
+ const v={...DEFAULTS,...o};if(typeof v.cropVisibleAlpha!=='boolean'||typeof v.allowRgbColorKey!=='boolean')return;
  for(const [x,max] of [[v.maxPixels,HARD_MAX_PIXELS],[v.maxSide,HARD_MAX_SIDE],[v.maxInputBytes,HARD_MAX_INPUT]])if(!Number.isSafeInteger(x)||x<1||x>max)return;
  return v;
 }
@@ -101,8 +103,15 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
    sawPalette=true;if(kind===3)palette=input.subarray(begin,end);continue; // optional suggested palette for truecolor
   }
   if(type==='tRNS'){
-   if(kind!==3)return fail('unsupported-alpha','color-key transparency');
-   if(sawData||!palette||transparency||len===0||len>palette.length/3)return fail('chunk-order','indexed tRNS');
+   if(kind===3){
+    if(sawData||!palette||transparency||len===0||len>palette.length/3)return fail('chunk-order','indexed tRNS');
+   }else if(kind===2&&depth===8&&opts.allowRgbColorKey){
+    // Truecolor PNG tRNS is precisely three big-endian samples. The
+    // truecolor8 sample range is 0..255, and ordering/uniqueness matters.
+    // Preserve all source RGB including the fully transparent key pixels.
+    if(sawData||transparency||len!==6)return fail('chunk-order','RGB8 tRNS');
+    if(input[begin]||input[begin+2]||input[begin+4])return fail('unsupported-alpha','RGB8 tRNS sample range');
+   }else return fail('unsupported-alpha','color-key transparency');
    transparency=input.subarray(begin,end);continue;
   }
   if(type==='acTL'||type==='fcTL'||type==='fdAT')return fail('unsupported-animation');
@@ -185,6 +194,7 @@ export function decodeScreenV4NativePng(input:Uint8Array,options:NativePngOption
     result[dst]=result[dst+1]=result[dst+2]=scan[src];if(kind===4)a=scan[src+1];
    }else{
     result[dst]=scan[src];result[dst+1]=scan[src+1];result[dst+2]=scan[src+2];if(kind===6)a=scan[src+3];
+    else if(kind===2&&transparency&&scan[src]===transparency[1]&&scan[src+1]===transparency[3]&&scan[src+2]===transparency[5])a=0;
    }
    result[dst+3]=a;
    if(a){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
