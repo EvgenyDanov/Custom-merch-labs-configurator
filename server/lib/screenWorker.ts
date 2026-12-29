@@ -11,7 +11,7 @@ import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from 
 import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
 import {finalizeVerifiedV2SourcePalette} from '../../shared/screenAnalysisV2';
 import {inspectScreenV5TextGroup} from './screenV5TextGroup';
-import {inspectScreenV5VectorGroup} from './screenV5Vector';
+import {inspectScreenV5VectorGroup,inspectScreenV5VectorComposition} from './screenV5Vector';
 import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
 import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
 import type {V2Rgb} from '../../shared/screenV2Regions';
@@ -98,6 +98,10 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
     const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000});
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay)palette=literalPalette(a.paints);
+  }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
+    const a=await inspectScreenV5VectorComposition(job.product,job.project,job.plan,job.uploadsDir,
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,...(confirmed(prior)?{confirmedSourceKeys:sourceKeys(prior).split(',')}: {})});
+    if(a&&a.sourceHashes.every((v,i)=>v===sources[job.plan.layerIndices[i]]?.hash))palette=literalPalette(a.paints);
   }
   if(!palette.length)return prior;
   const result=finalizeVerifiedV2SourcePalette(palette,job.options,'authored');
