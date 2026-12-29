@@ -42,7 +42,7 @@ async function fixture(t:{after(fn:()=>void):void},photo=false) {
 }
 test('verified opaque rectangle perimeter corrects only the matte context of the original composition',async t=>{
  const {dir,j,cache,actual,bytes}=await fixture(t),before=actual.rgba.slice();
- const frame=verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame&&frame.length>=Math.min(actual.width,actual.height));
+ const frame=await verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame&&frame.length>=Math.min(actual.width,actual.height));
  assert.ok(frame.every(p=>actual.rgba[4*p+3]>=248));
  const corrected=prepareTonalContext(actual.rgba,actual.width,actual.height,false,frame);
  assert.ok(corrected?.opaqueDarkMatte);assert.ok(corrected.spots.some(s=>s.matte&&s.rgb.every(v=>v===0)&&s.weight>0));
@@ -54,22 +54,22 @@ test('verified opaque rectangle perimeter corrects only the matte context of the
 test('source frame refuses clipping including legacy unset margin, concavity, extra layers, effects and forged support',async t=>{
  const {dir,j,cache,actual,render}=await fixture(t);
  const outside=job(dir,{...layer,cx:15},product,undefined);delete outside.project.safeMarginMm;
- assert.equal(verifiedOpaqueMatteFrame(outside,await render(outside),cache),undefined);
+ assert.equal(await verifiedOpaqueMatteFrame(outside,await render(outside),cache),undefined);
  const notched={...product,pieces:[{...piece,contour:[[0,0],[400,0],[400,400],[230,400],[230,150],[170,150],[170,400],[0,400]] as Pt[]}]};
  const notch=job(dir,{...layer,cy:160},notched,undefined);delete notch.project.safeMarginMm;
- assert.equal(verifiedOpaqueMatteFrame(notch,await render(notch),cache),undefined);
- const multi=structuredClone(j);multi.project.layers.push({...layer,id:'another'});assert.equal(verifiedOpaqueMatteFrame(multi,actual,cache),undefined);
- const fx=structuredClone(j);fx.plan.effects=['foil'];assert.equal(verifiedOpaqueMatteFrame(fx,actual,cache),undefined);
- const crop=structuredClone(j);crop.plan.x0+=1;assert.equal(verifiedOpaqueMatteFrame(crop,actual,cache),undefined);
- const nonBlack={...actual,rgba:actual.rgba.slice()},perimeter=verifiedOpaqueMatteFrame(j,actual,cache)!;
+ assert.equal(await verifiedOpaqueMatteFrame(notch,await render(notch),cache),undefined);
+ const multi=structuredClone(j);multi.project.layers.push({...layer,id:'another'});assert.equal(await verifiedOpaqueMatteFrame(multi,actual,cache),undefined);
+ const fx=structuredClone(j);fx.plan.effects=['foil'];assert.equal(await verifiedOpaqueMatteFrame(fx,actual,cache),undefined);
+ const crop=structuredClone(j);crop.plan.x0+=1;assert.equal(await verifiedOpaqueMatteFrame(crop,actual,cache),undefined);
+ const nonBlack={...actual,rgba:actual.rgba.slice()},perimeter=(await verifiedOpaqueMatteFrame(j,actual,cache))!;
  for(const p of perimeter)nonBlack.rgba.set([220,220,220],4*p);
- assert.equal(verifiedOpaqueMatteFrame(j,nonBlack,cache),undefined,'no rerun for non-dark boundary');
- const forged={...actual,rgba:actual.rgba.slice()};forged.rgba[4*(Math.floor(actual.height/2)*actual.width+Math.floor(actual.width/2))+3]=0;assert.equal(verifiedOpaqueMatteFrame(j,forged,cache),undefined);
+ assert.equal(await verifiedOpaqueMatteFrame(j,nonBlack,cache),undefined,'no rerun for non-dark boundary');
+ const forged={...actual,rgba:actual.rgba.slice()};forged.rgba[4*(Math.floor(actual.height/2)*actual.width+Math.floor(actual.width/2))+3]=0;assert.equal(await verifiedOpaqueMatteFrame(j,forged,cache),undefined);
  const nonJPEG=createCanvas(W,H).toBuffer('image/png');fs.writeFileSync(path.join(dir,file),nonJPEG);
- assert.equal(verifiedOpaqueMatteFrame(j,actual,cache),undefined);
+ assert.equal(await verifiedOpaqueMatteFrame(j,actual,cache),undefined);
 });
 test('matte metadata does not override full-color photographic suitability',async t=>{
- const {j,cache,actual}=await fixture(t,true),frame=verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame);
+ const {j,cache,actual}=await fixture(t,true),frame=await verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame);
  const inference=new ScreenProxyInference(),a=inference.analyze(actual.rgba,actual.width,actual.height,j.options),b=inference.analyze(actual.rgba,actual.width,actual.height,{...j.options,sourceOpaqueFrame:frame});
  assert.ok(a.reviewCodes?.includes('photo')||a.continuousToneUnconfirmed||a.formCountsUnconfirmed);
  assert.ok(b.reviewCodes?.includes('photo')||b.continuousToneUnconfirmed||b.formCountsUnconfirmed);
@@ -105,7 +105,7 @@ test('static PNG/WebP opaque formats share the verified full rectangle; hidden n
   const a=await formatActual(dir,kind,opaqueBytes);
   const alphaBearing=kind==='png'?opaqueBytes[25]===6||opaqueBytes[25]===4:true;
   assert.ok(alphaBearing,'PNG fixture is alpha-bearing but entirely opaque');
-  const frame=verifiedOpaqueMatteFrame(a.j,a.actual,a.cache);assert.ok(frame,kind);
+  const frame=await verifiedOpaqueMatteFrame(a.j,a.actual,a.cache);assert.ok(frame,kind);
   assert.deepEqual(fs.readFileSync(path.join(dir,a.j.project.layers[0].file!)),opaqueBytes);
   assert.equal(nativeAlphaAt(a.cache,a.j,nativeW/2,nativeH/2),255);
   const b=await formatActual(dir,kind,encodeMatte(kind,254));
@@ -114,7 +114,7 @@ test('static PNG/WebP opaque formats share the verified full rectangle; hidden n
   // rectangle, i.e. the 512px sample cannot independently prove this.
   const alphaOnly=(r:Uint8ClampedArray)=>r.filter((_,i)=>i%4===3);
   assert.deepEqual(alphaOnly(b.actual.rgba),alphaOnly(a.actual.rgba),kind+' one native texel disappears in actual proxy opacity');
-  assert.equal(verifiedOpaqueMatteFrame(b.j,b.actual,b.cache),undefined);
+  assert.equal(await verifiedOpaqueMatteFrame(b.j,b.actual,b.cache),undefined);
  }
 });
 const CRC32=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
@@ -140,17 +140,17 @@ function explicitOpaqueWebpAlpha(webp:Buffer):Buffer{
 test('opaque explicit WebP alpha qualifies but fake extension, animation and malformed static chunk refuse',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-opaque-format-signature-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const png=encodeMatte('png'),pngCase=await formatActual(dir,'png',png),pp=path.join(dir,pngCase.j.project.layers[0].file!);
- assert.ok(verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache));
- fs.writeFileSync(pp,firstFrameApng(png));assert.equal(verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'APNG first-frame opacity is not static source proof');
- fs.writeFileSync(pp,Buffer.concat([png,Buffer.of(0)]));assert.equal(verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'malformed PNG bytes after IEND');
+ assert.ok(await verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache));
+ fs.writeFileSync(pp,firstFrameApng(png));assert.equal(await verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'APNG first-frame opacity is not static source proof');
+ fs.writeFileSync(pp,Buffer.concat([png,Buffer.of(0)]));assert.equal(await verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'malformed PNG bytes after IEND');
  const invalid=Buffer.from(png);invalid.writeUInt32BE(0x7fffffff,33);fs.writeFileSync(pp,invalid);
- assert.equal(verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'chunk length cannot overrun');
+ assert.equal(await verifiedOpaqueMatteFrame(pngCase.j,pngCase.actual,pngCase.cache),undefined,'chunk length cannot overrun');
  const webp=matteFormatCanvas().toBuffer('image/webp',90),ext=explicitOpaqueWebpAlpha(webp),webpCase=await formatActual(dir,'webp',ext),wp=path.join(dir,webpCase.j.project.layers[0].file!);
  assert.equal(nativeAlphaAt(webpCase.cache,webpCase.j,nativeW/2,nativeH/2),255);
- assert.ok(verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),'static WebP with explicit opaque alpha');
- fs.writeFileSync(wp,png);assert.equal(verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'actual source signature must match extension');
+ assert.ok(await verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),'static WebP with explicit opaque alpha');
+ fs.writeFileSync(wp,png);assert.equal(await verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'actual source signature must match extension');
  const animation=Buffer.from('UklGRoQAAABXRUJQVlA4WAoAAAACAAAA/wMA/wIAQU5JTQYAAAAAAAAAAABBTk1GJgAAAAAAAAAAAP8DAP8CAGQAAAJWUDhMDgAAAC//w78ABxAR/Q9ERP8DQU5NRioAAAAAAAAAAAD/AwD/AgBkAAAAVlA4TBEAAAAv/8O/AAdQhSpUof+BiOh/AAA=','base64');
- fs.writeFileSync(wp,animation);assert.equal(verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'valid animated WebP cannot certify opaque first frame');
+ fs.writeFileSync(wp,animation);assert.equal(await verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'valid animated WebP cannot certify opaque first frame');
 });
 
 const largeW=2048,largeH=2048;
@@ -185,33 +185,37 @@ test('large genuine opaque JPEG, RGB PNG and simple VP8 need only successful pri
  const cv=largeMatteCanvas(),jpg=cv.toBuffer('image/jpeg',96),png=largeRgbPng(),vp8=largePureVp8(cv.toBuffer('image/webp',90));
  for(const [kind,bytes] of [['jpg',jpg],['png',png],['webp',vp8]] as const){
   const a=await largeActual(dir,kind,bytes),before=a.actual.rgba.slice();
-  assert.ok(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,a.decodedSources),kind);
-  assert.equal(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache),undefined);
-  assert.equal(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,new Map([[a.p,{width:largeW-1,height:largeH}]])),undefined);
+  assert.ok(await verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,a.decodedSources),kind);
+  assert.equal(await verifiedOpaqueMatteFrame(a.j,a.actual,a.cache),undefined);
+  assert.equal(await verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,new Map([[a.p,{width:largeW-1,height:largeH}]])),undefined);
   const clipped=job(dir,{...a.j.project.layers[0],cx:25},product,undefined);delete clipped.project.safeMarginMm;
-  assert.equal(verifiedOpaqueMatteFrame(clipped,a.actual,a.cache,a.decodedSources),undefined);
+  assert.equal(await verifiedOpaqueMatteFrame(clipped,a.actual,a.cache,a.decodedSources),undefined);
   assert.deepEqual(a.actual.rgba,before);assert.deepEqual(fs.readFileSync(a.p),bytes);
  }
 });
-test('large alpha-bearing, tRNS, animation, false format and mismatching JPEG dimensions cannot certify intrinsic opacity',async t=>{
+test('large transparent alpha, tRNS, animation, false format and mismatching JPEG dimensions cannot certify opacity',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-large-opaque-negative-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const cv=largeMatteCanvas(),png=largeRgbPng(),jpg=cv.toBuffer('image/jpeg',96);
  const p=await largeActual(dir,'png',png);
- for(const bytes of [largeRgbPng(true),cv.toBuffer('image/png'),Buffer.concat([png.subarray(0,33),pngChunk('acTL',Buffer.from([0,0,0,1,0,0,0,0])),png.subarray(33)]),jpg]){
-  fs.writeFileSync(p.p,bytes);assert.equal(verifiedOpaqueMatteFrame(p.j,p.actual,p.cache,p.decodedSources),undefined);
+ const rgba=cv.toBuffer('image/png');assert.equal(rgba[25],6);
+ const opaque=await largeActual(dir,'png',rgba);assert.ok(await verifiedOpaqueMatteFrame(opaque.j,opaque.actual,opaque.cache,opaque.decodedSources));
+ const g=cv.getContext('2d'),pixel=g.createImageData(1,1);pixel.data.set([0,0,0,254]);g.putImageData(pixel,largeW/2,largeH/2);
+ const transparent=cv.toBuffer('image/png');
+ for(const bytes of [largeRgbPng(true),transparent,Buffer.concat([png.subarray(0,33),pngChunk('acTL',Buffer.from([0,0,0,1,0,0,0,0])),png.subarray(33)]),jpg]){
+  fs.writeFileSync(p.p,bytes);assert.equal(await verifiedOpaqueMatteFrame(p.j,p.actual,p.cache,p.decodedSources),undefined);
  }
  const w=await largeActual(dir,'webp',largePureVp8(cv.toBuffer('image/webp',90)));
  const lossless=Buffer.from('UklGRtIAAABXRUJQVlA4TMUAAAAv/8f/AQcQEf0PCAkS/383E9H/jP/85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vN/DwA=','base64');
  const anim=Buffer.from('UklGRoQAAABXRUJQVlA4WAoAAAACAAAA/wcA/wcAQU5JTQYAAAAAAAAAAABBTk1GJgAAAAAAAAAAAP8HAP8HAGQAAAJWUDhMDgAAAC//x/8BBxAR/Q9ERP8DQU5NRioAAAAAAAAAAAD/BwD/BwBkAAAAVlA4TBEAAAAv/8f/AQdQhjKUof+BiOh/AAA=','base64');
  for(const bytes of [largePureVp8(cv.toBuffer('image/webp',90),true),lossless,anim,png]){
-  fs.writeFileSync(w.p,bytes);assert.equal(verifiedOpaqueMatteFrame(w.j,w.actual,w.cache,w.decodedSources),undefined);
+  fs.writeFileSync(w.p,bytes);assert.equal(await verifiedOpaqueMatteFrame(w.j,w.actual,w.cache,w.decodedSources),undefined);
  }
  const j=await largeActual(dir,'jpg',jpg);
  const malformed=Buffer.from(jpg);
  for(let i=2;i+9<malformed.length;i++)if(malformed[i]===255&&[192,193,194].includes(malformed[i+1])){malformed.writeUInt16BE(largeW-1,i+7);break;}
- fs.writeFileSync(j.p,malformed);assert.equal(verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined);
+ fs.writeFileSync(j.p,malformed);assert.equal(await verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined);
  fs.writeFileSync(j.p,Buffer.concat([jpg.subarray(0,2),Buffer.alloc(1025,255),jpg.subarray(2)]));
- assert.equal(verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined,'total header fill budget');
+ assert.equal(await verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined,'total header fill budget');
  fs.unlinkSync(j.p);const noDraw=new Map<string,{width:number;height:number}>();
  await assert.rejects(renderScreenProxy(j.j.product,j.j.project,j.j.plan,dir,undefined,512,{decodedSources:noDraw}));assert.equal(noDraw.size,0);
 });

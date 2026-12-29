@@ -148,6 +148,7 @@ async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Retu
 }
 
 async function run(job:ScreenJob):Promise<ScreenJobResult> {
+  const started=performance.now();
   const fontCatalog=new FontCatalog({dataDir:job.dataDir,getSetting:()=>job.fontManifest} as unknown as Db);
   // Read only trusted canonical project/group data supplied by the main process.
   const sources=job.project.layers.map(layer=>layer.type==='image'&&layer.file?sourceDigest(job,layer.file):null);
@@ -164,7 +165,10 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&analysis.status==='manual'&&analysis.formCountsUnconfirmed&&!analysis.continuousToneUnconfirmed&&
     analysis.reviewCodes?.length&&analysis.reviewCodes.every(c=>c==='complex'||c==='form-limit')){
     try{
-      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded);
+      // The new large-alpha stream may spend at most one second and never
+      // starts/continues beyond this worker-run checkpoint. The hard outer
+      // 6s quote deadline and existing intrinsic/normal paths are unchanged.
+      const frame=await verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded,started+3000);
       if(frame){
         const contextual=analyze(proxy.rgba,proxy.width,proxy.height,{...job.options,sourceOpaqueFrame:frame});
         if(contextual.reviewCodes?.includes('photo')||contextual.continuousToneUnconfirmed||

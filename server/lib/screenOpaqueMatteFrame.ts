@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import {createCanvas,type Image} from '@napi-rs/canvas';
 import {MAX_PRINT_UPLOAD_BYTES,MAX_PRINT_UPLOAD_PIXELS,MAX_PRINT_UPLOAD_SIDE,PRINT_UPLOAD_NAME} from '../../shared/printUpload';
 import {preflightPrintRaster,sniffImage,webpPrintDimensions} from './printUpload';
+import {proveOpaquePngAlpha} from './screenOpaquePngAlpha';
 import type {ScreenJob} from './screenQuote';
 import type {Layer,Pt} from '../../shared/types';
 import {layerExtent,sizeScale} from '../../shared/prints';
@@ -68,7 +69,7 @@ function staticNativePng(fd:number,size:number,w:number,h:number,intrinsic=false
  while(pos<size){
   if(++count>16_384||size-pos<12)return false;
   const h=readAt(fd,pos,8,size);if(!h)return false;
-  const len=h.readUInt32BE(0),type=h.toString('ascii',4,8);
+  const len=h.readUInt32BE(0),type=h.toString('latin1',4,8);
   if(len>0x7fffffff||len>size-pos-12||!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type))return false;
   if(['acTL','fcTL','fdAT'].includes(type)||intrinsic&&type==='tRNS')return false;
   if(pos===8?(type!=='IHDR'||len!==13):type==='IHDR')return false;
@@ -136,8 +137,9 @@ function allNativeOpaque(image:Image):boolean {
  * a single native alpha=254 texel may disappear into the 512px sample and
  * masquerade as an opaque rectangle. JPEG's existing signature route is
  * unchanged for small images. Large images use only intrinsic format opacity
- * with successful primary-draw dimensions, never a second full native decode. */
-function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:Image|undefined):boolean {
+ * or a bounded streaming native alpha witness with successful primary-draw
+ * dimensions, never a second full native decode. */
+async function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:Image|undefined,streamDeadline:number):Promise<boolean> {
  const kind=path.extname(file).slice(1),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const before=fs.fstatSync(fd),size=before.size;
@@ -146,7 +148,10 @@ function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:
   if(kind==='jpg'){
    const header=readAt(fd,0,3,size);
    valid=image?!!header&&header[0]===255&&header[1]===216&&header[2]===255:intrinsicJpeg(fd,size,decoded.width,decoded.height);
-  }else if(kind==='png')valid=staticNativePng(fd,size,decoded.width,decoded.height,!image)&&(!image||allNativeOpaque(image));
+  }else if(kind==='png'){
+   if(image)valid=staticNativePng(fd,size,decoded.width,decoded.height)&&allNativeOpaque(image);
+   else valid=staticNativePng(fd,size,decoded.width,decoded.height,true)||await proveOpaquePngAlpha(fd,size,decoded.width,decoded.height,streamDeadline);
+  }
   else if(kind==='webp')valid=staticNativeWebp(fd,size,decoded.width,decoded.height,!image)&&(!image||allNativeOpaque(image));
   if(!valid)return false;
   const after=fs.fstatSync(fd),end=fs.lstatSync(file);
@@ -154,7 +159,7 @@ function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:
  }catch{return false;}finally{fs.closeSync(fd);}
 }
 
-export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>,decodedSources?:ReadonlyMap<string,ScreenDecodedSourceInfo>):number[]|undefined {
+export async function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>,decodedSources?:ReadonlyMap<string,ScreenDecodedSourceInfo>,streamDeadline=Infinity):Promise<number[]|undefined> {
  const l=sourceFrameLayer(job);if(!l)return;
  const sourcePath=path.join(job.uploadsDir,l.file!),small=l.srcWidthPx!*l.srcHeightPx!<=4_000_000;
  const image=small?imageCache.get(sourcePath):undefined,decoded=small?image:decodedSources?.get(sourcePath);
@@ -181,6 +186,6 @@ export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:M
  if(!opaqueInterior||frame.length<Math.min(w,h)||frame.length>8*(w+h)||sides.some(n=>n<12)||nearBlackBoundary<frame.length*.6)return;
  // Run the extra native opacity proof only after the actual composition's
  // inexpensive geometry and dark-perimeter witness has succeeded.
- if(!verifiedSourceFormat(sourcePath,decoded,image))return;
+ if(!await verifiedSourceFormat(sourcePath,decoded,image,streamDeadline))return;
  return frame;
 }
