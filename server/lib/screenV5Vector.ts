@@ -26,11 +26,11 @@ export interface V5VectorPaintWitness extends V5AuthoredPaint {native:Visibility
 export interface V5VectorDiagnostic {
  diagnosticOnly:true;canPrice:false;physicalInkCountCertified:false;
  reason:'accepted'|'unresolved-paints'|'invalid-options'|'multi-layer'|'unsupported-layer'|'clip-or-crop'|'invalid-source'|'unsupported-vector'|'dimension-mismatch'|'diagnostic-work-budget'|'renderer-disagreement'|'reconstruction-mismatch'|'source-changed'|'render-error';
- sourceHash?:string;detail?:string;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
+ sourceHash?:string;detail?:string;fractionalPaintOpacity?:true;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
  paints:V5VectorPaintWitness[];observedSourceColors:string[];unresolvedSourceColors:string[];provenCoveredSourceColors:string[];
  nativeReplay?:ReplayError;composedReplay?:ReplayError;
 }
-export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number}
+export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean}
 function pixels(i:Image):Plane {const c=createCanvas(i.width,i.height),ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {rgba:ctx.getImageData(0,0,i.width,i.height).data,width:i.width,height:i.height};}
 function dimensions(a:Plane,b:Plane){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
 function diff(a:Plane,b:Plane):ReplayError {
@@ -79,8 +79,9 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  try{source=readSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
  let doc:ReturnType<typeof inspectV5VectorDocument>;
- try{doc=inspectV5VectorDocument(source.bytes);}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
+ try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity});}catch(e){out.reason='unsupported-vector';out.detail=e instanceof Error?e.message:'parse-failed';return out;}
  if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
+ if(doc.fractionalPaintOpacity){out.fractionalPaintOpacity=true;if(clipped){out.reason='clip-or-crop';return out;}}
  const isUnchanged=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
  const clear=()=>{out.completeVisibilityWitness=false;out.paints=[];out.observedSourceColors=[];out.unresolvedSourceColors=[];out.provenCoveredSourceColors=[];};
  const render=(img:Image):Promise<Plane>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
@@ -108,7 +109,8 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    // tiny digital contribution from a geometrically occluded lower paint.
    // A >50% source contribution cannot be explained by that coincident AA
    // fringe alone. Keep weaker authored hues unresolved, not discarded.
-   const state=nv.positivePixels&&pv.positivePixels&&(nv.purePairedPixels>0||nv.maxContribution>127.5)&&(!clipped||pv.purePairedPixels>0||pv.maxContribution>127.5)?'visible':a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
+   const nativeStrong=nv.purePairedPixels>0||nv.maxContribution>127.5,composedStrong=pv.purePairedPixels>0||pv.maxContribution>127.5;
+   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity)||composedStrong)?'visible':!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
    witnesses.push({...a,native:nv,composed:pv,state});
   }
   out.nativeReplay=nr.finish();out.composedReplay=pr.finish();

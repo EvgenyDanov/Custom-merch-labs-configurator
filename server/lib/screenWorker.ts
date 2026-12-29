@@ -82,7 +82,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
     prior.reviewCodes?.some(code=>code==='photo'||code==='invalid'))return prior;
   const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
-  let palette:ReturnType<typeof literalPalette>=[];
+  let palette:ReturnType<typeof literalPalette>=[],fractionalVector=false;
   if(layers.length>0&&layers.length<=8&&layers.every(l=>l?.visible&&l.type==='text'&&!l.file)){
     const declared=[...new Set(layers.map(l=>l.color?.toLowerCase()))].sort().join(',');
     if(confirmed(prior)&&sourceKeys(prior)===declared)return prior;
@@ -96,8 +96,8 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
     if(!l?.visible||l.type!=='image'||!l.file?.endsWith('.svg')||!source||
       !l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx*l.srcHeightPx>262144)return prior;
     const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
-      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000});
-    if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay)palette=literalPalette(a.paints);
+      {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true});
+    if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay){palette=literalPalette(a.paints);fractionalVector=a.fractionalPaintOpacity===true;}
   }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
     const a=await inspectScreenV5VectorComposition(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,...(confirmed(prior)?{confirmedSourceKeys:sourceKeys(prior).split(',')}: {})});
@@ -112,7 +112,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   // Do not perturb previously confirmed source keys or effect references
   // where the actual source palette and physical form rows agree.
   if(!result||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
-  return result;
+  return fractionalVector?{...result,mode:'tonal',reason:[result.reason,'Прозрачность авторских элементов предполагает растровое нанесение; плотности и наложения проверит технолог.'].filter(Boolean).join(' ')}:result;
 }
 
 // A small exact native RGB palette can contain narrow genuine shapes that

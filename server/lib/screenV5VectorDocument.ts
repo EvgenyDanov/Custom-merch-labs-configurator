@@ -1,5 +1,5 @@
 /** Strict, bounded static SVG evidence. This is intentionally NOT an upload sanitizer.
- * Only literal opaque vector paint is supported; nothing external is resolved. */
+ * Only literal vector paint is supported; the opt-in leaf-opacity witness is restricted to strong authored paint. Nothing external is resolved. */
 const NS='http://www.w3.org/2000/svg';
 const MAX_BYTES=2*1024*1024,MAX_ELEMENTS=5000,MAX_PARAMS=100_000,MAX_DEPTH=48;
 const NUMBER='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
@@ -18,7 +18,7 @@ type Matrix=[number,number,number,number,number,number];
 interface Rect {x:number;y:number;w:number;h:number}
 interface Paint {node:Node;fill:string|null;stroke:string|null;rect?:Rect;fullyCovered:boolean;directRoot:boolean}
 export interface V5AuthoredPaint {sourceHex:string;fillCommands:number;strokeCommands:number;allCommandsCovered:boolean;firstRectangleHypothesis:boolean}
-export interface V5VectorDocument {width:number;height:number;paints:V5AuthoredPaint[];canonical:string;recolor: (fn:(hex:string)=>string)=>string;pathParameters:number}
+export interface V5VectorDocument {width:number;height:number;paints:V5AuthoredPaint[];canonical:string;recolor: (fn:(hex:string)=>string)=>string;pathParameters:number;fractionalPaintOpacity?:true}
 function num(v:string){assert(NUM_FULL.test(v),'invalid-number');const n=Number(v);assert(Number.isFinite(n)&&Math.abs(n)<=1e6,'unbounded-number');return n;}
 function nums(v:string,max=MAX_PARAMS):number[]{
  const out:number[]=[];let i=0;
@@ -96,12 +96,21 @@ function serialize(root:Node,overrides?:Map<Node,{fill:string;stroke:string}>):s
   const head='<'+node.name+Object.entries(a).map(([k,v])=>` ${k}="${v.replaceAll('"','&quot;')}"`).join('');return node.children.length||node.text?head+'>'+node.text+node.children.map(visit).join('')+`</${node.name}>`:head+'/>';}
  return visit(root);
 }
-export function inspectV5VectorDocument(raw:Uint8Array):V5VectorDocument {
+export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintOpacity?:boolean}={}):V5VectorDocument {
  const root=xml(raw);const ra=root.attrs,viewportWidth=length(ra.width??'',true),viewportHeight=length(ra.height??'',true);
  assert(viewportWidth>=1&&viewportHeight>=1&&viewportWidth<=2048&&viewportHeight<=2048&&viewportWidth*viewportHeight<=2_097_152,'viewport-budget');
  const vb=ra.viewBox===undefined?[0,0,viewportWidth,viewportHeight]:nums(ra.viewBox,4);assert(vb.length===4&&vb[2]>=.001&&vb[3]>=.001,'invalid-viewbox');
  const gain=Math.max(1,viewportWidth/vb[2],viewportHeight/vb[3]);assert(gain<=10000,'unbounded-viewport-scale');
- const paints:Paint[]=[];let params=0;
+ const paints:Paint[]=[];let params=0,fractionalPaintOpacity=false;
+ // A fractional leaf is explicit authoring evidence, not an inferred shade.
+ // Only >50% source paint can pass the existing strong visibility test;
+ // no fractional inherited/group opacity, percentages or CSS paint servers.
+ function paintOpacity(v:string,leaf:boolean,previous?:number){
+  try{return binaryOpacity(v,previous);}catch(e){
+   if(!options.fractionalPaintOpacity||!leaf||!/^0?\.\d{1,8}$/.test(v))throw e;
+   const n=Number(v);if(!(n>.5&&n<1))throw e;fractionalPaintOpacity=true;return n;
+  }
+ }
  function walk(node:Node,s:State,depth=0){
   const a={...node.attrs},n=node.name;for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
   if(a.style!==undefined){const seen=new Set<string>();for(const decl of a.style.split(';')){if(!decl.trim())continue;const m=/^\s*([a-z-]+)\s*:\s*([^:;]+?)\s*$/.exec(decl);assert(m&&STYLE.has(m[1])&&!seen.has(m[1]),'unsupported-inline-style');seen.add(m[1]);a[m[1]]=m[2];}delete a.style;}
@@ -111,9 +120,10 @@ export function inspectV5VectorDocument(raw:Uint8Array):V5VectorDocument {
   if(n==='path')params+=pathParams(a.d??'');if(n==='polygon'||n==='polyline'){const v=nums(a.points??'');assert(v.length%2===0&&v.length>=(n==='polygon'?6:4),'invalid-points');params+=v.length;}
   assert(params<=MAX_PARAMS,'geometry-budget');
   const st={...s};for(const k of ['fill','stroke'] as const)if(a[k]!==undefined)st[k]=color(a[k],st[k]);
-  if(a['fill-opacity']!==undefined)st.fillOpacity=binaryOpacity(a['fill-opacity'].trim(),s.fillOpacity);
-  if(a['stroke-opacity']!==undefined)st.strokeOpacity=binaryOpacity(a['stroke-opacity'].trim(),s.strokeOpacity);
-  if(a.opacity!==undefined)st.hidden=st.hidden||binaryOpacity(a.opacity.trim())===0;
+  if(a['fill-opacity']!==undefined)st.fillOpacity=paintOpacity(a['fill-opacity'].trim(),SHAPES.has(n),s.fillOpacity);
+  if(a['stroke-opacity']!==undefined)st.strokeOpacity=paintOpacity(a['stroke-opacity'].trim(),SHAPES.has(n),s.strokeOpacity);
+  const objectOpacity=a.opacity!==undefined&&!st.hidden?paintOpacity(a.opacity.trim(),SHAPES.has(n)):1;
+  st.hidden=st.hidden||objectOpacity===0;
   if(a.display!==undefined){assert(['none','inline','block','inherit'].includes(a.display.trim()),'unsupported-display');st.hidden=st.hidden||a.display.trim()==='none';}
   if(a.visibility!==undefined){const v=a.visibility.trim();assert(['visible','hidden','collapse','inherit'].includes(v),'unsupported-visibility');if(v!=='inherit')st.visibility=v;}
   if(a['stroke-width']!==undefined&&a['stroke-width'].trim()!=='inherit')st.strokeWidth=length(a['stroke-width'],true);
@@ -124,7 +134,7 @@ export function inspectV5VectorDocument(raw:Uint8Array):V5VectorDocument {
   assert(gain*Math.max(1,...st.matrix.slice(0,4).map(Math.abs))<=10000,'viewport-transform-budget');
   if(SHAPES.has(n)&&!st.hidden&&st.visibility==='visible'){
    const fill=st.fillOpacity&&n!=='line'?st.fill:null,stroke=st.strokeOpacity&&st.strokeWidth?st.stroke:null;
-   if(fill||stroke)paints.push({node,fill,stroke,rect:n==='rect'&&!st.transformed&&!stroke&&fill?rectOf(a):undefined,fullyCovered:false,directRoot:depth===1});
+   if(fill||stroke)paints.push({node,fill,stroke,rect:n==='rect'&&!st.transformed&&!stroke&&fill&&st.fillOpacity===1&&objectOpacity===1?rectOf(a):undefined,fullyCovered:false,directRoot:depth===1});
   }
   for(const child of node.children)walk(child,st,depth+1);
  }
@@ -138,5 +148,5 @@ export function inspectV5VectorDocument(raw:Uint8Array):V5VectorDocument {
  const map=new Map<string,V5AuthoredPaint>();for(const p of paints)for(const kind of ['fill','stroke'] as const){const hex=p[kind];if(!hex)continue;const o=map.get(hex)??{sourceHex:hex,fillCommands:0,strokeCommands:0,allCommandsCovered:true,firstRectangleHypothesis:false};o[kind==='fill'?'fillCommands':'strokeCommands']++;o.allCommandsCovered&&=p.fullyCovered;map.set(hex,o);}
  assert(map.size<=32,'paint-budget');const first=paints[0],r=first.rect;
  if(r&&first.directRoot&&first.fill){const cover=Math.max(0,Math.min(vb[0]+vb[2],r.x+r.w)-Math.max(vb[0],r.x))*Math.max(0,Math.min(vb[1]+vb[3],r.y+r.h)-Math.max(vb[1],r.y))/(vb[2]*vb[3]);const m=map.get(first.fill)!;m.firstRectangleHypothesis=cover>=.95&&m.fillCommands===1&&m.strokeCommands===0&&(ra.preserveAspectRatio==='none'||Math.abs(vb[2]/vb[3]/(viewportWidth/viewportHeight)-1)<.01);}
- return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>();for(const p of paints){const fill=p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert([fill,stroke].every(c=>c==='none'||/^#[0-9a-f]{6}$/.test(c)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides);}};
+ return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,...(fractionalPaintOpacity?{fractionalPaintOpacity:true as const}:{}),recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>();for(const p of paints){const fill=p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert([fill,stroke].every(c=>c==='none'||/^#[0-9a-f]{6}$/.test(c)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides);}};
 }
