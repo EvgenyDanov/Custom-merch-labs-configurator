@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import {deflateSync} from 'node:zlib';
 import path from 'node:path';
 import {createCanvas,type Image} from '@napi-rs/canvas';
 import type {Layer,Product,Project,Pt} from '../../shared/types';
@@ -150,4 +151,67 @@ test('opaque explicit WebP alpha qualifies but fake extension, animation and mal
  fs.writeFileSync(wp,png);assert.equal(verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'actual source signature must match extension');
  const animation=Buffer.from('UklGRoQAAABXRUJQVlA4WAoAAAACAAAA/wMA/wIAQU5JTQYAAAAAAAAAAABBTk1GJgAAAAAAAAAAAP8DAP8CAGQAAAJWUDhMDgAAAC//w78ABxAR/Q9ERP8DQU5NRioAAAAAAAAAAAD/AwD/AgBkAAAAVlA4TBEAAAAv/8O/AAdQhSpUof+BiOh/AAA=','base64');
  fs.writeFileSync(wp,animation);assert.equal(verifiedOpaqueMatteFrame(webpCase.j,webpCase.actual,webpCase.cache),undefined,'valid animated WebP cannot certify opaque first frame');
+});
+
+const largeW=2048,largeH=2048;
+function largeMatteCanvas(){
+ const c=createCanvas(largeW,largeH),g=c.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,largeW,largeH);
+ g.fillStyle='#505050';g.fillRect(300,300,600,1300);g.fillStyle='#b8b8b8';g.fillRect(1100,300,600,1300);return c;
+}
+async function largeActual(dir:string,ext:'jpg'|'png'|'webp',bytes:Buffer){
+ const l={...layer,file:file.replace('.jpg','.'+ext),srcWidthPx:largeW,srcHeightPx:largeH,width:160,height:160,rotation:27};
+ const j=job(dir,l),cache=new Map<string,Image>(),decodedSources=new Map<string,{width:number;height:number}>(),p=path.join(dir,l.file!);
+ fs.writeFileSync(p,bytes);
+ const actual=await renderScreenProxy(j.product,j.project,j.plan,dir,undefined,512,{imageCache:cache,decodedSources});
+ assert.equal(cache.size,0,'large image must not be cached');assert.deepEqual(decodedSources.get(p),{width:largeW,height:largeH});
+ return {j,cache,decodedSources,actual,p};
+}
+function largeRgbPng(transparency=false){
+ const hdr=Buffer.alloc(13);hdr.writeUInt32BE(largeW,0);hdr.writeUInt32BE(largeH,4);hdr[8]=8;hdr[9]=2;
+ const rgb=Buffer.alloc(largeH*(1+3*largeW));
+ for(let y=300;y<1600;y++){const off=y*(1+3*largeW)+1;rgb.fill(80,off+300*3,off+900*3);rgb.fill(184,off+1100*3,off+1700*3);}
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),pngChunk('IHDR',hdr),...(transparency?[pngChunk('tRNS',Buffer.from([0,5,0,6,0,7]))]:[]),pngChunk('IDAT',deflateSync(rgb)),pngChunk('IEND',Buffer.alloc(0))]);
+}
+function largePureVp8(webp:Buffer,alpha=false){
+ let body:Buffer|undefined;
+ for(let q=12;q+8<=webp.length;){const n=webp.readUInt32LE(q+4),end=q+8+n+(n&1);if(webp.toString('ascii',q,q+4)==='VP8 '){body=webp.subarray(q,end);break;}q=end;}
+ assert.ok(body);
+ let chunks:Buffer=body;
+ if(alpha){const ext=Buffer.alloc(10);ext[0]=16;ext.writeUIntLE(largeW-1,4,3);ext.writeUIntLE(largeH-1,7,3);const a=Buffer.alloc(1+largeW*largeH,255);a[0]=0;chunks=Buffer.concat([webpChunk('VP8X',ext),webpChunk('ALPH',a),body]);}
+ const hdr=Buffer.alloc(12);hdr.write('RIFF',0);hdr.writeUInt32LE(4+chunks.length,4);hdr.write('WEBP',8);return Buffer.concat([hdr,chunks]);
+}
+test('large genuine opaque JPEG, RGB PNG and simple VP8 need only successful primary-draw dimensions, never native cache',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-large-opaque-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const cv=largeMatteCanvas(),jpg=cv.toBuffer('image/jpeg',96),png=largeRgbPng(),vp8=largePureVp8(cv.toBuffer('image/webp',90));
+ for(const [kind,bytes] of [['jpg',jpg],['png',png],['webp',vp8]] as const){
+  const a=await largeActual(dir,kind,bytes),before=a.actual.rgba.slice();
+  assert.ok(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,a.decodedSources),kind);
+  assert.equal(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache),undefined);
+  assert.equal(verifiedOpaqueMatteFrame(a.j,a.actual,a.cache,new Map([[a.p,{width:largeW-1,height:largeH}]])),undefined);
+  const clipped=job(dir,{...a.j.project.layers[0],cx:25},product,undefined);delete clipped.project.safeMarginMm;
+  assert.equal(verifiedOpaqueMatteFrame(clipped,a.actual,a.cache,a.decodedSources),undefined);
+  assert.deepEqual(a.actual.rgba,before);assert.deepEqual(fs.readFileSync(a.p),bytes);
+ }
+});
+test('large alpha-bearing, tRNS, animation, false format and mismatching JPEG dimensions cannot certify intrinsic opacity',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-large-opaque-negative-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const cv=largeMatteCanvas(),png=largeRgbPng(),jpg=cv.toBuffer('image/jpeg',96);
+ const p=await largeActual(dir,'png',png);
+ for(const bytes of [largeRgbPng(true),cv.toBuffer('image/png'),Buffer.concat([png.subarray(0,33),pngChunk('acTL',Buffer.from([0,0,0,1,0,0,0,0])),png.subarray(33)]),jpg]){
+  fs.writeFileSync(p.p,bytes);assert.equal(verifiedOpaqueMatteFrame(p.j,p.actual,p.cache,p.decodedSources),undefined);
+ }
+ const w=await largeActual(dir,'webp',largePureVp8(cv.toBuffer('image/webp',90)));
+ const lossless=Buffer.from('UklGRtIAAABXRUJQVlA4TMUAAAAv/8f/AQcQEf0PCAkS/383E9H/jP/85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vN/DwA=','base64');
+ const anim=Buffer.from('UklGRoQAAABXRUJQVlA4WAoAAAACAAAA/wcA/wcAQU5JTQYAAAAAAAAAAABBTk1GJgAAAAAAAAAAAP8HAP8HAGQAAAJWUDhMDgAAAC//x/8BBxAR/Q9ERP8DQU5NRioAAAAAAAAAAAD/BwD/BwBkAAAAVlA4TBEAAAAv/8f/AQdQhjKUof+BiOh/AAA=','base64');
+ for(const bytes of [largePureVp8(cv.toBuffer('image/webp',90),true),lossless,anim,png]){
+  fs.writeFileSync(w.p,bytes);assert.equal(verifiedOpaqueMatteFrame(w.j,w.actual,w.cache,w.decodedSources),undefined);
+ }
+ const j=await largeActual(dir,'jpg',jpg);
+ const malformed=Buffer.from(jpg);
+ for(let i=2;i+9<malformed.length;i++)if(malformed[i]===255&&[192,193,194].includes(malformed[i+1])){malformed.writeUInt16BE(largeW-1,i+7);break;}
+ fs.writeFileSync(j.p,malformed);assert.equal(verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined);
+ fs.writeFileSync(j.p,Buffer.concat([jpg.subarray(0,2),Buffer.alloc(1025,255),jpg.subarray(2)]));
+ assert.equal(verifiedOpaqueMatteFrame(j.j,j.actual,j.cache,j.decodedSources),undefined,'total header fill budget');
+ fs.unlinkSync(j.p);const noDraw=new Map<string,{width:number;height:number}>();
+ await assert.rejects(renderScreenProxy(j.j.product,j.j.project,j.j.plan,dir,undefined,512,{decodedSources:noDraw}));assert.equal(noDraw.size,0);
 });

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { parentPort } from 'node:worker_threads';
 import type { Db } from './db';
 import { FontCatalog } from './fonts';
-import { renderScreenProxy } from './export';
+import { renderScreenProxy,type ScreenDecodedSourceInfo } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
 import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
@@ -151,9 +151,10 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   // Read only trusted canonical project/group data supplied by the main process.
   const sources=job.project.layers.map(layer=>layer.type==='image'&&layer.file?sourceDigest(job,layer.file):null);
   const imageCache=new Map<string,Image>();
-  const sample=(maxSide:number,smooth:boolean,plan=job.plan)=>renderScreenProxy(job.product,job.project,plan,job.uploadsDir,
-    id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache});
-  const proxy=await sample(512,true);
+  const primaryDecoded=new Map<string,ScreenDecodedSourceInfo>();
+  const sample=(maxSide:number,smooth:boolean,plan=job.plan,decodedSources?:Map<string,ScreenDecodedSourceInfo>)=>renderScreenProxy(job.product,job.project,plan,job.uploadsDir,
+    id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache,decodedSources});
+  const proxy=await sample(512,true,job.plan,primaryDecoded);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
   // Only retry an already inconclusive non-photo composition, with worker-
@@ -162,7 +163,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&analysis.status==='manual'&&analysis.formCountsUnconfirmed&&!analysis.continuousToneUnconfirmed&&
     analysis.reviewCodes?.length&&analysis.reviewCodes.every(c=>c==='complex'||c==='form-limit')){
     try{
-      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache);
+      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded);
       if(frame){
         const contextual=analyze(proxy.rgba,proxy.width,proxy.height,{...job.options,sourceOpaqueFrame:frame});
         if(contextual.reviewCodes?.includes('photo')||contextual.continuousToneUnconfirmed||
