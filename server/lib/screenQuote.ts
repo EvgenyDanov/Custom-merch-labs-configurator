@@ -166,6 +166,7 @@ export interface ScreenJobResult {analysis:ScreenAnalysis;designKey:string;visib
 interface Queued {key:string;input:ScreenJob;cache:boolean;expiresAt:number;resolve:(result:ScreenJobResult|null)=>void}
 const maxCache=256,maxPending=8,maxGroups=32,maxWork=400,maxSourcePixels=80_000_000;
 const manual=(reason:string):ScreenAnalysis=>({status:'manual',inks:[],reason});
+const WORKER_UNAVAILABLE='Не удалось автоматически проанализировать макет. Проверит технолог.';
 const checksum=(raw:string)=>crypto.createHash('sha256').update(raw).digest('hex');
 // Та же геометрическая точность, что у лекал и Clipper (1 мкм).
 const mm=(v:number)=>Math.round(v*1e3)/1e3;
@@ -322,7 +323,7 @@ export class ScreenQuoteEngine {
       ...(opaqueUploadProof?{opaqueUploadProof}:{}),
       options:{fabricHex:item.project.color,maxForms:settings.maxForms,book:settings.book,technology:group.technology}};
     const result=await this.enqueue(key,input,!customFonts);
-    if(!result)return manual('Не удалось автоматически проанализировать макет. Проверит технолог.');
+    if(!result)return manual(WORKER_UNAVAILABLE);
     // The source raster does not depend on scoped treatment. Reuse its bounded
     // analysis cache, but derive an independent production identity including
     // the exact selected effect modes and regions.
@@ -402,7 +403,8 @@ export class ScreenQuoteEngine {
         chosen=alternatives;result=compared;
       }
     }
-    let paletteBudget=8;
+    let paletteBudget=8,recoveredAuthoritativeGroup=false;
+    const palettesByItem=new Map<string,ScreenLayerPalette[]>();
     for(const item of chosen){
       const price=result.get(item.id)!;
       if(!includePalettes||!screenEnabledFor(item.product,settings))continue;
@@ -413,6 +415,26 @@ export class ScreenQuoteEngine {
         const existing=price.screenGroups?.find(g=>g.size===item.project.size&&g.layerIndices.length===1&&g.layerIndices[0]===index);
         if(existing?.hasVisibleArtwork===true&&existing.analysis){palettes.push({layerId:layer.id,layerIndex:index,analysis:existing.analysis});continue;}
         if(paletteBudget<=0||Date.now()>deadline||groupCount>maxGroups)continue;
+        // A temporary worker failure can leave the priced group empty, then
+        // the optional one-layer palette render succeeds moments later.
+        // Retry the EXACT authoritative selected-size singleton instead of
+        // doing a separate preview and returning a contradictory manual quote.
+        // Never substitute a palette from a different size, clipped shape,
+        // overlapping group or content/ink/effect scheme. No extra job: use
+        // the existing optional palette budget and the normal source checks.
+        const failed=item.planning.groups.find(g=>g.size===item.project.size&&g.layerIndices.length===1&&g.layerIndices[0]===index&&
+          g.hasVisibleArtwork===undefined&&g.analysis?.status==='manual'&&!g.analysis.inks.length&&g.analysis.reason===WORKER_UNAVAILABLE);
+        const exactRow=failed?item.rows.find(r=>r.project.size===failed.size):undefined;
+        if(failed&&exactRow){
+          paletteBudget--;
+          const analysis=await this.group(item,failed,exactRow,settings,bookKey);
+          failed.analysis=analysis;
+          if(failed.hasVisibleArtwork!==undefined){
+            recoveredAuthoritativeGroup=true;
+            if(failed.hasVisibleArtwork===true)palettes.push({layerId:layer.id,layerIndex:index,analysis});
+          }
+          continue;
+        }
         plan??=this.palettePlan(item,settings);
         const row=plan.row,group=plan.groups.find(g=>g.layerIndices.length===1&&g.layerIndices[0]===index&&g.size===row?.project.size);
         if(!row||!group)continue;
@@ -420,8 +442,13 @@ export class ScreenQuoteEngine {
         const analysis=await this.group(item,group,row,settings,bookKey);
         if(group.hasVisibleArtwork===true)palettes.push({layerId:layer.id,layerIndex:index,analysis});
       }
-      if(palettes.length)price.screenPalettes=palettes;
+      if(palettes.length)palettesByItem.set(item.id,palettes);
     }
+    // A real retry is an ordinary server-certified analysis. Recompute the
+    // entire chosen order once so shared-run pricing, physical limits and
+    // all existing problem/visibility/technology guards stay authoritative.
+    if(recoveredAuthoritativeGroup)result=calcScreenOrder(chosen,pricing,settings);
+    for(const [id,palettes] of palettesByItem){const price=result.get(id);if(price)price.screenPalettes=palettes;}
     for(const [id,price] of result)output.set(id,price);
     return output;
   }
