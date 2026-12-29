@@ -4,7 +4,9 @@
  * axis-aligned transparent proxy frame. */
 import path from 'node:path';
 import fs from 'node:fs';
-import type {Image} from '@napi-rs/canvas';
+import {createCanvas,type Image} from '@napi-rs/canvas';
+import {MAX_PRINT_UPLOAD_BYTES,PRINT_UPLOAD_NAME} from '../../shared/printUpload';
+import {preflightPrintRaster,sniffImage,webpPrintDimensions} from './printUpload';
 import type {ScreenJob} from './screenQuote';
 import type {Layer,Pt} from '../../shared/types';
 import {layerExtent,sizeScale} from '../../shared/prints';
@@ -31,7 +33,7 @@ function inside(l:Layer,contour:Pt[]):boolean {
 
 function sourceFrameLayer(job:ScreenJob):Layer|undefined {
  const l=job.project.layers[0],plan=job.plan;
- if(job.options.technology!=='plastisol'||job.project.layers.length!==1||!l?.visible||l.type!=='image'||!l.file?.endsWith('.jpg')||
+ if(job.options.technology!=='plastisol'||job.project.layers.length!==1||!l?.visible||l.type!=='image'||!l.file||!PRINT_UPLOAD_NAME.test(l.file)||!(/\.(?:jpg|png|webp)$/.test(l.file))||
   plan.layerIndices.length!==1||plan.layerIndices[0]!==0||plan.layerIds.length!==1||plan.layerIds[0]!==l.id||plan.pieceId!==l.pieceId||
   plan.effects?.length||plan.colorEffects?.length||l.application?.technique==='screen'&&(l.application.effects?.length||l.application.colorEffects?.length)||
   job.project.screenPrinting?.pieces?.[l.pieceId]?.effects?.length||
@@ -43,16 +45,84 @@ function sourceFrameLayer(job:ScreenJob):Layer|undefined {
  return l;
 }
 
+// Bounded structural read; never walk an untrusted chunk before its full
+// declared payload and trailer have been checked against the file length.
+function readAt(fd:number,pos:number,len:number,size:number):Buffer|undefined {
+ if(!Number.isSafeInteger(pos)||!Number.isSafeInteger(len)||pos<0||len<1||pos+len>size)return;
+ const b=Buffer.allocUnsafe(len);let done=0;
+ while(done<len){const n=fs.readSync(fd,b,done,len-done,pos+done);if(!n)return;done+=n;}
+ return b;
+}
+function staticNativePng(fd:number,size:number,w:number,h:number):boolean {
+ const header=readAt(fd,0,33,size);if(!header||sniffImage(header)!=='png')return false;
+ const dimensions=preflightPrintRaster(header,'png');
+ if(!dimensions||dimensions.width!==w||dimensions.height!==h)return false;
+ const depth=header[24],kind=header[25];
+ // Native renderer expresses alpha in 8-bit values. Do not certify a
+ // higher-precision source whose fractional alpha may round to 255.
+ if(kind===3||kind===0){if(![1,2,4,8].includes(depth))return false;}
+ else if(depth!==8||![2,4,6].includes(kind))return false;
+ if(header[26]!==0||header[27]!==0||header[28]>1)return false;
+ let pos=8,count=0,seenData=false,closedData=false;
+ while(pos<size){
+  if(++count>16_384||size-pos<12)return false;
+  const h=readAt(fd,pos,8,size);if(!h)return false;
+  const len=h.readUInt32BE(0),type=h.toString('ascii',4,8);
+  if(len>0x7fffffff||len>size-pos-12||!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type))return false;
+  if(['acTL','fcTL','fdAT'].includes(type))return false;
+  if(pos===8?(type!=='IHDR'||len!==13):type==='IHDR')return false;
+  if(/^[A-Z]/.test(type)&&!['IHDR','PLTE','IDAT','IEND'].includes(type))return false;
+  if(type==='IDAT'){if(closedData)return false;seenData=true;}
+  else if(seenData)closedData=true;
+  pos+=len+12;
+  if(type==='IEND')return len===0&&seenData&&pos===size;
+ }
+ return false;
+}
+function staticNativeWebp(fd:number,size:number,w:number,h:number):boolean {
+ // Reuse the canonical upload parser (RIFF padding, static frame and exact
+ // dimensions). This temporary external Buffer is bounded by the existing
+ // source byte ceiling and has no retained reference during native readback.
+ const bytes=readAt(fd,0,size,size);
+ if(!bytes||sniffImage(bytes)!=='webp')return false;
+ const dimensions=webpPrintDimensions(bytes);
+ return dimensions.width===w&&dimensions.height===h;
+}
+function allNativeOpaque(image:Image):boolean {
+ const canvas=createCanvas(image.width,image.height),ctx=canvas.getContext('2d',{willReadFrequently:true});
+ ctx.imageSmoothingEnabled=false;ctx.drawImage(image,0,0);
+ for(let y=0;y<image.height;y+=64){
+  const d=ctx.getImageData(0,y,image.width,Math.min(64,image.height-y)).data;
+  for(let i=3;i<d.length;i+=4)if(d[i]!==255)return false;
+ }
+ return true;
+}
+/** Native source opacity comes from the exact already loaded renderer Image,
+ * with unchanged physical pixel dimensions. Neither transparent padding nor
+ * a single native alpha=254 texel may disappear into the 512px sample and
+ * masquerade as an opaque rectangle. JPEG's existing signature route is
+ * unchanged; only genuine static 8-bit PNG and static WebP are added. */
+function verifiedSourceFormat(file:string,image:Image):boolean {
+ const kind=path.extname(file).slice(1),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{
+  const before=fs.fstatSync(fd),size=before.size;
+  if(!before.isFile()||size<3||size>MAX_PRINT_UPLOAD_BYTES)return false;
+  let valid=false;
+  if(kind==='jpg'){
+   const header=readAt(fd,0,3,size);
+   valid=!!header&&header[0]===255&&header[1]===216&&header[2]===255;
+  }else if(kind==='png')valid=staticNativePng(fd,size,image.width,image.height)&&allNativeOpaque(image);
+  else if(kind==='webp')valid=staticNativeWebp(fd,size,image.width,image.height)&&allNativeOpaque(image);
+  if(!valid)return false;
+  const after=fs.fstatSync(fd),end=fs.lstatSync(file);
+  return end.isFile()&&!end.isSymbolicLink()&&before.ino===end.ino&&before.dev===end.dev&&before.size===end.size&&before.mtimeMs===end.mtimeMs&&before.ctimeMs===end.ctimeMs&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.ctimeMs===after.ctimeMs;
+ }catch{return false;}finally{fs.closeSync(fd);}
+}
+
 export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>):number[]|undefined {
  const l=sourceFrameLayer(job);if(!l)return;
  const image=imageCache.get(path.join(job.uploadsDir,l.file!));
  if(!image||image.width!==l.srcWidthPx||image.height!==l.srcHeightPx)return;
- // Upload identity is already hashed by the worker; independently check the
- // stored source starts with the opaque JPEG signature, not just its name.
- const fd=fs.openSync(path.join(job.uploadsDir,l.file!),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{
-  const header=Buffer.alloc(3);if(fs.readSync(fd,header,0,3,0)!==3||header[0]!==255||header[1]!==216||header[2]!==255)return;
- }finally{fs.closeSync(fd);}
  const {width:w,height:h,rgba:d}=actual,g=job.plan,scale=sizeScale(job.product,job.project.size),a=l.rotation*Math.PI/180,cs=Math.cos(a),sn=Math.sin(a);
  const k=Math.min(300/25.4*scale,512/Math.max(g.x1-g.x0,g.y1-g.y0));
  if(!Number.isFinite(k)||k<=0||Math.max(w,h)>512||w!==Math.max(1,Math.round((g.x1-g.x0)*k))||h!==Math.max(1,Math.round((g.y1-g.y0)*k))||
@@ -73,5 +143,8 @@ export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:M
   }
  }
  if(!opaqueInterior||frame.length<Math.min(w,h)||frame.length>8*(w+h)||sides.some(n=>n<12)||nearBlackBoundary<frame.length*.6)return;
+ // Run the extra native opacity proof only after the actual composition's
+ // inexpensive geometry and dark-perimeter witness has succeeded.
+ if(!verifiedSourceFormat(path.join(job.uploadsDir,l.file!),image))return;
  return frame;
 }
