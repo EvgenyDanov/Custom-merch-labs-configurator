@@ -86,3 +86,64 @@ Baseline aggregate report SHA
 8fd8d7ada894913ca4fae1cd68719570c63f113032c0426952c18d171ed9c893;
 local geometry harness SHA
 fb3f3b51435da32b51563200fd79c29647f9440bd842fcaa88433416f812156d.
+
+## Frozen opaque matte-frame correction: independent outcome
+
+The rejected source-oriented palette deduplication prototype is NOT the
+tested candidate. The accepted research candidate consists of exactly
+these four runtime files:
+
+* shared/screenAnalysis.ts
+  7e67603d746dda8276059002ab7b4190a074134dfa26c1067c41f9d8798b3abf
+* shared/screenTonalContext.ts
+  407d56a585f9855ce0b8cb693da57fdb8bf4e93928cc8285a769e3e39f0380e2
+* server/lib/screenWorker.ts
+  fdf0cdb500fe373e596bef630525106a48cd13666ffd67622788146ee1fcc11c
+* server/lib/screenOpaqueMatteFrame.ts
+  d1689822cf951207df7540bde914cddaaa93908257b7834342396da8caedfd44
+
+Isolated checkout derives from 7748d2e; no other runtime changes.
+All 20 independent worker calls at cap6 completed, maximum 4112ms.
+Full Dragon 8/8 now confirmed, always dark4/white3 with exactly
+#000000, #4d4d4b, #bab8b6. Rotation11 coverage K70.04/dark16.77/
+light13.19 and r27 K70.00/dark16.88/light13.12 vs r0
+70.13/16.67/13.20. No artificial same-hue merging. The actual
+rotated physical group bounding boxes and source hashes remain
+unchanged. Only four desired rotated results change.
+
+All sixteen other worker rows (4 unrotated Dragon; existing clip,
+Soyuz, wordmark, density-alpha0; safety8) exact normalized result
+equality: status, count, source keys, complete ink role/coverage
+rows, review codes, raw and effective certainty flags and mode.
+Same illustrative default screen tariff replay at quantity55,
+with actual canonical group dimensions and automatic status gate.
+This replay verifies unchanged pricing input and tariff outcome,
+not a real customer quote with their configured book. Physically
+rotated larger format can legitimately cost more, even though
+ink count is unchanged.
+
+Cache crossing: original baseline repeated with each Dragon
+placement using the same single upload filename derived from the
+source SHA, one persistent worker, distinct geometry plans and
+both substrates (rather than distinct temporary filenames). All
+twelve baseline replay rows match original worker output exactly.
+Candidate tested with same upload reuse; all nine Dragon
+placements/substrates, including the physically clipped case,
+use identical source upload key with expected independent
+geometry outcomes. All source bytes unchanged; all twenty
+planned physical bounds match baseline exactly. No observed
+reuse contamination.
+
+Raw aggregate report SHA values and normalized comparison SHA:
+
+* Dragon matrix: a574fd90a8dfdb85acdf2eae0e06e80b11e6d0944116a57e89c57af92d090af0,
+  55686de7199c4e5e50068ac939dfe7cf63a8afe6b4139e442a30cc88e3fa00ff.
+* Safety matrix: 357ef47d36334939d19fc0b6a39b2e586be66377f72af28aba1f3bf3ccd8d427,
+  e4c04c97307a8eaf6db7e7ad1089bc72f9c432aad96bc0d11c3f00a86857988d.
+* Same-upload baseline SHA:
+  9e07cd6429e5b1354200b2a7e446e5cc749239b0e361f3dc668e0e443f2ddeb3.
+
+No private image bytes or local source paths in Git. These results
+demonstrate geometry-dependent regression recovery on the present
+bounded cases, not universal physical screen separability or a
+complete model of all possible background/artifact combinations.

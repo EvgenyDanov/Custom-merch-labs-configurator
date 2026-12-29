@@ -1,0 +1,76 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createCanvas,type Image} from '@napi-rs/canvas';
+import type {Layer,Product,Project,Pt} from '../../shared/types';
+import type {ScreenGroupPlan} from '../../shared/screenPricing';
+import type {ScreenJob} from '../lib/screenQuote';
+import {layerExtent} from '../../shared/prints';
+import {SCREEN_NAME} from '../../shared/screenSettings';
+import {DEFAULT_PRICING} from '../lib/defaultPricing';
+import {renderScreenProxy} from '../lib/export';
+import {verifiedOpaqueMatteFrame} from '../lib/screenOpaqueMatteFrame';
+import {prepareTonalContext} from '../../shared/screenTonalContext';
+import {ScreenProxyInference} from '../lib/screenProxyInference';
+const file='12345678-4321-1234-4321-123456789abc.jpg',W=320,H=220;
+const book=[{name:'K',hex:'#000000'},{name:'Gray',hex:'#505050'},{name:'Light',hex:'#b8b8b8'}];
+const contour:Pt[]=[[0,0],[400,0],[400,400],[0,400]];
+const piece={id:'front',name:'Перед',glbKey:'front',side:'front' as const,width:400,height:400,centerlineX:200,necklineY:0,contour};
+const product:Product={id:'p',name:'Test',status:'published',version:1,patternId:'pat',baseSize:'M',pieces:[piece],colors:[{name:'Dark',hex:'#191919',dark:true}],sizes:[{name:'M',widthCm:40,lengthCm:40,scale:1}],techniques:[SCREEN_NAME],fabric:DEFAULT_PRICING.fabrics[0].name,createdAt:'2026-01-01',updatedAt:'2026-01-01'};
+const layer:Layer={id:'img',pieceId:'front',type:'image',file,cx:200,cy:200,width:144,height:99,rotation:23,visible:true,srcWidthPx:W,srcHeightPx:H};
+function job(dir:string,l=layer,p=product,margin:number|undefined=5):ScreenJob{
+ const project:Project={id:'o',productId:p.id,productVersion:p.version,color:'#191919',size:'M',technique:SCREEN_NAME,quantity:55,safeMarginMm:margin,createdAt:'2026-01-01',updatedAt:'2026-01-01',layers:[l]};
+ const plan:ScreenGroupPlan={size:'M',pieceId:'front',label:'Перед',layerIndices:[0],layerIds:['img'],...layerExtent(l),format:'А4',quantity:55,widthMm:l.width,heightMm:l.height,technology:'plastisol',effects:[],members:[]};
+ return {dataDir:dir,uploadsDir:dir,fontManifest:null,product:p,project,plan,geometryKey:'test',options:{technology:'plastisol',fabricHex:'#191919',maxForms:6,book}};
+}
+async function fixture(t:{after(fn:()=>void):void},photo=false) {
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-opaque-matte-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const cv=createCanvas(W,H),c=cv.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,W,H);
+ const im=c.createImageData(W-60,H-60);
+ for(let y=0;y<im.height;y++)for(let x=0;x<im.width;x++){
+  const i=4*(y*im.width+x),u=x/im.width,v=y/im.height;
+  const g=75+90*Math.max(0,Math.sin(18*u+5*v))*Math.max(.25,v);
+  const a=photo?[125+90*Math.sin(13*u+3*v),127+87*Math.sin(8*v-5*u),123+91*Math.cos(8*u-11*v)]:[g,g,g];im.data.set([...a,255],i);
+ }
+ c.putImageData(im,30,30);const bytes=cv.toBuffer('image/jpeg',96);fs.writeFileSync(path.join(dir,file),bytes);
+ const j=job(dir),cache=new Map<string,Image>();
+ async function render(jj=j){return renderScreenProxy(jj.product,jj.project,jj.plan,dir,undefined,512,{imageCache:cache});}
+ const actual=await render();return {dir,j,cache,actual,render,bytes};
+}
+test('verified opaque rectangle perimeter corrects only the matte context of the original composition',async t=>{
+ const {dir,j,cache,actual,bytes}=await fixture(t),before=actual.rgba.slice();
+ const frame=verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame&&frame.length>=Math.min(actual.width,actual.height));
+ assert.ok(frame.every(p=>actual.rgba[4*p+3]>=248));
+ const corrected=prepareTonalContext(actual.rgba,actual.width,actual.height,false,frame);
+ assert.ok(corrected?.opaqueDarkMatte);assert.ok(corrected.spots.some(s=>s.matte&&s.rgb.every(v=>v===0)&&s.weight>0));
+ assert.deepEqual(actual.rgba,before);assert.deepEqual(fs.readFileSync(path.join(dir,file)),bytes);
+ const inference=new ScreenProxyInference(),original=inference.analyze(actual.rgba,actual.width,actual.height,j.options);
+ inference.analyze(actual.rgba,actual.width,actual.height,{...j.options,sourceOpaqueFrame:frame});
+ assert.deepEqual(inference.analyze(actual.rgba,actual.width,actual.height,j.options),original,'metadata must not pollute ordinary exact-content result');
+});
+test('source frame refuses clipping including legacy unset margin, concavity, extra layers, effects and forged support',async t=>{
+ const {dir,j,cache,actual,render}=await fixture(t);
+ const outside=job(dir,{...layer,cx:15},product,undefined);delete outside.project.safeMarginMm;
+ assert.equal(verifiedOpaqueMatteFrame(outside,await render(outside),cache),undefined);
+ const notched={...product,pieces:[{...piece,contour:[[0,0],[400,0],[400,400],[230,400],[230,150],[170,150],[170,400],[0,400]] as Pt[]}]};
+ const notch=job(dir,{...layer,cy:160},notched,undefined);delete notch.project.safeMarginMm;
+ assert.equal(verifiedOpaqueMatteFrame(notch,await render(notch),cache),undefined);
+ const multi=structuredClone(j);multi.project.layers.push({...layer,id:'another'});assert.equal(verifiedOpaqueMatteFrame(multi,actual,cache),undefined);
+ const fx=structuredClone(j);fx.plan.effects=['foil'];assert.equal(verifiedOpaqueMatteFrame(fx,actual,cache),undefined);
+ const crop=structuredClone(j);crop.plan.x0+=1;assert.equal(verifiedOpaqueMatteFrame(crop,actual,cache),undefined);
+ const nonBlack={...actual,rgba:actual.rgba.slice()},perimeter=verifiedOpaqueMatteFrame(j,actual,cache)!;
+ for(const p of perimeter)nonBlack.rgba.set([220,220,220],4*p);
+ assert.equal(verifiedOpaqueMatteFrame(j,nonBlack,cache),undefined,'no rerun for non-dark boundary');
+ const forged={...actual,rgba:actual.rgba.slice()};forged.rgba[4*(Math.floor(actual.height/2)*actual.width+Math.floor(actual.width/2))+3]=0;assert.equal(verifiedOpaqueMatteFrame(j,forged,cache),undefined);
+ const nonJPEG=createCanvas(W,H).toBuffer('image/png');fs.writeFileSync(path.join(dir,file),nonJPEG);
+ assert.equal(verifiedOpaqueMatteFrame(j,actual,cache),undefined);
+});
+test('matte metadata does not override full-color photographic suitability',async t=>{
+ const {j,cache,actual}=await fixture(t,true),frame=verifiedOpaqueMatteFrame(j,actual,cache);assert.ok(frame);
+ const inference=new ScreenProxyInference(),a=inference.analyze(actual.rgba,actual.width,actual.height,j.options),b=inference.analyze(actual.rgba,actual.width,actual.height,{...j.options,sourceOpaqueFrame:frame});
+ assert.ok(a.reviewCodes?.includes('photo')||a.continuousToneUnconfirmed||a.formCountsUnconfirmed);
+ assert.ok(b.reviewCodes?.includes('photo')||b.continuousToneUnconfirmed||b.formCountsUnconfirmed);
+ assert.notEqual(b.status,'ok');
+});

@@ -22,6 +22,8 @@ export type ScreenInk = {
 export type ScreenAnalysis = {status:'ok'|'manual'|'empty';inks:ScreenInk[];reason?:string;mode?:'tonal';evidence?:{modeledCoverage:number;independentSpots:string[];opaqueDarkMatte?:boolean};reviewCodes?:('complex'|'form-limit'|'book'|'fabric'|'technology'|'alpha'|'invalid'|'photo')[];resampleEligible?:boolean;/** Source colour references only; no physical form count is confirmed. */formCountsUnconfirmed?:true;/** Spatial continuous-tone conflict without a confident photo label. */continuousToneUnconfirmed?:true;/** An established continuous white-to-ink ramp with no separate residual. */singleTintRamp?:true;inference?:{method:'regional-v2';modeledCoverage:number;p95Error:number;coherentCoverage:number}};
 export interface ScreenAnalysisOptions {
   fabricHex:string;maxForms:number;book:readonly ScreenInkSample[];technology:'plastisol'|'water'|'discharge';
+  /** Internal worker-witnessed opaque rectangular image boundary. */
+  sourceOpaqueFrame?:readonly number[];
 }
 export const MAX_SCREEN_ANALYSIS_PIXELS=1_048_576;
 export const MAX_SCREEN_INK_BOOK=10_000;
@@ -1473,7 +1475,7 @@ function analyzeScreenRgbaImpl(rgba:Uint8Array|Uint8ClampedArray,width:number,he
   if(!total)return {status:'empty',inks:[],reason:'Нет видимых пикселей.'};
   const fabric=options.fabricHex.toLowerCase(),white=fabric==='#ffffff';
   const rawRamp=white?whiteRamp(bins,total):undefined;
-  const context=bins.length>=8?prepareTonalContext(rgba,width,height,adaptive):undefined;
+  const context=bins.length>=8?prepareTonalContext(rgba,width,height,adaptive,options.sourceOpaqueFrame):undefined;
   if(adaptive&&context&&!context.overflow){
     // Tolerant local modes of a single noisy ink can differ by a few RGB
     // units. Keep independently exact swatches separate; combine only

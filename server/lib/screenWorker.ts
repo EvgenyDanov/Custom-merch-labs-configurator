@@ -17,6 +17,7 @@ import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
 import type {V2Rgb} from '../../shared/screenV2Regions';
 import { ScreenProxyInference } from './screenProxyInference';
 import {canTryExactSourceSampling,exactSourceSamplingProof} from './screenExactSampling';
+import {verifiedOpaqueMatteFrame} from './screenOpaqueMatteFrame';
 import { SCREEN_PHOTOGRAPHIC_REASON } from '../../shared/screenPhotoSuitability';
 import { layerExtent } from '../../shared/prints';
 import type { ScreenJob, ScreenJobResult } from './screenQuote';
@@ -155,6 +156,20 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   const proxy=await sample(512,true);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
+  // Only retry an already inconclusive non-photo composition, with worker-
+  // verified geometric opaque frame metadata. The complete existing V2
+  // analysis/suitability still runs; no direct color merging or result force.
+  if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&analysis.status==='manual'&&analysis.formCountsUnconfirmed&&!analysis.continuousToneUnconfirmed&&
+    analysis.reviewCodes?.length&&analysis.reviewCodes.every(c=>c==='complex'||c==='form-limit')){
+    try{
+      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache);
+      if(frame){
+        const contextual=analyze(proxy.rgba,proxy.width,proxy.height,{...job.options,sourceOpaqueFrame:frame});
+        if(contextual.reviewCodes?.includes('photo')||contextual.continuousToneUnconfirmed||
+          contextual.evidence?.opaqueDarkMatte&&!contextual.formCountsUnconfirmed)analysis=contextual;
+      }
+    }catch{/* No source proof: preserve original analysis. */}
+  }
   const literal=visible?await nativeLiteralProof(job,analysis,sources).catch(()=>undefined):undefined;
   // A verified literal result has already replayed the actual composition.
   // Returning through the common identity path below avoids contradictory
