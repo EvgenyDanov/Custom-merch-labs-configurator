@@ -5,6 +5,8 @@ const MAX_BYTES=2*1024*1024,MAX_ELEMENTS=5000,MAX_PARAMS=100_000,MAX_DEPTH=48;
 const NUMBER='[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
 const NUM_FULL=new RegExp(`^${NUMBER}$`),NUM_TOKEN=new RegExp(NUMBER,'y');
 const SPACE=/[ \t\r\n]/;
+const GRADIENTS=new Set(['linearGradient','radialGradient']);
+const PAINT_SERVER_TAGS=new Set(['defs',...GRADIENTS,'stop']);
 const SHAPES=new Set(['path','rect','circle','ellipse','polygon','polyline','line']);
 const GEOMETRY:Record<string,string[]>={svg:['width','height','viewBox','preserveAspectRatio'],g:[],path:['d'],rect:['x','y','width','height','rx','ry'],circle:['cx','cy','r'],ellipse:['cx','cy','rx','ry'],polygon:['points'],polyline:['points'],line:['x1','y1','x2','y2'],title:[],desc:[]};
 const PRESENT=new Set(['fill','stroke','stroke-width','fill-rule','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset','opacity','fill-opacity','stroke-opacity','display','visibility','transform']);
@@ -72,11 +74,11 @@ function xml(raw:Uint8Array,gradient=false):Node{
   if(s.startsWith('<!--',i)){const end=s.indexOf('-->',i+4);assert(end>=0&&!s.slice(i+4,end).includes('--'),'invalid-comment');i=end+3;continue;}
   if(s[i]!=='<'){const e=s.indexOf('<',i),end=e<0?s.length:e,value=s.slice(i,end);const node=stack.at(-1);if(node&&(node.name==='title'||node.name==='desc'))node.text+=value;else assert(!value.trim(),'unexpected-text');i=end;continue;}
   if(s.startsWith('</',i)){const m=/^<\/([a-zA-Z][a-zA-Z0-9]*)\s*>/.exec(s.slice(i));assert(m&&stack.at(-1)?.name===m[1],'unbalanced-xml');stack.pop();i+=m[0].length;continue;}
-  const tag=/^<([a-zA-Z][a-zA-Z0-9]*)/.exec(s.slice(i));assert(tag&&(OWN(GEOMETRY,tag[1])||gradient&&['defs','linearGradient','stop'].includes(tag[1])),'unsupported-tag');
+  const tag=/^<([a-zA-Z][a-zA-Z0-9]*)/.exec(s.slice(i));assert(tag&&(OWN(GEOMETRY,tag[1])||gradient&&PAINT_SERVER_TAGS.has(tag[1])),'unsupported-tag');
   const name=tag[1];assert(++total<=MAX_ELEMENTS&&stack.length<=MAX_DEPTH,'xml-tree-budget');i+=tag[0].length;
   const attrs:Record<string,string>=Object.create(null);let closed=false;
   while(i<s.length){const before=i;while(i<s.length&&SPACE.test(s[i]))i++;if(s.startsWith('/>',i)){i+=2;closed=true;break;}if(s[i]==='>'){i++;break;}assert(i>before,'missing-attribute-space');const a=/^([A-Za-z][A-Za-z0-9:-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/.exec(s.slice(i));assert(a&&!OWN(attrs,a[1]),'invalid-or-duplicate-attribute');attrs[a[1]]=a[2]??a[3];i+=a[0].length;assert(Object.keys(attrs).length<=40,'attribute-budget');}
-  const node:Node={name,attrs,children:[],text:''};const parent=stack.at(-1);if(parent){const gp=gradient&&((parent.name==='svg'&&name==='defs')||(parent.name==='defs'&&name==='linearGradient')||(parent.name==='linearGradient'&&name==='stop'));assert(gp||((parent.name==='svg'||parent.name==='g')&&(!gradient||!['defs','linearGradient','stop'].includes(name))),'unexpected-child');assert(name!=='svg','nested-viewport-unsupported');parent.children.push(node);}else{assert(!root&&name==='svg'&&attrs.xmlns===NS,'invalid-root');root=node;}
+  const node:Node={name,attrs,children:[],text:''};const parent=stack.at(-1);if(parent){const gp=gradient&&((parent.name==='svg'&&name==='defs')||(parent.name==='defs'&&GRADIENTS.has(name))||(GRADIENTS.has(parent.name)&&name==='stop'));assert(gp||((parent.name==='svg'||parent.name==='g')&&(!gradient||!PAINT_SERVER_TAGS.has(name))),'unexpected-child');assert(name!=='svg','nested-viewport-unsupported');parent.children.push(node);}else{assert(!root&&name==='svg'&&attrs.xmlns===NS,'invalid-root');root=node;}
   if(!closed)stack.push(node);
  }
  assert(root&&stack.length===0,'unbalanced-xml');return root;
@@ -110,14 +112,37 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
  const gradients=new Map<string,{hex:string;stops:Node[];used:boolean}>();
  const ids=new Set<string>();
  const defs=root.children.filter(n=>n.name==='defs');
+ let extendedGradient=false;
  const checkIds=(n:Node)=>{if(n.attrs.id!==undefined){const id=n.attrs.id;assert(!ids.has(id),'duplicate-id');ids.add(id);}for(const c of n.children)checkIds(c);};
  if(defs.length){
   assert(allowGradient&&viewportWidth*viewportHeight<=262144&&defs.length===1&&Object.keys(defs[0].attrs).length===0&&defs[0].children.length>=1&&defs[0].children.length<=8,'unsupported-defs');
   checkIds(root);
   for(const g of defs[0].children){
-   const a=g.attrs,fields=['id','gradientUnits','x1','y1','x2','y2'];
-   assert(g.name==='linearGradient'&&Object.keys(a).length===fields.length&&fields.every(k=>OWN(a,k))&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(a.id)&&a.gradientUnits==='userSpaceOnUse'&&g.children.length>=2&&g.children.length<=8,'unsupported-gradient');
-   const [x1,y1,x2,y2]=[a.x1,a.y1,a.x2,a.y2].map(num);assert(x1!==x2||y1!==y2,'degenerate-gradient');
+   const a=g.attrs,linear=g.name==='linearGradient',fields=linear?['x1','y1','x2','y2']:['cx','cy','r','fx','fy'];
+   assert(GRADIENTS.has(g.name)&&Object.keys(a).every(k=>k==='id'||k==='gradientUnits'||fields.includes(k))&&OWN(a,'id')&&/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(a.id)&&g.children.length>=2&&g.children.length<=8,'unsupported-gradient');
+   const units=a.gradientUnits??'objectBoundingBox';assert(units==='userSpaceOnUse'||units==='objectBoundingBox','unsupported-gradient-units');
+   const legacy=linear&&units==='userSpaceOnUse'&&fields.every(k=>OWN(a,k)&&NUM_FULL.test(a[k]));
+   extendedGradient||=!legacy;
+   if(legacy){const [x1,y1,x2,y2]=fields.map(k=>num(a[k]));assert(x1!==x2||y1!==y2,'degenerate-gradient');}
+   else {
+    // SVG2 §14.2: implicit bbox units; bbox percentages and unitless fractions
+    // have the same meaning. Preserve the authored server unchanged in every
+    // recolor/replay, including non-square bbox elliptical radial gradients.
+    // Restrict the added subset to the unit square / all-user-space numeric or
+    // all-viewport-percent coordinates. No transforms, linked defs or CSS.
+    const coord=(v:string)=>{const pct=v.endsWith('%'),n=num(pct?v.slice(0,-1):v);assert(!pct||n>=0&&n<=100,'gradient-percent-budget');assert(units!=='objectBoundingBox'||(n>=0&&n<=(pct?100:1)),'gradient-bbox-budget');return {v:pct?n/100:n,pct};};
+    const keys=linear?fields:['cx','cy','r'],defaults=linear?['0%','0%','100%','0%']:['50%','50%','50%'];
+    const values=keys.map((k,i)=>coord(a[k]??defaults[i]));
+    assert(units!=='userSpaceOnUse'||values.every(v=>v.pct===values[0].pct),'mixed-gradient-coordinate-systems');
+    if(linear){assert(values[0].v!==values[2].v||values[1].v!==values[3].v,'degenerate-gradient');}
+    else {
+     assert(values[2].v>0,'degenerate-gradient');
+     // Admit concentric radials only (the default focal point is the center).
+     // Explicit equal center coordinates are equivalent; fr, focal offset and
+     // external/linked definitions remain out of scope.
+     for(const [i,k] of ['fx','fy'].entries())if(OWN(a,k)){const v=coord(a[k]);assert(v.v===values[i].v&&(units==='objectBoundingBox'||v.pct===values[i].pct),'nonconcentric-gradient');}
+    }
+   }
    let last=-1,hex:string|undefined,lo=1,hi=0;
    const unit=(s:string)=>{assert(/^(?:0|1|0?\.\d{1,8}|1\.0{1,8})$/.test(s),'unsupported-gradient-fraction');const v=Number(s);assert(v>=0&&v<=1,'invalid-gradient-fraction');return v;};
    for(const stop of g.children){
@@ -142,7 +167,7 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
   }
  }
  function walk(node:Node,s:State,depth=0){
-  const a={...node.attrs},n=node.name;if(n==='defs'){assert(depth===1&&defs[0]===node,'unsupported-defs');return;}for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
+  const a={...node.attrs},n=node.name;if(extendedGradient)assert(a.style===undefined&&a.transform===undefined,'extended-gradient-style-or-transform');if(n==='defs'){assert(depth===1&&defs[0]===node,'unsupported-defs');return;}for(const k of Object.keys(a))assert(PRESENT.has(k)||GEOMETRY[n].includes(k)||k==='id'||k==='style'||(depth===0&&k==='xmlns'),'unsupported-attribute');
   if(a.style!==undefined){const seen=new Set<string>();for(const decl of a.style.split(';')){if(!decl.trim())continue;const m=/^\s*([a-z-]+)\s*:\s*([^:;]+?)\s*$/.exec(decl);assert(m&&STYLE.has(m[1])&&!seen.has(m[1]),'unsupported-inline-style');seen.add(m[1]);a[m[1]]=m[2];}delete a.style;}
   if(n==='title'||n==='desc'){assert(!Object.keys(a).some(k=>k!=='id'),'unsupported-metadata-style');return;}
   for(const k of Object.keys(a))if(GEOMETRY[n].includes(k)&&!['d','points','viewBox','preserveAspectRatio'].includes(k))length(a[k],['width','height','r','rx','ry'].includes(k));
