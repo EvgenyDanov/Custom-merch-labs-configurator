@@ -153,7 +153,7 @@ export interface ExportResult {
 /** Общий рендер прозрачного композита, без кодирования PNG и без растра 300 dpi
  * при анализе. Путь отрисовки слоёв и маски один и тот же для оценки и ТЗ. */
 function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:number,uploadsDir:string,
-  imgCache:Map<string,Image>,warnings:string[],registerCustomFont?: (id:TypographyFontId)=>void,strict=false,imageSmoothingEnabled=true) {
+  imgCache:Map<string,Image>,warnings:string[],registerCustomFont?: (id:TypographyFontId)=>void,strict=false,imageSmoothingEnabled=true,decodedSources?:Map<string,ScreenDecodedSourceInfo>) {
   ensureFont();
   const canvas = createCanvas(wPx, hPx);
   const ctx = canvas.getContext('2d');
@@ -210,6 +210,7 @@ function printPainter(g:PrintGroup,scale:number,density:number,wPx:number,hPx:nu
             throw new Error('Слишком большое изображение для автоматического анализа красок.');
           }
           ctx.drawImage(img, -l.width / 2, -l.height / 2, l.width, l.height);
+          if(strict&&decodedSources)decodedSources.set(p,{width:img.width,height:img.height});
           if (diagnostics && l.srcWidthPx && !p.endsWith('.svg')) {
             const dpi = effectiveDpi(l.srcWidthPx, l.width * scale);
             minDpi = minDpi === null ? dpi : Math.min(minDpi, dpi);
@@ -353,11 +354,14 @@ export function screenGroupCrop(product:Product,project:Project,plan:DtfGroupPla
   return groupCrop(product,project,entry.group,sizeScale(product,project.size),new Map());
 }
 
+export type ScreenDecodedSourceInfo={width:number;height:number};
 export interface ScreenProxyOptions {
   /** Nearest sampling is optional evidence, not the production raster. */
   imageSmoothingEnabled?:boolean;
   /** Empty cache created and reused only within a single worker job for these sources. */
   imageCache?:Map<string,Image>;
+  /** Successful primary draws only; no retained decoded raster. */
+  decodedSources?:Map<string,ScreenDecodedSourceInfo>;
 }
 
 /** Прозрачная уменьшенная копия именно производственной группы. product/project
@@ -376,7 +380,7 @@ export async function renderScreenProxy(product:Product,project:Project,plan:Dtf
   const density=Math.min(PX_PER_MM,maxSide/Math.max(w,h));
   const width=Math.max(1,Math.round(w*density)),height=Math.max(1,Math.round(h*density));
   const crop=groupCrop(product,project,g,scale,new Map());
-  const painter=printPainter(g,scale,density,width,height,uploadsDir,options.imageCache??new Map(),[],registerCustomFont,true,options.imageSmoothingEnabled??true);
+  const painter=printPainter(g,scale,density,width,height,uploadsDir,options.imageCache??new Map(),[],registerCustomFont,true,options.imageSmoothingEnabled??true,options.decodedSources);
   await painter.draw(crop?.inner,false);
   return {rgba:painter.ctx.getImageData(0,0,width,height).data,width,height};
 }

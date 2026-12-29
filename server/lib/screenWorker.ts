@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { parentPort } from 'node:worker_threads';
 import type { Db } from './db';
 import { FontCatalog } from './fonts';
-import { renderScreenProxy } from './export';
+import { renderScreenProxy,type ScreenDecodedSourceInfo } from './export';
 import type {Image} from '@napi-rs/canvas';
 import {screenRescueConsistent,screenSamplesAgree,screenProtectedSpotsFit} from '../../shared/screenEvidence';
 import { analyzeScreenRgba,screenSourceInks,type ScreenAnalysis } from '../../shared/screenAnalysis';
@@ -71,10 +71,12 @@ function literalPalette(paints:readonly PaintWitness[]){
 // The positive authored-source proof is scoped to the already rendered
 // composition and uses only actual surviving literal paint contributions.
 // This is an evidence route inside the current estimator, not a second
-// pricing engine. Any unsupported/costly/incomplete source falls back.
-async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],fontCatalog:FontCatalog,start:number):Promise<ScreenAnalysis>{
+// pricing engine. Structural work limits, replay and the outer whole-job
+// deadline apply; wall-clock progress must never select a cheaper palette.
+// Any unsupported/costly/incomplete source falls back.
+async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnType<typeof sourceDigest>|null)[],fontCatalog:FontCatalog):Promise<ScreenAnalysis>{
   if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
-    prior.reviewCodes?.some(code=>code==='photo'||code==='invalid')||performance.now()-start>1800)return prior;
+    prior.reviewCodes?.some(code=>code==='photo'||code==='invalid'))return prior;
   const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
   let palette:ReturnType<typeof literalPalette>=[];
   if(layers.length>0&&layers.length<=8&&layers.every(l=>l?.visible&&l.type==='text'&&!l.file)){
@@ -146,14 +148,14 @@ async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Retu
 }
 
 async function run(job:ScreenJob):Promise<ScreenJobResult> {
-  const started=performance.now();
   const fontCatalog=new FontCatalog({dataDir:job.dataDir,getSetting:()=>job.fontManifest} as unknown as Db);
   // Read only trusted canonical project/group data supplied by the main process.
   const sources=job.project.layers.map(layer=>layer.type==='image'&&layer.file?sourceDigest(job,layer.file):null);
   const imageCache=new Map<string,Image>();
-  const sample=(maxSide:number,smooth:boolean,plan=job.plan)=>renderScreenProxy(job.product,job.project,plan,job.uploadsDir,
-    id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache});
-  const proxy=await sample(512,true);
+  const primaryDecoded=new Map<string,ScreenDecodedSourceInfo>();
+  const sample=(maxSide:number,smooth:boolean,plan=job.plan,decodedSources?:Map<string,ScreenDecodedSourceInfo>)=>renderScreenProxy(job.product,job.project,plan,job.uploadsDir,
+    id=>fontCatalog.ensureRegistered(id),maxSide,{imageSmoothingEnabled:smooth,imageCache,decodedSources});
+  const proxy=await sample(512,true,job.plan,primaryDecoded);
   let visible=false;for(let i=3;i<proxy.rgba.length;i+=4)if(proxy.rgba[i]){visible=true;break;}
   let analysis=analyze(proxy.rgba,proxy.width,proxy.height,job.options);
   // Only retry an already inconclusive non-photo composition, with worker-
@@ -162,7 +164,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
   if(process.env.SCREEN_SEPARATION_V2!=='0'&&visible&&analysis.status==='manual'&&analysis.formCountsUnconfirmed&&!analysis.continuousToneUnconfirmed&&
     analysis.reviewCodes?.length&&analysis.reviewCodes.every(c=>c==='complex'||c==='form-limit')){
     try{
-      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache);
+      const frame=verifiedOpaqueMatteFrame(job,proxy,imageCache,primaryDecoded);
       if(frame){
         const contextual=analyze(proxy.rgba,proxy.width,proxy.height,{...job.options,sourceOpaqueFrame:frame});
         if(contextual.reviewCodes?.includes('photo')||contextual.continuousToneUnconfirmed||
@@ -254,7 +256,7 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
         reason:['Слишком много отдельных изображений в общей печатной группе; требуется проверка полноцветных областей.',analysis.reason].filter(Boolean).join(' '),resampleEligible:false};
     }
   }
-  if(visible&&!nativeVerified)analysis=await authoredProof(job,analysis,sources,fontCatalog,started).catch(()=>analysis);
+  if(visible&&!nativeVerified)analysis=await authoredProof(job,analysis,sources,fontCatalog).catch(()=>analysis);
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};

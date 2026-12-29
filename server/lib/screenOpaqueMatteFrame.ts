@@ -5,13 +5,13 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import {createCanvas,type Image} from '@napi-rs/canvas';
-import {MAX_PRINT_UPLOAD_BYTES,PRINT_UPLOAD_NAME} from '../../shared/printUpload';
+import {MAX_PRINT_UPLOAD_BYTES,MAX_PRINT_UPLOAD_PIXELS,MAX_PRINT_UPLOAD_SIDE,PRINT_UPLOAD_NAME} from '../../shared/printUpload';
 import {preflightPrintRaster,sniffImage,webpPrintDimensions} from './printUpload';
 import type {ScreenJob} from './screenQuote';
 import type {Layer,Pt} from '../../shared/types';
 import {layerExtent,sizeScale} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
-import {screenGroupCrop,renderScreenProxy} from './export';
+import {screenGroupCrop,renderScreenProxy,type ScreenDecodedSourceInfo} from './export';
 type Proxy=Awaited<ReturnType<typeof renderScreenProxy>>;
 const sameBounds=(a:Pick<ScreenJob['plan'],'x0'|'x1'|'y0'|'y1'>,b:ReturnType<typeof layerExtent>)=>Math.abs(a.x0-b.x0)<1e-6&&Math.abs(a.x1-b.x1)<1e-6&&Math.abs(a.y0-b.y0)<1e-6&&Math.abs(a.y1-b.y1)<1e-6;
 function inside(l:Layer,contour:Pt[]):boolean {
@@ -38,7 +38,7 @@ function sourceFrameLayer(job:ScreenJob):Layer|undefined {
   plan.effects?.length||plan.colorEffects?.length||l.application?.technique==='screen'&&(l.application.effects?.length||l.application.colorEffects?.length)||
   job.project.screenPrinting?.pieces?.[l.pieceId]?.effects?.length||
   ![l.cx,l.cy,l.width,l.height,l.rotation,l.srcWidthPx,l.srcHeightPx].every(Number.isFinite)||!l.srcWidthPx||!l.srcHeightPx||
-  l.srcWidthPx*l.srcHeightPx>4_000_000||l.srcWidthPx*l.srcHeightPx<1||l.width<=0||l.height<=0||
+  !Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||l.srcWidthPx<1||l.srcHeightPx<1||l.srcWidthPx>MAX_PRINT_UPLOAD_SIDE||l.srcHeightPx>MAX_PRINT_UPLOAD_SIDE||l.srcWidthPx*l.srcHeightPx>MAX_PRINT_UPLOAD_PIXELS||l.width<=0||l.height<=0||
   Math.abs(l.width/l.height-l.srcWidthPx/l.srcHeightPx)>1e-5||l.rotation%90===0||!sameBounds(plan,layerExtent(l)))return;
  const piece=job.product.pieces.find(p=>p.id===l.pieceId);
  if(!piece||!inside(l,piece.contour)||screenGroupCrop(job.product,job.project,plan))return;
@@ -53,11 +53,12 @@ function readAt(fd:number,pos:number,len:number,size:number):Buffer|undefined {
  while(done<len){const n=fs.readSync(fd,b,done,len-done,pos+done);if(!n)return;done+=n;}
  return b;
 }
-function staticNativePng(fd:number,size:number,w:number,h:number):boolean {
+function staticNativePng(fd:number,size:number,w:number,h:number,intrinsic=false):boolean {
  const header=readAt(fd,0,33,size);if(!header||sniffImage(header)!=='png')return false;
  const dimensions=preflightPrintRaster(header,'png');
  if(!dimensions||dimensions.width!==w||dimensions.height!==h)return false;
  const depth=header[24],kind=header[25];
+ if(intrinsic&&![0,2,3].includes(kind))return false;
  // Native renderer expresses alpha in 8-bit values. Do not certify a
  // higher-precision source whose fractional alpha may round to 255.
  if(kind===3||kind===0){if(![1,2,4,8].includes(depth))return false;}
@@ -69,7 +70,7 @@ function staticNativePng(fd:number,size:number,w:number,h:number):boolean {
   const h=readAt(fd,pos,8,size);if(!h)return false;
   const len=h.readUInt32BE(0),type=h.toString('ascii',4,8);
   if(len>0x7fffffff||len>size-pos-12||!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type))return false;
-  if(['acTL','fcTL','fdAT'].includes(type))return false;
+  if(['acTL','fcTL','fdAT'].includes(type)||intrinsic&&type==='tRNS')return false;
   if(pos===8?(type!=='IHDR'||len!==13):type==='IHDR')return false;
   if(/^[A-Z]/.test(type)&&!['IHDR','PLTE','IDAT','IEND'].includes(type))return false;
   if(type==='IDAT'){if(closedData)return false;seenData=true;}
@@ -79,14 +80,47 @@ function staticNativePng(fd:number,size:number,w:number,h:number):boolean {
  }
  return false;
 }
-function staticNativeWebp(fd:number,size:number,w:number,h:number):boolean {
+function staticNativeWebp(fd:number,size:number,w:number,h:number,intrinsic=false):boolean {
  // Reuse the canonical upload parser (RIFF padding, static frame and exact
  // dimensions). This temporary external Buffer is bounded by the existing
  // source byte ceiling and has no retained reference during native readback.
  const bytes=readAt(fd,0,size,size);
  if(!bytes||sniffImage(bytes)!=='webp')return false;
  const dimensions=webpPrintDimensions(bytes);
- return dimensions.width===w&&dimensions.height===h;
+ if(dimensions.width!==w||dimensions.height!==h)return false;
+ if(intrinsic){
+  let vp8=0;
+  // The canonical parser has already validated each RIFF chunk length.
+  for(let pos=12;pos<bytes.length;){
+   const type=bytes.toString('ascii',pos,pos+4),len=bytes.readUInt32LE(pos+4);
+   if(type==='VP8L'||type==='ALPH'||type==='ANIM'||type==='ANMF'||type==='VP8X'&&(bytes[pos+8]&0x12))return false;
+   if(type==='VP8 ')vp8++;
+   pos+=8+len+(len&1);
+  }
+  if(vp8!==1)return false;
+ }
+ return true;
+}
+function intrinsicJpeg(fd:number,size:number,w:number,h:number):boolean {
+ const sig=readAt(fd,0,3,size);if(!sig||sig[0]!==255||sig[1]!==216||sig[2]!==255)return false;
+ // Cap total synchronous header-read work, not each marker separately.
+ let pos=2,fill=0;
+ for(let count=0;count<4096&&pos<size;count++){
+  const first=readAt(fd,pos++,1,size);if(!first||first[0]!==255)return false;
+  let m=readAt(fd,pos++,1,size);
+  while(m&&m[0]===255){if(++fill>1024)return false;m=readAt(fd,pos++,1,size);}
+  if(!m)return false;const marker=m[0];
+  if(marker===0||marker===216||marker===217||marker===218)return false;
+  if(marker===1||marker>=208&&marker<=215)continue;
+  const length=readAt(fd,pos,2,size);if(!length)return false;const len=length.readUInt16BE(0);
+  if(len<2||pos+len>size)return false;
+  if(marker>=192&&marker<=207&&![196,200,204].includes(marker)){
+   const sof=len>=8?readAt(fd,pos,8,size):undefined;
+   return !!sof&&sof.readUInt16BE(3)===h&&sof.readUInt16BE(5)===w;
+  }
+  pos+=len;
+ }
+ return false;
 }
 function allNativeOpaque(image:Image):boolean {
  const canvas=createCanvas(image.width,image.height),ctx=canvas.getContext('2d',{willReadFrequently:true});
@@ -101,8 +135,9 @@ function allNativeOpaque(image:Image):boolean {
  * with unchanged physical pixel dimensions. Neither transparent padding nor
  * a single native alpha=254 texel may disappear into the 512px sample and
  * masquerade as an opaque rectangle. JPEG's existing signature route is
- * unchanged; only genuine static 8-bit PNG and static WebP are added. */
-function verifiedSourceFormat(file:string,image:Image):boolean {
+ * unchanged for small images. Large images use only intrinsic format opacity
+ * with successful primary-draw dimensions, never a second full native decode. */
+function verifiedSourceFormat(file:string,decoded:ScreenDecodedSourceInfo,image:Image|undefined):boolean {
  const kind=path.extname(file).slice(1),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const before=fs.fstatSync(fd),size=before.size;
@@ -110,19 +145,20 @@ function verifiedSourceFormat(file:string,image:Image):boolean {
   let valid=false;
   if(kind==='jpg'){
    const header=readAt(fd,0,3,size);
-   valid=!!header&&header[0]===255&&header[1]===216&&header[2]===255;
-  }else if(kind==='png')valid=staticNativePng(fd,size,image.width,image.height)&&allNativeOpaque(image);
-  else if(kind==='webp')valid=staticNativeWebp(fd,size,image.width,image.height)&&allNativeOpaque(image);
+   valid=image?!!header&&header[0]===255&&header[1]===216&&header[2]===255:intrinsicJpeg(fd,size,decoded.width,decoded.height);
+  }else if(kind==='png')valid=staticNativePng(fd,size,decoded.width,decoded.height,!image)&&(!image||allNativeOpaque(image));
+  else if(kind==='webp')valid=staticNativeWebp(fd,size,decoded.width,decoded.height,!image)&&(!image||allNativeOpaque(image));
   if(!valid)return false;
   const after=fs.fstatSync(fd),end=fs.lstatSync(file);
   return end.isFile()&&!end.isSymbolicLink()&&before.ino===end.ino&&before.dev===end.dev&&before.size===end.size&&before.mtimeMs===end.mtimeMs&&before.ctimeMs===end.ctimeMs&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.ctimeMs===after.ctimeMs;
  }catch{return false;}finally{fs.closeSync(fd);}
 }
 
-export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>):number[]|undefined {
+export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:Map<string,Image>,decodedSources?:ReadonlyMap<string,ScreenDecodedSourceInfo>):number[]|undefined {
  const l=sourceFrameLayer(job);if(!l)return;
- const image=imageCache.get(path.join(job.uploadsDir,l.file!));
- if(!image||image.width!==l.srcWidthPx||image.height!==l.srcHeightPx)return;
+ const sourcePath=path.join(job.uploadsDir,l.file!),small=l.srcWidthPx!*l.srcHeightPx!<=4_000_000;
+ const image=small?imageCache.get(sourcePath):undefined,decoded=small?image:decodedSources?.get(sourcePath);
+ if(!decoded||decoded.width!==l.srcWidthPx||decoded.height!==l.srcHeightPx)return;
  const {width:w,height:h,rgba:d}=actual,g=job.plan,scale=sizeScale(job.product,job.project.size),a=l.rotation*Math.PI/180,cs=Math.cos(a),sn=Math.sin(a);
  const k=Math.min(300/25.4*scale,512/Math.max(g.x1-g.x0,g.y1-g.y0));
  if(!Number.isFinite(k)||k<=0||Math.max(w,h)>512||w!==Math.max(1,Math.round((g.x1-g.x0)*k))||h!==Math.max(1,Math.round((g.y1-g.y0)*k))||
@@ -145,6 +181,6 @@ export function verifiedOpaqueMatteFrame(job:ScreenJob,actual:Proxy,imageCache:M
  if(!opaqueInterior||frame.length<Math.min(w,h)||frame.length>8*(w+h)||sides.some(n=>n<12)||nearBlackBoundary<frame.length*.6)return;
  // Run the extra native opacity proof only after the actual composition's
  // inexpensive geometry and dark-perimeter witness has succeeded.
- if(!verifiedSourceFormat(path.join(job.uploadsDir,l.file!),image))return;
+ if(!verifiedSourceFormat(sourcePath,decoded,image))return;
  return frame;
 }
