@@ -20,6 +20,22 @@ const same=(a:Plane,b:Plane)=>a.width===b.width&&a.height===b.height&&a.rgba.len
 const toRgb=(hex:string)=>[parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)] as const;
 const validColor=(l:Layer)=>typeof l.color==='string'&&/^#[a-f0-9]{6}$/i.test(l.color);
 const strong=(v:Visibility)=>v.purePairedPixels>0||v.maxContribution>127.5;
+/** Shared literal-text validation; callers own group identity and cumulative
+ * work bounds. Preserve the exact existing font registration requirement. */
+export function literalTextLayerReason(l:Layer,custom:Map<TypographyFontId,string>,registerCustomFont?: (id:TypographyFontId)=>void): V5TextGroupDiagnostic['reason']|undefined {
+ if(!l.visible||l.type!=='text'||typeof l.text!=='string'||!l.text.length||l.file)return 'unsupported-layer';
+ if(!validColor(l))return 'invalid-color';
+ if(![l.cx,l.cy,l.rotation,l.width,l.height].every(Number.isFinite)||l.width<=0||l.height<=0||Math.max(Math.abs(l.cx),Math.abs(l.cy),l.width,l.height)>1e6||Math.abs(l.rotation)>1e6)return 'invalid-plan';
+ if(l.text.length>2000||l.text.split(/\r\n?|\n/).length>128)return 'diagnostic-work-budget';
+ if(l.typography!==undefined){const t=normalizeTypography(l.typography);
+  if(!t||t.font!==l.typography.font||t.weight!==l.typography.weight||t.italic!==l.typography.italic||t.align!==l.typography.align||t.lineHeight!==l.typography.lineHeight||t.letterSpacing!==l.typography.letterSpacing)return 'font-unavailable';
+  if(CUSTOM_FONT_ID.test(t.font)){if(!registerCustomFont)return 'font-unavailable';custom.set(t.font,typographyFontFamily(t));}
+  else if(!BUILTIN_FONT_CATALOG.some(c=>c.id===t.font&&c.faces.some(f=>f.weight===t.weight&&f.italic===t.italic)))return 'font-unavailable';
+ }
+}
+export function literalTextFontRegistrar(custom:Map<TypographyFontId,string>,registerCustomFont?: (id:TypographyFontId)=>void){
+ return (id:TypographyFontId)=>{try{registerCustomFont?.(id);if(!custom.has(id)||!GlobalFonts.has(custom.get(id)!))throw Error('font');}catch{throw Error('font-unavailable');}};
+}
 /** Native text rasterization can change alpha with fill colour (gamma/
  * subpixel filtering). Do not recolor the actual glyphs. Isolate each layer
  * WITH ITS ORIGINAL INK in the same group bounds, then replay ordered
@@ -68,17 +84,9 @@ export async function inspectScreenV5TextGroup(product:Product,project:Project,p
  const palette=new Map<string,number[]>(),custom=new Map<TypographyFontId,string>();let chars=0;
  for(let j=0;j<plan.layerIndices.length;j++){
   const i=plan.layerIndices[j],l=project.layers[i];
-  if(!l||!l.visible||l.id!==plan.layerIds[j]||l.pieceId!==plan.pieceId||l.type!=='text'||typeof l.text!=='string'||!l.text.length||l.file){out.reason='unsupported-layer';return out;}
-  if(!validColor(l)){out.reason='invalid-color';return out;}
-  if(![l.cx,l.cy,l.rotation,l.width,l.height].every(Number.isFinite)||l.width<=0||l.height<=0||Math.max(Math.abs(l.cx),Math.abs(l.cy),l.width,l.height)>1e6||Math.abs(l.rotation)>1e6){out.reason='invalid-plan';return out;}
-  if(l.text.length>2000||(chars+=l.text.length)>8000||l.text.split(/\r\n?|\n/).length>128){out.reason='diagnostic-work-budget';return out;}
-  if(l.typography!==undefined){const t=normalizeTypography(l.typography);
-   // Refuse malformed snapshot font/settings rather than relying on a
-   // different fallback typeface in repeated diagnostic renders.
-   if(!t||t.font!==l.typography.font||t.weight!==l.typography.weight||t.italic!==l.typography.italic||t.align!==l.typography.align||t.lineHeight!==l.typography.lineHeight||t.letterSpacing!==l.typography.letterSpacing){out.reason='font-unavailable';return out;}
-   if(CUSTOM_FONT_ID.test(t.font)){if(!registerCustomFont){out.reason='font-unavailable';return out;}custom.set(t.font,typographyFontFamily(t));}
-   else if(!BUILTIN_FONT_CATALOG.some(c=>c.id===t.font&&c.faces.some(f=>f.weight===t.weight&&f.italic===t.italic))){out.reason='font-unavailable';return out;}
-  }
+  if(!l||l.id!==plan.layerIds[j]||l.pieceId!==plan.pieceId){out.reason='unsupported-layer';return out;}
+  const reason=literalTextLayerReason(l,custom,registerCustomFont);if(reason){out.reason=reason;return out;}
+  if((chars+=l.text!.length)>8000){out.reason='diagnostic-work-budget';return out;}
   const c=l.color!.toLowerCase();palette.set(c,[...(palette.get(c)??[]),i]);
  }
  if(palette.size>maxColors){out.reason='diagnostic-work-budget';return out;}
@@ -86,7 +94,7 @@ export async function inspectScreenV5TextGroup(product:Product,project:Project,p
  // Check requested custom family after the exact production callback. The
  // catalog owns file SHA/face validation; a callback that fails registration
  // cannot authorize accidental fallback in this route.
- const register=(id:TypographyFontId)=>{try{registerCustomFont?.(id);if(!custom.has(id)||!GlobalFonts.has(custom.get(id)!))throw Error('font');}catch{throw Error('font-unavailable');}};
+ const register=literalTextFontRegistrar(custom,registerCustomFont);
  const render=(p:Project,s:number,g:DtfGroupPlan=plan)=>renderScreenProxy(product,p,g,uploadsDir,custom.size?register:undefined,s,{imageSmoothingEnabled:true});
  let work=0;
  const pass=async(s:number)=>{
