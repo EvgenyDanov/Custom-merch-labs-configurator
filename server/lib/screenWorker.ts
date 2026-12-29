@@ -131,7 +131,7 @@ async function nativeLiteralProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Re
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
  const smallLimit=1048576,pixels=(l?.srcWidthPx??0)*(l?.srcHeightPx??0);
  const large=pixels>smallLimit,limit=large?2097152:smallLimit;
- if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit||large&&!l.file.endsWith('.png'))return;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp|svg)$/.test(l.file))||!source||!Number.isSafeInteger(pixels)||pixels<1||pixels>limit||large&&!l.file.endsWith('.png')||l.file.endsWith('.svg')&&pixels>262144)return;
  // Larger source is a deliberately narrower PRICE-abstention rescue:
  // never revise an already confirmed count, never add or merge colors,
  // and never use this to override photo/material/ink-book conflicts.
@@ -157,12 +157,12 @@ async function nativeAlphaProof(job:ScreenJob,prior:ScreenAnalysis,sources:(Retu
  if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
    prior.reviewCodes?.some(c=>c==='photo'||c==='invalid')||job.plan.layerIndices.length!==1)return;
  const i=job.plan.layerIndices[0],l=job.project.layers[i],source=sources[i];
- if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp)$/.test(l.file))||!source||!l.srcWidthPx||!l.srcHeightPx||job.project.layers.filter(x=>x.visible).length!==1)return;
+ if(!l?.visible||l.type!=='image'||!l.file||!(/\.(?:png|webp|svg)$/.test(l.file))||!source||!l.srcWidthPx||!l.srcHeightPx||job.project.layers.filter(x=>x.visible).length!==1)return;
  const pixels=l.srcWidthPx*l.srcHeightPx,smallLimit=262144,largeLimit=524288,large=pixels>smallLimit;
  // Larger inputs use ONLY the bounded discrete ladder witness, never the
  // general local/composite search. Skip already small confirmed palettes;
  // the cost guard is independent of the configured press limit.
- if(!Number.isSafeInteger(pixels)||pixels<1||pixels>largeLimit||large&&prior.inks.length<5&&!prior.formCountsUnconfirmed)return;
+ if(!Number.isSafeInteger(pixels)||pixels<1||pixels>largeLimit||l.file.endsWith('.svg')&&large||large&&prior.inks.length<5&&!prior.formCountsUnconfirmed)return;
  const q=await inspectScreenV4NativeGroup(job.product,job.project,job.plan,job.uploadsDir,{maxSide:512,maxDiagnosticColors:8,maxNativeWork:15_000_000,maxPixels:large?largeLimit:smallLimit,alphaFamilyOnly:true});
  const h=q.hypotheses.find(x=>x.method==='alpha-family');
  if(q.reason!=='accepted'||q.sourceHash!==source.hash||!h||h.inkWitnesses.some(x=>!x.nativePurePixels||!x.proxyPurePixels||!x.proxyContributionPixels))return;

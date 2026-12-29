@@ -14,14 +14,15 @@ import {layerExtent,sizeScale} from '../../shared/prints';
 import {pointInPolygon} from '../../shared/geometry';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {webpPrintDimensions} from './printUpload';
+import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
 import {renderScreenProxy,screenGroupIsUnclippedForProof} from './export';
 
-const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
+const FILE=/^[a-f0-9-]{36}\.(?:png|webp|svg)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=8_388_608;
 interface Source {bytes:Buffer;hash:string}
 function readSource(dir:string,file:string):Source {
  if(!FILE.test(file))throw Error('name');
  const root=fs.realpathSync(dir),p=path.join(root,file),entry=fs.lstatSync(p);
- if(!entry.isFile()||entry.isSymbolicLink()||fs.realpathSync(p)!==p||entry.size<1||entry.size>MAX_BYTES)throw Error('path');
+ if(!entry.isFile()||entry.isSymbolicLink()||fs.realpathSync(p)!==p||entry.size<1||entry.size>(file.endsWith('.svg')?MAX_EMBEDDED_PNG_WRAPPER:MAX_BYTES))throw Error('path');
  const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const a=fs.fstatSync(fd);
@@ -103,7 +104,7 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  if(plan.layerIds.length!==1||plan.layerIndices.length!==1||project.layers.filter(l=>l.visible).length!==1)return finish('multi-layer');
  const l=project.layers[plan.layerIndices[0]];
  if(product.id!==project.productId||product.version!==project.productVersion||!l||l.id!==plan.layerIds[0]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.visible||!l.file||!FILE.test(l.file))return finish('unsupported-layer');
- const file=l.file;
+ const file=l.file,isWrapper=file.endsWith('.svg');
  try{
   const piece=product.pieces.find(p=>p.id===l.pieceId),b=layerExtent(l);
   if(!piece||![l.cx,l.cy,l.rotation,l.width,l.height,plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||l.width<=0||l.height<=0||!inside(l,piece.contour)||
@@ -113,12 +114,14 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
  out.sourceHash=source.hash;
  let raster:{data:Uint8Array;width:number;height:number;emptyVisible:boolean};
  let nativeImage:Image|undefined;
+ const wrapper=isWrapper?embeddedScreenPng(source.bytes,maxPixels):undefined;
+ if(isWrapper&&!wrapper)return finish('unsupported-native');
  if(file.endsWith('.webp')){
   const webp=await decodeBinaryLosslessWebp(source.bytes,maxPixels);
   if(!webp)return finish('unsupported-native');
   raster=webp;nativeImage=webp.image;
  }else{
-  const png=decodeScreenV4NativePng(source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES,allowRgbColorKey:true,allowAdam7:true});
+  const png=decodeScreenV4NativePng(wrapper?.bytes??source.bytes,{maxPixels,maxSide:8192,maxInputBytes:MAX_BYTES,allowRgbColorKey:true,allowAdam7:true});
   if(!png.ok)return finish(png.reason==='resource-limit'?'resource-limit':'unsupported-native');
   if(png.profileUncalibrated)return finish('profile-unavailable');
   raster=png;
@@ -227,10 +230,11 @@ export async function inspectScreenV5StraightGroup(product:Product,project:Proje
   if(!inMemory)temp=fs.mkdtempSync(path.join(os.tmpdir(),'cml-screen-v5-straight-'));
   const render=async(bytes:Buffer)=>{
    if(bytes.length>MAX_BYTES)throw Error('resource');out.renderPasses++;
-   if(inMemory){const image=bytes===source.bytes&&nativeImage?nativeImage:await loadImage(bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
+   if(inMemory){const image=bytes===source.bytes&&nativeImage?nativeImage:await loadImage(wrapper&&bytes!==source.bytes?screenPngWrapper(bytes,w,h):bytes);if(image.width!==w||image.height!==h)throw Error('dimension');return renderScreenProxy(product,project,plan,uploadsDir,undefined,maxSide,{imageCache:new Map([[path.join(uploadsDir,file),image]]),imageSmoothingEnabled:true});}
    fs.writeFileSync(path.join(temp!,file),bytes,{mode:0o600});return renderScreenProxy(product,project,plan,temp!,undefined,maxSide,{imageSmoothingEnabled:true});
   };
   const raw=await render(source.bytes);out.proxyDimensions=[raw.width,raw.height];
+  if(wrapper&&!await screenWrapperIntrinsicMatches(await loadImage(source.bytes),wrapper.bytes,w,h))return finish('reconstruction-mismatch');
   // Three exact 1-hot plane contributions per pass. The original source-alpha
   // is preserved in each pass; non-target pure pixels are black, not transparent.
   const row=4*w,scan=Buffer.alloc(h*(row+1)),header=Buffer.alloc(13);header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=6;

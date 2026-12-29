@@ -14,9 +14,10 @@ import {proposeV4AlphaComposite,type V4AlphaCompositeProposal} from '../../share
 import {validateV4Spatial} from '../../shared/screenV4SpatialValidation';
 import {decodeScreenV4NativePng} from './screenV4NativePng';
 import {decodeScreenNativeDensityWebp} from './screenNativeDensityWebp';
+import {embeddedScreenPng,screenPngWrapper,screenWrapperIntrinsicMatches,MAX_EMBEDDED_PNG_WRAPPER} from './screenEmbeddedPng';
 import {renderScreenProxy,screenGroupCrop,screenGroupIsUnclippedForProof,uploadPath} from './export';
 
-const FILE=/^[a-f0-9-]{36}\.(?:png|webp)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
+const FILE=/^[a-f0-9-]{36}\.(?:png|webp|svg)$/,MAX_BYTES=20*1024*1024,MAX_PIXELS=1_048_576;
 const digest=(data:Uint8Array)=>createHash('sha256').update(data).digest('hex');
 interface SourceRead {path:string;bytes:Buffer;hash:string}
 function readBoundedSource(dir:string,file:string):SourceRead{
@@ -28,7 +29,7 @@ function readBoundedSource(dir:string,file:string):SourceRead{
  const fd=fs.openSync(expected,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const a=fs.fstatSync(fd);
-  if(!a.isFile()||a.size<1||a.size>MAX_BYTES)throw Error('limit');
+  if(!a.isFile()||a.size<1||a.size>(file.endsWith('.svg')?MAX_EMBEDDED_PNG_WRAPPER:MAX_BYTES))throw Error('limit');
   const bytes=Buffer.alloc(a.size);let done=0;
   while(done<bytes.length){const got=fs.readSync(fd,bytes,done,bytes.length-done,done);if(!got)throw Error('short');done+=got;}
   const b=fs.fstatSync(fd),end=fs.lstatSync(expected);
@@ -77,9 +78,9 @@ export interface V4NativeGroupDiagnostic {
  hypotheses:V4NativeGroupHypothesis[];
 }
 function sameDimensions(a:Proxy,b:Proxy){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
-async function pixelsImage(data:Uint8Array|Uint8ClampedArray,w:number,h:number):Promise<Image>{
+async function pixelsImage(data:Uint8Array|Uint8ClampedArray,w:number,h:number,wrapper=false):Promise<Image>{
  const cv=createCanvas(w,h),ctx=cv.getContext('2d'),im=ctx.createImageData(w,h);im.data.set(data);ctx.putImageData(im,0,0);
- return loadImage(cv.toBuffer('image/png'));
+ const png=cv.toBuffer('image/png');return loadImage(wrapper?screenPngWrapper(png,w,h):png);
 }
 function alphaDiff(a:Proxy,b:Proxy){
  let maxAlphaError=0,maxPremultipliedError=0,total=0,n=0;
@@ -238,7 +239,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  if(product.id!==project.productId||product.version!==project.productVersion||!l||l.id!==plan.layerIds[0]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.visible||!l.file||!FILE.test(l.file)){
   out.reason='unsupported-layer';return out;
  }
- const file=l.file;
+ const file=l.file,isWrapper=file.endsWith('.svg');
  let crop:ReturnType<typeof screenGroupCrop>,fullyPlaced=false;
  try{
   const piece=product.pieces.find(p=>p.id===l.pieceId);
@@ -250,16 +251,19 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   if(!crop&&!rectInsideContour(l,piece.contour)){out.reason='clip-or-crop';return out;}
   const b=layerExtent(l);
   // Flat products install the production clip even for wholly interior
-  // groups. Only the new alpha-only WebP route can use the stronger
+  // groups. Only the strict alpha-only WebP / exact PNG-wrapper routes use the stronger
   // buffered whole-frame witness to regard that clip as non-intersecting.
   // PNG visibility semantics and the actual painter stay unchanged.
-  const uncutWebp=!!crop&&file.endsWith('.webp')&&alphaOnly&&screenGroupIsUnclippedForProof(product,project,plan,side);
-  fullyPlaced=(!crop||uncutWebp)&&plan.x0<=b.x0+1e-7&&plan.y0<=b.y0+1e-7&&plan.x1>=b.x1-1e-7&&plan.y1>=b.y1-1e-7;
+  const uncutStrictRaster=!!crop&&(file.endsWith('.webp')||isWrapper)&&alphaOnly&&screenGroupIsUnclippedForProof(product,project,plan,side);
+  fullyPlaced=(!crop||uncutStrictRaster)&&plan.x0<=b.x0+1e-7&&plan.y0<=b.y0+1e-7&&plan.x1>=b.x1-1e-7&&plan.y1>=b.y1-1e-7;
  }catch{out.reason='clip-or-crop';return out;}
+ if(isWrapper&&(!alphaOnly||!fullyPlaced||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
  let source:SourceRead;
  try{source=readBoundedSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
  const isWebp=file.endsWith('.webp');
+ const wrapper=isWrapper?embeddedScreenPng(source.bytes,maxPixels):undefined;
+ if(isWrapper&&!wrapper){out.reason='unsupported-native';return out;}
  let raster:{data:Uint8Array|Uint8ClampedArray,width:number,height:number};
  if(isWebp){
   if(!alphaOnly){out.reason='unsupported-native';return out;}
@@ -269,7 +273,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   if(!raw){out.reason='unsupported-native';return out;}
   raster=raw;
  }else{
-  const png=decodeScreenV4NativePng(source.bytes,{cropVisibleAlpha:false,maxPixels,maxSide:2048,maxInputBytes:MAX_BYTES});
+  const png=decodeScreenV4NativePng(wrapper?.bytes??source.bytes,{cropVisibleAlpha:false,maxPixels,maxSide:2048,maxInputBytes:MAX_BYTES});
   if(!png.ok||png.emptyVisible){out.reason='unsupported-native';return out;}
   if(png.profileUncalibrated){out.reason='profile-unavailable';return out;}
   raster=png;
@@ -301,7 +305,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
  const work=maxWork===undefined?{}:{maxWork};
  const largeDiscrete=alphaOnly&&w*h>262144;
  let family:{reason:string;proposal?:V4AlphaFamilyProposal};
- if(isWebp){
+ if(isWebp||isWrapper){
   // The added format path is narrower than the PNG witness. Require the
   // existing strict discrete replay AND independent opaque source geometry.
   // For a small image, preserve the local rejection of coherent/ambiguous
@@ -310,7 +314,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   const allowance=maxWork??30_000_000;
   const strict=inspectDiscreteNativeDensity(data,w,h,allowance);
   if(!strict||!independentOpaqueAnchors(data,w,h,strict.palette)){
-   out.nativeReasons={family:'unexplained-visible',composite:'webp-strict-refusal'};out.reason='no-native-proof';return out;
+   out.nativeReasons={family:'unexplained-visible',composite:isWrapper?'wrapper-strict-refusal':'webp-strict-refusal'};out.reason='no-native-proof';return out;
   }
   if(!largeDiscrete){
    const remaining=allowance-24*w*h;
@@ -318,7 +322,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
    const local=proposeV4AlphaFamily(data,w,h,{maxWork:remaining});
    const keys=(pal:V2Rgb[])=>pal.map(c=>c.join(',')).sort().join(';');
    if(local.reason!=='unexplained-visible'&&(local.reason!=='accepted'||!local.proposal||keys(local.proposal.palette)!==keys(strict.palette))){
-    out.nativeReasons={family:local.reason,composite:'webp-strict-refusal'};out.reason='no-native-proof';return out;
+    out.nativeReasons={family:local.reason,composite:isWrapper?'wrapper-strict-refusal':'webp-strict-refusal'};out.reason='no-native-proof';return out;
    }
   }
   family={reason:'accepted',proposal:strict};
@@ -345,6 +349,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
   const img=await loadImage(source.bytes);
   if(img.width!==w||img.height!==h){out.reason='dimension-mismatch';return out;}
   const original=await render(img);out.proxyDimensions=[original.width,original.height];
+  if(wrapper&&!await screenWrapperIntrinsicMatches(img,wrapper.bytes,w,h)){out.reason='reconstruction-mismatch';return out;}
   if(!alphaOnly)out.proxyReasons={family:proposeV4AlphaFamily(original.rgba,original.width,original.height,work).reason,
    composite:proposeV4AlphaComposite(original.rgba,original.width,original.height,work).reason};
   out.reason='reconstruction-mismatch';
@@ -354,7 +359,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
    if(p.predicted.length!==data.length||p.predicted.some((v,i)=>i%4===3&&v!==data[i])){
     out.trials.push({method,reason:'native-alpha-mismatch'});continue;
    }
-   const replay=await render(await pixelsImage(p.predicted,w,h));
+   const replay=await render(await pixelsImage(p.predicted,w,h,!!wrapper));
    if(!sameDimensions(original,replay)){out.trials.push({method,reason:'proxy-dimension-mismatch'});continue;}
    const errors=alphaDiff(original,replay);
    if(errors.maxAlphaError>1||errors.maxPremultipliedError>5||errors.meanPremultipliedError>2){
@@ -381,7 +386,7 @@ export async function inspectScreenV4NativeGroup(product:Product,project:Project
       pure.set([255,255,255,data[q+3]],q);nativePurePixels++;
      }
     }
-    const a=await render(await pixelsImage(contribution,w,h)),b=await render(await pixelsImage(pure,w,h));
+    const a=await render(await pixelsImage(contribution,w,h,!!wrapper)),b=await render(await pixelsImage(pure,w,h,!!wrapper));
     if(!sameDimensions(original,a)||!sameDimensions(original,b)){failed=true;break;}
     let proxyContributionPixels=0,proxyPurePixels=0,proxyContributionMass=0,proxyPureMass=0;
     for(let i=3;i<a.rgba.length;i+=4){const x=a.rgba[i],y=b.rgba[i];sumAlpha[(i-3)/4]+=x;
