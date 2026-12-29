@@ -29,15 +29,15 @@ vec3 cmlGlitterRandom(vec3 cell) {
 export const VOLUME_GLITTER_LIGHT_GLSL = `
 // A fixed oblique lattice avoids aligning the grain with straight mug
 // edges and vertical mesh lines. Orientation is independent of the camera.
-vec3 cmlGlitterQ=mat3(.7071,.40825,.57735,-.7071,.40825,.57735,0.,-.81650,.57735)*cmlGlitterPosition*3.2;
+vec3 cmlGlitterQ=mat3(.7071,.40825,.57735,-.7071,.40825,.57735,0.,-.81650,.57735)*cmlGlitterPosition*2.45;
 vec3 cmlGlitterCell=floor(cmlGlitterQ);
-vec3 cmlGlitterCenter=vec3(.5)+(cmlGlitterRandom(cmlGlitterCell)-.5)*.24;
+vec3 cmlGlitterCenter=vec3(.5)+(cmlGlitterRandom(cmlGlitterCell)-.5)*.18;
 float cmlGlitterSize=max(length(dFdx(cmlGlitterQ)),length(dFdy(cmlGlitterQ)));
-float cmlGlitterAA=clamp(cmlGlitterSize*.42,.015,.25);
-float cmlGlitterRadius=.24+.10*cmlGlitterHash(cmlGlitterCell+vec3(31.,3.,5.));
+float cmlGlitterAA=clamp(cmlGlitterSize*.38,.015,.24);
+float cmlGlitterRadius=.34+.075*cmlGlitterHash(cmlGlitterCell+vec3(31.,3.,5.));
 float cmlGlitterDistance=length(fract(cmlGlitterQ)-cmlGlitterCenter);
 float cmlGlitterCoverage=(1.-smoothstep(cmlGlitterRadius-cmlGlitterAA,cmlGlitterRadius+cmlGlitterAA,
-    cmlGlitterDistance))*(1.-smoothstep(.65,1.3,cmlGlitterSize));
+    cmlGlitterDistance))*(1.-smoothstep(.90,1.75,cmlGlitterSize));
 // Most grains reflect a softer, broad highlight even when they are not at
 // the exact mirror angle. The fine coverage/tilt variation is averaged into
 // a uniform lobe at a small projected footprint, not animated pixel noise.
@@ -54,9 +54,12 @@ float cmlGlitterArtTransmission=mix(.28,1.,smoothstep(.015,.32,dot(diffuseColor.
     // real surface. Rotating the view changes which facets catch the lamps,
     // not their distribution. A wide faint lobe plus a narrow highlight.
     vec3 cmlGlitterTilt=(viewMatrix*vec4(cmlGlitterRandom(cmlGlitterCell+vec3(12.,41.,29.))*2.-1.,0.)).xyz;
-    vec3 cmlGlitterFacet=normalize(normal+.68*cmlGlitterTilt);
+    vec3 cmlGlitterFacet=normalize(normal+.80*cmlGlitterTilt);
     vec3 cmlGlitterView=isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition);
-    vec3 cmlGlitterTint=mix(vec3(.82),cmlGlitterColor,.22);
+    // Highly reflective flakes are much less tinted than the underlying
+    // coating. Tint the softer sheen more than the mirror-like flashes.
+    vec3 cmlGlitterTint=mix(vec3(.94),cmlGlitterColor,.14);
+    float cmlGlitterReflectivity=.78+.44*cmlGlitterHash(cmlGlitterCell+vec3(53.,19.,7.));
     vec3 cmlGlitterReflected=vec3(0.);
     vec3 cmlGlitterL,cmlGlitterH;
     float cmlGlitterNdotL,cmlGlitterNH,cmlGlitterLobe,cmlGlitterBroad;
@@ -66,15 +69,21 @@ float cmlGlitterArtTransmission=mix(.28,1.,smoothstep(.015,.32,dot(diffuseColor.
       cmlGlitterNdotL=max(dot(normal,cmlGlitterL),0.);
       cmlGlitterH=normalize(cmlGlitterL+cmlGlitterView+vec3(.00001));
       cmlGlitterNH=max(dot(cmlGlitterFacet,cmlGlitterH),0.);
-      cmlGlitterBroad=.012+.105*pow(cmlGlitterNH,6.);
-      cmlGlitterLobe=(.035*pow(cmlGlitterNH,18.)+.44*pow(cmlGlitterNH,92.))*cmlGlitterCoverage
+      // Two finite-width specular lobes approximate a lacquered flake:
+      // a short shoulder plus a bright, view-dependent glint. Coverage
+      // bounds individual highlights, preserving the original art around
+      // them. Strong peaks are deliberately not absorbed by dark pigment:
+      // they are reflected from the coating rather than the dye underneath.
+      cmlGlitterBroad=.015+.095*pow(cmlGlitterNH,6.);
+      cmlGlitterLobe=(.20*pow(cmlGlitterNH,14.)+2.35*pow(cmlGlitterNH,68.))
+        *cmlGlitterCoverage*cmlGlitterReflectivity
         +cmlGlitterBroad*cmlGlitterSoftCoverage*cmlGlitterArtTransmission;
       cmlGlitterReflected+=directionalLights[i].color*(cmlGlitterNdotL*cmlGlitterLobe);
     }
     #pragma unroll_loop_end
     // Small, bounded contribution. It neither substitutes nor multiplies
     // diffuse pixels; in particular a dark blue print is not dyed gold.
-    outgoingLight+=min(cmlGlitterReflected*cmlGlitterTint,vec3(.85));
+    outgoingLight+=min(cmlGlitterReflected*cmlGlitterTint,vec3(1.32));
   }
 #endif
 `;
@@ -107,7 +116,7 @@ export class VolumeGlitterMaterial {
         .replace('#include <common>','#include <common>\n'+VOLUME_GLITTER_GLSL)
         .replace('#include <opaque_fragment>',VOLUME_GLITTER_LIGHT_GLSL+'\n#include <opaque_fragment>');
     };
-    material.customProgramCacheKey=()=>key+'|cml-volume-glitter-v2';
+    material.customProgramCacheKey=()=>key+'|cml-volume-glitter-v3';
     material.needsUpdate=true;
   }
   setColor(color:string){this.uniforms.cmlGlitterColor.value.set(color);}
