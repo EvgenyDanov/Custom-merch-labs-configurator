@@ -9,7 +9,7 @@ import {SCREEN_PHOTOGRAPHIC_REASON} from './screenPhotoSuitability';
 import {screenProtectedSpotsFit,hasUnsupportedLegacyTonalExtras} from './screenEvidence';
 import {extractV2Regions,type V2Rgb,type V2Regions} from './screenV2Regions';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
-import {screenV2Suitability,type V2Suitability} from './screenV2Suitability';
+import {screenV2Suitability,type V2Suitability,type V2SuitabilityPrepared} from './screenV2Suitability';
 import {reduceV2Palette} from './screenV2Reduction';
 import {proposeV4AlphaFamily,type V4AlphaFamilyProposal,type V4AlphaFamilyDiagnostic} from './screenV4AlphaFamily';
 import {assessScreenTonalQuality} from './screenTonalQuality';
@@ -206,25 +206,32 @@ function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number
   const legacy=precomputedLegacy??analyzeScreenRgba(data,w,h,options);
   if(!validInput(data,w,h,options)||legacy.status==='empty')return {analysis:legacy,legacy,decision:'legacy-invalid'};
   const buildRegions=()=>extractV2Regions(data,w,h);
-  // In an overflow image, reconstructed is necessarily false irrespective
-  // of model outputs. If the source-only suitability is already photo and
-  // the legacy estimate provides reference inks, photoReview returns it
-  // without reading any regional palette/coverage. The ordinary price
-  // entry can therefore omit the unnecessary reconstruction; diagnostics
-  // still run and expose the full model. Never cache an incomplete stage.
+  // Photo classification precedes all reconstruction-dependent suitability
+  // decisions except the exact-literal shortcut. Overflow makes a model
+  // incapable of certifying that shortcut, and thirteen distinct moderate
+  // source RGBs independently rule out sourceAgreement's exactLimited.
+  // For a positive source-only photo decision, photoReview preserves the
+  // same legacy source rows; no ordinary quote needs reconstruction then.
+  // Diagnostics still run the complete model. Never cache an incomplete stage.
   let originalEarly:V2Regions|undefined,overflowSuitability:V2Suitability|undefined;
+  const prepared:V2SuitabilityPrepared={};
   if(priceOnly&&legacy.inks.length&&legacy.reviewCodes?.includes('photo')){
     originalEarly=memo?memo.regions(buildRegions):buildRegions();
-    if(originalEarly.overflow){
-      overflowSuitability=screenV2Suitability(data,w,h,originalEarly,{accepted:false,palette:[],modeledCoverage:0,p95Error:100});
-      if(overflowSuitability.kind==='photo')return {analysis:photoReview(legacy),legacy,regions:originalEarly,suitability:overflowSuitability,decision:'photo-review'};
+    const moderateColors=new Set<number>();
+    if(!originalEarly.overflow)for(let i=0;i<data.length;i+=4){
+      if(data[i+3]>=96){moderateColors.add(data[i]*65536+data[i+1]*256+data[i+2]);if(moderateColors.size>12)break;}
+    }
+    if(originalEarly.overflow||moderateColors.size>12){
+      const early=screenV2Suitability(data,w,h,originalEarly,{accepted:false,palette:[],modeledCoverage:0,p95Error:100},prepared);
+      if(early.kind==='photo')return {analysis:photoReview(legacy),legacy,regions:originalEarly,suitability:early,decision:'photo-review'};
+      if(originalEarly.overflow)overflowSuitability=early;
     }
   }
   const buildRegional=():V2RegionalStage=>{
     const original=originalEarly??(memo?memo.regions(buildRegions):buildRegions());
     const initial=verifyV2Palette(data,w,h,original,options.fabricHex,options.technology);
     // Assess the source phenotype independently of any proposed removal.
-    const suitability=overflowSuitability??screenV2Suitability(data,w,h,original,initial);
+    const suitability=overflowSuitability??prepared.resolve?.(initial)??screenV2Suitability(data,w,h,original,initial);
     // Don't spend a second reconstruction on a confidently continuous-tone
     // image. For graphics, a removal must prove local dependency AND fidelity.
     if(suitability.kind==='photo'||suitability.lowChromaConflict)return {regions:original,reconstruction:initial,suitability,removed:[],ambiguousDependent:[]};

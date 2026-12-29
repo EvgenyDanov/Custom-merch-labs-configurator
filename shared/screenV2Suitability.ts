@@ -443,14 +443,19 @@ function referencePhotoRisk(data:Pixels,w:number,h:number,palette:readonly {sour
  * Do not turn unavailable or rejected reconstruction into a graphic
  * certificate. Explicit analytical single-axis proof is also distinct from
  * a "photo" with a merely similar average hue. */
-export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regions,model:Pick<V2Reconstruction,'accepted'|'palette'|'modeledCoverage'|'p95Error'>):V2Suitability{
+type SuitabilityModel=Pick<V2Reconstruction,'accepted'|'palette'|'modeledCoverage'|'p95Error'>;
+/** Call-local source metrics can resolve a later reconstruction on the same
+ * immutable regions. This resolver is never retained in an inference cache. */
+export type V2SuitabilityPrepared={resolve?:(model:SuitabilityModel)=>V2Suitability};
+export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regions,model:SuitabilityModel,prepared?:V2SuitabilityPrepared):V2Suitability{
   if(!(data instanceof Uint8Array||data instanceof Uint8ClampedArray)||!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>MAX_PIXELS||data.length!==w*h*4)return empty();
   const raw=sourceAgreement(data,regions);
   if(!raw.total)return empty();
   const coherentCoverage=pct(raw.coherent,raw.total),tonalCoverage=pct(raw.tonal,raw.total),protectedCoverage=pct(raw.labelMass,raw.total);
   const result={...empty(),coherentCoverage,protectedCoverage,tonalCoverage};
   if(raw.moderate<raw.total*.1)return result;
-  const reconstructed=model.accepted&&!regions.overflow&&model.palette.length>0&&model.modeledCoverage>=95&&model.p95Error<=8;
+  const isReconstructed=(m:SuitabilityModel)=>m.accepted&&!regions.overflow&&m.palette.length>0&&m.modeledCoverage>=95&&m.p95Error<=8;
+  const reconstructed=isReconstructed(model);
   if(raw.exactLimited&&reconstructed)return {...result,graphicEvidence:true,kind:'graphic',reason:'Подтверждены отдельные исходные цвета без непрерывных полноцветных переходов.'};
   if(raw.provenSingleAxis){
     // A mathematically one-axis grayscale or tint can be represented as
@@ -491,7 +496,6 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
   // This includes distressed alpha art for which opaque block erosion
   // leaves very few fully valid cells; never treat it as a certificate.
   const graphicEvidence=strongGraphicEvidence||raw.palette.length>=3&&coherentCoverage>=60&&strongRegionMass>=35&&photoWindows===0&&!lowChromaConflict&&continuousCoverage<=6;
-  const regionCertificate=reconstructed&&strongGraphicEvidence;
   // The earlier guard is only a safety cross-check, not the current
   // candidate count. With no affirmative flat certificate, preserve its
   // positive result; "not detected" is insufficient to approve printing.
@@ -534,10 +538,17 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
   // not proof of a photograph. A verified graphic can overrule it; when
   // reconstruction fails, remain uncertain and let the caller handle the
   // legacy pricing result explicitly.
-  if(legacyRisk&&!regionCertificate)return metrics;
-  if(reconstructed&&(regionCertificate||coherentCoverage>=85&&strongRegionMass>=45&&photoWindows===0&&continuousCoverage<20))
-    return {...metrics,kind:'graphic',reason:'Пространственно подтверждены устойчивые плашечные области и точность восстановления.'};
-  if(graphicEvidence&&!reconstructed)return metrics;
-  if(tonalCoverage>=96&&photoWindows===0)return {...metrics,kind:'tonal',reason:'Преобладают подтверждённые тональные направления исходных красок.'};
-  return metrics;
+  const resolve=(reconstructed:boolean):V2Suitability=>{
+    const regionCertificate=reconstructed&&strongGraphicEvidence;
+    if(legacyRisk&&!regionCertificate)return metrics;
+    if(reconstructed&&(regionCertificate||coherentCoverage>=85&&strongRegionMass>=45&&photoWindows===0&&continuousCoverage<20))
+      return {...metrics,kind:'graphic',reason:'Пространственно подтверждены устойчивые плашечные области и точность восстановления.'};
+    if(graphicEvidence&&!reconstructed)return metrics;
+    if(tonalCoverage>=96&&photoWindows===0)return {...metrics,kind:'tonal',reason:'Преобладают подтверждённые тональные направления исходных красок.'};
+    return metrics;
+  };
+  // The earlier exact-literal graphic shortcut may depend on the model.
+  // Do not export the resolver unless that shortcut was impossible.
+  if(prepared&&!raw.exactLimited)prepared.resolve=m=>resolve(isReconstructed(m));
+  return resolve(reconstructed);
 }
