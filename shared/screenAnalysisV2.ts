@@ -202,15 +202,29 @@ function samePalette(a:ScreenAnalysis,b:ScreenAnalysis){
 /** Runs independently of the press limit (the limit is applied only to the
  * final estimated pigments). Exposes debug intermediates to offline tools,
  * but only the small ScreenAnalysis is returned by the worker. */
-function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo):V2Diagnostic {
+function diagnoseRegionalScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo,priceOnly=false):V2Diagnostic {
   const legacy=precomputedLegacy??analyzeScreenRgba(data,w,h,options);
   if(!validInput(data,w,h,options)||legacy.status==='empty')return {analysis:legacy,legacy,decision:'legacy-invalid'};
   const buildRegions=()=>extractV2Regions(data,w,h);
+  // In an overflow image, reconstructed is necessarily false irrespective
+  // of model outputs. If the source-only suitability is already photo and
+  // the legacy estimate provides reference inks, photoReview returns it
+  // without reading any regional palette/coverage. The ordinary price
+  // entry can therefore omit the unnecessary reconstruction; diagnostics
+  // still run and expose the full model. Never cache an incomplete stage.
+  let originalEarly:V2Regions|undefined,overflowSuitability:V2Suitability|undefined;
+  if(priceOnly&&legacy.inks.length&&legacy.reviewCodes?.includes('photo')){
+    originalEarly=memo?memo.regions(buildRegions):buildRegions();
+    if(originalEarly.overflow){
+      overflowSuitability=screenV2Suitability(data,w,h,originalEarly,{accepted:false,palette:[],modeledCoverage:0,p95Error:100});
+      if(overflowSuitability.kind==='photo')return {analysis:photoReview(legacy),legacy,regions:originalEarly,suitability:overflowSuitability,decision:'photo-review'};
+    }
+  }
   const buildRegional=():V2RegionalStage=>{
-    const original=memo?memo.regions(buildRegions):buildRegions();
+    const original=originalEarly??(memo?memo.regions(buildRegions):buildRegions());
     const initial=verifyV2Palette(data,w,h,original,options.fabricHex,options.technology);
     // Assess the source phenotype independently of any proposed removal.
-    const suitability=screenV2Suitability(data,w,h,original,initial);
+    const suitability=overflowSuitability??screenV2Suitability(data,w,h,original,initial);
     // Don't spend a second reconstruction on a confidently continuous-tone
     // image. For graphics, a removal must prove local dependency AND fidelity.
     if(suitability.kind==='photo'||suitability.lowChromaConflict)return {regions:original,reconstruction:initial,suitability,removed:[],ambiguousDependent:[]};
@@ -359,8 +373,8 @@ function nativeDensityAnalysis(d:Uint8Array|Uint8ClampedArray,w:number,h:number,
  if(reliable(base.analysis)&&samePalette(base.analysis,candidate))return;
  return {...base,analysis:candidate,regional:candidate,reconstruction:model,decision:'region-certified'};
 }
-export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo,includeTonalQuality=true):V2Diagnostic {
- const base=diagnoseRegionalScreenRgbaV2(data,w,h,options,precomputedLegacy,memo);
+function diagnoseScreenRgbaV2Impl(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo,includeTonalQuality=true,priceOnly=false):V2Diagnostic {
+ const base=diagnoseRegionalScreenRgbaV2(data,w,h,options,precomputedLegacy,memo,priceOnly);
  if(!validInput(data,w,h,options))return base;
  const verifiedDensity=nativeDensityAnalysis(data,w,h,options,base,memo);
  const result=verifiedDensity??base;
@@ -377,6 +391,10 @@ export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,
    return {...result,tonalQuality:assessScreenTonalQuality(data,w,h,{fabricHex:options.fabricHex,technology:options.technology,currentInks:result.analysis.inks})};
  }
  return result;
+}
+
+export function diagnoseScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h:number,options:ScreenAnalysisOptions,precomputedLegacy?:ScreenAnalysis,memo?:V2InferenceMemo,includeTonalQuality=true):V2Diagnostic {
+  return diagnoseScreenRgbaV2Impl(data,w,h,options,precomputedLegacy,memo,includeTonalQuality,false);
 }
 
 // Small literal palettes are fast only if there is no plausible intermediate
@@ -418,8 +436,8 @@ export function analyzeScreenRgbaV2(data:Uint8Array|Uint8ClampedArray,w:number,h
       const old=new Set(screenSourceInks(legacy.inks).map(p=>p.sourceHex));
       if((!hasPartial||!hasRawDensityCandidate(data))&&!exactPaletteMayMix(colors)&&colors.size===old.size&&[...colors].every(c=>old.has('#'+c.toString(16).padStart(6,'0')))&&
         !legacy.reviewCodes?.some(c=>c==='complex'||c==='photo'))return legacy;
-      return diagnoseScreenRgbaV2(data,w,h,options,legacy,memo,false).analysis;
+      return diagnoseScreenRgbaV2Impl(data,w,h,options,legacy,memo,false,true).analysis;
     }
   }
-  return diagnoseScreenRgbaV2(data,w,h,options,undefined,memo,false).analysis;
+  return diagnoseScreenRgbaV2Impl(data,w,h,options,undefined,memo,false,true).analysis;
 }

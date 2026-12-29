@@ -1,0 +1,148 @@
+{
+  "engineManifestSha": "96cf93e150ec55bd4d6d45989bf2395936acdb8e33d2453df1ed88190be7cbfe",
+  "scope": "Official professional source layer and registered masks; canonical worker source only. Artist print choices not calibration or sole valid physical count. Legacy photo code is an effective unconfirmed state independently of optional old flag.",
+  "rows": [
+    {
+      "id": "layered-Beatles",
+      "sample": "actual512",
+      "status": "manual",
+      "count": 4,
+      "codes": [
+        "photo"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": true,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 4,
+      "colors": [
+        "#000000",
+        "#000711",
+        "#445255",
+        "#ffffff"
+      ],
+      "ms": 2995.09
+    },
+    {
+      "id": "layered-Beatles",
+      "sample": "worker",
+      "status": "manual",
+      "count": 4,
+      "codes": [
+        "photo"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": true,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 4,
+      "colors": [
+        "#000000",
+        "#000711",
+        "#445255",
+        "#ffffff"
+      ],
+      "ms": 3506.12
+    },
+    {
+      "id": "layered-BobMarley",
+      "sample": "actual512",
+      "status": "manual",
+      "count": 12,
+      "codes": [
+        "complex"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": false,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 6,
+      "colors": [
+        "#000000",
+        "#003e2e",
+        "#009254",
+        "#2e0d01",
+        "#76723f",
+        "#bd9885",
+        "#e1cec1",
+        "#e49f14",
+        "#f30514",
+        "#f8eee6",
+        "#fcd500",
+        "#fefefe"
+      ],
+      "ms": 2287.32
+    },
+    {
+      "id": "layered-BobMarley",
+      "sample": "worker",
+      "status": "manual",
+      "count": 12,
+      "codes": [
+        "complex"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": false,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 6,
+      "colors": [
+        "#000000",
+        "#003e2e",
+        "#009254",
+        "#2e0d01",
+        "#76723f",
+        "#bd9885",
+        "#e1cec1",
+        "#e49f14",
+        "#f30514",
+        "#f8eee6",
+        "#fcd500",
+        "#fefefe"
+      ],
+      "ms": 2497.1
+    },
+    {
+      "id": "layered-Butterfly",
+      "sample": "actual512",
+      "status": "manual",
+      "count": 8,
+      "codes": [
+        "complex"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": false,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 5,
+      "colors": [
+        "#010f29",
+        "#020918",
+        "#021231",
+        "#19a8e4",
+        "#499d4e",
+        "#f1cc06",
+        "#f7f6f2"
+      ],
+      "ms": 3819.12
+    },
+    {
+      "id": "layered-Butterfly",
+      "sample": "worker",
+      "status": "manual",
+      "count": 8,
+      "codes": [
+        "complex"
+      ],
+      "effectiveConfirmed": false,
+      "legacyDerivedConfirmed": false,
+      "sourceMode": "official PSD exact native layer, sample768; ICC converted when available; original multiplicative or tonal print count is not unique",
+      "referenceCount": 5,
+      "colors": [
+        "#010f29",
+        "#020918",
+        "#021231",
+        "#19a8e4",
+        "#499d4e",
+        "#f1cc06",
+        "#f7f6f2"
+      ],
+      "ms": 4255.14
+    }
+  ]
+}

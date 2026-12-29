@@ -1,0 +1,409 @@
+{
+  "scope": "Same shared RGBA, immutable options, 4 warmups per module and six alternating measured pairs across three controls; baseline bb08328 and minimal candidate; complete outputs byte-identical by harness. No private source images or full analysis JSON in aggregate.",
+  "engineSha": {
+    "screenAnalysis.ts": "608d29c1b07de8e6eee224a42f9f67c266b7e7555a43322995ab01680b07a67c",
+    "screenAnalysisV2.ts": "0c665e25b4f4fb86a582976cea46c8fd95de51718bb577139120b6d828d2d9e7",
+    "screenV2Suitability.ts": "ac7eb3f8404256774edc426273fd8aee8019bbfc5deaa70ce998e2317be3a12d"
+  },
+  "rows": [
+    {
+      "id": "portrait-dark",
+      "dimensions": [
+        341,
+        512
+      ],
+      "hashes": [
+        "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+      ],
+      "warmups": 8,
+      "runs": [
+        {
+          "engine": "A",
+          "pair": 0,
+          "order": 0,
+          "wallMs": 782.404,
+          "cpuMs": 937.729,
+          "cpuUserMs": 821.502,
+          "cpuSystemMs": 116.227,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 0,
+          "order": 1,
+          "wallMs": 466.786,
+          "cpuMs": 893.255,
+          "cpuUserMs": 827.401,
+          "cpuSystemMs": 65.854,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 1,
+          "order": 0,
+          "wallMs": 358.265,
+          "cpuMs": 662.159,
+          "cpuUserMs": 597.794,
+          "cpuSystemMs": 64.365,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "A",
+          "pair": 1,
+          "order": 1,
+          "wallMs": 793.229,
+          "cpuMs": 1084.151,
+          "cpuUserMs": 1058.364,
+          "cpuSystemMs": 25.787,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "A",
+          "pair": 2,
+          "order": 0,
+          "wallMs": 667.47,
+          "cpuMs": 1003.528,
+          "cpuUserMs": 964.278,
+          "cpuSystemMs": 39.25,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 2,
+          "order": 1,
+          "wallMs": 517.287,
+          "cpuMs": 900.903,
+          "cpuUserMs": 888.206,
+          "cpuSystemMs": 12.697,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 3,
+          "order": 0,
+          "wallMs": 554.827,
+          "cpuMs": 737.375,
+          "cpuUserMs": 724.384,
+          "cpuSystemMs": 12.991,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "A",
+          "pair": 3,
+          "order": 1,
+          "wallMs": 689.137,
+          "cpuMs": 1025.114,
+          "cpuUserMs": 986.119,
+          "cpuSystemMs": 38.995,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "A",
+          "pair": 4,
+          "order": 0,
+          "wallMs": 683.474,
+          "cpuMs": 872.099,
+          "cpuUserMs": 869.376,
+          "cpuSystemMs": 2.723,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 4,
+          "order": 1,
+          "wallMs": 344.134,
+          "cpuMs": 372.007,
+          "cpuUserMs": 372.007,
+          "cpuSystemMs": 0,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "B",
+          "pair": 5,
+          "order": 0,
+          "wallMs": 402.548,
+          "cpuMs": 620.758,
+          "cpuUserMs": 594.086,
+          "cpuSystemMs": 26.672,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        },
+        {
+          "engine": "A",
+          "pair": 5,
+          "order": 1,
+          "wallMs": 648.001,
+          "cpuMs": 953.485,
+          "cpuUserMs": 904.991,
+          "cpuSystemMs": 48.494,
+          "analysisSha": "9cbf843d9dbbe4d750c7cb618df5a317f0b844e9bb99f02ef77b3709aefd132e"
+        }
+      ]
+    },
+    {
+      "id": "beer-outline-dark",
+      "dimensions": [
+        362,
+        512
+      ],
+      "hashes": [
+        "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+      ],
+      "warmups": 8,
+      "runs": [
+        {
+          "engine": "A",
+          "pair": 0,
+          "order": 0,
+          "wallMs": 600.75,
+          "cpuMs": 1137.676,
+          "cpuUserMs": 1112.121,
+          "cpuSystemMs": 25.555,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 0,
+          "order": 1,
+          "wallMs": 480.796,
+          "cpuMs": 952.231,
+          "cpuUserMs": 920.464,
+          "cpuSystemMs": 31.767,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 1,
+          "order": 0,
+          "wallMs": 655.221,
+          "cpuMs": 1189.146,
+          "cpuUserMs": 1177.018,
+          "cpuSystemMs": 12.128,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "A",
+          "pair": 1,
+          "order": 1,
+          "wallMs": 833.793,
+          "cpuMs": 1643.924,
+          "cpuUserMs": 1591.94,
+          "cpuSystemMs": 51.984,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "A",
+          "pair": 2,
+          "order": 0,
+          "wallMs": 415.414,
+          "cpuMs": 621.491,
+          "cpuUserMs": 618.62,
+          "cpuSystemMs": 2.871,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 2,
+          "order": 1,
+          "wallMs": 576.857,
+          "cpuMs": 1114.582,
+          "cpuUserMs": 1097.851,
+          "cpuSystemMs": 16.731,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 3,
+          "order": 0,
+          "wallMs": 400.852,
+          "cpuMs": 628.66,
+          "cpuUserMs": 623.299,
+          "cpuSystemMs": 5.361,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "A",
+          "pair": 3,
+          "order": 1,
+          "wallMs": 402.286,
+          "cpuMs": 759.83,
+          "cpuUserMs": 750.679,
+          "cpuSystemMs": 9.151,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "A",
+          "pair": 4,
+          "order": 0,
+          "wallMs": 335.229,
+          "cpuMs": 401.616,
+          "cpuUserMs": 393.057,
+          "cpuSystemMs": 8.559,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 4,
+          "order": 1,
+          "wallMs": 363.686,
+          "cpuMs": 524.014,
+          "cpuUserMs": 519.274,
+          "cpuSystemMs": 4.74,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "B",
+          "pair": 5,
+          "order": 0,
+          "wallMs": 357.171,
+          "cpuMs": 434.73,
+          "cpuUserMs": 433.647,
+          "cpuSystemMs": 1.083,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        },
+        {
+          "engine": "A",
+          "pair": 5,
+          "order": 1,
+          "wallMs": 488.667,
+          "cpuMs": 738.712,
+          "cpuUserMs": 738.712,
+          "cpuSystemMs": 0,
+          "analysisSha": "f5e4e8d98f2ff693a7c7ecc73910f850e97eb3e28223c796bd229125b0987d9d"
+        }
+      ]
+    },
+    {
+      "id": "distress-straight-0",
+      "dimensions": [
+        512,
+        400
+      ],
+      "hashes": [
+        "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+      ],
+      "warmups": 8,
+      "runs": [
+        {
+          "engine": "A",
+          "pair": 0,
+          "order": 0,
+          "wallMs": 413.152,
+          "cpuMs": 577.983,
+          "cpuUserMs": 577.983,
+          "cpuSystemMs": 0,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 0,
+          "order": 1,
+          "wallMs": 365.771,
+          "cpuMs": 373.99,
+          "cpuUserMs": 373.99,
+          "cpuSystemMs": 0,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 1,
+          "order": 0,
+          "wallMs": 406.922,
+          "cpuMs": 671.552,
+          "cpuUserMs": 644.033,
+          "cpuSystemMs": 27.519,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "A",
+          "pair": 1,
+          "order": 1,
+          "wallMs": 407.675,
+          "cpuMs": 436.009,
+          "cpuUserMs": 435.048,
+          "cpuSystemMs": 0.961,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "A",
+          "pair": 2,
+          "order": 0,
+          "wallMs": 389.042,
+          "cpuMs": 665.682,
+          "cpuUserMs": 645.001,
+          "cpuSystemMs": 20.681,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 2,
+          "order": 1,
+          "wallMs": 454.778,
+          "cpuMs": 602.529,
+          "cpuUserMs": 595.788,
+          "cpuSystemMs": 6.741,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 3,
+          "order": 0,
+          "wallMs": 373.018,
+          "cpuMs": 395.054,
+          "cpuUserMs": 390.17,
+          "cpuSystemMs": 4.884,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "A",
+          "pair": 3,
+          "order": 1,
+          "wallMs": 440.821,
+          "cpuMs": 524.585,
+          "cpuUserMs": 501.496,
+          "cpuSystemMs": 23.089,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "A",
+          "pair": 4,
+          "order": 0,
+          "wallMs": 441.839,
+          "cpuMs": 459.304,
+          "cpuUserMs": 439.351,
+          "cpuSystemMs": 19.953,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 4,
+          "order": 1,
+          "wallMs": 378.657,
+          "cpuMs": 379.931,
+          "cpuUserMs": 379.119,
+          "cpuSystemMs": 0.812,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "B",
+          "pair": 5,
+          "order": 0,
+          "wallMs": 385.972,
+          "cpuMs": 390.421,
+          "cpuUserMs": 389.719,
+          "cpuSystemMs": 0.702,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        },
+        {
+          "engine": "A",
+          "pair": 5,
+          "order": 1,
+          "wallMs": 384.564,
+          "cpuMs": 385.586,
+          "cpuUserMs": 384.37,
+          "cpuSystemMs": 1.216,
+          "analysisSha": "bc9280e7beff0c1a51247674669fbcee7e39c850c7111fd65f796a39548363cd"
+        }
+      ]
+    }
+  ]
+}

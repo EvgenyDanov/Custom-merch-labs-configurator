@@ -1143,7 +1143,10 @@ function anchoredGraphic(spots:readonly TonalContextSpot[],masked:Uint8Array|Uin
           if(supporting>=4){pair=[a,b];break;}
         }
       }
-      if(!pair&&edge.castPairs.length){
+      // The opposite-ray cast proof necessarily has both anchors in the
+      // same already-computed 9x9 stencil. This exact necessary condition
+      // avoids testing impossible candidate pairs and unnecessary tones.
+      if(!pair&&edge.castPairs.length&&edge.castPairs.some(([a,b])=>(seen&(1<<a))&&(seen&(1<<b)))){
         // Colored ringing at a hard edge can lie outside the ordinary RGB
         // chord. Only accept this rare tail when its own raw pixels form a
         // varying, same-direction narrow fringe *between* actual anchors,
@@ -1156,17 +1159,20 @@ function anchoredGraphic(spots:readonly TonalContextSpot[],masked:Uint8Array|Uin
           if(projection<length*.25||Math.sqrt(Math.max(0,mag*mag-projection*projection))>Math.max(4,mag*.25)||dist2(rgb,edge.bin.rgb)<8**2)continue;
           tones.add((rgb[0]>>3)*1024+(rgb[1]>>3)*32+(rgb[2]>>3));adjacent ||= Math.abs(dx)<=1&&Math.abs(dy)<=1;
         }
-        if(tones.size>=3&&adjacent)for(const [a,b] of edge.castPairs){
+        if(tones.size>=3&&adjacent){
+          // Every cast pair uses the same opposing rays. Compute their
+          // immutable membership masks once, then retain the first pair
+          // in the original order that satisfies the exact witness.
+          const rays:[number,number][]=[];
           for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
-            let posA=false,negA=false,posB=false,negB=false;
+            let pos=0,neg=0;
             for(const step of [1,2,3,4]){
               const check=(sign:number)=>{const xx=x+sign*dx*step,yy=y+sign*dy*step;return xx>=0&&xx<w&&yy>=0&&yy<h?neighbor((yy*w+xx)*4):-1;};
-              const pos=check(1),neg=check(-1);posA ||= pos===a;negA ||= neg===a;posB ||= pos===b;negB ||= neg===b;
-              if(posA&&negB||posB&&negA){pair=[a,b];break;}
+              const a=check(1),b=check(-1);if(a>=0)pos|=1<<a;if(b>=0)neg|=1<<b;
             }
-            if(pair)break;
+            rays.push([pos,neg]);
           }
-          if(pair)break;
+          for(const [a,b] of edge.castPairs){if(!(seen&(1<<a))||!(seen&(1<<b)))continue;if(rays.some(([pos,neg])=>((pos&(1<<a))&&(neg&(1<<b)))||((pos&(1<<b))&&(neg&(1<<a))))){pair=[a,b];break;}}
         }
       }
       if(pair){const [a,b]=pair,target=dist2(anchors[a].rgb,edge.bin.rgb)<=dist2(anchors[b].rgb,edge.bin.rgb)?a:b;edge.covered+=masked[i+3]/255;edge.targets[target]+=masked[i+3]/255;}

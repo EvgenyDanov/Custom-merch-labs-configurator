@@ -1,0 +1,1766 @@
+{
+  "caveat": "official educational samples, PSD source-layer native points exact geometry; raw/source sRGB proxy separate and explicitly identified; actual spot-density polarity; no calibrated pigment nor production certification",
+  "jobs": [
+    {
+      "id": "Beatles",
+      "sourceLayerMetadata": {
+        "sourceLayer": {
+          "index": 0,
+          "name": "Orig",
+          "rectYX": [
+            0,
+            0,
+            11046,
+            7189
+          ],
+          "visible": true,
+          "opacity8": 255,
+          "blend": "norm",
+          "channels": [
+            {
+              "id": -1,
+              "size": 1281338,
+              "offset": 130270
+            },
+            {
+              "id": 0,
+              "size": 32532877,
+              "offset": 1411608
+            },
+            {
+              "id": 1,
+              "size": 32510527,
+              "offset": 33944485
+            },
+            {
+              "id": 2,
+              "size": 32539293,
+              "offset": 66455012
+            }
+          ]
+        },
+        "referenceCanvasSize": [
+          7189,
+          11046
+        ],
+        "sampleShape": [
+          768,
+          500
+        ],
+        "sourceICC": {
+          "present": true,
+          "converted": false,
+          "bytes": 560,
+          "sha256": "07c1e0738ba6068b961ab698e24d5d9c06f71d4ee1d863aed239a24dd1fb8896",
+          "description": "Adobe RGB (1998)"
+        },
+        "srgbConversionAvailable": true,
+        "layers": [
+          {
+            "index": 0,
+            "name": "Orig",
+            "rectYX": [
+              0,
+              0,
+              11046,
+              7189
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 1,
+            "name": "10 mm 600 DPI copy 3",
+            "rectYX": [
+              0,
+              58,
+              11046,
+              7138
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          }
+        ]
+      },
+      "spotMetadata": {
+        "names": [
+          "Off White",
+          "Ligth gray 1/4 | Solidity: 60 %",
+          "Dark gray 2/4 | Solidity: 60 %",
+          "Black 3/4 | Solidity: 100 %",
+          "White Highlights 4/4 | Solidity: 100 %"
+        ],
+        "pascalNames": [
+          "Off White",
+          "Ligth gray 1/4 | Solidity: 60 %",
+          "Dark gray 2/4 | Solidity: 60 %",
+          "Black 3/4 | Solidity: 100 %",
+          "White Highlights 4/4 | Solidity: 100 %"
+        ],
+        "unicodeNames": [
+          "Off White",
+          "Ligth gray 1/4 | Solidity: 60 %",
+          "Dark gray 2/4 | Solidity: 60 %",
+          "Black 3/4 | Solidity: 100 %",
+          "White Highlights 4/4 | Solidity: 100 %"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              5397,
+              5911,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              52428,
+              0
+            ],
+            "displayOpacityPercent": 60,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              36237,
+              0,
+              20817,
+              0
+            ],
+            "displayOpacityPercent": 60,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              36237,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          18,
+          11,
+          17,
+          19,
+          20
+        ],
+        "icc": {
+          "present": true,
+          "converted": false,
+          "bytes": 560,
+          "sha256": "07c1e0738ba6068b961ab698e24d5d9c06f71d4ee1d863aed239a24dd1fb8896",
+          "description": "Adobe RGB (1998)"
+        }
+      },
+      "diagnosticEvidence": {
+        "opaqueLayerWithinROI": 1.0,
+        "neutralWithinLayerROI8": 0.5139187675070028,
+        "chromaMedianP90_8": [
+          7.999999523162842,
+          15.000000055879354
+        ],
+        "sourceLayerVsCompositeMeanAbs8": 0.0,
+        "activeReferenceAlphaUnder95Pct": 0.0
+      },
+      "shirtReferences": [
+        {
+          "index": 0,
+          "name": "Off White",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0,
+        0.035,
+        1,
+        0.965
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "documented-primary",
+          "substrate": "light/off-white",
+          "selectionEvidence": "official PhotoshopSilkScreen named print sequence; exclude unnumbered substrate/reference, technical marks cropped",
+          "selectedCandidateFormCount": 4,
+          "activeNativePoints": 277953,
+          "activeFractionCanvas": 0.7238359375,
+          "activeFractionArtworkRegion": 0.7785798319327731,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 1,
+              "name": "Ligth gray 1/4 | Solidity: 60 %",
+              "role": "light-midtone",
+              "meanDensity": 0.3527548313140869,
+              "support5": 0.4942238435994575,
+              "support20": 0.47332462682539855,
+              "lumaCorr": 0.14309303519943578,
+              "chromaCorr": 0.11460940617723252,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  52428,
+                  0
+                ],
+                "displayOpacityPercent": 60,
+                "kind": 2
+              }
+            },
+            {
+              "index": 2,
+              "name": "Dark gray 2/4 | Solidity: 60 %",
+              "role": "dark-gray",
+              "meanDensity": 0.4872884452342987,
+              "support5": 0.7723392084273241,
+              "support20": 0.6051166923904401,
+              "lumaCorr": -0.9574851312155774,
+              "chromaCorr": 0.733566154763306,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  36237,
+                  0,
+                  20817,
+                  0
+                ],
+                "displayOpacityPercent": 60,
+                "kind": 2
+              }
+            },
+            {
+              "index": 3,
+              "name": "Black 3/4 | Solidity: 100 %",
+              "role": "black-ink",
+              "meanDensity": 0.39617010951042175,
+              "support5": 0.508287372325537,
+              "support20": 0.4350519692178174,
+              "lumaCorr": -0.7444686325897726,
+              "chromaCorr": 0.4108710867291794,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  36237,
+                  0,
+                  0,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "White Highlights 4/4 | Solidity: 100 %",
+              "role": "highlight-white",
+              "meanDensity": 0.16099172830581665,
+              "support5": 0.31486258468158285,
+              "support20": 0.1765910063931672,
+              "lumaCorr": 0.6547537152943707,
+              "chromaCorr": -0.6821711632369156,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0
+          ],
+          "multipleAllOver10": 0.8159005299457103,
+          "multipleNonwhiteOver10": 0.7245577489719485,
+          "multipleChromaticOver10": null,
+          "meanConcurrentAllOver10": 1.923177659532367,
+          "oracleExclusiveDensityMaeLowerBound8": 33.59024429321289,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                1,
+                2
+              ],
+              "a": "Ligth gray 1/4 | Solidity: 60 %",
+              "b": "Dark gray 2/4 | Solidity: 60 %",
+              "densityContainment": 0.4296644330024719
+            },
+            {
+              "indices": [
+                1,
+                3
+              ],
+              "a": "Ligth gray 1/4 | Solidity: 60 %",
+              "b": "Black 3/4 | Solidity: 100 %",
+              "densityContainment": 0.09020230174064636
+            },
+            {
+              "indices": [
+                2,
+                3
+              ],
+              "a": "Dark gray 2/4 | Solidity: 60 %",
+              "b": "Black 3/4 | Solidity: 100 %",
+              "densityContainment": 0.8783584237098694
+            },
+            {
+              "indices": [
+                1,
+                4
+              ],
+              "a": "Ligth gray 1/4 | Solidity: 60 %",
+              "b": "White Highlights 4/4 | Solidity: 100 %",
+              "densityContainment": 0.16994789242744446
+            },
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "Dark gray 2/4 | Solidity: 60 %",
+              "b": "White Highlights 4/4 | Solidity: 100 %",
+              "densityContainment": 0.09232905507087708
+            },
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "Black 3/4 | Solidity: 100 %",
+              "b": "White Highlights 4/4 | Solidity: 100 %",
+              "densityContainment": 0.0019132792949676514
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": []
+    },
+    {
+      "id": "BobMarley",
+      "sourceLayerMetadata": {
+        "sourceLayer": {
+          "index": 1,
+          "name": "Bob Marley",
+          "rectYX": [
+            431,
+            354,
+            11061,
+            8188
+          ],
+          "visible": true,
+          "opacity8": 255,
+          "blend": "norm",
+          "channels": [
+            {
+              "id": -1,
+              "size": 1381906,
+              "offset": 6284272
+            },
+            {
+              "id": 0,
+              "size": 22944541,
+              "offset": 7666178
+            },
+            {
+              "id": 1,
+              "size": 23891286,
+              "offset": 30610719
+            },
+            {
+              "id": 2,
+              "size": 24247225,
+              "offset": 54502005
+            }
+          ]
+        },
+        "referenceCanvasSize": [
+          8542,
+          11492
+        ],
+        "sampleShape": [
+          768,
+          571
+        ],
+        "sourceICC": {
+          "present": true,
+          "converted": false,
+          "bytes": 560,
+          "sha256": "07c1e0738ba6068b961ab698e24d5d9c06f71d4ee1d863aed239a24dd1fb8896",
+          "description": "Adobe RGB (1998)"
+        },
+        "srgbConversionAvailable": true,
+        "layers": [
+          {
+            "index": 0,
+            "name": "Layer 1",
+            "rectYX": [
+              0,
+              0,
+              11492,
+              8542
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 1,
+            "name": "Bob Marley",
+            "rectYX": [
+              431,
+              354,
+              11061,
+              8188
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 2,
+            "name": "10 mm 600 DPI copy 3",
+            "rectYX": [
+              126,
+              354,
+              11448,
+              8188
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          }
+        ]
+      },
+      "spotMetadata": {
+        "names": [
+          "White base",
+          "Black",
+          "White base 1/6 | Solidity: 80 %",
+          "Yelow 2/6 | Solidity: 30 %",
+          "Red 3/6 | Solidity: 30 %",
+          "Green 4/6 | Solidity: 30 %",
+          "Ligth Brown 5/6 | Solidity: 60 %",
+          "White Highlights 6/6 | Solidity: 100 %"
+        ],
+        "pascalNames": [
+          "White base",
+          "Black",
+          "White base 1/6 | Solidity: 80 %",
+          "Yelow 2/6 | Solidity: 30 %",
+          "Red 3/6 | Solidity: 30 %",
+          "Green 4/6 | Solidity: 30 %",
+          "Ligth Brown 5/6 | Solidity: 60 %",
+          "White Highlights 6/6 | Solidity: 100 %"
+        ],
+        "unicodeNames": [
+          "White base",
+          "Black",
+          "White base 1/6 | Solidity: 80 %",
+          "Yelow 2/6 | Solidity: 30 %",
+          "Red 3/6 | Solidity: 30 %",
+          "Green 4/6 | Solidity: 30 %",
+          "Ligth Brown 5/6 | Solidity: 60 %",
+          "White Highlights 6/6 | Solidity: 100 %"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 80,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              62193,
+              54483,
+              11052,
+              0
+            ],
+            "displayOpacityPercent": 30,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              53199,
+              3598,
+              6682,
+              0
+            ],
+            "displayOpacityPercent": 30,
+            "kind": 2
+          },
+          {
+            "colorSpace": 0,
+            "rawColor16": [
+              20818,
+              37779,
+              22616,
+              0
+            ],
+            "displayOpacityPercent": 30,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              4512,
+              20046,
+              48059,
+              0
+            ],
+            "displayOpacityPercent": 60,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          16,
+          17,
+          19,
+          20,
+          21,
+          22,
+          23,
+          27
+        ],
+        "icc": {
+          "present": true,
+          "converted": false,
+          "bytes": 560,
+          "sha256": "07c1e0738ba6068b961ab698e24d5d9c06f71d4ee1d863aed239a24dd1fb8896",
+          "description": "Adobe RGB (1998)"
+        }
+      },
+      "diagnosticEvidence": {
+        "opaqueLayerWithinROI": 1.0,
+        "neutralWithinLayerROI8": 0.7393908383378666,
+        "chromaMedianP90_8": [
+          0.0,
+          98.99999409914017
+        ],
+        "sourceLayerVsCompositeMeanAbs8": 0.0,
+        "activeReferenceAlphaUnder95Pct": 0.0,
+        "suppliedJPEGApproxRegistration": {
+          "originalSize": [
+            1795,
+            2551
+          ],
+          "proxySize": [
+            540,
+            768
+          ],
+          "referenceSampleSize": [
+            571,
+            768
+          ],
+          "sourceProfile": "sRGB IEC61966-2.1",
+          "transformProxyToMaskXY": [
+            0.9614640485680261,
+            0.9748868643280343,
+            25.501564953283687,
+            -5.64851730499973
+          ],
+          "trainEdgeCosine": 0.8341322540081192,
+          "heldoutEdgeCosine": 0.8507841067871511,
+          "validSourceFraction": 0.8776497737886748,
+          "colorDifference8WithinValid": 16.875572204589844,
+          "warning": "approx geometric registration with bounded scale/shift, source ICC unconverted, embedded RGB edited, no pixel-exact physical masks"
+        },
+        "suppliedJPEGAlignedVsNativeLayerMeanAbs8": 17.363086700439453,
+        "unnumberedAuxWhiteVsNumberedBase": {
+          "mae8": 8.35731315612793,
+          "densityContainment": 0.9993008971214294,
+          "fullAuxExcluded": true
+        }
+      },
+      "shirtReferences": [
+        {
+          "index": 1,
+          "name": "Black",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0.04144228517911496,
+        0.03750435085276714,
+        0.958557714820885,
+        0.9624956491472328
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "documented-primary",
+          "substrate": "black",
+          "selectionEvidence": "official PhotoshopSilkScreen named print sequence; exclude unnumbered substrate/reference, technical marks cropped",
+          "selectedCandidateFormCount": 6,
+          "activeNativePoints": 107118,
+          "activeFractionCanvas": 0.24426718476357268,
+          "activeFractionArtworkRegion": 0.28847117119543264,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 2,
+              "name": "White base 1/6 | Solidity: 80 %",
+              "role": "underbase-white",
+              "meanDensity": 0.8145420551300049,
+              "support5": 0.8333613398308407,
+              "support20": 0.826341044455647,
+              "lumaCorr": 0.5494399600264247,
+              "chromaCorr": 0.25631176257473426,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 80,
+                "kind": 2
+              }
+            },
+            {
+              "index": 3,
+              "name": "Yelow 2/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.23829437792301178,
+              "support5": 0.25506450829925875,
+              "support20": 0.24950988629362011,
+              "lumaCorr": 0.22311047243542317,
+              "chromaCorr": 0.5493120752297733,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62193,
+                  54483,
+                  11052,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "Red 3/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.18256767094135284,
+              "support5": 0.20760283052334808,
+              "support20": 0.19662428350043876,
+              "lumaCorr": -0.5819726618962673,
+              "chromaCorr": 0.583593110821715,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  53199,
+                  3598,
+                  6682,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "Green 4/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.0972982719540596,
+              "support5": 0.12392875147034112,
+              "support20": 0.11020556769170448,
+              "lumaCorr": -0.23687771611105737,
+              "chromaCorr": -0.1354018925052809,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  20818,
+                  37779,
+                  22616,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "Ligth Brown 5/6 | Solidity: 60 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.16701193153858185,
+              "support5": 0.2340222931720159,
+              "support20": 0.2169009876958121,
+              "lumaCorr": -0.01992778124240259,
+              "chromaCorr": -0.27474062238420993,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  4512,
+                  20046,
+                  48059,
+                  0
+                ],
+                "displayOpacityPercent": 60,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "White Highlights 6/6 | Solidity: 100 %",
+              "role": "highlight-white",
+              "meanDensity": 0.24004051089286804,
+              "support5": 0.27282062771896415,
+              "support20": 0.26362516103736067,
+              "lumaCorr": 0.6874897895450328,
+              "chromaCorr": -0.572479111550151,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1
+          ],
+          "multipleAllOver10": 0.8342762187494165,
+          "multipleNonwhiteOver10": 0.0367445247297373,
+          "multipleChromaticOver10": 0.0367445247297373,
+          "meanConcurrentAllOver10": 1.8999141134076438,
+          "oracleExclusiveDensityMaeLowerBound8": 34.903255462646484,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                2,
+                3
+              ],
+              "a": "White base 1/6 | Solidity: 80 %",
+              "b": "Yelow 2/6 | Solidity: 30 %",
+              "densityContainment": 0.8961306810379028
+            },
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "White base 1/6 | Solidity: 80 %",
+              "b": "Red 3/6 | Solidity: 30 %",
+              "densityContainment": 0.8984913229942322
+            },
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Red 3/6 | Solidity: 30 %",
+              "densityContainment": 0.08121736347675323
+            },
+            {
+              "indices": [
+                2,
+                5
+              ],
+              "a": "White base 1/6 | Solidity: 80 %",
+              "b": "Green 4/6 | Solidity: 30 %",
+              "densityContainment": 0.6553477644920349
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Green 4/6 | Solidity: 30 %",
+              "densityContainment": 0.04280638322234154
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "Green 4/6 | Solidity: 30 %",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                2,
+                6
+              ],
+              "a": "White base 1/6 | Solidity: 80 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.829914927482605
+            },
+            {
+              "indices": [
+                3,
+                6
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.002853606827557087
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.000576508289668709
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "Green 4/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.00016141707601491362
+            },
+            {
+              "indices": [
+                2,
+                7
+              ],
+              "a": "White base 1/6 | Solidity: 80 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.9983858466148376
+            },
+            {
+              "indices": [
+                3,
+                7
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.01341965887695551
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.00024444275186397135
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "Green 4/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.00015577313024550676
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "Ligth Brown 5/6 | Solidity: 60 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.06953699141740799
+            }
+          ]
+        },
+        {
+          "id": "optional-no-base",
+          "substrate": "black, high-opacity ink conditional demo",
+          "selectionEvidence": "official study permits omitting white base with suitable high-opacity inks; not an approved universal route",
+          "selectedCandidateFormCount": 5,
+          "activeNativePoints": 107107,
+          "activeFractionCanvas": 0.2442421008464682,
+          "activeFractionArtworkRegion": 0.28844154794926347,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 3,
+              "name": "Yelow 2/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.23831750452518463,
+              "support5": 0.2550907036888345,
+              "support20": 0.24953551121775422,
+              "lumaCorr": 0.22316524457342543,
+              "chromaCorr": 0.549299588011605,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  62193,
+                  54483,
+                  11052,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "Red 3/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.1825861930847168,
+              "support5": 0.20762415154938518,
+              "support20": 0.19664447701830878,
+              "lumaCorr": -0.5819647444634546,
+              "chromaCorr": 0.5835831035674606,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  53199,
+                  3598,
+                  6682,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "Green 4/6 | Solidity: 30 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.09730825573205948,
+              "support5": 0.123941479081666,
+              "support20": 0.1102168859178205,
+              "lumaCorr": -0.236861133447577,
+              "chromaCorr": -0.135423106182137,
+              "previewDisplay": {
+                "colorSpace": 0,
+                "rawColor16": [
+                  20818,
+                  37779,
+                  22616,
+                  0
+                ],
+                "displayOpacityPercent": 30,
+                "kind": 2
+              }
+            },
+            {
+              "index": 6,
+              "name": "Ligth Brown 5/6 | Solidity: 60 %",
+              "role": "chromatic-ink",
+              "meanDensity": 0.16702908277511597,
+              "support5": 0.23404632750427143,
+              "support20": 0.2169232636522356,
+              "lumaCorr": -0.01988909469595991,
+              "chromaCorr": -0.27477452866052066,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  4512,
+                  20046,
+                  48059,
+                  0
+                ],
+                "displayOpacityPercent": 60,
+                "kind": 2
+              }
+            },
+            {
+              "index": 7,
+              "name": "White Highlights 6/6 | Solidity: 100 %",
+              "role": "highlight-white",
+              "meanDensity": 0.24006468057632446,
+              "support5": 0.27284864668042236,
+              "support20": 0.26365223561485246,
+              "lumaCorr": 0.687576453336258,
+              "chromaCorr": -0.5725284520365318,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0,
+            1,
+            2
+          ],
+          "multipleAllOver10": 0.0792758643225933,
+          "multipleNonwhiteOver10": 0.03674829843054142,
+          "multipleChromaticOver10": 0.03674829843054142,
+          "meanConcurrentAllOver10": 1.069659312649967,
+          "oracleExclusiveDensityMaeLowerBound8": 1.7532484531402588,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Red 3/6 | Solidity: 30 %",
+              "densityContainment": 0.08121706545352936
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Green 4/6 | Solidity: 30 %",
+              "densityContainment": 0.042806386947631836
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "Green 4/6 | Solidity: 30 %",
+              "densityContainment": 0.0
+            },
+            {
+              "indices": [
+                3,
+                6
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.002853606827557087
+            },
+            {
+              "indices": [
+                4,
+                6
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.000576508289668709
+            },
+            {
+              "indices": [
+                5,
+                6
+              ],
+              "a": "Green 4/6 | Solidity: 30 %",
+              "b": "Ligth Brown 5/6 | Solidity: 60 %",
+              "densityContainment": 0.00016141709056682885
+            },
+            {
+              "indices": [
+                3,
+                7
+              ],
+              "a": "Yelow 2/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.013418813236057758
+            },
+            {
+              "indices": [
+                4,
+                7
+              ],
+              "a": "Red 3/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.000244242517510429
+            },
+            {
+              "indices": [
+                5,
+                7
+              ],
+              "a": "Green 4/6 | Solidity: 30 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.000155773144797422
+            },
+            {
+              "indices": [
+                6,
+                7
+              ],
+              "a": "Ligth Brown 5/6 | Solidity: 60 %",
+              "b": "White Highlights 6/6 | Solidity: 100 %",
+              "densityContainment": 0.06953699141740799
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": []
+    },
+    {
+      "id": "Butterfly",
+      "sourceLayerMetadata": {
+        "sourceLayer": {
+          "index": 0,
+          "name": "Base IA",
+          "rectYX": [
+            0,
+            0,
+            6614,
+            6614
+          ],
+          "visible": false,
+          "opacity8": 255,
+          "blend": "norm",
+          "channels": [
+            {
+              "id": -1,
+              "size": 701086,
+              "offset": 42392
+            },
+            {
+              "id": 0,
+              "size": 17180297,
+              "offset": 743478
+            },
+            {
+              "id": 1,
+              "size": 17532256,
+              "offset": 17923775
+            },
+            {
+              "id": 2,
+              "size": 18363717,
+              "offset": 35456031
+            }
+          ]
+        },
+        "referenceCanvasSize": [
+          6614,
+          6614
+        ],
+        "sampleShape": [
+          768,
+          768
+        ],
+        "sourceICC": {
+          "present": false,
+          "converted": false
+        },
+        "srgbConversionAvailable": false,
+        "layers": [
+          {
+            "index": 0,
+            "name": "Base IA",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 1,
+            "name": "Topaz Gigapixel Layer - Upscale",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 2,
+            "name": "Topaz Gigapixel Layer - Upscale copy 2",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 3,
+            "name": "Topaz Gigapixel Layer - Upscale copy",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 4,
+            "name": "Layer 2",
+            "rectYX": [
+              472,
+              102,
+              6083,
+              6512
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 5,
+            "name": "Layer 2 copy 2",
+            "rectYX": [
+              472,
+              102,
+              6083,
+              6512
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 6,
+            "name": "Layer 4",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": false,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 7,
+            "name": "Layer 3",
+            "rectYX": [
+              0,
+              0,
+              6614,
+              6614
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 8,
+            "name": "Black / White",
+            "rectYX": [
+              472,
+              102,
+              6083,
+              6512
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 9,
+            "name": "Blue",
+            "rectYX": [
+              931,
+              610,
+              5984,
+              6022
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 10,
+            "name": "Yelow",
+            "rectYX": [
+              483,
+              116,
+              6054,
+              6502
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 11,
+            "name": "Green",
+            "rectYX": [
+              483,
+              115,
+              6054,
+              6503
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 12,
+            "name": "Black",
+            "rectYX": [
+              481,
+              108,
+              6055,
+              6505
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          },
+          {
+            "index": 13,
+            "name": "10 mm 600 DPI copy 3",
+            "rectYX": [
+              20,
+              116,
+              6535,
+              6512
+            ],
+            "visible": true,
+            "opacity8": 255,
+            "blend": "norm"
+          }
+        ]
+      },
+      "spotMetadata": {
+        "names": [
+          "Spot Color 1",
+          "White Base — 1/5 — Solidity: 75%",
+          "Light Blue — 2/5 — Solidity: 80%",
+          "Yellow — 3/5 — Solidity: 5%",
+          "Black — 4/5 — Solidity: 100%",
+          "White Highlights — 5/5 — Solidity: 100%"
+        ],
+        "pascalNames": [
+          "Spot Color 1",
+          "White Base Ñ 1/5 Ñ Solidity: 75%",
+          "Light Blue Ñ 2/5 Ñ Solidity: 80%",
+          "Yellow Ñ 3/5 Ñ Solidity: 5%",
+          "Black Ñ 4/5 Ñ Solidity: 100%",
+          "White Highlights Ñ 5/5 Ñ Solidity: 100%"
+        ],
+        "unicodeNames": [
+          "Spot Color 1",
+          "White Base — 1/5 — Solidity: 75%",
+          "Light Blue — 2/5 — Solidity: 80%",
+          "Yellow — 3/5 — Solidity: 5%",
+          "Black — 4/5 — Solidity: 100%",
+          "White Highlights — 5/5 — Solidity: 100%"
+        ],
+        "display": [
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              43947,
+              40349,
+              32125,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 75,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              36494,
+              65535,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 80,
+            "kind": 2
+          },
+          {
+            "colorSpace": 2,
+            "rawColor16": [
+              65535,
+              65535,
+              0,
+              65535
+            ],
+            "displayOpacityPercent": 5,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          },
+          {
+            "colorSpace": 1,
+            "rawColor16": [
+              0,
+              0,
+              65535,
+              0
+            ],
+            "displayOpacityPercent": 100,
+            "kind": 2
+          }
+        ],
+        "channelIds": [
+          26,
+          24,
+          23,
+          25,
+          22,
+          28
+        ],
+        "icc": {
+          "present": false,
+          "converted": false
+        }
+      },
+      "diagnosticEvidence": {
+        "opaqueLayerWithinROI": 1.0,
+        "neutralWithinLayerROI8": 0.186807078460039,
+        "chromaMedianP90_8": [
+          40.00000141561031,
+          127.99999237060547
+        ],
+        "sourceLayerVsCompositeMeanAbs8": 40.69331359863281,
+        "activeReferenceAlphaUnder95Pct": 0.0,
+        "suppliedOriginalProxyVsNativeLayerMeanAbs8": 2.1146793365478516,
+        "suppliedOriginalProxyVsNativeLayerActiveMeanAbs8": 4.1641621589660645,
+        "sourceDefinedGreen": {
+          "points": 17629,
+          "selectedActive": 17629,
+          "blueYellowOverlapFractionInGreen": 0.983379658517216,
+          "allArtworkOverlapBlueYellow": 0.08637558249961351
+        }
+      },
+      "shirtReferences": [
+        {
+          "index": 0,
+          "name": "Spot Color 1",
+          "meanDensity": 1.0,
+          "fullOver95": 1.0
+        }
+      ],
+      "artworkRegionNormalizedXYXY": [
+        0,
+        0.05,
+        1,
+        0.94
+      ],
+      "artworkRegionEvidence": "explicit manifest rectangle; checked source/artwork vs technical marks; no per-pixel knockout",
+      "routes": [
+        {
+          "id": "documented-primary",
+          "substrate": "documented five-screen construction; substrate mock reference excluded",
+          "selectionEvidence": "official PhotoshopSilkScreen named print sequence; exclude unnumbered substrate/reference, technical marks cropped",
+          "selectedCandidateFormCount": 5,
+          "activeNativePoints": 271674,
+          "activeFractionCanvas": 0.460601806640625,
+          "activeFractionArtworkRegion": 0.5171669407894737,
+          "densityPolarity": "black-included (1 minus stored sample), verified with full shirt references",
+          "selectedChannels": [
+            {
+              "index": 1,
+              "name": "White Base — 1/5 — Solidity: 75%",
+              "role": "underbase-white",
+              "meanDensity": 0.7376236319541931,
+              "support5": 0.7385727011050008,
+              "support20": 0.7381457187658738,
+              "lumaCorr": 0.792396188843437,
+              "chromaCorr": 0.3305898655534667,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 75,
+                "kind": 2
+              }
+            },
+            {
+              "index": 2,
+              "name": "Light Blue — 2/5 — Solidity: 80%",
+              "role": "chromatic-ink",
+              "meanDensity": 0.2716561257839203,
+              "support5": 0.28153963942077637,
+              "support20": 0.2777593733666085,
+              "lumaCorr": 0.023483911957773107,
+              "chromaCorr": 0.6960137549168851,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  36494,
+                  65535,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 80,
+                "kind": 2
+              }
+            },
+            {
+              "index": 3,
+              "name": "Yellow — 3/5 — Solidity: 5%",
+              "role": "chromatic-ink",
+              "meanDensity": 0.13462653756141663,
+              "support5": 0.14810029667910804,
+              "support20": 0.13911158226403705,
+              "lumaCorr": 0.09549884557331095,
+              "chromaCorr": 0.401597037650312,
+              "previewDisplay": {
+                "colorSpace": 2,
+                "rawColor16": [
+                  65535,
+                  65535,
+                  0,
+                  65535
+                ],
+                "displayOpacityPercent": 5,
+                "kind": 2
+              }
+            },
+            {
+              "index": 4,
+              "name": "Black — 4/5 — Solidity: 100%",
+              "role": "black-ink",
+              "meanDensity": 0.38189199566841125,
+              "support5": 0.38214551263646873,
+              "support20": 0.38204612881615463,
+              "lumaCorr": -0.8620391193273774,
+              "chromaCorr": -0.3705479061482876,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            },
+            {
+              "index": 5,
+              "name": "White Highlights — 5/5 — Solidity: 100%",
+              "role": "highlight-white",
+              "meanDensity": 0.3322230279445648,
+              "support5": 0.3451931358908103,
+              "support20": 0.3369774067448486,
+              "lumaCorr": 0.7876423875713204,
+              "chromaCorr": -0.457580302868887,
+              "previewDisplay": {
+                "colorSpace": 1,
+                "rawColor16": [
+                  0,
+                  0,
+                  65535,
+                  0
+                ],
+                "displayOpacityPercent": 100,
+                "kind": 2
+              }
+            }
+          ],
+          "otherIndices": [
+            0
+          ],
+          "multipleAllOver10": 0.7392426216715623,
+          "multipleNonwhiteOver10": 0.10948416116374772,
+          "multipleChromaticOver10": 0.08637558249961351,
+          "meanConcurrentAllOver10": 1.884250977274233,
+          "oracleExclusiveDensityMaeLowerBound8": 43.813899993896484,
+          "pairwiseDensityContainment": [
+            {
+              "indices": [
+                1,
+                2
+              ],
+              "a": "White Base — 1/5 — Solidity: 75%",
+              "b": "Light Blue — 2/5 — Solidity: 80%",
+              "densityContainment": 0.9983955025672913
+            },
+            {
+              "indices": [
+                1,
+                3
+              ],
+              "a": "White Base — 1/5 — Solidity: 75%",
+              "b": "Yellow — 3/5 — Solidity: 5%",
+              "densityContainment": 0.9984308481216431
+            },
+            {
+              "indices": [
+                2,
+                3
+              ],
+              "a": "Light Blue — 2/5 — Solidity: 80%",
+              "b": "Yellow — 3/5 — Solidity: 5%",
+              "densityContainment": 0.597674548625946
+            },
+            {
+              "indices": [
+                1,
+                4
+              ],
+              "a": "White Base — 1/5 — Solidity: 75%",
+              "b": "Black — 4/5 — Solidity: 100%",
+              "densityContainment": 0.3161582052707672
+            },
+            {
+              "indices": [
+                2,
+                4
+              ],
+              "a": "Light Blue — 2/5 — Solidity: 80%",
+              "b": "Black — 4/5 — Solidity: 100%",
+              "densityContainment": 0.08557843416929245
+            },
+            {
+              "indices": [
+                3,
+                4
+              ],
+              "a": "Yellow — 3/5 — Solidity: 5%",
+              "b": "Black — 4/5 — Solidity: 100%",
+              "densityContainment": 0.08351413160562515
+            },
+            {
+              "indices": [
+                1,
+                5
+              ],
+              "a": "White Base — 1/5 — Solidity: 75%",
+              "b": "White Highlights — 5/5 — Solidity: 100%",
+              "densityContainment": 0.9998531937599182
+            },
+            {
+              "indices": [
+                2,
+                5
+              ],
+              "a": "Light Blue — 2/5 — Solidity: 80%",
+              "b": "White Highlights — 5/5 — Solidity: 100%",
+              "densityContainment": 0.043086934834718704
+            },
+            {
+              "indices": [
+                3,
+                5
+              ],
+              "a": "Yellow — 3/5 — Solidity: 5%",
+              "b": "White Highlights — 5/5 — Solidity: 100%",
+              "densityContainment": 0.023533571511507034
+            },
+            {
+              "indices": [
+                4,
+                5
+              ],
+              "a": "Black — 4/5 — Solidity: 100%",
+              "b": "White Highlights — 5/5 — Solidity: 100%",
+              "densityContainment": 0.0
+            }
+          ]
+        }
+      ],
+      "underbaseAlternatives": []
+    }
+  ]
+}

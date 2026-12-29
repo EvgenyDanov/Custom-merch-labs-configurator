@@ -10,6 +10,17 @@ if(base.corpusSha256!==cand.corpusSha256||base.fixtureSha256!==cand.fixtureSha25
 const roles=new Map<string,boolean|undefined|null>();
 if(arg.has('--real-manifest'))for(const j of JSON.parse(fs.readFileSync(arg.get('--real-manifest')!,'utf8')))roles.set(j.id,j.expectedWhiteArtwork);
 function corrected(cohort:string,id:string,q:any){
+ // Historical reports measured the optional raw boolean rather than the
+ // production's effective photo veto. Normalize both sides of comparisons
+ // so a reporting-only fix is neither a model regression nor an improvement.
+ // Do not change the recorded source colors, raw count, timing or status.
+ if(q.codes?.includes('photo')){
+  const rawFormCountsUnconfirmed=q.rawFormCountsUnconfirmed??q.unconfirmed===true;
+  q={...q,rawFormCountsUnconfirmed,unconfirmed:true,confirmed:false,physicalCountConfirmed:false};
+  if(cohort==='real')q={...q,countCorrect:false,correctAuto:false,wrongConfirmed:false,wrongAuto:q.status==='ok'};
+  else q={...q,modelCorrect:false,autoCorrect:false,overCapCorrect:false,unsafeConfirmed:false,
+   reviewSafe:q.expected==='review'&&!q.policyIndeterminate&&q.status==='manual'&&!q.unsafeAuto};
+ }
  if(cohort!=='real'||!roles.has(id)||roles.get(id)!=null)return q;
  // Older benchmark output accidentally compared unknown JSON null to
  // boolean. This restores pre-declared base-only role comparison; no source

@@ -45,7 +45,16 @@ const gray=(c:RGB)=>Math.min(...c)>=248&&Math.max(...c)-Math.min(...c)<=4;
 const parse=(s:string):RGB=>[parseInt(s.slice(1,3),16),parseInt(s.slice(3,5),16),parseInt(s.slice(5,7),16)];
 function sourceMatch(truth:readonly RGB[],palette:readonly string[],threshold=8){const own=palette.map(()=>-1),dist=truth.map(t=>palette.map((p,j)=>({j,e:screenDeltaE2000(screenRgbToLab(t),screenRgbToLab(parse(p)))})).filter(a=>a.e<=threshold).sort((a,b)=>a.e-b.e));function assign(i:number,seen:Set<number>):boolean{for(const {j} of dist[i]){if(seen.has(j))continue;seen.add(j);if(own[j]<0||assign(own[j],seen)){own[j]=i;return true;}}return false;}for(let i=0;i<truth.length;i++)assign(i,new Set());return {matched:own.filter(x=>x>=0).length,total:truth.length,missing:truth.filter((_,i)=>!own.includes(i)).map(hex)};}
 function sourceCount(f:Fixture){if(f.expect==='empty')return 0;if(f.expect==='review')return null;return f.truth.length+Number(f.base&&!f.truth.some(t=>gray(t.rgb)));}
-function summary(a:ScreenAnalysis|null){if(!a)return {status:'worker-null',count:null,confirmed:false,inks:[],colors:[],codes:[],physicalCountConfirmed:false};return {status:a.status,count:a.inks.length,confirmed:!a.formCountsUnconfirmed&&a.inks.length>0,inks:a.inks.map(x=>({role:x.role,sourceHex:x.sourceHex,tonalRole:x.tonalRole,whiteArtwork:x.whiteArtwork?.sourceHex,coverage:x.coverage})),colors:screenSourceInks(a.inks).map(x=>x.sourceHex).sort(),codes:a.reviewCodes??[],unconfirmed:!!a.formCountsUnconfirmed,continuousToneUnconfirmed:!!a.continuousToneUnconfirmed,mode:a.mode,evidence:a.evidence,physicalCountConfirmed:!a.formCountsUnconfirmed&&a.inks.length>0};}
+function summary(a:ScreenAnalysis|null){
+ if(!a)return {status:'worker-null',count:null,confirmed:false,inks:[],colors:[],codes:[],physicalCountConfirmed:false};
+ // Pricing, the UI and TZ already treat a photo code as a suitability
+ // veto even when a legacy result omits the optional raw boolean flag.
+ // Keep raw diagnostics visible, but measure physical certainty by the
+ // same effective contract; reference rows are not confirmed forms.
+ const rawFormCountsUnconfirmed=a.formCountsUnconfirmed===true,unconfirmed=rawFormCountsUnconfirmed||a.reviewCodes?.includes('photo')===true;
+ const confirmed=!unconfirmed&&a.inks.length>0;
+ return {status:a.status,count:a.inks.length,confirmed,inks:a.inks.map(x=>({role:x.role,sourceHex:x.sourceHex,tonalRole:x.tonalRole,whiteArtwork:x.whiteArtwork?.sourceHex,coverage:x.coverage})),colors:screenSourceInks(a.inks).map(x=>x.sourceHex).sort(),codes:a.reviewCodes??[],unconfirmed,rawFormCountsUnconfirmed,continuousToneUnconfirmed:!!a.continuousToneUnconfirmed,mode:a.mode,evidence:a.evidence,physicalCountConfirmed:confirmed};
+}
 function assess(f:Fixture,a:ScreenAnalysis|null,cap:number){
  const s=summary(a),n=sourceCount(f),base=a?.inks.filter(i=>i.role==='underbase')??[],white=f.truth.some(t=>gray(t.rgb)),source=sourceMatch(f.truth.map(t=>t.rgb),s.colors),roles=f.base?base.length===1&&!!base[0].whiteArtwork===white:base.length===0;
  const ordinary=f.expect==='ordinary',countCorrect=ordinary&&s.count===n,modelCorrect=countCorrect&&roles&&source.total===source.matched&&s.colors.length===source.total&&s.confirmed;

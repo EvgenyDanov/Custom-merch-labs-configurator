@@ -443,7 +443,7 @@ function referencePhotoRisk(data:Pixels,w:number,h:number,palette:readonly {sour
  * Do not turn unavailable or rejected reconstruction into a graphic
  * certificate. Explicit analytical single-axis proof is also distinct from
  * a "photo" with a merely similar average hue. */
-export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regions,model:V2Reconstruction):V2Suitability{
+export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regions,model:Pick<V2Reconstruction,'accepted'|'palette'|'modeledCoverage'|'p95Error'>):V2Suitability{
   if(!(data instanceof Uint8Array||data instanceof Uint8ClampedArray)||!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>MAX_PIXELS||data.length!==w*h*4)return empty();
   const raw=sourceAgreement(data,regions);
   if(!raw.total)return empty();

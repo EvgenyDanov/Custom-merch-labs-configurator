@@ -1,0 +1,583 @@
+{
+  "scope": "isolated exact hot-loop and overflow photo optimization; underlying model unchanged",
+  "directV2": [
+    {
+      "case": "firefighter",
+      "beforeMs": 6968,
+      "afterMs": 2044,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "cs-print",
+      "beforeMs": 1763,
+      "afterMs": 1486,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "top-dog",
+      "beforeMs": 617,
+      "afterMs": 581,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "mozart",
+      "beforeMs": 1118,
+      "afterMs": 838,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "pickle-dark",
+      "beforeMs": 722,
+      "afterMs": 669,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "beer-outline-dark",
+      "beforeMs": 662,
+      "afterMs": 618,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "gloves-dark",
+      "beforeMs": 387,
+      "afterMs": 410,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "soyuz-dark",
+      "beforeMs": 492,
+      "afterMs": 293,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "portrait-dark",
+      "beforeMs": 608,
+      "afterMs": 538,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "edge-mix",
+      "beforeMs": 668,
+      "afterMs": 536,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "alpha-fringe",
+      "beforeMs": 405,
+      "afterMs": 372,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "distress",
+      "beforeMs": 897,
+      "afterMs": 991,
+      "equal": true,
+      "sourceUnchanged": true
+    }
+  ],
+  "actualWorker": [
+    {
+      "case": "firefighter",
+      "beforeMs": 6007,
+      "afterMs": 3743,
+      "beforeCompleted": false,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": 6614,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "cs-print",
+      "beforeMs": 1836,
+      "afterMs": 1756,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "pickle-dark",
+      "beforeMs": 1026,
+      "afterMs": 1158,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "soyuz-dark",
+      "beforeMs": 701,
+      "afterMs": 871,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "portrait-dark",
+      "beforeMs": 1163,
+      "afterMs": 845,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    }
+  ],
+  "instrumentedWorker": [
+    {
+      "mode": "cold",
+      "ms": 4198,
+      "completed": true,
+      "memory": {
+        "samples": 24,
+        "peakExternalMiB": 32,
+        "peakHeapMiB": 81,
+        "peakRssMiB": 328,
+        "endExternalMiB": 31,
+        "endHeapMiB": 64,
+        "endRssMiB": 320
+      }
+    },
+    {
+      "mode": "warm cached",
+      "ms": 17,
+      "completed": true,
+      "memory": {
+        "samples": 1,
+        "peakExternalMiB": 24,
+        "peakHeapMiB": 25,
+        "peakRssMiB": 328,
+        "endExternalMiB": 24,
+        "endHeapMiB": 25,
+        "endRssMiB": 320
+      }
+    },
+    {
+      "mode": "warm new geometry",
+      "ms": 2389,
+      "completed": true,
+      "memory": {
+        "samples": 21,
+        "peakExternalMiB": 34,
+        "peakHeapMiB": 104,
+        "peakRssMiB": 434,
+        "endExternalMiB": 26,
+        "endHeapMiB": 61,
+        "endRssMiB": 413
+      }
+    }
+  ],
+  "instrumentedOptions": [
+    {
+      "cap": 6,
+      "fabric": "dark",
+      "ms": 3414,
+      "completed": true,
+      "equalToPrior": false,
+      "memory": {
+        "samples": 24,
+        "peakExternalMiB": 32,
+        "peakHeapMiB": 75,
+        "peakRssMiB": 311,
+        "endExternalMiB": 32,
+        "endHeapMiB": 64,
+        "endRssMiB": 294
+      }
+    },
+    {
+      "cap": 6,
+      "fabric": "dark",
+      "ms": 15,
+      "completed": true,
+      "equalToPrior": true,
+      "memory": {
+        "samples": 1,
+        "peakExternalMiB": 24,
+        "peakHeapMiB": 25,
+        "peakRssMiB": 311,
+        "endExternalMiB": 24,
+        "endHeapMiB": 25,
+        "endRssMiB": 294
+      }
+    },
+    {
+      "cap": 12,
+      "fabric": "dark",
+      "ms": 1941,
+      "completed": true,
+      "equalToPrior": true,
+      "memory": {
+        "samples": 22,
+        "peakExternalMiB": 31,
+        "peakHeapMiB": 77,
+        "peakRssMiB": 327,
+        "endExternalMiB": 31,
+        "endHeapMiB": 77,
+        "endRssMiB": 318
+      }
+    },
+    {
+      "cap": 2,
+      "fabric": "dark",
+      "ms": 1898,
+      "completed": true,
+      "equalToPrior": true,
+      "memory": {
+        "samples": 22,
+        "peakExternalMiB": 31,
+        "peakHeapMiB": 107,
+        "peakRssMiB": 385,
+        "endExternalMiB": 31,
+        "endHeapMiB": 92,
+        "endRssMiB": 385
+      }
+    },
+    {
+      "cap": 6,
+      "fabric": "dark alternate",
+      "ms": 1383,
+      "completed": true,
+      "equalToPrior": true,
+      "memory": {
+        "samples": 22,
+        "peakExternalMiB": 30,
+        "peakHeapMiB": 101,
+        "peakRssMiB": 404,
+        "endExternalMiB": 30,
+        "endHeapMiB": 96,
+        "endRssMiB": 398
+      }
+    }
+  ],
+  "targetedEarlierIsolated": {
+    "borderRayComparisons": 12312,
+    "testsPassed": 3
+  },
+  "tightWorker": [
+    {
+      "case": "firefighter",
+      "beforeMs": 6007,
+      "afterMs": 4131,
+      "beforeCompleted": false,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": 8263,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "cs-print",
+      "beforeMs": 2371,
+      "afterMs": 1944,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "pickle-dark",
+      "beforeMs": 1406,
+      "afterMs": 1495,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "soyuz-dark",
+      "beforeMs": 837,
+      "afterMs": 1143,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "portrait-dark",
+      "beforeMs": 1153,
+      "afterMs": 747,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    }
+  ],
+  "tightNonphotoWarmMemo": [
+    {
+      "cap": 6,
+      "fabric": "dark",
+      "beforeMs": 2167,
+      "afterMs": 1700,
+      "equal": true
+    },
+    {
+      "cap": 6,
+      "fabric": "dark",
+      "beforeMs": 1,
+      "afterMs": 1,
+      "equal": true
+    },
+    {
+      "cap": 12,
+      "fabric": "dark",
+      "beforeMs": 170,
+      "afterMs": 145,
+      "equal": true
+    },
+    {
+      "cap": 2,
+      "fabric": "dark",
+      "beforeMs": 154,
+      "afterMs": 130,
+      "equal": true
+    },
+    {
+      "cap": 6,
+      "fabric": "alternate dark",
+      "beforeMs": 141,
+      "afterMs": 157,
+      "equal": true
+    }
+  ],
+  "minimalDirectV2": [
+    {
+      "case": "firefighter",
+      "beforeMs": 8035,
+      "afterMs": 2513,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "cs-print",
+      "beforeMs": 2227,
+      "afterMs": 1668,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "top-dog",
+      "beforeMs": 648,
+      "afterMs": 879,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "mozart",
+      "beforeMs": 1798,
+      "afterMs": 1139,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "pickle-dark",
+      "beforeMs": 948,
+      "afterMs": 881,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "beer-outline-dark",
+      "beforeMs": 575,
+      "afterMs": 483,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "gloves-dark",
+      "beforeMs": 341,
+      "afterMs": 300,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "soyuz-dark",
+      "beforeMs": 554,
+      "afterMs": 439,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "portrait-dark",
+      "beforeMs": 884,
+      "afterMs": 733,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "edge-mix",
+      "beforeMs": 568,
+      "afterMs": 614,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "alpha-fringe",
+      "beforeMs": 382,
+      "afterMs": 555,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "distress",
+      "beforeMs": 1128,
+      "afterMs": 1269,
+      "equal": true,
+      "sourceUnchanged": true
+    }
+  ],
+  "repositoryTest": {
+    "normalPass": 2,
+    "optionalPhotoSkipped": 1,
+    "tightWithLocalPublicPhotoPass": 3
+  },
+  "minimalWorker": [
+    {
+      "case": "firefighter",
+      "beforeMs": 6001,
+      "afterMs": 4149,
+      "beforeCompleted": false,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": 8218,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "cs-print",
+      "beforeMs": 2141,
+      "afterMs": 2644,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "pickle-dark",
+      "beforeMs": 1458,
+      "afterMs": 1386,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "soyuz-dark",
+      "beforeMs": 981,
+      "afterMs": 964,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    },
+    {
+      "case": "portrait-dark",
+      "beforeMs": 1308,
+      "afterMs": 1023,
+      "beforeCompleted": true,
+      "afterCompleted": true,
+      "diagnosticLongBaselineMs": null,
+      "equal": true,
+      "sourceUnchanged": true
+    }
+  ],
+  "minimalInstrumentedWorker": [
+    {
+      "mode": "cold",
+      "ms": 6006,
+      "completed": false,
+      "memory": null
+    },
+    {
+      "mode": "cold",
+      "ms": 4727,
+      "completed": true,
+      "memory": {
+        "samples": 8,
+        "peakExternalMiB": 31,
+        "peakHeapMiB": 82,
+        "peakRssMiB": 335,
+        "endExternalMiB": 31,
+        "endHeapMiB": 82,
+        "endRssMiB": 312
+      }
+    },
+    {
+      "mode": "warm new geometry",
+      "ms": 2364,
+      "completed": true,
+      "memory": {
+        "samples": 6,
+        "peakExternalMiB": 34,
+        "peakHeapMiB": 63,
+        "peakRssMiB": 347,
+        "endExternalMiB": 34,
+        "endHeapMiB": 63,
+        "endRssMiB": 334
+      }
+    }
+  ],
+  "originalCastActivation": [
+    {
+      "case": "beer-outline-dark",
+      "pendingBins": 469,
+      "pendingPixels": 6300,
+      "directHits": 5992,
+      "singleEndedHits": 301,
+      "castEligible": 2,
+      "castPairTotal": 6,
+      "castPairHistogram": {
+        "2": 1,
+        "4": 1
+      },
+      "castFeasiblePixels": 0,
+      "castFeasiblePairs": 0,
+      "castTonesPositive": 0,
+      "castRayPairs": 0,
+      "castRaySteps": 0,
+      "castHits": 0,
+      "photoShortcutEligible": false,
+      "overflow": false
+    },
+    {
+      "case": "distress-straight-0",
+      "anchoredGraphicInvoked": false,
+      "castEligible": 0,
+      "castRayPairs": 0,
+      "photoShortcutEligible": false,
+      "overflow": false
+    }
+  ],
+  "photoOnlyWorker": {
+    "case": "firefighter",
+    "completed": false,
+    "coldMs": 6008,
+    "sourceUnchanged": true
+  },
+  "photoOnlyDirectV2": {
+    "case": "firefighter",
+    "beforeMs": 6451,
+    "afterMs": 5589,
+    "equal": true,
+    "sourceUnchanged": true
+  }
+}
