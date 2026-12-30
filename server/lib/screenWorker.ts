@@ -14,6 +14,7 @@ import {inspectScreenV5TextGroup} from './screenV5TextGroup';
 import {inspectScreenV5DisjointRectGroup,inspectScreenV5VectorGroup,inspectScreenV5VectorComposition,inspectScreenV5MixedAuthoredGroup} from './screenV5Vector';
 import {inspectScreenV4NativeGroup} from './screenV4NativeGroup';
 import {inspectScreenV5StraightGroup} from './screenV5StraightGroup';
+import {proveRasterGradient} from './screenGradientProof';
 import type {V2Rgb} from '../../shared/screenV2Regions';
 import { ScreenProxyInference } from './screenProxyInference';
 import {canTryExactSourceSampling,exactSourceSamplingProof} from './screenExactSampling';
@@ -312,6 +313,11 @@ async function run(job:ScreenJob):Promise<ScreenJobResult> {
     }
   }
   if(visible&&!nativeVerified)analysis=await authoredProof(job,analysis,sources,fontCatalog,proxy,primaryDecoded).catch(()=>analysis);
+  const source=sources[job.plan.layerIndices[0]];
+  if(visible&&!nativeVerified&&source&&process.env.SCREEN_SEPARATION_V2!=='0'){
+    const gradient=await proveRasterGradient(job,analysis,source.hash,proxy,sample).catch(()=>undefined);
+    if(gradient)analysis=gradient;
+  }
   if(job.project.layers.some((layer,i)=>layer.type==='image'&&layer.file&&sourceIdentity(job,layer.file).key!==sources[i]?.key))throw new Error('Source changed');
   const designKey=crypto.createHash('sha256').update(JSON.stringify([job.geometryKey,sources.map(s=>s?.hash??null)])).digest('hex');
   return {analysis,designKey,visible};

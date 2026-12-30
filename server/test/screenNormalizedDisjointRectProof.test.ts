@@ -77,7 +77,13 @@ test('cropped large vector proof replays all actual proxy labels, refuses source
 });
 test('actual upload and price for exact cropped close-color and genuine tiny vector roles',async t=>{
  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
- const s=setup(t),adminToken='strict-crop-rect-proof-token',app=createApp({dataDir:s.dir,adminToken});const server=app.app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.close();app.close();});
+ // Hooks run in registration order. Release SQLite before setup removes its directory on Windows.
+ let close: (()=>void)|undefined;
+ t.after(()=>close?.());
+ const s=setup(t),adminToken='strict-crop-rect-proof-token',app=createApp({dataDir:s.dir,adminToken});
+ const server=app.app.listen(0,'127.0.0.1');
+ close=()=>{server.close();app.close();};
+ await once(server,'listening');
  const url='http://127.0.0.1:'+(server.address() as AddressInfo).port;
  async function send<T>(target:string,body:unknown,method='POST',admin=false):Promise<T>{const r=await fetch(url+target,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;}
  const settings=defaultScreenSettings();settings.enabled=true;settings.book=[...colors,'#ffffff','#191919'].map((hex,i)=>({name:'Test '+i,hex}));settings.maxForms=6;await send('/api/admin/screen-printing',{settings},'PUT',true);

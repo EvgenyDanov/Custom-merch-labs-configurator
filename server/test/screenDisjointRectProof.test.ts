@@ -58,7 +58,13 @@ test('exact geometry role inventory and strict real composition replay at 512, f
  fs.writeFileSync(j.file,svg(1024,640,3));assert.equal(await inspectScreenV5DisjointRectGroup(j.product,j.project,j.plan,s.dir,proxy,meta,j.hash),undefined);
 });
 test('real upload /api/price range for 2/7 true inks on white/dark',async t=>{
- const s=setup(t),adminToken='rect-proof-api-test-token',app=createApp({dataDir:s.dir,adminToken});const server=app.app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.close();app.close();});
+ // Hooks run in registration order. Release SQLite before setup removes its directory on Windows.
+ let close: (()=>void)|undefined;
+ t.after(()=>close?.());
+ const s=setup(t),adminToken='rect-proof-api-test-token',app=createApp({dataDir:s.dir,adminToken});
+ const server=app.app.listen(0,'127.0.0.1');
+ close=()=>{server.close();app.close();};
+ await once(server,'listening');
  const url='http://127.0.0.1:'+(server.address() as AddressInfo).port;
  async function send<T>(target:string,body:unknown,method='POST',admin=false):Promise<T>{const r=await fetch(url+target,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;}
  const settings=defaultScreenSettings();settings.enabled=true;settings.book=book;settings.maxForms=6;await send('/api/admin/screen-printing',{settings},'PUT',true);

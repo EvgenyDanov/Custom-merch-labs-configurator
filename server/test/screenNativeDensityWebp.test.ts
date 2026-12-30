@@ -159,7 +159,13 @@ test('flat WebP density retains the buffered whole-frame witness, identical comp
 });
 test('actual upload and price use the same confirmed native density in PNG and fractional VP8L without changing originals',async t=>{
  if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
- const s=setup(t),adminToken='webp-density-api-test-token',app=createApp({dataDir:s.dir,adminToken});const server=app.app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.close();app.close();});
+ // Hooks run in registration order. Release SQLite before setup removes its directory on Windows.
+ let close: (()=>void)|undefined;
+ t.after(()=>close?.());
+ const s=setup(t),adminToken='webp-density-api-test-token',app=createApp({dataDir:s.dir,adminToken});
+ const server=app.app.listen(0,'127.0.0.1');
+ close=()=>{server.close();app.close();};
+ await once(server,'listening');
  const url='http://127.0.0.1:'+(server.address() as AddressInfo).port;
  async function send<T>(target:string,body:unknown,method='POST',admin=false):Promise<T>{const r=await fetch(url+target,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;}
  const settings=defaultScreenSettings();settings.enabled=true;settings.book=book;settings.maxForms=6;await send('/api/admin/screen-printing',{settings},'PUT',true);

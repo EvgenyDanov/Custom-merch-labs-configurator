@@ -39,7 +39,7 @@ function readSource(dir:string,file:string):Source {
  * lose unassociated channel precision in the renderer and is not certified.
  * Structural checks precede any allocation. The later exact contribution
  * replay and source digest are still required, just as for PNG. */
-async function decodeBinaryLosslessWebp(bytes:Buffer,maxPixels:number):Promise<{data:Uint8Array;width:number;height:number;emptyVisible:boolean;image:Image}|undefined>{
+export async function decodeBinaryLosslessWebp(bytes:Buffer,maxPixels:number):Promise<{data:Uint8Array;width:number;height:number;emptyVisible:boolean;image:Image}|undefined>{
  try{
   const {width,height}=webpPrintDimensions(bytes);
   if(width>8192||height>8192||width*height>Math.min(maxPixels,1048576))return;
@@ -64,7 +64,7 @@ async function decodeBinaryLosslessWebp(bytes:Buffer,maxPixels:number):Promise<{
   return {data:new Uint8Array(rgba.buffer,rgba.byteOffset,rgba.byteLength),width,height,emptyVisible:!visible,image};
  }catch{return;}
 }
-function inside(l:Layer,contour:Pt[]):boolean {
+export function inside(l:Layer,contour:Pt[]):boolean {
  if(contour.length<3||contour.length>4096||contour.some(p=>p.length!==2||!p.every(Number.isFinite)))return false;
  const a=l.rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a),hw=l.width/2,hh=l.height/2;
  const world=(x:number,y:number):Pt=>[l.cx+c*x-s*y,l.cy+s*x+c*y];
