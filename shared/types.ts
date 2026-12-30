@@ -431,7 +431,7 @@ export interface Order {
   warnings: string[];
   webhook: 'none' | 'sent' | 'failed';
   webhookError: string;
-  telegram: 'none' | 'pending' | 'sending' | 'sent' | 'failed';
+  telegram: 'none' | 'pending' | 'sending' | 'sent' | 'linked' | 'failed';
   telegramError: string;
   createdAt: string;
 }

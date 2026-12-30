@@ -35,6 +35,7 @@ import { readGlbGeometry } from './lib/glbGeometry';
 import { matchMeshesToPieces } from './lib/shapeMatch';
 import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
+import { downloadPage, downloadScript, downloadPageCsp } from './lib/orderDownloads';
 import { OrderDrafts, draftRevision } from './lib/orderDrafts';
 import { buildMultiOrderPdf, buildMultiOrderExport } from './lib/multiOrderExport';
 import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
@@ -620,14 +621,26 @@ export function createApp(opts: AppOptions) {
       if (closed || !db.claimTelegram(id)) return;
       try {
         const order = db.getOrder(id)!;
-        await telegram.deliver(order, () => exportSlot(async () => {
+        const linked=await telegram.deliver(order, () => exportSlot(async () => {
           const source=exportOptions(order);
           const {pdf,zip,preview}=source.kind==='multi'
             ? await buildMultiOrderExport({...source.options,includePreview:true})
             : await buildExport({...source.options,includePreview:true});
           return { pdf, zip, preview, basename: exportName(order) };
+        }),format=>{
+          // Only the configured, validated HTTPS public origin. Never derive
+          // an unattended outbound link from an inbound Host header.
+          const origin=seoSettings(db,opts.publicUrl).origin;
+          if(!origin)return undefined;
+          return origin+'/download-order#'+db.issueOrderDownload(order.id,format);
+        },()=>exportSlot(async()=>{
+          const source=exportOptions(order);
+          const {pdf,preview}=source.kind==='multi'
+            ? await buildMultiOrderPdf({...source.options,includePreview:true})
+            : await buildPdf({...source.options,includePreview:true});
+          return {pdf,preview,basename:exportName(order)};
         }));
-        if (!closed) db.finishTelegram(id);
+        if (!closed) db.finishTelegram(id,'',linked);
       } catch (e) {
         if (!closed) db.finishTelegram(id, e instanceof HttpError ? e.message : 'Не удалось отправить заявку в Telegram.');
       }
@@ -860,7 +873,7 @@ export function createApp(opts: AppOptions) {
     const order = db.getOrder(Number(req.params.id));
     if (!order) throw new HttpError(404, 'Заявка не найдена.');
     if (!telegram.settings().connected) throw new HttpError(409, 'Откройте «Настройки» → «Telegram» и подключите бота.');
-    if (!['none','failed'].includes(order.telegram)) throw new HttpError(409, 'Заявка уже отправлена или отправляется.');
+    if (!['none','failed','linked'].includes(order.telegram)) throw new HttpError(409, 'Заявка уже отправлена или отправляется.');
     await deliverTelegram(order.id);
     res.json(db.getOrder(order.id));
   });
@@ -1405,16 +1418,77 @@ export function createApp(opts: AppOptions) {
     const order = db.getOrder(Number(req.params.id));
     if (!order) throw new HttpError(404, 'Заявка не найдена.');
     const pdfOnly = req.query.format === 'pdf';
-    const result = await exportSlot(async()=>{
+    const result=await exportOrderDocument(order,pdfOnly);
+    sendExportDocument(res,order,pdfOnly,result);
+  });
+
+  function exportOrderDocument(order:Order,pdfOnly:boolean){
+    return exportSlot(async()=>{
       const source=exportOptions(order);
       return source.kind==='multi'?(pdfOnly?await buildMultiOrderPdf(source.options):await buildMultiOrderExport(source.options))
         :(pdfOnly?await buildPdf(source.options):await buildExport(source.options));
     });
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Content-Type', pdfOnly ? 'application/pdf' : 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${exportName(order)}.${pdfOnly ? 'pdf' : 'zip'}"`);
-    res.setHeader('X-Export-Warnings', String(result.warnings.length));
-    res.send('zip' in result ? result.zip : Buffer.from(result.pdf));
+  }
+  function sendExportDocument(res:Response,order:Order,pdfOnly:boolean,result:Awaited<ReturnType<typeof exportOrderDocument>>){
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Type',pdfOnly?'application/pdf':'application/zip');
+    res.setHeader('Content-Disposition',`attachment; filename="${exportName(order)}.${pdfOnly?'pdf':'zip'}"`);
+    res.setHeader('X-Export-Warnings',String(result.warnings.length));
+    res.send(pdfOnly?Buffer.from(result.pdf):('zip' in result?result.zip:Buffer.from(result.pdf)));
+  }
+
+  // The fragment is visible only to the browser. The capability is never in
+  // an HTTP request URL (reverse-proxy access logs, link crawlers, referrers).
+  const downloadHeaders=(res:Response)=>res.set({
+    'Cache-Control':'private, no-store',
+    'X-Robots-Tag':'noindex, nofollow, noarchive',
+    'Referrer-Policy':'no-referrer',
+    'Content-Security-Policy':downloadPageCsp,
+  });
+  app.get('/download-order',(_req,res)=>{
+    downloadHeaders(res).type('html').send(downloadPage);
+  });
+  app.get('/download-order.js',(_req,res)=>{
+    downloadHeaders(res).type('application/javascript').send(downloadScript);
+  });
+  const downloadForm=express.urlencoded({extended:false,limit:'256b',parameterLimit:1,inflate:false});
+  const unavailableDownload=()=>new HttpError(404,'Ссылка недействительна или истекла. Попросите обновить её в админке.');
+  app.post('/api/order-download',
+    (_req,res,next)=>{downloadHeaders(res);next();},
+    rateLimit({windowMs:60_000,max:12,message:'Слишком много попыток скачивания. Повторите через минуту.'}),
+    (req,res,next)=>{
+      if(!req.is('application/x-www-form-urlencoded'))return next(unavailableDownload());
+      // Do not allow the parser's raw error/body to reach the general logger.
+      downloadForm(req,res,err=>err?next(unavailableDownload()):next());
+    },
+    (req,res,next)=>{
+      const grant=db.resolveOrderDownload(req.body?.token);
+      if(!grant||!db.getOrder(grant.orderId))return next(unavailableDownload());
+      res.locals.downloadGrant=grant;next();
+    },
+    uploadSlots(2),
+    async(req,res)=>{
+      const grant=res.locals.downloadGrant as NonNullable<ReturnType<Db['resolveOrderDownload']>>;
+      const order=db.getOrder(grant.orderId);
+      if(!order)throw unavailableDownload();
+      const pdfOnly=grant.format==='pdf';
+      const result=await exportOrderDocument(order,pdfOnly);
+      // The order may have been deleted, or the token expired, during export.
+      const current=db.resolveOrderDownload(req.body?.token);
+      if(!current||current.orderId!==grant.orderId||current.format!==grant.format||!db.getOrder(grant.orderId))throw unavailableDownload();
+      sendExportDocument(res,order,pdfOnly,result);
+    }
+  );
+  // Browser-friendly expired/invalid/export error without reflecting any token
+  // or logging a request body. A leaked URL cannot reveal an order ID.
+  app.use('/api/order-download',(err:unknown,_req:Request,res:Response,next:NextFunction)=>{
+    if(res.headersSent)return next(err);
+    const status=err instanceof HttpError?err.status:500;
+    const message=status===404?'Ссылка недействительна или истекла. Попросите обновить её в админке.':
+      status===429?'Слишком много попыток. Повторите скачивание позже.':
+      status===413?'Файл превышает безопасный размер экспорта. Обратитесь к администратору.':
+      'Не удалось скачать файл. Попробуйте позже или обратитесь к администратору.';
+    downloadHeaders(res).status(status).type('html').send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom Merch Labs</title><body><main><h1>Файл недоступен</h1><p>'+message+'</p></main></body></html>');
   });
 
   // Шрифт, которым сервер рисует надписи в принтах: тот же отдаём в превью, чтобы совпадала ширина.
@@ -1484,6 +1558,7 @@ export function createApp(opts: AppOptions) {
   // ---- уборка ----
   /** Удаляет старые неоформленные проекты и загрузки, на которые никто не ссылается. */
   function housekeeping(): { projects: number; uploads: number } {
+    db.purgeOrderDownloads();
     const projects = db.purgeProjects(new Date(Date.now() - ttlDays * DAY).toISOString());
     const used = db.referencedUploads();
     const cutoff = Date.now() - DAY;

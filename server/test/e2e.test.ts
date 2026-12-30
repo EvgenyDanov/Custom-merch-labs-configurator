@@ -1996,3 +1996,100 @@ test('ДТФ: живая группировка, снимок тарифа и п
   assert.deepEqual(await after.file(prod[0].name)!.async('nodebuffer'),print);
   assert.deepEqual(db.getOrderSnapshot(order.body.orderId),snap);
 });
+
+
+test('Telegram: защищённая ссылка без входа, частичная доставка, повтор, срок и удаление',async t=>{
+  const docs:string[]=[],messages:Array<Record<string,any>>=[];
+  let photos=0,albums=0;
+  let rejectZip=true;
+  const telegramFetch:typeof fetch=async(url,opts)=>{
+    const method=String(url).split('/').pop();
+    if(method==='getMe')return Response.json({ok:true,result:{username:'Example_bot'}});
+    if(method==='getUpdates')return Response.json({ok:true,result:[{message:{text:'/start',chat:{id:123456,type:'private'},from:{id:123456,username:'owner_test',is_bot:false}}}]});
+    if(method==='sendMessage'){
+      messages.push(JSON.parse(String(opts?.body)));
+      return Response.json({ok:true,result:{message_id:123+messages.length}});
+    }
+    if(method==='sendPhoto'){photos++;return Response.json({ok:true,result:{message_id:99}});}
+    // 413 can also arrive as a non-JSON upstream response.
+    if(method==='sendMediaGroup'){albums++;return new Response('too large',{status:413});}
+    if(method==='sendDocument'){
+      const form=opts?.body as FormData;
+      assert.ok(form instanceof FormData);
+      const file=form.get('document') as File;
+      docs.push(file.type);
+      if(file.type==='application/zip'&&rejectZip)return Response.json({ok:false,error_code:413},{status:413});
+      return Response.json({ok:true,result:{message_id:115}});
+    }
+    assert.fail('Unexpected outbound method');
+  };
+  const {base,db,close,housekeeping}=startServer({telegramFetch,publicUrl:'https://example.test/'});
+  t.after(close);
+  const settings=base+'/api/admin/telegram';
+  const token='123456:'+ 'X'.repeat(35);
+  assert.equal((await fetch(settings,{method:'PUT',headers:{...admin,...JSON_H},body:JSON.stringify({bot:'@example_bot',account:'owner_test',token})})).status,200);
+  assert.equal((await fetch(settings+'/test',{method:'POST',headers:admin})).status,200);
+  const {product:draft}=await makePublished(base);
+  const product=(await j(await fetch(base+'/api/admin/products/'+draft.id+'/publish',{method:'POST',headers:admin}))).body;
+  const layers=[{type:'text',text:'LINK TEST',pieceId:product.pieces.find((piece:any)=>piece.side==='front').id,cx:200,cy:200,width:80,height:20}];
+  const project=(await j(await fetch(base+'/api/projects',{method:'POST',headers:JSON_H,body:JSON.stringify({productId:product.id,layers})}))).body.project;
+  const response=await j(await fetch(base+'/api/projects/'+project.id+'/order',{method:'POST',headers:JSON_H,body:JSON.stringify({name:'Тест',phone:'89001234567',comment:''})}));
+  assert.equal(response.status,201,JSON.stringify(response.body));
+  const id=response.body.orderId;
+  for(let n=0;n<150&&!['linked','failed'].includes(db.getOrder(id)?.telegram??'');n++)await new Promise(r=>setTimeout(r,50));
+  assert.equal(db.getOrder(id)?.telegram,'linked',db.getOrder(id)?.telegramError);
+  assert.equal(photos,1);assert.equal(albums,1);
+  assert.deepEqual(docs,['application/pdf','application/zip']);
+  const message=messages.at(-1)!;
+  assert.equal(message.link_preview_options.is_disabled,true);
+  const match=String(message.text).match(/https:\/\/example\.test\/download-order#([A-Za-z0-9_-]{43})/);
+  assert.ok(match);
+  const cap=match[1];
+  assert.ok(!message.text.includes(token)&&!message.text.includes(TOKEN));
+  assert.deepEqual(db.resolveOrderDownload(cap),{orderId:id,format:'zip'});
+  const stored=db.db.prepare('SELECT * FROM order_download_links').all();
+  assert.equal(stored.length,1);assert.ok(!JSON.stringify(stored).includes(cap));
+  const adminOrder=await fetch(base+'/api/admin/orders/'+id,{headers:admin});
+  assert.ok(!(await adminOrder.text()).includes(cap));
+  const html=await fetch(base+'/download-order');
+  assert.equal(html.status,200);assert.match(html.headers.get('cache-control')!,/no-store/);
+  assert.match(html.headers.get('x-robots-tag')!,/noindex/);
+  assert.equal(html.headers.get('referrer-policy'),'no-referrer');
+  assert.match(await html.text(),/action="\/api\/order-download"/);
+  const js=await fetch(base+'/download-order.js');
+  assert.match(await js.text(),/location.hash[\s\S]*requestSubmit/);
+  const download=(cap:string,extra?:string)=>fetch(base+'/api/order-download',{method:'POST',body:new URLSearchParams(extra?{token:cap,format:extra}:{token:cap})});
+  assert.equal((await fetch(base+'/api/order-download?token='+cap)).status,404);
+  assert.equal((await fetch(base+'/api/admin/orders/'+id+'/export')).status,401);
+  assert.equal((await download('a'.repeat(43))).status,404);
+  assert.equal((await download(cap,'pdf')).status,404);
+  const expired=db.issueOrderDownload(id,'pdf',0);
+  assert.equal((await download(expired)).status,404);
+  const zip=await download(cap);
+  assert.equal(zip.status,200,await (zip.status===200?Promise.resolve(''):zip.text()));
+  assert.equal(zip.headers.get('content-type'),'application/zip');
+  assert.match(zip.headers.get('content-disposition')!,/\.zip"$/);
+  assert.match(zip.headers.get('cache-control')!,/no-store/);
+  const archive=await JSZip.loadAsync(await zip.arrayBuffer());
+  assert.ok(Object.keys(archive.files).some(name=>name.endsWith('.pdf')));
+  const pdfCap=db.issueOrderDownload(id,'pdf');
+  const pdf=await download(pdfCap);
+  assert.equal(pdf.status,200);
+  assert.equal(pdf.headers.get('content-type'),'application/pdf');
+  assert.ok((await PDFDocument.load(await pdf.arrayBuffer())).getPageCount()>0);
+  // A renewed link is issued; the already acknowledged PDF and preview are not repeated.
+  const retry=await j(await fetch(base+'/api/admin/orders/'+id+'/telegram',{method:'POST',headers:admin}));
+  assert.equal(retry.body.telegram,'linked',JSON.stringify(retry.body));
+  assert.equal(photos,1);assert.equal(albums,1);
+  assert.equal(docs.filter(type=>type==='application/pdf').length,1);
+  const newCap=String(messages.at(-1)!.text).match(/download-order#([A-Za-z0-9_-]{43})/)?.[1];
+  assert.ok(newCap&&newCap!==cap);
+  assert.deepEqual(db.resolveOrderDownload(newCap),{orderId:id,format:'zip'});
+  housekeeping();
+  assert.equal(db.resolveOrderDownload(expired),null);
+  const deleted=await fetch(base+'/api/admin/orders/'+id,{method:'DELETE',headers:admin});
+  assert.equal(deleted.status,200);
+  assert.equal(db.resolveOrderDownload(newCap),null);
+  assert.equal((await download(newCap)).status,404);
+  assert.equal((await download(cap)).status,404);
+});

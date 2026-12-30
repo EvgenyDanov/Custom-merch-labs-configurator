@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import type { Order, TelegramSettings } from '../../shared/types';
 import { telegramProfile } from '../../shared/contact';
 import { HttpError } from './guards';
-import type { Db } from './db';
+import { ORDER_DOWNLOAD_LINK_TTL_MS, type Db, type OrderDownloadFormat, type TelegramDeliveryProgress } from './db';
 import { proxyDefaults, type ProxySettings } from '../../shared/telegramProxy';
 import { parseProxy, viaProxy } from './telegramProxy';
 
@@ -23,7 +23,7 @@ interface Update {
 }
 interface Files {
   pdf: Uint8Array;
-  zip: Buffer;
+  zip?: Buffer;
   preview?: Buffer;
   basename: string;
 }
@@ -98,6 +98,10 @@ export function orderCaption(order: Order, target: 'media' | 'text' = 'media') {
 }
 
 const key = 'telegram';
+const maxTelegramDocumentBytes=50_000_000;
+class TelegramSizeError extends HttpError {
+  constructor(){super(502,'Файл превышает лимит Telegram.');}
+}
 const normalize = (v: unknown) => typeof v === 'string' ? v.trim().replace(/^@/,'').toLowerCase() : '';
 const failure = (status: number) => {
   switch (status) {
@@ -200,8 +204,12 @@ export class Telegram {
       const r=proxy.mode==='off' && !proxy.ipv6
         ? await this.request('https://api.telegram.org/'+path,init)
         : await viaProxy(proxy,path,init);
+      if(r.status===413)throw new TelegramSizeError();
       const json = await r.json() as { ok: boolean; result: T; error_code?: number };
-      if (!r.ok || !json.ok) throw new HttpError(502, failure(json.error_code ?? r.status));
+      if (!r.ok || !json.ok) {
+        if(json.error_code===413)throw new TelegramSizeError();
+        throw new HttpError(502, failure(json.error_code ?? r.status));
+      }
       return json.result;
     } catch (e) {
       // Не отдаём клиенту URL с токеном и сырые ошибки Telegram.
@@ -239,55 +247,144 @@ export class Telegram {
     return this.settings();
   }
 
-  async deliver(order: Order, generate: () => Promise<Files>) {
+  async deliver(order:Order,generate:()=>Promise<Files>,linkFor?:(format:OrderDownloadFormat)=>string|undefined,
+    generatePdf?:()=>Promise<Files>):Promise<boolean> {
     const cfg = this.config();
     if (!cfg?.chatId) throw new HttpError(409,'Подключите бота и отправьте тестовое сообщение.');
-    const token = this.open(cfg.secret);
+    const chatId=cfg.chatId,token=this.open(cfg.secret);
     const check = () => {
       const active = this.config();
       if (active?.chatId !== cfg.chatId || active?.secret !== cfg.secret) throw new HttpError(409,'Подключение изменилось. Повторите отправку.');
     };
-    let files: Files;
-    try {
-      files = await generate();
-      if (Math.max(files.pdf.length, files.zip.length) > 50_000_000) throw new HttpError(413,failure(413));
-    } catch (e) {
+    const previous=this.db.getTelegramProgress(order.id);
+    const progress:TelegramDeliveryProgress=previous?.bot===cfg.bot&&previous.chatId===chatId
+      ?previous:{bot:cfg.bot,chatId};
+    if((progress.pdfLink??0)<=Date.now())delete progress.pdfLink;
+    if((progress.zipLink??0)<=Date.now())delete progress.zipLink;
+    const save=()=>this.db.setTelegramProgress(order.id,progress);
+    // A restart between the final successful API response and finishTelegram
+    // must not resend a fully acknowledged delivery.
+    if((progress.pdf||progress.pdfLink)&&(progress.zip||progress.zipLink)){
+      check();return !!(progress.pdfLink||progress.zipLink);
+    }
+    const preview=this.db.getTelegramPreview(order.id);
+    let messageId=preview?.bot===cfg.bot&&preview.chatId===chatId?preview.messageId:undefined;
+    const caption=orderCaption(order);
+    const reply=()=>messageId?{message_id:messageId,allow_sending_without_reply:true}:undefined;
+    const sendText=async(text:string)=>{
       check();
-      await this.call(token, 'sendMessage', { chat_id: cfg.chatId, parse_mode: 'HTML',
-        text: orderCaption(order, 'text')+'\n\n<b>Файлы недоступны.</b> Проверьте заявку в админке.' });
-      throw new HttpError(502, e instanceof HttpError ? e.message : 'Не удалось сформировать файлы. Контакты отправлены.');
+      return this.call<{message_id:number}>(token,'sendMessage',{
+        chat_id:chatId,parse_mode:'HTML',text,
+        ...(reply()?{reply_parameters:reply()}:{}),
+        link_preview_options:{is_disabled:true},
+      });
+    };
+    const ensureHeader=async()=>{
+      if(messageId||progress.header||progress.pdf||progress.zip)return;
+      const result=await sendText(orderCaption(order,'text'));
+      if(result?.message_id){
+        messageId=result.message_id;
+        this.db.setTelegramPreview(order.id,cfg.bot,chatId,messageId);
+      }
+      progress.header=true;save();
+    };
+    let files:Files;
+    let generationError:unknown;
+    try{files=await generate();}
+    catch(e){
+      generationError=e;
+      try{
+        if(!generatePdf)throw e;
+        files=await generatePdf();
+      }catch{
+        // A failed export is not a successful link delivery: the same
+        // protected export route would be unable to serve that document.
+        await ensureHeader();
+        await sendText('Заявка №'+order.id+' · <b>Файлы недоступны.</b> Проверьте заявку в админке.');
+        throw new HttpError(502,e instanceof HttpError?e.message:'Не удалось сформировать файлы. Контакты отправлены.');
+      }
     }
     check();
-    const caption = orderCaption(order);
-    const previous = this.db.getTelegramPreview(order.id);
-    let messageId = previous?.bot === cfg.bot && previous.chatId === cfg.chatId ? previous.messageId : undefined;
-    if (!messageId && files.preview) {
-      const photo = new FormData();
-      photo.set('chat_id', String(cfg.chatId));
-      photo.set('photo', new Blob([new Uint8Array(files.preview)], {type:'image/jpeg'}), files.basename + '.jpg');
-      photo.set('caption', caption);
-      photo.set('parse_mode', 'HTML');
-      photo.set('show_caption_above_media', 'true');
-      try {
-        const result = await this.call<{message_id:number}>(token, 'sendPhoto', photo);
-        messageId = result.message_id;
-      } catch {
-        // Если Telegram отклонил фото, передаём карточку в подписи к PDF.
-        console.warn('Фото заявки не отправлено, отправляем данные с документами. Заявка №', order.id);
+    if(!messageId&&!progress.header&&!progress.pdf&&!progress.zip&&files.preview){
+      const photo=new FormData();
+      photo.set('chat_id',String(chatId));
+      photo.set('photo',new Blob([new Uint8Array(files.preview)],{type:'image/jpeg'}),files.basename+'.jpg');
+      photo.set('caption',caption);
+      photo.set('parse_mode','HTML');
+      photo.set('show_caption_above_media','true');
+      try{
+        const result=await this.call<{message_id:number}>(token,'sendPhoto',photo);
+        messageId=result.message_id;
+      }catch{
+        console.warn('Фото заявки не отправлено, отправляем данные с документами. Заявка №',order.id);
       }
       check();
-      if (messageId) this.db.setTelegramPreview(order.id, cfg.bot, cfg.chatId, messageId);
+      if(messageId){
+        this.db.setTelegramPreview(order.id,cfg.bot,chatId,messageId);
+        progress.header=true;save();
+      }
     }
-    const form = new FormData();
-    form.set('chat_id',String(cfg.chatId));
-    if (messageId) form.set('reply_parameters', JSON.stringify({message_id: messageId, allow_sending_without_reply:true}));
-    form.set('media',JSON.stringify([
-      { type: 'document', media: 'attach://pdf', parse_mode:'HTML',
-        caption: messageId ? `<b>Заявка №${order.id}</b> · ТЗ и файлы для печати` : caption },
-      { type: 'document', media: 'attach://zip' },
-    ]));
-    form.set('pdf',new Blob([new Uint8Array(files.pdf)],{type:'application/pdf'}),files.basename+'.pdf');
-    form.set('zip',new Blob([new Uint8Array(files.zip)],{type:'application/zip'}),files.basename+'.zip');
-    await this.call(token,'sendMediaGroup',form);
+    const addReply=(form:FormData)=>{
+      form.set('chat_id',String(chatId));
+      if(reply())form.set('reply_parameters',JSON.stringify(reply()));
+    };
+    // Preserve the familiar album for a small complete pair. Larger pairs
+    // are sent separately, avoiding a large combined multipart request.
+    if(files.zip&&!generationError&&!progress.pdf&&!progress.zip&&!progress.pdfLink&&!progress.zipLink&&
+      files.pdf.length+files.zip.length<=maxTelegramDocumentBytes){
+      const form=new FormData();addReply(form);
+      form.set('media',JSON.stringify([
+        {type:'document',media:'attach://pdf',parse_mode:'HTML',caption:messageId||progress.header?`<b>Заявка №${order.id}</b> · ТЗ и файлы для печати`:caption},
+        {type:'document',media:'attach://zip'},
+      ]));
+      form.set('pdf',new Blob([new Uint8Array(files.pdf)],{type:'application/pdf'}),files.basename+'.pdf');
+      form.set('zip',new Blob([new Uint8Array(files.zip)],{type:'application/zip'}),files.basename+'.zip');
+      try{
+        check();await this.call(token,'sendMediaGroup',form);
+        progress.pdf=true;progress.zip=true;save();
+        return false;
+      }catch(e){
+        // Only a definitive size rejection warrants retrying the same
+        // content as individual documents. An ambiguous timeout does not.
+        if(!(e instanceof TelegramSizeError))throw e;
+      }
+    }
+    await ensureHeader();
+    const missing:OrderDownloadFormat[]=[];
+    const links:Array<{format:OrderDownloadFormat;url:string;expiresAt:number}>=[];
+    const formats=[['pdf',files.pdf],['zip',files.zip]] as const;
+    for(const [format,bytes] of formats){
+      if(progress[format]||progress[format==='pdf'?'pdfLink':'zipLink'])continue;
+      if(!bytes){missing.push(format);continue;}
+      if(bytes.length<=maxTelegramDocumentBytes){
+        const form=new FormData();addReply(form);
+        form.set('document',new Blob([new Uint8Array(bytes)],{type:format==='pdf'?'application/pdf':'application/zip'}),files.basename+'.'+format);
+        form.set('caption',`Заявка №${order.id} · ${format==='pdf'?'ТЗ':'Файлы для печати'}`);
+        try{
+          check();await this.call(token,'sendDocument',form);
+          progress[format]=true;save();continue;
+        }catch(e){
+          if(!(e instanceof TelegramSizeError))throw e;
+        }
+      }
+      check();
+      const expiresAt=Date.now()+ORDER_DOWNLOAD_LINK_TTL_MS;
+      const url=linkFor?.(format);
+      if(url)links.push({format,url,expiresAt});
+      else missing.push(format);
+    }
+    if(links.length){
+      await sendText('<b>Заявка №'+order.id+' · Скачать файлы</b>\nФайл превышает лимит Telegram. Ссылки действуют 7 дней, вход в админку не нужен. Не пересылайте ссылки посторонним.\n'+
+        links.map(({format,url})=>'<a href="'+escapeHtml(url).replace(/"/g,'&quot;')+'">'+(format==='pdf'?'Скачать ТЗ (PDF)':'Скачать файлы (ZIP)')+'</a>').join('\n'));
+      for(const {format,expiresAt} of links)progress[format==='pdf'?'pdfLink':'zipLink']=expiresAt;
+      save();
+    }
+    if(missing.length||generationError){
+      await sendText('Заявка №'+order.id+' · <b>Не все файлы доступны.</b> Проверьте заявку в админке.');
+      throw new HttpError(502,generationError instanceof HttpError?generationError.message:
+        generationError?'Не удалось сформировать полный комплект файлов.':
+        'Файл превышает лимит Telegram. Укажите публичный HTTPS-адрес сайта для отправки ссылки.');
+    }
+    return !!(progress.pdfLink||progress.zipLink);
   }
 }

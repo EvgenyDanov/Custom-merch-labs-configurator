@@ -1269,7 +1269,7 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
   const sel = h('select', { 'aria-label': 'Статус' }, ...(Object.keys(STATUS) as OrderStatus[]).map((s) => h('option', { value: s, selected: s === o.status }, STATUS[s])));
   sel.addEventListener('change', async () => { try { await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', admin: true, json: { status: sel.value } }); toast('Статус обновлён'); } catch (e) { toast(msg(e), true); } });
   const notice = h('div', { class: 'order-notice small-t' });
-  const result = { none: 'не отправлено', pending: 'в очереди', sending: 'отправляется', sent: 'отправлено', failed: 'ошибка' };
+  const result = { none: 'не отправлено', pending: 'в очереди', sending: 'отправляется', sent: 'отправлено', linked:'файлы доступны по ссылкам', failed: 'ошибка' };
   const retry = (channel: 'telegram' | 'resend', label: string) => {
     const button = h('button', { class: 'small', onclick: async () => {
       button.disabled = true;
@@ -1283,9 +1283,10 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
     } }, label);
     return button;
   };
-  notice.append(h('span', { class: o.telegram === 'sent' ? 'ok' : 'muted' }, 'Telegram · ' + result[o.telegram]));
+  notice.append(h('span', { class: ['sent','linked'].includes(o.telegram) ? 'ok' : 'muted' }, 'Telegram · ' + result[o.telegram]));
   if (o.telegramError) notice.append(h('div', { class: 'err' }, o.telegramError));
   if (o.telegram === 'failed' || o.telegram === 'none') notice.append(retry('telegram', o.telegram === 'failed' ? 'Повторить отправку' : 'В Telegram'));
+  if (o.telegram === 'linked') notice.append(h('div',{class:'small-t muted'},'Ссылки действуют 7 дней.'),retry('telegram','Обновить ссылки'));
   if (o.webhook !== 'none') notice.append(h('span', { class: o.webhook === 'sent' ? 'ok' : 'err' }, 'Webhook · ' + result[o.webhook]));
   if (o.webhook === 'failed') notice.append(h('div', { class: 'err' }, o.webhookError), retry('resend','Повторить webhook'));
   const c = o.customer;

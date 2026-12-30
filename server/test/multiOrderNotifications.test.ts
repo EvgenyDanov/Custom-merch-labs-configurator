@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { Db } from '../lib/db';
+import type { Db, TelegramDeliveryProgress } from '../lib/db';
 import type { MultiOrderItemSummary, Order, PriceResponse } from '../../shared/types';
 import { orderCaption, Telegram } from '../lib/telegram';
 import { telegramVisibleLength } from '../lib/telegramMultiOrder';
@@ -110,11 +110,14 @@ test('Webhook: многопозиционная заявка получает я
 test('Telegram передаёт один комплект документов по общей заявке и сохраняет контакты при ошибке генерации',async()=>{
   const store=new Map<string,string>();
   let preview:{bot:string;chatId:number;messageId:number}|null=null;
+  let progress:TelegramDeliveryProgress|null=null;
   const db={
     getSetting:(key:string)=>store.get(key),
     setSetting:(key:string,v:string)=>store.set(key,v),
     getTelegramPreview:()=>preview,
     setTelegramPreview:(_id:number,bot:string,chatId:number,messageId:number)=>{preview={bot,chatId,messageId};},
+    getTelegramProgress:()=>progress,
+    setTelegramProgress:(_id:number,v:TelegramDeliveryProgress)=>{progress=v;},
   } as unknown as Db;
   const photos:FormData[]=[], media:FormData[]=[], messages:string[]=[];
   const request:typeof fetch=async(url,init)=>{
@@ -137,17 +140,18 @@ test('Telegram передаёт один комплект документов �
   assert.deepEqual(new Uint8Array(await (media[0].get('pdf') as Blob).arrayBuffer()),pdf);
   assert.deepEqual(Buffer.from(await (media[0].get('zip') as Blob).arrayBuffer()),zip);
   // No photo: one caption on the PDF, not on both documents.
-  preview=null;
+  preview=null;progress=null;
   await bot.deliver(multi,async()=>({pdf,zip,basename:'multi-order-test'}));
   assert.equal(photos.length,1);assert.equal(media.length,2);
   const group=JSON.parse(String(media[1].get('media')));
   assert.equal(group.length,2);assert.equal(group[0].caption,orderCaption(multi));assert.equal(group[1].caption,undefined);
+  preview=null;progress=null;
   await assert.rejects(bot.deliver(multi,async()=>{throw new Error('test generation failure');}));
-  const fallback=messages.at(-1)!;
-  assert.ok(telegramVisibleLength(fallback)<=4096);
+  const fallback=messages.at(-1)!,header=messages.at(-2)!;
+  assert.ok(telegramVisibleLength(fallback)<=4096&&telegramVisibleLength(header)<=4096);
   assert.ok(fallback.includes('Файлы недоступны.'));
-  assert.ok(fallback.includes(copyableForTest(multi.customer.phone)));
-  assert.ok(fallback.includes(copyableForTest(multi.customer.comment)));
+  assert.ok(header.includes(copyableForTest(multi.customer.phone)));
+  assert.ok(header.includes(copyableForTest(multi.customer.comment)));
 });
 
 function copyableForTest(value:string){return '<code>'+html(value)+'</code>';}
@@ -181,4 +185,100 @@ test('Включённая сублимация: одно и смешанное 
   assert.equal(await sendOrderWebhook(cfg,cart),null);
   assert.equal(received[1].items[0].price.price.includesPrint,true);
   assert.equal(received[1].total,2160);
+});
+
+
+test('Telegram: лимит 50 МБ по каждому файлу, обе ссылки, раздельный бюджет, частичные повторы',async()=>{
+  const store=new Map<string,string>();
+  let preview:{bot:string;chatId:number;messageId:number}|null=null,progress:TelegramDeliveryProgress|null=null;
+  const db={
+    getSetting:(key:string)=>store.get(key),
+    setSetting:(key:string,value:string)=>store.set(key,value),
+    getTelegramPreview:()=>preview,
+    setTelegramPreview:(_id:number,bot:string,chatId:number,messageId:number)=>{preview={bot,chatId,messageId};},
+    getTelegramProgress:()=>progress,
+    setTelegramProgress:(_id:number,value:TelegramDeliveryProgress)=>{progress=value;},
+  } as unknown as Db;
+  const calls:Array<{method:string;type?:string;size?:number;text?:string}>=[];
+  let transientZip=false;
+  const request:typeof fetch=async(url,init)=>{
+    const method=String(url).split('/').pop()!;
+    if(method==='getMe')return Response.json({ok:true,result:{username:'Multi_smoke_bot'}});
+    if(method==='getUpdates')return Response.json({ok:true,result:[{message:{text:'/start',chat:{id:123,type:'private'},from:{id:123,is_bot:false,username:'smoke_receiver'}}}]});
+    if(method==='sendMessage'){
+      const body=JSON.parse(String(init?.body));
+      calls.push({method,text:body.text});
+      return Response.json({ok:true,result:{message_id:90}});
+    }
+    if(method==='sendDocument'){
+      const file=(init?.body as FormData).get('document') as File;
+      calls.push({method,type:file.type,size:file.size});
+      if(transientZip&&file.type==='application/zip')throw new Error('test network fail');
+      return Response.json({ok:true,result:{message_id:77}});
+    }
+    if(method==='sendMediaGroup'){calls.push({method});return Response.json({ok:true,result:[{},{}]});}
+    assert.fail('Unexpected outbound call');
+  };
+  const bot=new Telegram(db,'synthetic-only-passphrase',request);
+  bot.save({bot:'Multi_smoke_bot',account:'smoke_receiver',token:'123456:'+('A'.repeat(40))});
+  await bot.test();
+  const tiny=Buffer.from([1,2,3]),big=Buffer.alloc(50_000_001);
+  const links=(format:'pdf'|'zip')=>'https://example.test/download-order#'+(format==='pdf'?'p':'z').repeat(43);
+  const reset=()=>{preview=null;progress=null;calls.length=0;};
+  for(const [pdf,zip,expectedDoc,expectedLink] of [
+    [tiny,big,'application/pdf','zip'],
+    [big,tiny,'application/zip','pdf'],
+    [big,big,undefined,'both'],
+  ] as const){
+    reset();
+    assert.equal(await bot.deliver(multi,async()=>({pdf,zip,basename:'oversize'}),links),true);
+    assert.deepEqual(calls.filter(c=>c.method==='sendDocument').map(c=>c.type),expectedDoc?[expectedDoc]:[]);
+    assert.equal(calls.some(c=>c.method==='sendMediaGroup'),false);
+    const sent=calls.at(-1)?.text??'';
+    assert.equal(sent.includes(links('pdf')),expectedLink==='pdf'||expectedLink==='both');
+    assert.equal(sent.includes(links('zip')),expectedLink==='zip'||expectedLink==='both');
+  }
+  reset();
+  assert.equal(await bot.deliver(multi,async()=>({pdf:big.subarray(0,50_000_000),zip:tiny,basename:'boundary'}),links),false);
+  assert.deepEqual(calls.filter(c=>c.method==='sendDocument').map(c=>c.size),[50_000_000,tiny.length]);
+  reset();
+  await assert.rejects(bot.deliver(multi,async()=>({pdf:tiny,zip:big,basename:'no-https'})),/HTTPS/);
+  assert.equal(calls.filter(c=>c.type==='application/pdf').length,1);
+  assert.equal(await bot.deliver(multi,async()=>({pdf:tiny,zip:big,basename:'configured'}),links),true);
+  assert.equal(calls.filter(c=>c.type==='application/pdf').length,1);
+  reset();
+  // Generate failed full archive: stand-alone PDF gets through, but do not
+  // create a ZIP link that would fail on the same protected export route.
+  await assert.rejects(bot.deliver(multi,async()=>{throw new Error('archive generation');},links,
+    async()=>({pdf:tiny,basename:'only-pdf'})),/полный комплект/);
+  assert.equal(calls.filter(c=>c.type==='application/pdf').length,1);
+  assert.ok(calls.every(c=>!c.text?.includes(links('zip'))));
+  reset();
+  transientZip=true;
+  const atLimit=big.subarray(0,50_000_000);
+  await assert.rejects(bot.deliver(multi,async()=>({pdf:tiny,zip:atLimit,basename:'retry'}),links),/Нет ответа/);
+  transientZip=false;
+  assert.equal(await bot.deliver(multi,async()=>({pdf:tiny,zip:atLimit,basename:'retry'}),links),false);
+  assert.equal(calls.filter(c=>c.type==='application/pdf').length,1);
+  assert.equal(calls.filter(c=>c.type==='application/zip').length,2);
+  // A partial delivery may already contain a link. Do not duplicate it
+  // while valid, but never declare a link older than seven days delivered.
+  for(const expired of [false,true]){
+    reset();
+    await assert.rejects(bot.deliver(multi,async()=>{throw new Error('archive generation');},links,
+      async()=>({pdf:big,basename:'only-large-pdf'})),/полный комплект/);
+    const partialProgress=progress as TelegramDeliveryProgress|null;
+    assert.ok(partialProgress?.pdfLink);
+    if(expired)partialProgress.pdfLink=Date.now()-1;
+    calls.length=0;
+    assert.equal(await bot.deliver(multi,async()=>({pdf:big,zip:big,basename:'recovered'}),links),true);
+    assert.ok(calls.at(-1)?.text?.includes(links('zip')));
+    assert.equal(calls.at(-1)?.text?.includes(links('pdf')),expired);
+  }
+  reset();
+  await bot.deliver(multi,async()=>({pdf:tiny,zip:tiny,basename:'album'}),links);
+  const albumCount=calls.filter(c=>c.method==='sendMediaGroup').length;
+  // Simulate process interruption after successful Telegram response, before finish.
+  await bot.deliver(multi,async()=>{assert.fail('Previously acknowledged album should not regenerate');},links);
+  assert.equal(calls.filter(c=>c.method==='sendMediaGroup').length,albumCount);
 });

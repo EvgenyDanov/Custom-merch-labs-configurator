@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Customer, MultiOrderSnapshot, Order, OrderSnapshot, OrderStatus, Pattern, Pricing, Product, Project } from '../../shared/types';
@@ -100,7 +101,30 @@ const MIGRATIONS: string[] = [
     CHECK(width_px*height_px>4000000 AND width_px*height_px<=40000000)
   );
   `,
+  `
+  ALTER TABLE orders ADD COLUMN telegram_progress TEXT;
+  CREATE TABLE order_download_links (
+    digest TEXT PRIMARY KEY CHECK(length(digest)=64),
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    format TEXT NOT NULL CHECK(format IN ('pdf','zip')),
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX order_download_links_expiry ON order_download_links(expires_at);
+  `,
 ];
+
+export type OrderDownloadFormat = 'pdf' | 'zip';
+export const ORDER_DOWNLOAD_LINK_TTL_MS = 7 * 86400_000;
+export interface TelegramDeliveryProgress {
+  bot:string;
+  chatId:number;
+  header?:boolean;
+  pdf?:boolean;
+  zip?:boolean;
+  pdfLink?:number; // expiry in epoch ms
+  zipLink?:number;
+}
+const digestDownloadToken=(token:string)=>createHash('sha256').update(token,'ascii').digest('hex');
 
 export interface UploadRow {
   file: string;
@@ -431,7 +455,17 @@ export class Db {
     return (this.db.prepare("SELECT id FROM orders WHERE telegram='pending' ORDER BY id").all() as { id: number }[]).map(r => r.id);
   }
   claimTelegram(id: number) {
-    return this.db.prepare("UPDATE orders SET telegram='sending', telegram_error='' WHERE id=? AND telegram IN ('pending','none','failed')").run(id).changes > 0;
+    return this.db.transaction(()=>{
+      const previous=this.db.prepare('SELECT telegram FROM orders WHERE id=?').get(id) as {telegram:string}|undefined;
+      const claimed=this.db.prepare("UPDATE orders SET telegram='sending', telegram_error='' WHERE id=? AND telegram IN ('pending','none','failed','linked')").run(id).changes>0;
+      // Deliberate renewal of links after a successful linked delivery. Keep
+      // confirmed document/preview notifications, and issue fresh link tokens.
+      if(claimed&&previous?.telegram==='linked'){
+        const progress=this.getTelegramProgress(id);
+        if(progress)this.setTelegramProgress(id,{...progress,pdfLink:undefined,zipLink:undefined});
+      }
+      return claimed;
+    })();
   }
   // Если после отправки фото не дошёл архив, повторяем только отправку документов.
   getTelegramPreview(id: number): { bot: string; chatId: number; messageId: number } | null {
@@ -441,9 +475,37 @@ export class Db {
   setTelegramPreview(id: number, bot: string, chatId: number, messageId: number) {
     this.db.prepare('UPDATE orders SET telegram_preview=? WHERE id=?').run(JSON.stringify({bot, chatId, messageId}), id);
   }
-  finishTelegram(id: number, error = '') {
-    this.db.prepare("UPDATE orders SET telegram=?, telegram_error=?, telegram_preview=CASE WHEN ?='' THEN NULL ELSE telegram_preview END WHERE id=?")
-      .run(error ? 'failed' : 'sent', error, error, id);
+  getTelegramProgress(id:number):TelegramDeliveryProgress|null {
+    const row=this.db.prepare('SELECT telegram_progress FROM orders WHERE id=?').get(id) as {telegram_progress:string|null}|undefined;
+    return row?.telegram_progress?JSON.parse(row.telegram_progress):null;
+  }
+  setTelegramProgress(id:number,progress:TelegramDeliveryProgress){
+    this.db.prepare('UPDATE orders SET telegram_progress=? WHERE id=?').run(JSON.stringify(progress),id);
+  }
+  finishTelegram(id:number,error='',linked=false) {
+    const status=error?'failed':linked?'linked':'sent';
+    const clear=status==='sent';
+    this.db.prepare('UPDATE orders SET telegram=?, telegram_error=?, telegram_preview=CASE WHEN ? THEN NULL ELSE telegram_preview END, telegram_progress=CASE WHEN ? THEN NULL ELSE telegram_progress END WHERE id=?')
+      .run(status,error,clear?1:0,clear?1:0,id);
+  }
+
+  issueOrderDownload(orderId:number,format:OrderDownloadFormat,now=Date.now()):string {
+    const token=randomBytes(32).toString('base64url');
+    this.db.transaction(()=>{
+      this.purgeOrderDownloads(now);
+      this.db.prepare('INSERT INTO order_download_links(digest,order_id,format,expires_at) VALUES(?,?,?,?)')
+        .run(digestDownloadToken(token),orderId,format,now+ORDER_DOWNLOAD_LINK_TTL_MS);
+    })();
+    return token;
+  }
+  resolveOrderDownload(token:unknown,now=Date.now()):{orderId:number;format:OrderDownloadFormat}|null {
+    if(typeof token!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(token))return null;
+    const row=this.db.prepare('SELECT order_id AS orderId, format FROM order_download_links WHERE digest=? AND expires_at>?')
+      .get(digestDownloadToken(token),now) as {orderId:number;format:OrderDownloadFormat}|undefined;
+    return row??null;
+  }
+  purgeOrderDownloads(now=Date.now()){
+    return this.db.prepare('DELETE FROM order_download_links WHERE expires_at<=?').run(now).changes;
   }
 
   // ---- уборка ----
