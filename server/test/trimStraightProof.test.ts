@@ -57,10 +57,23 @@ test('safe exact trim preserves source RGB, including fractional-alpha samples, 
  assert.notDeepEqual(visible(native(old).data),visible(original));assert.deepEqual(Buffer.from(native(t.bytes).data),visible(original));assert.deepEqual(source,copy);
  const read=async(b:Buffer)=>{const c=createCanvas(w,h),ctx=c.getContext('2d');ctx.drawImage(await loadImage(b),0,0);return Buffer.from(ctx.getImageData(0,0,w,h).data);};
  assert.deepEqual(await read(t.bytes),await read(old));assert.deepEqual(await read(t.bytes),await read(encode(original,w,h)));
- // New crop bytes may not extend the allowed exact-source domain.
- for(const meta of [chunk('sRGB',Buffer.of(0)),chunk('tEXt',Buffer.from('Comment\0synthetic')),chunk('eXIf',Buffer.from('49492a0008000000010012010300010000000100000000000000','hex'))]){
-  const tagged=encode(a.d,a.W,a.H,[meta]);const taggedOld=await legacy(tagged,a.crop);const actual=await trimPrint(await loadImage(tagged),tagged,'png');assert.deepEqual(actual.bytes,taggedOld);
+ // Legacy output is already sBIT=[8,8,8,8] + sRGB intent 0.
+ // Admit the same exact legal source tags without changing any geometry,
+ // alpha, sample bytes, or decoded renderer appearance.
+ const sb=chunk('sBIT',Buffer.of(8,8,8,8)),sr=chunk('sRGB',Buffer.of(0));
+ for(const meta of [[sr],[sb],[sb,sr],[sr,sb]]){
+  const tagged=encode(a.d,a.W,a.H,meta),taggedOld=await legacy(tagged,a.crop),actual=await trimPrint(await loadImage(tagged),tagged,'png');
+  assert.ok(actual.bytes);assert.deepEqual(Buffer.from(native(actual.bytes).data),visible(original));assert.deepEqual(await read(actual.bytes),await read(taggedOld));
  }
+ for(const meta of [[chunk('sRGB',Buffer.of(1))],[chunk('sBIT',Buffer.of(7,8,8,8))],[sb,sr,chunk('gAMA',Buffer.of(0,0,177,143))],[sb,sr,chunk('tEXt',Buffer.from('Comment\0synthetic'))],[sb,sr,chunk('eXIf',Buffer.from('49492a0008000000010012010300010000000100000000000000','hex'))]]){
+  const tagged=encode(a.d,a.W,a.H,meta);const taggedOld=await legacy(tagged,a.crop);const actual=await trimPrint(await loadImage(tagged),tagged,'png');assert.deepEqual(actual.bytes,taggedOld);
+ }
+ for(const meta of [[sb,sb,sr],[sb,sr,sr]]){
+  const malformed=encode(a.d,a.W,a.H,meta);assert.equal(await tryExactStraightCrop(malformed,'png',a.crop,old),undefined);
+ }
+ const tagged=encode(a.d,a.W,a.H,[sb,sr]);
+ const corrupt=Buffer.from(tagged);corrupt[41]^=1;assert.equal(await tryExactStraightCrop(corrupt,'png',a.crop,old),undefined);
+ const misplaced=Buffer.concat([source.subarray(0,-12),sr,source.subarray(-12)]);assert.equal(await tryExactStraightCrop(misplaced,'png',a.crop,old),undefined);
  assert.equal(await tryExactStraightCrop(source,'webp',a.crop,old),undefined);
  assert.equal(await tryExactStraightCrop(source,'png',{...a.crop,left:a.crop.left+1},old),undefined);
  for(const [W,H] of [[520,480],[1030,100]]){const large=padded(artwork(W,H),W,H,8,8,8,8),b=encode(large.d,large.W,large.H);assert.equal(await tryExactStraightCrop(b,'png',large.crop,Buffer.alloc(0)),undefined);}
@@ -81,8 +94,10 @@ test('actual upload and price preserve two-pigment density quotes after trimming
   const l:Layer={id:randomUUID(),type:'image',file:u.file,pieceId:piece,cx:200,cy:200,width:180,height:180*h/w,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}};
   return await send('/api/price',{productId:p.id,productVersion:product.version,size:'M',quantity:55,color,technique:SCREEN_NAME,layers:[l]});
  };
- for(const margin of [null,[1,2,0,3],[37,18,11,26]] as const){
-  const pad=margin?padded(original,w,h,...margin):undefined,u=pad?await upload(encode(pad.d,pad.W,pad.H)):old;
+ const sb=chunk('sBIT',Buffer.of(8,8,8,8)),sr=chunk('sRGB',Buffer.of(0));
+ const cases:[readonly [number,number,number,number]|null,Buffer[]][]=[[null,[]],[[1,2,0,3],[]],[[37,18,11,26],[]],[[37,18,11,26],[sb,sr]],[[37,18,11,26],[sr]],[[37,18,11,26],[sb]],[[37,18,11,26],[sr,sb]]];
+ for(const [margin,meta] of cases){
+  const pad=margin?padded(original,w,h,...margin):undefined,u=pad?await upload(encode(pad.d,pad.W,pad.H,meta)):old;
   assert.equal(u.trimmed,!!pad);assert.equal(u.widthPx,w);assert.equal(u.heightPx,h);assert.deepEqual(u.palette,old.palette);
   assert.deepEqual(visible(native(fs.readFileSync(path.join(ctx.db.uploadsDir,u.file))).data),visible(original));
   for(const color of ['#191919','#ffffff']){const r=await quote(u,color),g=r.screenGroups?.[0];assert.ok(r.price?.printTotal,JSON.stringify(r));assert.equal(g?.forms,color==='#191919'?3:2);assert.ok(g?.analysis);assert.deepEqual(screenSourceInks(g.analysis.inks).map(x=>x.sourceHex).sort(),[...colors].sort());assert.equal(g.analysis.formCountsUnconfirmed,undefined);if(!prices.has(color))prices.set(color,r.price.printTotal);else assert.equal(r.price.printTotal,prices.get(color));}
