@@ -41,7 +41,7 @@ test('upload opacity provenance migration preserves old unknown uploads and tran
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'opacity-db-'));let db=new Db(dir);t.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
  const old={file:crypto.randomUUID()+'.webp',widthPx:W,heightPx:H,palette:[],createdAt:new Date().toISOString()};db.insertUpload(old);
  db.db.exec('DROP TABLE eskiz_intake_deliveries; DROP TABLE order_download_links; ALTER TABLE orders DROP COLUMN telegram_progress; DROP TABLE upload_opacity_proofs; PRAGMA user_version=4;');db.close();db=new Db(dir);
- assert.equal(db.db.pragma('user_version',{simple:true}),7);assert.deepEqual(db.getUpload(old.file),old);assert.equal(db.getUploadOpacityProof(old.file),undefined);
+ assert.equal(db.db.pragma('user_version',{simple:true}),8);assert.deepEqual(db.getUpload(old.file),old);assert.equal(db.getUploadOpacityProof(old.file),undefined);
  const fresh={...old,file:crypto.randomUUID()+'.webp'},proof=makeUploadOpacityProof(fresh.file,opaque,W,H)!;assert.ok(proof);assert.match(proof.revision,/napi-canvas-\d+\.\d+\.\d+/);
  assert.throws(()=>db.insertUpload(fresh,{...proof,widthPx:W+1}));assert.equal(db.getUpload(fresh.file),null);
  db.db.exec("CREATE TRIGGER reject_opacity BEFORE INSERT ON upload_opacity_proofs BEGIN SELECT RAISE(ABORT,'test failure'); END;");

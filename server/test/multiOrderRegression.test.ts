@@ -182,7 +182,7 @@ test('database v3 migration preserves a real legacy project and order snapshot',
   db.db.exec('DROP TABLE eskiz_intake_deliveries; DROP TABLE order_download_links; ALTER TABLE orders DROP COLUMN telegram_progress; DROP TABLE upload_opacity_proofs; DROP TABLE order_draft_submissions; DROP TABLE order_drafts; DROP INDEX orders_project_id; PRAGMA user_version=3;');
   db.close();db=undefined;
   db=new Db(dataDir);
-  assert.equal(db.db.pragma('user_version',{simple:true}),7);
+  assert.equal(db.db.pragma('user_version',{simple:true}),8);
   assert.deepEqual(db.getProject(project.id),project);
   assert.deepEqual(db.getOrderSnapshot(id),snapshot);
   assert.deepEqual(db.getOrder(id),orderBefore);

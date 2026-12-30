@@ -69,6 +69,7 @@ export interface AppOptions {
   adminToken: string;
   orderWebhook?: WebhookConfig;
   eskizIntake?: EskizIntakeConfig;
+  eskizIntakeSetupError?: boolean;
   eskizFetch?: typeof fetch;
   telegramFetch?: typeof fetch;
   /** Сколько дней хранить проекты без заявок. */
@@ -84,7 +85,7 @@ const DAY = 86_400_000;
 export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
   const db = new Db(opts.dataDir);
-  const eskizIntake = new EskizIntakeDelivery(db,opts.eskizIntake,opts.eskizFetch);
+  const eskizIntake = new EskizIntakeDelivery(db,opts.eskizIntake,opts.eskizFetch,opts.eskizIntakeSetupError);
   seedScreenBooks(db);
   const fonts = new FontCatalog(db);
   const supplierPalettes = new SupplierPalettes(db);

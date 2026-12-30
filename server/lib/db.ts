@@ -124,6 +124,19 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER eskiz_intake_sent BEFORE UPDATE ON eskiz_intake_deliveries WHEN OLD.state='sent'
     BEGIN SELECT RAISE(ABORT,'Eskiz receipt is immutable'); END;
   `,
+  `
+  ALTER TABLE eskiz_intake_deliveries ADD COLUMN key_fingerprint TEXT CHECK(key_fingerprint IS NULL OR length(key_fingerprint)=64);
+  CREATE TRIGGER eskiz_intake_key_required BEFORE INSERT ON eskiz_intake_deliveries WHEN NEW.key_fingerprint IS NULL
+    BEGIN SELECT RAISE(ABORT,'Eskiz credential fingerprint required'); END;
+  CREATE TRIGGER eskiz_intake_key_pin BEFORE UPDATE OF key_fingerprint ON eskiz_intake_deliveries
+    BEGIN SELECT RAISE(ABORT,'Eskiz credential binding is immutable'); END;
+  CREATE TRIGGER eskiz_intake_unique_receipt BEFORE UPDATE OF request_id ON eskiz_intake_deliveries
+    WHEN NEW.request_id IS NOT NULL AND EXISTS(SELECT 1 FROM eskiz_intake_deliveries d WHERE d.origin=NEW.origin AND lower(d.request_id)=lower(NEW.request_id) AND d.order_id!=NEW.order_id)
+    BEGIN SELECT RAISE(ABORT,'Eskiz receipt already belongs to another order'); END;
+  CREATE TRIGGER eskiz_intake_unique_receipt_insert BEFORE INSERT ON eskiz_intake_deliveries
+    WHEN NEW.request_id IS NOT NULL AND EXISTS(SELECT 1 FROM eskiz_intake_deliveries d WHERE d.origin=NEW.origin AND lower(d.request_id)=lower(NEW.request_id) AND d.order_id!=NEW.order_id)
+    BEGIN SELECT RAISE(ABORT,'Eskiz receipt already belongs to another order'); END;
+  `,
 ];
 
 export type OrderDownloadFormat = 'pdf' | 'zip';
