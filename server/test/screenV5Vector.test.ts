@@ -118,3 +118,47 @@ test('implicit native viewport is independently dimension-checked and static met
   assert.throws(()=>inspectV5VectorDocument(Buffer.from(s),{staticSourceViewport:{width:150,height:150}}));
  }
 });
+
+test('strict local SVG leaf references preserve each host paint and original geometry',async t=>{
+ const body='<defs><rect id="repeat" x="0" y="0" width="118" height="122" rx="8"/><path id="accent" d="M0 0 L18 0 L18 110 L0 110Z" fill="#235578"/></defs><use href="#repeat" fill="#7f4617" x="8" y="16"/><g fill="#804718" transform="translate(164 16)"><use xlink:href="#repeat" width="100%" height="100%"/></g><use href="#accent" transform="translate(140 20)" fill="#ff0000"/>';
+ const source=svg(body,320,160,'xmlns:xlink="http://www.w3.org/1999/xlink"');
+ const raw=Buffer.from(source),options={localLeafUse:true,staticSourceViewport:{width:320,height:160}};
+ assert.throws(()=>inspectV5VectorDocument(raw),/unsupported-tag/);
+ assert.throws(()=>inspectV5VectorDocument(raw,{...options,fractionalPaintOpacity:true}),/local-use-only-static/);
+ const doc=inspectV5VectorDocument(raw,options);assert.equal(doc.localLeafUse,true);
+ assert.deepEqual(sorted(doc.paints.map(p=>p.sourceHex)),['#235578','#7f4617','#804718']);
+ assert.ok(!doc.canonical.includes('<use')&&!doc.canonical.includes('<defs'));
+ assert.ok(!doc.paints.some(p=>p.sourceHex==='#ff0000'));
+ const f=fixture(t,source,{srcWidthPx:320,srcHeightPx:160,rotation:13});
+ const a=await inspect(f,{localLeafUse:true,maxRenderPixels:5_000_000,maxDiagnosticColors:8});
+ assert.equal(a.reason,'accepted',JSON.stringify(a));assert.equal(a.localLeafUse,true);
+ assert.deepEqual(sorted(a.observedSourceColors),['#235578','#7f4617','#804718']);
+ assert.deepEqual(fs.readFileSync(path.join(f.dir,file)),raw);
+ const forward=svg('<use href="#later" x="156" fill="#804718"/><rect id="later" x="10" y="18" width="120" height="120" stroke="none"/><use href="#later" x="65" y="0" display="none" fill="#f00000"/>',320,160,'fill="#7f4617"');
+ const g=fixture(t,forward,{srcWidthPx:320,srcHeightPx:160});const z=await inspect(g,{localLeafUse:true,maxRenderPixels:5_000_000,maxDiagnosticColors:8});
+ assert.equal(z.reason,'accepted',JSON.stringify(z));assert.deepEqual(sorted(z.observedSourceColors),['#7f4617','#804718']);
+ const clipped=await inspect(fixture(t,source,{srcWidthPx:320,srcHeightPx:160,cx:20}),{localLeafUse:true,maxRenderPixels:5_000_000,maxDiagnosticColors:8});
+ assert.equal(clipped.reason,'clip-or-crop');
+});
+test('strict local SVG leaf references cannot expand unresolved, external, nested, ambiguous or excessive source content',async t=>{
+ const defs='<defs><rect id="a" width="70" height="80" fill="#f00000"/></defs>';
+ const use='<use href="#a" x="10" y="15"/>';
+ const opt={localLeafUse:true,staticSourceViewport:{width:320,height:160}};
+ for(const body of [
+  defs+'<use href="https://example.test/a.svg#a"/>',defs+'<use href="#unknown"/>',defs+'<use href="#a" xlink:href="#a"/>',
+  defs+'<use xlink:href="#a"/>',defs+'<use href="#a" width="50%"/>',defs+'<use href="#a" x="10%"/>',
+  defs+'<use href="#a" xml:base="https://example.test/"/>',defs+'<use href="#a" style="fill:#fff"/>',
+  defs+'<use href="#a" opacity="0.8"/>',defs+'<use href="#a" fill="url(#b)"/>',
+  defs+'<rect id="a" width="70" height="80"/>'+use,defs+'<use id="b" href="#b"/>',
+  '<defs><g id="a"><rect width="50" height="40"/></g></defs>'+use,
+  '<defs><rect id="a" width="70" height="80"/><rect id="b" width="10" height="10"/></defs>'+use,
+  '<defs><rect id="a" width="70" height="80" onclick="alert(1)"/></defs>'+use,
+  defs+use.repeat(33),'<defs><path id="a" d="M0 0'+ 'L1 1 '.repeat(1000)+'"/></defs>'+use.repeat(8),
+ ])assert.throws(()=>inspectV5VectorDocument(Buffer.from(svg(body)),opt),body.slice(0,200));
+ // Fully hidden author paint is unresolved even if analytic rect containment
+ // could otherwise classify the earlier paint as covered.
+ const body=defs+use+'<rect x="0" y="0" width="100" height="120" fill="#225577"/>';
+ const f=fixture(t,svg(body),{srcWidthPx:320,srcHeightPx:160});
+ const r=await inspect(f,{localLeafUse:true,maxRenderPixels:5_000_000,maxDiagnosticColors:8});
+ assert.equal(r.reason,'unresolved-paints',JSON.stringify(r));assert.deepEqual(r.unresolvedSourceColors,['#f00000']);assert.deepEqual(r.provenCoveredSourceColors,[]);
+});

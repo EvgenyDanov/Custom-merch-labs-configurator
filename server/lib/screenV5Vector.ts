@@ -27,13 +27,14 @@ export interface V5VectorPaintWitness extends V5AuthoredPaint {native:Visibility
 export interface V5VectorDiagnostic {
  diagnosticOnly:true;canPrice:false;physicalInkCountCertified:false;
  reason:'accepted'|'unresolved-paints'|'invalid-options'|'multi-layer'|'unsupported-layer'|'clip-or-crop'|'invalid-source'|'unsupported-vector'|'dimension-mismatch'|'diagnostic-work-budget'|'renderer-disagreement'|'reconstruction-mismatch'|'source-changed'|'render-error';
- sourceHash?:string;detail?:string;fractionalPaintOpacity?:true;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
+ sourceHash?:string;detail?:string;fractionalPaintOpacity?:true;localLeafUse?:true;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
  paints:V5VectorPaintWitness[];observedSourceColors:string[];unresolvedSourceColors:string[];provenCoveredSourceColors:string[];
  nativeReplay?:ReplayError;composedReplay?:ReplayError;
 }
-export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean}
+export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;localLeafUse?:boolean}
 function pixels(i:Image):Plane {const c=createCanvas(i.width,i.height),ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {rgba:ctx.getImageData(0,0,i.width,i.height).data,width:i.width,height:i.height};}
 function dimensions(a:Plane,b:Plane){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
+function exactPixels(a:Plane,b:Plane){return dimensions(a,b)&&Buffer.from(a.rgba.buffer,a.rgba.byteOffset,a.rgba.byteLength).equals(Buffer.from(b.rgba.buffer,b.rgba.byteOffset,b.rgba.byteLength));}
 function diff(a:Plane,b:Plane):ReplayError {
  if(!dimensions(a,b))throw Error('dimensions');let ma=0,mp=0,sum=0,n=0;
  for(let t=0;t<a.rgba.length;t+=4){const x=a.rgba[t+3],y=b.rgba[t+3];ma=Math.max(ma,Math.abs(x-y));if(x||y){const err=Math.max(...[0,1,2].map(k=>Math.abs(a.rgba[t+k]*x/255-b.rgba[t+k]*y/255)));mp=Math.max(mp,err);sum+=err;n++;}}
@@ -89,19 +90,28 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    // Carry only the already supported leaf-alpha option through the exact
    // static crop/viewport gate; full native and composed replay still apply.
    // Gradient servers remain excluded from this route.
-   doc=inspectV5VectorDocument(env?.inner??source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,staticSourceViewport:env?{width:env.sourceWidth,height:env.sourceHeight}:{width:l.srcWidthPx,height:l.srcHeightPx}});
+   const inner=env?.inner??source.bytes,viewport=env?{width:env.sourceWidth,height:env.sourceHeight}:{width:l.srcWidthPx,height:l.srcHeightPx};
+   try{doc=inspectV5VectorDocument(inner,{fractionalPaintOpacity:options.fractionalPaintOpacity,staticSourceViewport:viewport});}
+   catch(staticError){
+    // New source evidence only, not a sanitizer or generic SVG renderer.
+    // The local-leaf route requires byte-exact native AND 512/1024 actual
+    // renderer parity in addition to the existing complete mask replay.
+    if(!options.localLeafUse||side!==512||!inner.includes(Buffer.from('<use')))throw staticError;
+    doc=inspectV5VectorDocument(inner,{localLeafUse:true,staticSourceViewport:viewport});
+   }
    newStatic=true;
   }catch(f){out.reason='unsupported-vector';out.detail=f instanceof Error?f.message:'parse-failed';return out;}
  }
  if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
  if(doc.fractionalPaintOpacity)out.fractionalPaintOpacity=true;
+ if(doc.localLeafUse)out.localLeafUse=true;
  if((doc.fractionalPaintOpacity||newStatic)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
  // Recolor the *same* validated envelope, not a bare inner raster. The
  // only generated strings are the existing validated canonical AST/masks.
  const maskBytes=(svg:string)=>env?Buffer.concat([source.bytes.subarray(0,env.inner.byteOffset-source.bytes.byteOffset),Buffer.from(svg),source.bytes.subarray(-12)]):Buffer.from(svg);
  const isUnchanged=()=>{try{return readSource(uploadsDir,file).hash===source.hash;}catch{return false;}};
  const clear=()=>{out.completeVisibilityWitness=false;out.paints=[];out.observedSourceColors=[];out.unresolvedSourceColors=[];out.provenCoveredSourceColors=[];};
- const render=(img:Image):Promise<Plane>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
+ const render=(img:Image,atSide=side):Promise<Plane>=>renderScreenProxy(product,project,plan,uploadsDir,undefined,atSide,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
  let work=0;
  const spend=(n:number)=>{work+=n;if(work>maxWork)throw Error('work-budget');};
  try{
@@ -135,7 +145,15 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
   if(!(doc.singleInkGradient||newStatic)||!source.bytes.equals(canonicalBytes)){
    const normalized=await loadImage(canonicalBytes);
    const n=pixels(normalized),p=await render(normalized);
-   if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
+   if(doc.localLeafUse){
+    if(!exactPixels(native,n)||!exactPixels(composed,p)){out.reason='renderer-disagreement';return out;}
+    // Native equality is insufficient for real scaled groups (the same
+    // source may sample differently at production proxy sizes).
+    const highBound=1024*1024;
+    spend(highBound);const high=await render(original,1024);work-=highBound-high.width*high.height;
+    spend(highBound);const highCanonical=await render(normalized,1024);work-=highBound-highCanonical.width*highCanonical.height;
+    if(!exactPixels(high,highCanonical)){out.reason='renderer-disagreement';return out;}
+   }else if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
   }
   const nr=new Replay(native),pr=new Replay(composed);
   const witnesses:V5VectorPaintWitness[]=[];

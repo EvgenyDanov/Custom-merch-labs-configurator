@@ -20,7 +20,7 @@ type Matrix=[number,number,number,number,number,number];
 interface Rect {x:number;y:number;w:number;h:number}
 interface Paint {node:Node;fill:string|null;stroke:string|null;rect?:Rect;fullyCovered:boolean;directRoot:boolean;gradient?:string}
 export interface V5AuthoredPaint {sourceHex:string;fillCommands:number;strokeCommands:number;allCommandsCovered:boolean;firstRectangleHypothesis:boolean}
-export interface V5VectorDocument {width:number;height:number;paints:V5AuthoredPaint[];canonical:string;recolor: (fn:(hex:string)=>string)=>string;pathParameters:number;fractionalPaintOpacity?:true;singleInkGradient?:true}
+export interface V5VectorDocument {width:number;height:number;paints:V5AuthoredPaint[];canonical:string;recolor: (fn:(hex:string)=>string)=>string;pathParameters:number;fractionalPaintOpacity?:true;singleInkGradient?:true;localLeafUse?:true}
 function num(v:string){assert(NUM_FULL.test(v),'invalid-number');const n=Number(v);assert(Number.isFinite(n)&&Math.abs(n)<=1e6,'unbounded-number');return n;}
 function nums(v:string,max=MAX_PARAMS):number[]{
  const out:number[]=[];let i=0;
@@ -65,7 +65,7 @@ function pathParams(v:string){
  }
  return toks.length;
 }
-function xml(raw:Uint8Array,gradient=false):Node{
+function xml(raw:Uint8Array,gradient=false,localLeafUse=false):Node{
  assert(raw.length>0&&raw.length<=MAX_BYTES,'source-byte-budget');let s=new TextDecoder('utf-8',{fatal:true}).decode(raw);
  assert(!/[\0-\x08\x0b\x0c\x0e-\x1f&]/.test(s),'unsupported-xml-character-or-entity');
  s=s.replace(/^\s*<\?xml\s+version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[Uu][Tt][Ff]-8"|'[Uu][Tt][Ff]-8'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>/,'');
@@ -74,11 +74,11 @@ function xml(raw:Uint8Array,gradient=false):Node{
   if(s.startsWith('<!--',i)){const end=s.indexOf('-->',i+4);assert(end>=0&&!s.slice(i+4,end).includes('--'),'invalid-comment');i=end+3;continue;}
   if(s[i]!=='<'){const e=s.indexOf('<',i),end=e<0?s.length:e,value=s.slice(i,end);const node=stack.at(-1);if(node&&(node.name==='title'||node.name==='desc'))node.text+=value;else assert(!value.trim(),'unexpected-text');i=end;continue;}
   if(s.startsWith('</',i)){const m=/^<\/([a-zA-Z][a-zA-Z0-9]*)\s*>/.exec(s.slice(i));assert(m&&stack.at(-1)?.name===m[1],'unbalanced-xml');stack.pop();i+=m[0].length;continue;}
-  const tag=/^<([a-zA-Z][a-zA-Z0-9]*)/.exec(s.slice(i));assert(tag&&(OWN(GEOMETRY,tag[1])||gradient&&PAINT_SERVER_TAGS.has(tag[1])),'unsupported-tag');
+  const tag=/^<([a-zA-Z][a-zA-Z0-9]*)/.exec(s.slice(i));assert(tag&&(OWN(GEOMETRY,tag[1])||gradient&&PAINT_SERVER_TAGS.has(tag[1])||localLeafUse&&(tag[1]==='use'||tag[1]==='defs')),'unsupported-tag');
   const name=tag[1];assert(++total<=MAX_ELEMENTS&&stack.length<=MAX_DEPTH,'xml-tree-budget');i+=tag[0].length;
   const attrs:Record<string,string>=Object.create(null);let closed=false;
   while(i<s.length){const before=i;while(i<s.length&&SPACE.test(s[i]))i++;if(s.startsWith('/>',i)){i+=2;closed=true;break;}if(s[i]==='>'){i++;break;}assert(i>before,'missing-attribute-space');const a=/^([A-Za-z][A-Za-z0-9:-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/.exec(s.slice(i));assert(a&&!OWN(attrs,a[1]),'invalid-or-duplicate-attribute');attrs[a[1]]=a[2]??a[3];i+=a[0].length;assert(Object.keys(attrs).length<=40,'attribute-budget');}
-  const node:Node={name,attrs,children:[],text:''};const parent=stack.at(-1);if(parent){const gp=gradient&&((parent.name==='svg'&&name==='defs')||(parent.name==='defs'&&GRADIENTS.has(name))||(GRADIENTS.has(parent.name)&&name==='stop'));assert(gp||((parent.name==='svg'||parent.name==='g')&&(!gradient||!PAINT_SERVER_TAGS.has(name))),'unexpected-child');assert(name!=='svg','nested-viewport-unsupported');parent.children.push(node);}else{assert(!root&&name==='svg'&&attrs.xmlns===NS,'invalid-root');root=node;}
+  const node:Node={name,attrs,children:[],text:''};const parent=stack.at(-1);if(parent){const gp=gradient&&((parent.name==='svg'&&name==='defs')||(parent.name==='defs'&&GRADIENTS.has(name))||(GRADIENTS.has(parent.name)&&name==='stop'));const up=localLeafUse&&((parent.name==='svg'&&name==='defs')||(parent.name==='defs'&&SHAPES.has(name)));assert(gp||up||((parent.name==='svg'||parent.name==='g')&&(!gradient||!PAINT_SERVER_TAGS.has(name))&&(!localLeafUse||name!=='defs')),'unexpected-child');assert(name!=='svg','nested-viewport-unsupported');parent.children.push(node);}else{assert(!root&&name==='svg'&&attrs.xmlns===NS,'invalid-root');root=node;}
   if(!closed)stack.push(node);
  }
  assert(root&&stack.length===0,'unbalanced-xml');return root;
@@ -98,11 +98,66 @@ function serialize(root:Node,overrides?:Map<Node,{fill:string;stroke:string}>,st
   const head='<'+node.name+Object.entries(a).map(([k,v])=>` ${k}="${v.replaceAll('"','&quot;')}"`).join('');return node.children.length||node.text?head+'>'+node.text+node.children.map(visit).join('')+`</${node.name}>`:head+'/>';}
  return visit(root);
 }
-export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;staticSourceViewport?:{width:number;height:number}}={}):V5VectorDocument {
+/** SVG2 #UseElement: a local use inherits from its host and its x/y translation
+ * follows the host transform. Expand only literal leaf references in a
+ * strict bounded static proof, never the uploaded source. Independent clones
+ * are essential: each host may supply a different inherited ink. */
+function expandLocalLeafUses(root:Node):void {
+ const idPattern=/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+ const ids=new Map<string,Node>(),defs=root.children.filter(n=>n.name==='defs');
+ const definitionLeaves=new Set<Node>(),usedDefs=new Set<Node>();
+ let uses=0,expandedBytes=0;
+ assert(defs.length<=1,'local-use-defs');
+ if(defs.length){const d=defs[0];assert(!Object.keys(d.attrs).length&&!d.text&&d.children.length>0&&d.children.length<=32,'local-use-defs');for(const leaf of d.children){assert(SHAPES.has(leaf.name)&&!leaf.children.length&&!leaf.text&&leaf.attrs.id!==undefined,'local-use-definition');definitionLeaves.add(leaf);}}
+ // Scan all raw nodes, not just used definitions or visible shapes, before
+ // dropping anything. Restrict references to this document; no alternate
+ // namespace, CSS, executable/resource attribute, or unresolved fragment.
+ function collect(n:Node):void {
+  const a=n.attrs;
+  if(a.id!==undefined){assert(idPattern.test(a.id)&&!ids.has(a.id),'local-use-id');ids.set(a.id,n);}
+  if(n.name==='use'){
+   assert(!n.children.length&&!n.text&&Object.keys(a).every(k=>PRESENT.has(k)||['id','href','xlink:href','x','y','width','height'].includes(k)),'local-use-attributes');
+   assert((a.href!==undefined)!==(a['xlink:href']!==undefined),'local-use-href');
+   if(a['xlink:href']!==undefined)assert(root.attrs['xmlns:xlink']==='http://www.w3.org/1999/xlink','local-use-namespace');
+   for(const k of ['width','height'])if(a[k]!==undefined)assert(a[k]==='100%','local-use-dimensions');
+   for(const k of ['x','y'])if(a[k]!==undefined)num(a[k]);
+   assert(++uses<=32,'local-use-count-budget');
+  }else if(n.name==='defs')assert(defs[0]===n,'local-use-defs');
+  else {
+   const permitted=GEOMETRY[n.name];assert(permitted&&Object.keys(a).every(k=>PRESENT.has(k)||permitted.includes(k)||k==='id'||n===root&&['xmlns','xmlns:xlink','version','xml:space','x','y'].includes(k)),'local-use-attributes');
+  }
+  for(const c of n.children)collect(c);
+ }
+ collect(root);assert(uses>0,'no-local-use');
+ function expand(n:Node):Node {
+  if(n.name==='use'){
+   const a=n.attrs,link=a.href??a['xlink:href'];
+   assert(link?.[0]==='#'&&idPattern.test(link.slice(1)),'local-use-href');
+   const target=ids.get(link.slice(1));assert(target&&SHAPES.has(target.name)&&!target.children.length&&!target.text,'local-use-target');
+   if(definitionLeaves.has(target))usedDefs.add(target);
+   // Bound the expansion before cloning; raw and canonical also share the
+   // existing strict viewport byte/element/depth/geometry limits.
+   expandedBytes+=Buffer.byteLength(serialize(target));assert(expandedBytes<=32768,'local-use-expanded-budget');
+   const clone:Node={name:target.name,attrs:{...target.attrs},children:[],text:''};delete clone.attrs.id;
+   const attrs:Record<string,string>={};for(const k of Object.keys(a))if(PRESENT.has(k))attrs[k]=a[k];
+   const x=a.x===undefined?0:num(a.x),y=a.y===undefined?0:num(a.y);
+   if(x||y)attrs.transform=(attrs.transform?attrs.transform+' ':'')+`translate(${x} ${y})`;
+   return {name:'g',attrs,children:[clone],text:''};
+  }
+  n.children=n.children.filter(c=>c.name!=='defs').map(expand);return n;
+ }
+ expand(root);assert(usedDefs.size===definitionLeaves.size,'local-use-unused-definition');
+ // The result is a fresh bounded literal tree and re-enters the original
+ // strict parser. This checks every cloned path, inherited paint and transform.
+}
+export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;localLeafUse?:boolean;staticSourceViewport?:{width:number;height:number}}={}):V5VectorDocument {
  const allowGradient=options.singleInkGradient===true&&options.fractionalPaintOpacity===true;
  const strict=options.staticSourceViewport;
  assert(!strict||!allowGradient,'static-viewport-paint-server');
- const root=xml(raw,allowGradient);const ra=root.attrs;
+ const local=options.localLeafUse===true;assert(!local||!!strict&&!allowGradient&&!options.fractionalPaintOpacity,'local-use-only-static');
+ let root=xml(raw,allowGradient,local);
+ if(local){assert(raw.length<=32768,'local-use-source-budget');expandLocalLeafUses(root);const canonical=Buffer.from(serialize(root));assert(canonical.length<=32768,'local-use-expanded-budget');root=xml(canonical);}
+ const ra=root.attrs;
  if(strict)assert(raw.length<=32768&&[strict.width,strict.height].every(v=>Number.isSafeInteger(v)&&v>0&&v<=2048)&&strict.width*strict.height<=262144,'static-viewport-budget');
  const implicit=!!strict&&ra.width===undefined&&ra.height===undefined&&ra.viewBox!==undefined;
  const viewportWidth=implicit?strict!.width:length(ra.width??'',true),viewportHeight=implicit?strict!.height:length(ra.height??'',true);
@@ -226,7 +281,7 @@ export function inspectV5VectorDocument(raw:Uint8Array,options:{fractionalPaintO
  const map=new Map<string,V5AuthoredPaint>();for(const p of paints)for(const kind of ['fill','stroke'] as const){const hex=p[kind];if(!hex)continue;const o=map.get(hex)??{sourceHex:hex,fillCommands:0,strokeCommands:0,allCommandsCovered:true,firstRectangleHypothesis:false};o[kind==='fill'?'fillCommands':'strokeCommands']++;o.allCommandsCovered&&=p.fullyCovered;map.set(hex,o);}
  assert(map.size<=32,'paint-budget');const first=paints[0],r=first.rect;
  if(r&&first.directRoot&&first.fill){const cover=Math.max(0,Math.min(vb[0]+vb[2],r.x+r.w)-Math.max(vb[0],r.x))*Math.max(0,Math.min(vb[1]+vb[3],r.y+r.h)-Math.max(vb[1],r.y))/(vb[2]*vb[3]);const m=map.get(first.fill)!;m.firstRectangleHypothesis=cover>=.95&&m.fillCommands===1&&m.strokeCommands===0&&(ra.preserveAspectRatio==='none'||Math.abs(vb[2]/vb[3]/(viewportWidth/viewportHeight)-1)<.01);}
- return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,...(fractionalPaintOpacity?{fractionalPaintOpacity:true as const}:{}),...(gradients.size?{singleInkGradient:true as const}:{}),recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>(),stopOverrides=new Map<Node,string>();for(const g of gradients.values()){const result=fn(g.hex);assert(/^#[0-9a-f]{6}$/.test(result),'invalid-diagnostic-color');for(const stop of g.stops)stopOverrides.set(stop,result);}for(const p of paints){const fill=p.gradient?'url(#'+p.gradient+')':p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert((!!p.gradient||fill==='none'||/^#[0-9a-f]{6}$/.test(fill))&&(stroke==='none'||/^#[0-9a-f]{6}$/.test(stroke)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides,stopOverrides);}};
+ return {width:viewportWidth,height:viewportHeight,paints:[...map.values()],canonical:serialize(root),pathParameters:params,...(fractionalPaintOpacity?{fractionalPaintOpacity:true as const}:{}),...(gradients.size?{singleInkGradient:true as const}:{}),...(local?{localLeafUse:true as const}:{}),recolor(fn){const overrides=new Map<Node,{fill:string;stroke:string}>(),stopOverrides=new Map<Node,string>();for(const g of gradients.values()){const result=fn(g.hex);assert(/^#[0-9a-f]{6}$/.test(result),'invalid-diagnostic-color');for(const stop of g.stops)stopOverrides.set(stop,result);}for(const p of paints){const fill=p.gradient?'url(#'+p.gradient+')':p.fill?fn(p.fill):'none',stroke=p.stroke?fn(p.stroke):'none';assert((!!p.gradient||fill==='none'||/^#[0-9a-f]{6}$/.test(fill))&&(stroke==='none'||/^#[0-9a-f]{6}$/.test(stroke)),'invalid-diagnostic-color');overrides.set(p.node,{fill,stroke});}return serialize(root,overrides,stopOverrides);}};
 }
 
 /** Restricted opaque rect theorem: explicit integer geometry, exact uniform
