@@ -82,7 +82,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
     prior.reviewCodes?.some(code=>code==='photo'||code==='invalid'))return prior;
   const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
-  let palette:ReturnType<typeof literalPalette>=[],fractionalVector=false;
+  let palette:ReturnType<typeof literalPalette>=[],fractionalVector=false,exactHighStatic=false;
   if(layers.length>0&&layers.length<=8&&layers.every(l=>l?.visible&&l.type==='text'&&!l.file)){
     const declared=[...new Set(layers.map(l=>l.color?.toLowerCase()))].sort().join(',');
     if(confirmed(prior)&&sourceKeys(prior)===declared)return prior;
@@ -101,8 +101,20 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
     }else{
     // The new explicit gradient proof is a bounded rescue of unresolved
     // counts only. Do not spend extra render work or change a confirmed count.
-    const a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
+    let a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
       {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,fractionalPaintOpacity:true,singleInkGradient:!confirmed(prior),localLeafUse:true});
+    // The usual route remains unchanged. Retry only its pre-render count
+    // rejection, never spent pixel work, and only to confirm a previously
+    // unresolved palette with 9–12 already detected exact source keys.
+    if(a.sourceHash===source.hash&&a.reason==='diagnostic-work-budget'&&a.detail==='source-color-count-budget'&&
+      prior.status==='manual'&&prior.formCountsUnconfirmed&&prior.reviewCodes?.length&&prior.reviewCodes.every(c=>c==='complex'||c==='form-limit')){
+      const keys=sourceKeys(prior).split(',');
+      if(keys.length>=9&&keys.length<=12&&new Set(keys).size===keys.length&&keys.every(k=>/^#[a-f0-9]{6}$/.test(k))){
+        a=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
+          {maxSide:512,maxDiagnosticColors:keys.length,maxRenderPixels:5_000_000,exactStaticSourceColors:keys});
+        exactHighStatic=true;
+      }
+    }
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay){palette=literalPalette(a.paints);fractionalVector=a.fractionalPaintOpacity===true;}
     }
   }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
@@ -118,7 +130,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   const result=finalizeVerifiedV2SourcePalette(palette,job.options,'authored');
   // Do not perturb previously confirmed source keys or effect references
   // where the actual source palette and physical form rows agree.
-  if(!result||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
+  if(!result||exactHighStatic&&(sourceKeys(prior)!==sourceKeys(result)||prior.inks.length!==result.inks.length)||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
   return fractionalVector?{...result,mode:'tonal',reason:[result.reason,'Прозрачность авторских элементов предполагает растровое нанесение; плотности и наложения проверит технолог.'].filter(Boolean).join(' ')}:result;
 }
 

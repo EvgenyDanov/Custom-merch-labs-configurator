@@ -31,7 +31,7 @@ export interface V5VectorDiagnostic {
  paints:V5VectorPaintWitness[];observedSourceColors:string[];unresolvedSourceColors:string[];provenCoveredSourceColors:string[];
  nativeReplay?:ReplayError;composedReplay?:ReplayError;
 }
-export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;localLeafUse?:boolean}
+export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;localLeafUse?:boolean;exactStaticSourceColors?:readonly string[]}
 function pixels(i:Image):Plane {const c=createCanvas(i.width,i.height),ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {rgba:ctx.getImageData(0,0,i.width,i.height).data,width:i.width,height:i.height};}
 function dimensions(a:Plane,b:Plane){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
 function exactPixels(a:Plane,b:Plane){return dimensions(a,b)&&Buffer.from(a.rgba.buffer,a.rgba.byteOffset,a.rgba.byteLength).equals(Buffer.from(b.rgba.buffer,b.rgba.byteOffset,b.rgba.byteLength));}
@@ -81,6 +81,13 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  if(!options||typeof options!=='object')return out;
  const side=options.maxSide??512,maxColors=options.maxDiagnosticColors??16,maxWork=options.maxRenderPixels??24_000_000;
  if(!Number.isInteger(side)||side<64||side>1024||!Number.isInteger(maxColors)||maxColors<1||maxColors>32||!Number.isSafeInteger(maxWork)||maxWork<1||maxWork>64_000_000)return out;
+ // The larger palette rescue is not an alternate SVG parser. It may only
+ // corroborate ALL of an already detected static 9–12-color palette, with
+ // the original worker's render bound and no optional paint features.
+ const exact=options.exactStaticSourceColors;
+ if(exact!==undefined&&(!Array.isArray(exact)||exact.length<9||exact.length>12||exact.length!==maxColors||
+  exact.some(v=>typeof v!=='string'||!/^#[a-f0-9]{6}$/.test(v))||new Set(exact).size!==exact.length||
+  side!==512||maxWork>5_000_000||options.fractionalPaintOpacity||options.singleInkGradient||options.localLeafUse))return out;
  product=structuredClone(product);project=structuredClone(project);plan=structuredClone(plan);
  if(plan.layerIndices.length!==1||plan.layerIds.length!==1||project.layers.filter(l=>l.visible).length!==1){out.reason='multi-layer';return out;}
  const l=project.layers[plan.layerIndices[0]];
@@ -113,10 +120,13 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    newStatic=true;
   }catch(f){out.reason='unsupported-vector';out.detail=f instanceof Error?f.message:'parse-failed';return out;}
  }
- if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';return out;}
+ // Distinguish this pre-render count limit from exhausted pixel work: a
+ // caller may make one narrow static corroboration attempt only here.
+ if(doc.paints.length>maxColors){out.reason='diagnostic-work-budget';out.detail='source-color-count-budget';return out;}
+ if(exact&&(doc.fractionalPaintOpacity||doc.singleInkGradient||doc.localLeafUse||doc.paints.map(p=>p.sourceHex).sort().join(',')!==[...exact].sort().join(','))){out.reason='unsupported-vector';out.detail='static-source-colors-mismatch';return out;}
  if(doc.fractionalPaintOpacity)out.fractionalPaintOpacity=true;
  if(doc.localLeafUse)out.localLeafUse=true;
- if((doc.fractionalPaintOpacity||newStatic)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
+ if((doc.fractionalPaintOpacity||newStatic||exact)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
  // Recolor the *same* validated envelope, not a bare inner raster. The
  // only generated strings are the existing validated canonical AST/masks.
  const maskBytes=(svg:string)=>env?Buffer.concat([source.bytes.subarray(0,env.inner.byteOffset-source.bytes.byteOffset),Buffer.from(svg),source.bytes.subarray(-12)]):Buffer.from(svg);
@@ -177,7 +187,7 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    // A >50% source contribution cannot be explained by that coincident AA
    // fringe alone. Keep weaker authored hues unresolved, not discarded.
    const nativeStrong=nv.purePairedPixels>0||nv.maxContribution>127.5,composedStrong=pv.purePairedPixels>0||pv.maxContribution>127.5;
-   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity||newStatic)||composedStrong)?'visible':!newStatic&&!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
+   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity||newStatic||exact)||composedStrong)?'visible':!exact&&!newStatic&&!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
    witnesses.push({...a,native:nv,composed:pv,state});
   }
   out.nativeReplay=nr.finish();out.composedReplay=pr.finish();
