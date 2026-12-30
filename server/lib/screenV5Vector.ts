@@ -63,6 +63,17 @@ class Replay {
  finish():ReplayError {let ma=this.maxLayerAlphaError,mp=this.maxNonGray,sum=0,n=0;for(let i=0;i<this.sums.length;i+=4){const a=this.original.rgba[i+3];ma=Math.max(ma,Math.abs(a-this.sums[i+3]));if(a||this.sums[i+3]){const e=Math.max(...[0,1,2].map(k=>Math.abs(this.original.rgba[i+k]*a/255-this.sums[i+k])));mp=Math.max(mp,e);sum+=e;n++;}}return {maxAlphaError:ma,maxPremultipliedError:mp,meanPremultipliedError:sum/Math.max(1,n)};}
 }
 function alreadyClose(e:ReplayError){return e.maxAlphaError<=1&&e.maxPremultipliedError<=2&&e.meanPremultipliedError<=.5;}
+/** The existing local-use decoder is only available to small, unchanged,
+ * direct SVG documents here. No crop wrapper or gradient/opacity extension
+ * is introduced in grouped proofs. The caller must enforce exact whole-group
+ * parity at both actual proxy sizes, as well as native parity per source. */
+function groupedLiteralDocument(source:Source,layer:Project['layers'][number],options:V5VectorGroupOptions,side:number):V5VectorDocument {
+ try{return inspectV5VectorDocument(source.bytes);}catch(e){
+  if(!options.localLeafUse||side!==512||!source.bytes.includes(Buffer.from('<use'))||!layer.srcWidthPx||!layer.srcHeightPx)throw e;
+  return inspectV5VectorDocument(source.bytes,{localLeafUse:true,staticSourceViewport:{width:layer.srcWidthPx,height:layer.srcHeightPx}});
+ }
+}
+
 /** Single source, literal paints only. A source rectangle is never silently
  * treated as substrate; exact original source bytes are rendered first. */
 export async function inspectScreenV5VectorGroup(product:Product,project:Project,plan:DtfGroupPlan,uploadsDir:string,options:V5VectorGroupOptions={}):Promise<V5VectorDiagnostic>{
@@ -210,7 +221,7 @@ export async function inspectScreenV5VectorComposition(product:Product,project:P
    const b=layerExtent(l);if(plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7)return;
    const source=readSource(uploadsDir,l.file);let entry=byPath.get(source.filePath);
    if(entry&&entry.source.hash!==source.hash)return;
-   if(!entry){const doc=inspectV5VectorDocument(source.bytes);inputBytes+=source.bytes.length;pathParameters+=doc.pathParameters;
+   if(!entry){const doc=groupedLiteralDocument(source,l,options,side);inputBytes+=source.bytes.length;pathParameters+=doc.pathParameters;
     if(inputBytes>MAX_BYTES||pathParameters>100_000||Math.ceil(doc.width)*Math.ceil(doc.height)>262144||
      Math.abs(l.srcWidthPx!-doc.width)>1||Math.abs(l.srcHeightPx!-doc.height)>1)return;
     entry={source,doc};byPath.set(source.filePath,entry);}
@@ -219,6 +230,7 @@ export async function inspectScreenV5VectorComposition(product:Product,project:P
    entries.push({layer:l,entry});
   }
   if(!palette.size||pathParameters*(2+palette.size)>500_000)return;
+  const local=[...byPath.values()].some(e=>e.doc.localLeafUse);
   // A complete established palette already matching all declared paints
   // needs no proof; preserve its stable source keys and avoid extra render.
   const key=(arr:Iterable<string>)=>[...arr].sort().join(',');
@@ -230,14 +242,22 @@ export async function inspectScreenV5VectorComposition(product:Product,project:P
     entries.some(({layer,entry:e})=>e===entry&&(layer.srcWidthPx!==w||layer.srcHeightPx!==h)))return;
    spend(2*w*h);
    const canonical=await loadImage(Buffer.from(entry.doc.canonical)),native=pixels(original);
-   if(canonical.width!==w||canonical.height!==h||!alreadyClose(diff(native,pixels(canonical))))return;
+   if(canonical.width!==w||canonical.height!==h)return;
+   const np=pixels(canonical);if(local?!exactPixels(native,np):!alreadyClose(diff(native,np)))return;
    Object.assign(entry,{native,replay:new Replay(native)});
    originalImages.set(entry.source.filePath,original);canonicalImages.set(entry.source.filePath,canonical);
   }
-  const render=(imageCache:Map<string,Image>)=>renderScreenProxy(product,project,plan,uploadsDir,undefined,side,{imageCache,imageSmoothingEnabled:true});
+  const render=(imageCache:Map<string,Image>,atSide=side)=>renderScreenProxy(product,project,plan,uploadsDir,undefined,atSide,{imageCache,imageSmoothingEnabled:true});
   // Bound the composed work before drawing repeated masks.
   const composed=await render(originalImages),area=composed.width*composed.height;spend(area*(2+palette.size));
-  if(!alreadyClose(diff(composed,await render(canonicalImages))))return;
+  const canonicalComposed=await render(canonicalImages);
+  if(local){
+   if(!exactPixels(composed,canonicalComposed))return;
+   const highBound=1024*1024;
+   spend(highBound);const high=await render(originalImages,1024);work-=highBound-high.width*high.height;
+   spend(highBound);const highCanonical=await render(canonicalImages,1024);work-=highBound-highCanonical.width*highCanonical.height;
+   if(!exactPixels(high,highCanonical))return;
+  }else if(!alreadyClose(diff(composed,canonicalComposed)))return;
   const result=new Replay(composed),paintWitnesses:{sourceHex:string;state:'visible';composed:Visibility}[]=[];
   const nativeStrong=new Set<string>();
   for(const color of palette){
@@ -248,7 +268,7 @@ export async function inspectScreenV5VectorComposition(product:Product,project:P
     if(image.width!==n.width||image.height!==n.height)return;
     const nv=entry.replay!.add(pixels(image),color);
     if(p){if(nv.positivePixels&&(nv.purePairedPixels>0||nv.maxContribution>127.5))nativeStrong.add(color);
-     else if(!p.allCommandsCovered||nv.positivePixels)return;}
+     else if(local||!p.allCommandsCovered||nv.positivePixels)return;}
     else if(nv.positivePixels)return;
     images.set(entry.source.filePath,image);
    }
@@ -333,7 +353,7 @@ export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:
    }else return;
   }
   if(sourceLayerIndex===undefined||!palette.size)return;
-  const l=project.layers[sourceLayerIndex],source=readSource(uploadsDir,l.file!),doc=inspectV5VectorDocument(source.bytes);
+  const l=project.layers[sourceLayerIndex],source=readSource(uploadsDir,l.file!),doc=groupedLiteralDocument(source,l,options,side);
   if(Math.ceil(doc.width)*Math.ceil(doc.height)>262144||Math.abs(l.srcWidthPx!-doc.width)>1||Math.abs(l.srcHeightPx!-doc.height)>1||
    doc.pathParameters*(2+doc.paints.length)>500_000)return;
   for(const p of doc.paints)palette.add(p.sourceHex);
@@ -344,12 +364,20 @@ export async function inspectScreenV5MixedAuthoredGroup(product:Product,project:
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>262144||l.srcWidthPx!==w||l.srcHeightPx!==h)return;
   spend(w*h*(2+doc.paints.length));
   const canonical=await loadImage(Buffer.from(doc.canonical)),native=pixels(original);
-  if(canonical.width!==w||canonical.height!==h||!alreadyClose(diff(native,pixels(canonical))))return;
+  if(canonical.width!==w||canonical.height!==h)return;
+  const np=pixels(canonical);if(doc.localLeafUse?!exactPixels(native,np):!alreadyClose(diff(native,np)))return;
   const register=custom.size?literalTextFontRegistrar(custom,registerCustomFont):undefined;
   const single=(i:number):DtfGroupPlan=>({...plan,layerIndices:[i],layerIds:[project.layers[i].id]});
-  const render=(g:DtfGroupPlan,img:Image=original)=>renderScreenProxy(product,project,g,uploadsDir,register,side,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
+  const render=(g:DtfGroupPlan,img:Image=original,atSide=side)=>renderScreenProxy(product,project,g,uploadsDir,register,atSide,{imageCache:new Map([[source.filePath,img]]),imageSmoothingEnabled:true});
   const composed=await render(plan),area=composed.width*composed.height;spend(area*(2+plan.layerIndices.length+doc.paints.length));
-  if(!alreadyClose(diff(composed,await render(plan,canonical))))return;
+  const canonicalComposed=await render(plan,canonical);
+  if(doc.localLeafUse){
+   if(!exactPixels(composed,canonicalComposed))return;
+   const highBound=1024*1024;
+   spend(highBound);const high=await render(plan,original,1024);work-=highBound-high.width*high.height;
+   spend(highBound);const highCanonical=await render(plan,canonical,1024);work-=highBound-highCanonical.width*highCanonical.height;
+   if(!exactPixels(high,highCanonical))return;
+  }else if(!alreadyClose(diff(composed,canonicalComposed)))return;
   const mixed=new MixedReplay(composed,palette),svgPlan=single(sourceLayerIndex),replayOk=(e:ReplayError,n:number)=>e.maxAlphaError<=3+n&&e.maxPremultipliedError<=5+n&&e.meanPremultipliedError<=1.5;
   for(let j=plan.layerIndices.length-1;j>=0;j--){
    const i=plan.layerIndices[j],layer=project.layers[i];

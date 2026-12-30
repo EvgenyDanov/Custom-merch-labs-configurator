@@ -51,6 +51,29 @@ test('Actual composed worker and price retain the same literal authored palette 
   assert.equal(many.analysis.formCountsUnconfirmed,undefined);assert.equal(one.price.price?.total,many.price.price?.total);
   if(maxForms===2){assert.equal(many.price.price,null);assert.equal(many.price.screenGroups?.[0].formLimit?.estimatedForms,3);}else assert.ok(many.price.price);
  }
+ // Authoring with independent local shape references must not invent a
+ // third interpolation ink, suppress one of two close authored inks, or
+ // change the shared physical price. Original bytes are never rewritten.
+ const localParts=[
+  '<defs><rect id="a" x="8" y="10" width="145" height="140"/></defs><use href="#a" fill="'+near[0]+'"/>',
+  '<defs><rect id="b" x="162" y="10" width="145" height="140"/><path id="c" d="M 153 25 L 160 25 L 160 145 L 153 145 Z"/></defs><use href="#b" fill="'+near[2]+'"/><use href="#c" fill="'+near[1]+'"/>'];
+ for(const [fabric,maxForms] of [['#191919',6],['#ffffff',6],['#191919',2]] as const){
+  const literal=job(parts.map(x=>source(x)),fabric,maxForms),cloned=job(localParts.map(x=>source(x)),fabric,maxForms);
+  const before=cloned.project.layers.map(l=>fs.readFileSync(path.join(dir,l.file!)));
+  assert.equal(await inspectScreenV5VectorComposition(product,cloned.project,cloned.plan,dir),undefined);
+  const evidence=await inspectScreenV5VectorComposition(product,cloned.project,cloned.plan,dir,{localLeafUse:true});
+  assert.ok(evidence);assert.deepEqual(evidence.paints.map(x=>x.sourceHex).sort(),near.slice().sort());
+  assert.equal(await inspectScreenV5VectorComposition(product,cloned.project,cloned.plan,dir,{localLeafUse:true,maxRenderPixels:1000}),undefined);
+  for(const size of [512,1024])assert.deepEqual(await renderScreenProxy(product,cloned.project,cloned.plan,dir,undefined,size),await renderScreenProxy(product,literal.project,literal.plan,dir,undefined,size));
+  const a=await run(literal),b=await run(cloned);assert.deepEqual(b.analysis,a.analysis);assert.equal(b.forms,3);assert.equal(b.price.price?.total,a.price.price?.total);
+  assert.deepEqual(b.price.screenGroups?.[0].formLimit,a.price.screenGroups?.[0].formLimit);
+  assert.deepEqual(cloned.project.layers.map(l=>fs.readFileSync(path.join(dir,l.file!))),before);
+ }
+ const badUse=source('<defs><rect id="a" width="320" height="160"/></defs><use href="#a" fill="#3276a1"/><use href="#a" fill="#f8c127"/>',0);
+ const external=source('<use href="https://example.invalid/a.svg#a" fill="#3276a1"/>',0);
+ for(const layers of [[badUse,source(parts[1],0)],[external,source(parts[0],0)],[{...source(localParts[0],0),cx:40},source(localParts[1],0)]]){
+  const j=job(layers,'#191919');assert.equal(await inspectScreenV5VectorComposition(product,j.project,j.plan,dir,{localLeafUse:true}),undefined);
+ }
  // Independent holdout: four SVGs with different literal curved geometry,
  // repeated swatch, and no inferred intermediate color.
  const a='<circle cx="48" cy="80" r="36" fill="#3276a1"/>',

@@ -57,6 +57,30 @@ test('mixed authored colors survive original-glyph and SVG replay; actual worker
  }
  assert.deepEqual(fs.readFileSync(path.join(s.dir,vector.file!)),before);
 });
+test('mixed group local SVG references preserve exact native and actual composed proof and price',async t=>{
+ if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
+ const s=setup(t),literal=s.normal(),cloned=s.svg('<defs><rect id="a" x="10" y="12" width="145" height="130"/><rect id="b" x="162" y="12" width="145" height="130"/></defs><use href="#a" fill="'+colors[0]+'"/><use href="#b" fill="'+colors[2]+'"/>'),label=s.text(colors[1]);
+ const before=fs.readFileSync(path.join(s.dir,cloned.file!));
+ const worker=new Worker(new URL('../lib/screenWorker.ts',import.meta.url),{execArgv:['--import','tsx'],resourceLimits:{maxOldGenerationSizeMb:180,stackSizeMb:4}});t.after(()=>worker.terminate());
+ const run=async(j:ScreenJob)=>{
+  const a=await new Promise<ScreenJobResult>((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('worker exceeded test budget')),12000);const error=(e:Error)=>{clearTimeout(timeout);reject(e);};worker.once('message',r=>{clearTimeout(timeout);worker.off('error',error);r?resolve(r):reject(Error('empty worker result'));});worker.once('error',error);worker.postMessage(j);});
+  const settings=defaultScreenSettings();settings.enabled=true;settings.book=s.book;settings.maxForms=j.options.maxForms;
+  const planning=planScreenGroups(s.product,j.project,settings);assert.equal(planning.groups.length,1);const g=planning.groups[0];g.analysis=a.analysis;g.hasVisibleArtwork=a.visible;g.designKey=a.designKey;
+  return {analysis:a.analysis,quote:calcScreenOrder([{id:j.project.id,product:s.product,project:j.project,planning}],DEFAULT_PRICING,settings).get(j.project.id)!};
+ };
+ for(const [fabric,cap] of [['#191919',6],['#ffffff',6],['#191919',3]] as const){
+  const l=s.job([literal,label],fabric,cap),u=s.job([cloned,label],fabric,cap);
+  assert.equal(await s.inspect(u),undefined);const e=await s.inspect(u,{localLeafUse:true});assert.ok(e);assert.deepEqual(e.paints.map(x=>x.sourceHex).sort(),colors.slice(0,3).sort());
+  for(const size of [512,1024])assert.deepEqual(await renderScreenProxy(s.product,u.project,u.plan,s.dir,undefined,size),await renderScreenProxy(s.product,l.project,l.plan,s.dir,undefined,size));
+  const a=await run(l),b=await run(u);assert.deepEqual(b.analysis,a.analysis);assert.equal(b.quote.price?.total,a.quote.price?.total);assert.deepEqual(b.quote.screenGroups?.[0].formLimit,a.quote.screenGroups?.[0].formLimit);
+ }
+ assert.deepEqual(fs.readFileSync(path.join(s.dir,cloned.file!)),before);
+ assert.equal(await s.inspect(s.job([cloned,label]),{localLeafUse:true,maxRenderPixels:1000}),undefined);
+ assert.equal(await s.inspect(s.job([cloned,{...label,cx:15}]),{localLeafUse:true}),undefined);
+ const hidden=s.svg('<defs><rect id="a" width="320" height="160"/></defs><use href="#a" fill="#7f4617"/><use href="#a" fill="#235578"/>');
+ const ext=s.svg('<use href="https://example.invalid/a.svg#a" fill="#235578"/>');
+ for(const vector of [hidden,ext])assert.equal(await s.inspect(s.job([vector,label]),{localLeafUse:true}),undefined);
+});
 test('mixed literal proof respects both source-over orders and repeated colors, with actual font gamma',async t=>{
  const s=setup(t),vector=s.normal(),a=s.text(colors[1],'a',{cx:85,cy:118,typography:{...DEFAULT_TYPOGRAPHY,font:'serif',weight:'bold',italic:true}}),
   b=s.text(colors[3],'b',{cx:80,cy:48,rotation:13}),c=s.text(colors[0],'c',{cx:90,cy:145});
