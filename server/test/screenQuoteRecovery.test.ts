@@ -12,7 +12,7 @@ import {ScreenQuoteEngine,type ScreenJob,type ScreenJobResult} from '../lib/scre
 import {defaultScreenSettings,SCREEN_NAME} from '../../shared/screenSettings';
 import {DTF_NAME} from '../../shared/dtf';
 import {FIXED_SIZE} from '../../shared/productMode';
-import type {PriceResponse,Product,Project,Layer} from '../../shared/types';
+import type {MultiOrderDraftResponse,PriceResponse,Product,Project,Layer} from '../../shared/types';
 
 // Deterministically simulate just the queue/worker's existing null result.
 // The successful retry uses the unchanged real worker, source upload,
@@ -32,7 +32,7 @@ test('transient worker failure followed by exact selected singleton retry update
  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
  async function send<T>(target:string,body:unknown,method='POST',admin=false):Promise<T>{
   const r=await fetch(base+target,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':adminToken}:{})},body:JSON.stringify(body)});
-  const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;
+  const d=await r.json();assert.equal(r.status,method==='POST'&&(target==='/api/projects'||target==='/api/order-drafts')?201:200,JSON.stringify(d));return d;
  }
  const settings=defaultScreenSettings();settings.enabled=true;settings.book=['#ff0000','#00ff00','#0000ff'].map((hex,i)=>({name:'Test '+i,hex}));
  async function cap(n:number){await send('/api/admin/screen-printing',{settings:{...settings,maxForms:n}},'PUT',true);}
@@ -63,8 +63,36 @@ test('transient worker failure followed by exact selected singleton retry update
  await cap(6);const left=await layer(['#ff0000'],120),right=await layer(['#00ff00'],150);seen=[];inject=true;
  const overlap=await quote([left,right]);assert.equal(overlap.price,null,JSON.stringify(overlap));assert.equal(overlap.screenGroups?.length,1);assert.equal(overlap.screenGroups?.[0].layerIds.length,2);
  assert.equal(overlap.screenGroups?.[0].hasVisibleArtwork,undefined);assert.equal(overlap.screenGroups?.[0].analysis?.status,'manual');
+ assert.equal(overlap.screenGroups?.[0].analysis?.workerUnavailable,true);assert.match(overlap.screenGroups![0].analysis!.reason!,/Повторите анализ/);
+ assert.equal(overlap.screenGroups?.[0].formLimit,undefined);assert.equal(overlap.screenGroups?.[0].forms,undefined);
  assert.equal(overlap.screenPalettes?.length,2);assert.ok(overlap.screenPalettes?.every(x=>x.analysis.status==='ok'));
  assert.equal(seen.length,3,'overlapping physical group must not be rescued by two single-layer previews');
+ // Explicit retry runs the actual missing composition again, not a guessed
+ // union of the two preview palettes. Server save/retry path keeps original
+ // image references, physical geometry, application, and saved capability.
+ const input={productId:p.id,productVersion:published.version,size:FIXED_SIZE,quantity:55,color:'#191919',technique:SCREEN_NAME,layers:[left,right]};
+ const uploadsBefore=fs.readdirSync(app.db.uploadsDir).sort();
+ inject=true;
+ const saved=await send<{project:Project}&PriceResponse>('/api/projects',input);
+ assert.equal(saved.price,null);assert.equal(saved.screenGroups?.[0].analysis?.workerUnavailable,true);
+ assert.equal(saved.screenGroups?.[0].hasVisibleArtwork,undefined);
+ const retry=await send<{project:Project}&PriceResponse>('/api/projects/'+saved.project.id,input,'PUT');
+ assert.ok(retry.price,JSON.stringify(retry));assert.equal(retry.screenGroups?.[0].analysis?.workerUnavailable,undefined);
+ assert.equal(retry.screenGroups?.[0].forms,3);assert.equal(retry.screenGroups?.[0].hasVisibleArtwork,true);
+ assert.equal(retry.project.id,saved.project.id);assert.deepEqual(retry.project.layers,saved.project.layers);
+ assert.deepEqual(fs.readdirSync(app.db.uploadsDir).sort(),uploadsBefore);
+ // The ordinary revision-aware retry path for a multi-order draft also
+ // recalculates the entire saved group without creating a new draft.
+ const lineId=randomUUID();inject=true;
+ const draft=await send<MultiOrderDraftResponse>('/api/order-drafts',{items:[{id:lineId,project:input}]});
+ assert.equal(draft.items[0].price.price,null);assert.equal(draft.items[0].price.screenGroups?.[0].analysis?.workerUnavailable,true);
+ const recoveredDraft=await send<MultiOrderDraftResponse>('/api/order-drafts/'+draft.id,{revision:draft.revision,items:[{id:lineId,project:input}]},'PUT');
+ assert.equal(recoveredDraft.id,draft.id);assert.equal(recoveredDraft.revision,draft.revision);
+ assert.equal(recoveredDraft.items[0].id,lineId);assert.deepEqual(recoveredDraft.items[0].project.layers,draft.items[0].project.layers);
+ assert.ok(recoveredDraft.items[0].price.price);assert.equal(recoveredDraft.items[0].price.screenGroups?.[0].analysis?.workerUnavailable,undefined);
+ assert.equal(recoveredDraft.items[0].price.screenGroups?.[0].forms,3);
+ assert.deepEqual(fs.readdirSync(app.db.uploadsDir).sort(),uploadsBefore);
+
  // Shared-run recalculation must include the recovered item exactly once
  // and reallocate preparation/quantity from the ordinary order calculator.
  const engine=new ScreenQuoteEngine(app.db);t.after(()=>engine.close());

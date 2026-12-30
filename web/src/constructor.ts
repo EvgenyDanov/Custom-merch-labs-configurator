@@ -28,7 +28,7 @@ import { DEFAULT_LIGHTING_3D, normalizeLighting3D } from '../../shared/lighting3
 import { isApparel, productMode, sizeMode, printPricingMode, printTechniqueName, effectiveSafeMargin, supportsScreenPrinting, quotePriceIncludesPrint } from '../../shared/productMode';
 import { DTF_NAME } from '../../shared/dtf';
 import { MIXED_APPLICATION_OVERLAP, layerApplication, isScreenLayer, hasScreenLayers, printApplicationConflict, screenTechnologyAllowed, screenFabricTone, type ResolvedPrintApplication } from '../../shared/printApplications';
-import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenDtfReviewGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
+import { SCREEN_TECHNIQUE, SCREEN_TECHNOLOGY_LABELS, DEFAULT_SCREEN_EQUIPMENT, screenFits, screenGroupsReady, screenResizeAllowed, screenLimitText, screenInkDetails, screenGroupHighlightTargets, screenEffectProblem, screenSmallRunWarning, screenDtfReviewGroup, screenAnalysisRetryGroup, materializePrintApplications, updatePrintApplicationMarker, assignPrintApplications, screenEffectDisplayGroups, screenScopedEffectProblem, appendScopedEffect, scopedAssignmentKey, scopedEffectSelection, toggleScopedEffect, changeScopedEffectMode, retainScopedClearMarkers, type ScreenHighlightTarget, type ScreenPublicEffect, type ScreenEquipment, type ScreenPublicSettings, type ScreenRecommendation, type ScreenTechnologyId } from './screenPrintingClient';
 import type { ScreenGroupPlan } from '../../shared/screenPricing';
 import { SCREEN_EFFECT_MODE_LABELS, screenEffectModes, isFoilEffect, FOIL_COLOR_CONFLICT, foilColorConflict } from '../../shared/screenSettings';
 import { screenInkColors, resolveScreenColorTargets, type ScreenColorEffect, type ScreenEffectMode, type ScreenLayerPalette } from '../../shared/screenColorEffects';
@@ -2192,6 +2192,8 @@ function renderPrice() {
   if (!box) return;
   box.replaceChildren();
   const r = priceResp;
+  const canRetryAnalysis=()=>!!r&&r===priceResp&&highlightQuote===r&&highlightQuoteKey===quoteHighlightKey()&&
+    !busy&&!interacting&&!(multi&&(multi.dirty||multi.saving))&&!!screenAnalysisRetryGroup(r.screenGroups,state);
   const card = h('div', { class: 'price', 'aria-live': 'polite' });
   const applicationProblem=activeApplicationProblem();
   if(applicationProblem)card.append(h('div',{class:'application-warning',role:'status'},h('strong',{},foilRuleProblem(applicationProblem)?'Проверьте нанесение фольги':'Выберите совместимую краску'),applicationProblem));
@@ -2249,8 +2251,17 @@ function renderPrice() {
       h('div', { class: 'muted small-t' }, printOnly ? 'Стоимость изделий не включена. Её уточнит менеджер.' : 'Итоговую стоимость подтвердит менеджер.'));
   } else {
     if(visibleScreen()){
-      card.append(h('strong',{},r.dtfGroups?.length?'Стоимость нанесений по запросу':'Стоимость шелкографии по запросу'),h('div',{class:'muted small-t'},currentScreenReady()?
+      const retry=canRetryAnalysis();
+      card.append(h('strong',{},retry?'Автоматический анализ не завершён':r.dtfGroups?.length?'Стоимость нанесений по запросу':'Стоимость шелкографии по запросу'),h('div',{class:'muted small-t'},retry?
+        'Пока не подтверждены видимость принта и число форм. Повторите анализ, не изменяя макет.':currentScreenReady()?
         'Отправьте макет для проверки технологом.':'Проверьте габариты и положение принтов. Если расчёт недоступен, сохраните ссылку на макет и обратитесь к менеджеру.'));
+      if(retry)card.append(h('button',{type:'button','data-screen-analysis-retry':'true',onclick:(event:Event)=>{
+        if(!canRetryAnalysis())return;
+        (event.currentTarget as HTMLButtonElement).disabled=true;
+        // Same saved design/line and same revision-aware quote path as an edit.
+        // No re-upload, new project, or automatic technology switch.
+        schedulePrice();
+      }},'Повторить анализ'));
       const unit=product&&garmentPrice(product,state,state.quantity);
       if(unit!=null)card.append(h('div',{class:'muted small-t'},'Изделия без печати: '+rub(unit*state.quantity)));
       if(r.dtfGroups?.length)card.append(h('div',{class:'muted small-t'},'ДТФ · '+r.dtfGroups.length+' '+noun(r.dtfGroups.length,['группа нанесений','группы нанесений','групп нанесений'])));

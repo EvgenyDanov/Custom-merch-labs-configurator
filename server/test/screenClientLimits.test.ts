@@ -283,3 +283,31 @@ test('ДТФ: сложное цветоделение с числом ориен
   assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6,'photo'),{group:photo,reason:'photo'});
   assert.deepEqual(screenDtfReviewGroup([high,photo,over],state,6,'over'),{group:over,reason:'form-limit'});
 });
+
+test('Временный сбой анализа допускает повтор актуальной цены, но не заявляет формы и не разрешает оформить неподтверждённое нанесение',async()=>{
+  const {screenAnalysisRetryGroup,screenGroupsReady,screenDtfReviewGroup}=await import('../../web/src/screenPrintingClient');
+  type Layer=import('../../shared/types').Layer;
+  type Group=import('../../shared/screenPricing').ScreenGroupPlan;
+  const layer:Layer={id:'retry',pieceId:'front',type:'text',text:'Retry',cx:110,cy:90,width:40,height:30,rotation:0,visible:true,application:{technique:'screen',technology:'plastisol'}};
+  const state={technique:'Шелкография',layers:[layer]};
+  const group:Group={size:'M',pieceId:'front',label:'Перед',layerIds:['retry'],layerIndices:[0],quantity:100,x0:10,y0:10,x1:30,y1:40,members:[],widthMm:20,heightMm:30,technology:'plastisol',effects:[],formatId:'a4',
+    analysis:{status:'manual',inks:[],workerUnavailable:true,reason:'Сбой анализа'}};
+  assert.equal(screenAnalysisRetryGroup([group],state),group);
+  assert.equal(screenGroupsReady([group],['M'],true),false);
+  assert.equal(screenDtfReviewGroup([group],state,6),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,hasVisibleArtwork:true}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,hasVisibleArtwork:false}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,quantity:0}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,pieceId:'other'}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,layerIds:['stale']}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,technology:'water'}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,analysis:{status:'manual',inks:[],reviewCodes:['complex'],formCountsUnconfirmed:true}}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,analysis:{status:'manual',inks:[],reviewCodes:['book']}}],state),undefined);
+  assert.equal(screenAnalysisRetryGroup([{...group,analysis:{status:'manual',inks:[],reason:'Превышен допустимый размер'}}],state),undefined);
+  const review={...group,hasVisibleArtwork:true,analysis:{status:'manual' as const,inks:[],reviewCodes:['photo' as const],formCountsUnconfirmed:true as const}};
+  assert.equal(screenAnalysisRetryGroup([review],state),undefined);
+  assert.equal(screenGroupsReady([review],['M'],true),true);
+  assert.deepEqual(screenDtfReviewGroup([review],state,6),{group:review,reason:'photo'});
+  layer.visible=false;assert.equal(screenAnalysisRetryGroup([group],state),undefined);
+  layer.visible=true;layer.application={technique:'dtf'};assert.equal(screenAnalysisRetryGroup([group],state),undefined);
+});

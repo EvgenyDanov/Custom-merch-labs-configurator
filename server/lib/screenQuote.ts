@@ -166,7 +166,8 @@ export interface ScreenJobResult {analysis:ScreenAnalysis;designKey:string;visib
 interface Queued {key:string;input:ScreenJob;cache:boolean;expiresAt:number;resolve:(result:ScreenJobResult|null)=>void}
 const maxCache=256,maxPending=8,maxGroups=32,maxWork=400,maxSourcePixels=80_000_000;
 const manual=(reason:string):ScreenAnalysis=>({status:'manual',inks:[],reason});
-const WORKER_UNAVAILABLE='Не удалось автоматически проанализировать макет. Проверит технолог.';
+const WORKER_UNAVAILABLE='Автоматический анализ не завершён. Повторите анализ; если ошибка повторится, сохраните ссылку для менеджера.';
+const workerUnavailable=():ScreenAnalysis=>({...manual(WORKER_UNAVAILABLE),workerUnavailable:true});
 const checksum=(raw:string)=>crypto.createHash('sha256').update(raw).digest('hex');
 // Та же геометрическая точность, что у лекал и Clipper (1 мкм).
 const mm=(v:number)=>Math.round(v*1e3)/1e3;
@@ -307,7 +308,7 @@ export class ScreenQuoteEngine {
         }
       }catch{return manual('Исходное изображение не найдено.');}
     }
-    if(totalPx>maxSourcePixels)return manual('Большой макет требует проверки технологом.');
+    if(totalPx>maxSourcePixels)return manual('Слишком большой объём исходных изображений для автоматического анализа. Уменьшите суммарный размер макета или сохраните ссылку для менеджера.');
     let geometryKey:string;
     try{geometryKey=groupGeometry(row.product,row.project,{...group,colorEffects:undefined},layers);}
     catch{return manual('Не удалось проверить точную обрезку макета.');}
@@ -323,7 +324,7 @@ export class ScreenQuoteEngine {
       ...(opaqueUploadProof?{opaqueUploadProof}:{}),
       options:{fabricHex:item.project.color,maxForms:settings.maxForms,book:settings.book,technology:group.technology}};
     const result=await this.enqueue(key,input,!customFonts);
-    if(!result)return manual(WORKER_UNAVAILABLE);
+    if(!result)return workerUnavailable();
     // The source raster does not depend on scoped treatment. Reuse its bounded
     // analysis cache, but derive an independent production identity including
     // the exact selected effect modes and regions.
@@ -372,7 +373,9 @@ export class ScreenQuoteEngine {
     const analyse=async(item:typeof prepared[number],group:ScreenGroupPlan)=>{
       const row=item.rows.find(r=>r.project.size===group.size);
       if(!screenEnabledFor(item.product,settings!))group.analysis=manual('Шелкография для этого изделия пока недоступна.');
-      else if(!row||groupCount>maxGroups||Date.now()>deadline)group.analysis=manual('Сложный заказ требует проверки технологом.');
+      else if(!row)group.analysis=manual('Не удалось проверить размер изделия.');
+      else if(groupCount>maxGroups)group.analysis=manual('Слишком много групп нанесения для автоматического анализа. Разделите заказ или сохраните ссылку для менеджера.');
+      else if(Date.now()>deadline)group.analysis=workerUnavailable();
       else group.analysis=await this.group(item,group,row,settings!,bookKey);
     };
     for(const item of prepared)for(const group of item.planning.groups)await analyse(item,group);
@@ -423,7 +426,7 @@ export class ScreenQuoteEngine {
         // overlapping group or content/ink/effect scheme. No extra job: use
         // the existing optional palette budget and the normal source checks.
         const failed=item.planning.groups.find(g=>g.size===item.project.size&&g.layerIndices.length===1&&g.layerIndices[0]===index&&
-          g.hasVisibleArtwork===undefined&&g.analysis?.status==='manual'&&!g.analysis.inks.length&&g.analysis.reason===WORKER_UNAVAILABLE);
+          g.hasVisibleArtwork===undefined&&g.analysis?.status==='manual'&&!g.analysis.inks.length&&g.analysis.workerUnavailable===true);
         const exactRow=failed?item.rows.find(r=>r.project.size===failed.size):undefined;
         if(failed&&exactRow){
           paletteBudget--;

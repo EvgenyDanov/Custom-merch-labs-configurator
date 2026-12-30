@@ -84,14 +84,23 @@ export function screenSmallRunWarning(quantity:number, minimum:number, groups:re
 /** Recommendations must point to the exact visible screen composition of the
  * accepted server quote. IDs alone are not sufficient for older layouts with
  * duplicate IDs; the original layer indices, piece and current ink must agree. */
-function currentWarningGroup(g:ScreenGroupPlan,state:ApplicationState):boolean {
-  return g.hasVisibleArtwork===true&&g.quantity>0&&g.layerIndices.length>0&&
+function currentScreenGroup(g:ScreenGroupPlan,state:ApplicationState):boolean {
+  return g.quantity>0&&g.layerIndices.length>0&&
     g.layerIndices.length===g.layerIds.length&&new Set(g.layerIndices).size===g.layerIndices.length&&g.layerIndices.every((i,k)=>{
       const l=state.layers[i];
       if(!l?.visible||l.id!==g.layerIds[k]||l.pieceId!==g.pieceId)return false;
       const app=layerApplication(state,l);
       return app.technique==='screen'&&app.technology===g.technology;
     });
+}
+function currentWarningGroup(g:ScreenGroupPlan,state:ApplicationState):boolean {
+  return g.hasVisibleArtwork===true&&currentScreenGroup(g,state);
+}
+/** The server did not complete analysis: a retry does not imply a form count,
+ * confirmed visible artwork, or eligibility to submit a screen order. */
+export function screenAnalysisRetryGroup(groups:readonly ScreenGroupPlan[]|undefined,state:ApplicationState):ScreenGroupPlan|undefined {
+  return groups?.find(g=>g.hasVisibleArtwork===undefined&&g.analysis?.status==='manual'&&g.analysis.workerUnavailable===true&&
+    !g.analysis.inks.length&&currentScreenGroup(g,state));
 }
 /** A failed photographic-model suitability check is not a press-limit estimate.
  * Prefer an affected selected layer; never fabricate the number of forms. */
@@ -359,7 +368,7 @@ export function screenInkDetails(group:ScreenGroupPlan,highlight?:(ink:ScreenInk
   if(!a){node.append(h('div',{class:'muted small-t'},'Анализ красок пока недоступен.'));return node;}
   const photo=!!a.reviewCodes?.includes('photo');
   const unconfirmed=photo||a.formCountsUnconfirmed===true;
-  node.append(h('div',{class:'screen-ink-heading'},h('b',{},unconfirmed?'Требуется цветоделение':group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
+  node.append(h('div',{class:'screen-ink-heading'},h('b',{},a.workerUnavailable?'Анализ не завершён':unconfirmed?'Требуется цветоделение':group.formBreakdown?`${group.forms===undefined?'Оценка: ':''}${group.formBreakdown.total} печатных форм`:a.status==='ok'?`${group.forms??a.inks.length} печатных форм`:'Предварительный подбор'),
     h('span',{class:'muted'},group.technologyName??SCREEN_TECHNOLOGY_LABELS[group.technology]??group.technology)));
   if(photo)node.append(h('div',{class:'warn small-t'},'Найденные оттенки — только цветовые ориентиры, не подтверждённый список печатных форм. Для сохранения полутонов рекомендуем ДТФ.'));
   else if(unconfirmed)node.append(h('div',{class:'warn small-t'},'Найденные оттенки — цветовые ориентиры. Число печатных форм не подтверждено и требует проверки технологом.'));
