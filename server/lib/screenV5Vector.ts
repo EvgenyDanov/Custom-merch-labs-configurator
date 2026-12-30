@@ -86,7 +86,10 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    if(source.bytes.length>32768||!Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx)throw e;
    env=normalizedScreenStaticVectorCropEnvelope(source.bytes);
    if(env&&(!/^<svg[ \t\r\n>]/.test(env.inner.subarray(0,6).toString('latin1'))||env.inner.includes(Buffer.from('<!--'))))throw e;
-   doc=inspectV5VectorDocument(env?.inner??source.bytes,{staticSourceViewport:env?{width:env.sourceWidth,height:env.sourceHeight}:{width:l.srcWidthPx,height:l.srcHeightPx}});
+   // Carry only the already supported leaf-alpha option through the exact
+   // static crop/viewport gate; full native and composed replay still apply.
+   // Gradient servers remain excluded from this route.
+   doc=inspectV5VectorDocument(env?.inner??source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,staticSourceViewport:env?{width:env.sourceWidth,height:env.sourceHeight}:{width:l.srcWidthPx,height:l.srcHeightPx}});
    newStatic=true;
   }catch(f){out.reason='unsupported-vector';out.detail=f instanceof Error?f.message:'parse-failed';return out;}
  }
