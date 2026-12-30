@@ -1,5 +1,5 @@
 /** Preserve exact visible straight samples during a
- * small exact-profile RGBA crop only when the existing renderer's decoded
+ * small exact-profile straight RGBA/indexed crop only when the existing renderer's decoded
  * premultiplied representation matches the legacy PNG exactly. */
 import {createCanvas,loadImage,type Canvas} from '@napi-rs/canvas';
 import {deflateSync} from 'node:zlib';
@@ -9,18 +9,24 @@ const MAX_BYTES=2*1024*1024,MAX_SIDE=1024,MAX_PIXELS=262144;
 const CRC=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
 function chunk(type:string,data:Uint8Array){const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length);b.write(type,4,4,'ascii');b.set(data,8);let crc=0xffffffff;for(let i=4;i<8+data.length;i++)crc=CRC[(crc^b[i])&255]^(crc>>>8);b.writeUInt32BE((crc^0xffffffff)>>>0,b.length-4);return b;}
 function encode(w:number,h:number,data:Uint8Array){const scan=Buffer.alloc(h*(1+w*4)),head=Buffer.alloc(13);head.writeUInt32BE(w);head.writeUInt32BE(h,4);head[8]=8;head[9]=6;for(let y=0;y<h;y++)scan.set(data.subarray(y*w*4,(y+1)*w*4),y*(1+w*4)+1);return Buffer.concat([Buffer.of(137,80,78,71,13,10,26,10),chunk('IHDR',head),chunk('sBIT',Uint8Array.of(8,8,8,8)),chunk('sRGB',Uint8Array.of(0)),chunk('IDAT',deflateSync(scan)),chunk('IEND',new Uint8Array())]);}
-function exactProfileRgba8Png(b:Buffer){
- if(b.length<33||!b.subarray(0,8).equals(Buffer.of(137,80,78,71,13,10,26,10))||b[24]!==8||b[25]!==6||b[28]!==0)return false;
+function exactProfileStraightPng(b:Buffer){
+ if(b.length<33||!b.subarray(0,8).equals(Buffer.of(137,80,78,71,13,10,26,10))||b[28]!==0)return false;
+ // PNG PLTE entries are always RGB8; tRNS supplies an alpha byte per
+ // index. Admit only the explicitly tested noninterlaced depths. The
+ // native decoder validates order, CRC, bounds and palette indices.
+ const indexed=b[25]===3&&(b[24]===4||b[24]===8),rgba=b[25]===6&&b[24]===8;
+ if(!indexed&&!rgba)return false;
+ const significant=indexed?Buffer.of(8,8,8):Buffer.of(8,8,8,8);
  // Only admit metadata-free PNG or these exact legacy-equivalent tags.
  // Native decode below independently checks complete datastream, CRCs,
  // uniqueness, and PNG ordering.
  let sbit=false,srgb=false,data=false;
  for(let p=8;p<b.length;){if(b.length-p<12)return false;const n=b.readUInt32BE(p),t=b.toString('latin1',p+4,p+8);
   if(n>b.length-p-12)return false;
-  if(t==='sBIT'){if(data||sbit||n!==4||!b.subarray(p+8,p+12).equals(Buffer.of(8,8,8,8)))return false;sbit=true;}
+  if(t==='sBIT'){if(data||sbit||n!==significant.length||!b.subarray(p+8,p+8+n).equals(significant))return false;sbit=true;}
   else if(t==='sRGB'){if(data||srgb||n!==1||b[p+8]!==0)return false;srgb=true;}
   else if(t==='IDAT')data=true;
-  else if(!['IHDR','IEND'].includes(t))return false;
+  else if(!(indexed&&['PLTE','tRNS'].includes(t))&&!['IHDR','IEND'].includes(t))return false;
   p+=12+n;}
  return true;
 }
@@ -31,9 +37,9 @@ export async function tryExactStraightCrop(source:Buffer,kind:PrintUploadKind,cr
     ![crop.left,crop.top,crop.width,crop.height,crop.sourceWidth,crop.sourceHeight].every(Number.isSafeInteger)||
     crop.width<1||crop.height<1||crop.left<0||crop.top<0||crop.left+crop.width>crop.sourceWidth||crop.top+crop.height>crop.sourceHeight||
     crop.sourceWidth>MAX_SIDE||crop.sourceHeight>MAX_SIDE||crop.sourceWidth*crop.sourceHeight>MAX_PIXELS)return;
-  if(!exactProfileRgba8Png(source))return;
+  if(!exactProfileStraightPng(source))return;
   const raster=decodeScreenV4NativePng(source,{maxPixels:MAX_PIXELS,maxSide:MAX_SIDE,maxInputBytes:MAX_BYTES});
-  if(!raster.ok||raster.profileUncalibrated||raster.format!=='rgba8'||raster.emptyVisible)return;
+  if(!raster.ok||raster.profileUncalibrated||!(raster.format==='rgba8'||raster.format==='indexed')||raster.emptyVisible)return;
   // Match the exact current legacy encoder's metadata semantics; never
   // normalize a new/changed encoder profile silently.
   let sbit=0,srgb=0;

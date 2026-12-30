@@ -103,3 +103,56 @@ test('actual upload and price preserve two-pigment density quotes after trimming
   for(const color of ['#191919','#ffffff']){const r=await quote(u,color),g=r.screenGroups?.[0];assert.ok(r.price?.printTotal,JSON.stringify(r));assert.equal(g?.forms,color==='#191919'?3:2);assert.ok(g?.analysis);assert.deepEqual(screenSourceInks(g.analysis.inks).map(x=>x.sourceHex).sort(),[...colors].sort());assert.equal(g.analysis.formCountsUnconfirmed,undefined);if(!prices.has(color))prices.set(color,r.price.printTotal);else assert.equal(r.price.printTotal,prices.get(color));}
  }
 });
+
+// Indexed PNG stores exact RGB8 palette entries and an alpha8 per entry,
+// including equal RGB values at distinct authored opacity levels.
+function encodeIndexed(data:Buffer,width:number,height:number,depth:4|8,tags:Buffer[]=[]){
+ const header=Buffer.alloc(13);header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=depth;header[9]=3;
+ const palette:number[][]=[],map=new Map<number,number>(),row=Math.ceil(width*depth/8),scan=Buffer.alloc(height*(row+1));
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const p=(y*width+x)*4,k=data.readUInt32BE(p);let i=map.get(k);if(i===undefined){i=palette.length;map.set(k,i);palette.push([...data.subarray(p,p+4)]);}
+  assert.ok(i<2**depth);const o=x*depth;scan[y*(row+1)+1+Math.floor(o/8)]|=i<<(8-depth-(o%8));
+ }
+ return Buffer.concat([Buffer.of(137,80,78,71,13,10,26,10),chunk('IHDR',header),...tags,chunk('PLTE',Buffer.from(palette.flatMap(p=>p.slice(0,3)))),chunk('tRNS',Buffer.from(palette.map(p=>p[3]))),chunk('IDAT',deflateSync(scan)),chunk('IEND')]);
+}
+function grayRibbons(){
+ const W=466,H=376,d=Buffer.alloc(W*H*4),alpha=[19,47,83,119,155,191,227,255];
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const u=(x-233)/233,v=(y-188)/188,r0=((u+.24)/.71)**2+(v/.88)**2,r1=((u-.24)/.71)**2+(v/.88)**2,k=r1<1&&r0>.35?177:49,a=(r0<1&&r0>.14)||(r1<1&&r1>.14)?alpha[(Math.floor(y/32)+Math.floor(x/37))%8]:0;d.set([k,k,k,a],(y*W+x)*4);}
+ for(const [x,y,k] of [[W/2,0,49],[W/2,H-1,177],[0,H/2,49],[W-1,H/2,177]])d.set([k,k,k,255],(y*W+x)*4);
+ return {W,H,d};
+}
+function wovenCells(){
+ const W=387,H=425,d=Buffer.alloc(W*H*4),inks=[[39,146,83],[193,139,62]],alpha=[25,76,127,178,229,255];
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const k=(Math.floor(x/83)+Math.floor(y/71))%2,a=x%37<27&&y%43<34?alpha[(Math.floor(x/37)+2*Math.floor(y/43))%6]:0;d.set([...inks[k],a],(y*W+x)*4);}
+ for(const [x,y,k] of [[Math.floor(W/2),0,0],[Math.floor(W/2),H-1,1],[0,Math.floor(H/2),0],[W-1,Math.floor(H/2),1]])d.set([...inks[k],255],(y*W+x)*4);
+ return {W,H,d};
+}
+
+test('exact indexed PNG crop preserves source palette/alpha samples for both 4- and 8-bit indices with strict metadata and legacy canvas identity',async()=>{
+ const sbit=chunk('sBIT',Buffer.of(8,8,8)),srgb=chunk('sRGB',Buffer.of(0));
+ for(const [a,depth] of [[grayRibbons(),8],[wovenCells(),4],[wovenCells(),8]] as const){
+  const p=padded(a.d,a.W,a.H,11,9,21,13);
+  for(const meta of [[],[sbit,srgb],[srgb,sbit]]){const source=encodeIndexed(p.d,p.W,p.H,depth,meta),prior=await legacy(source,p.crop),out=await trimPrint(await loadImage(source),source,'png');assert.ok(out.bytes);assert.notDeepEqual(visible(native(prior).data),visible(a.d));assert.deepEqual(visible(native(out.bytes).data),visible(a.d));assert.deepEqual([out.image.width,out.image.height],[a.W,a.H]);
+   for(const bg of [null,'#000000','#ffffff']){const c=createCanvas(a.W,a.H),ctx=c.getContext('2d');const read=async(b:Buffer)=>{ctx.clearRect(0,0,a.W,a.H);if(bg){ctx.fillStyle=bg;ctx.fillRect(0,0,a.W,a.H);}ctx.drawImage(await loadImage(b),0,0);return Buffer.from(ctx.getImageData(0,0,a.W,a.H).data);};assert.deepEqual(await read(out.bytes),await read(prior));}
+  }
+  for(const meta of [[chunk('sBIT',Buffer.of(7,8,8))],[chunk('sRGB',Buffer.of(1))],[sbit,srgb,chunk('gAMA',Buffer.of(0,0,177,143))],[srgb,chunk('tEXt',Buffer.from('Comment\0synthetic'))]]){const bad=encodeIndexed(p.d,p.W,p.H,depth,meta),prior=await legacy(bad,p.crop);assert.equal(await tryExactStraightCrop(bad,'png',p.crop,prior),undefined);}
+  const dup=encodeIndexed(p.d,p.W,p.H,depth,[sbit,srgb,srgb]);assert.equal(await tryExactStraightCrop(dup,'png',p.crop,Buffer.alloc(0)),undefined);
+ }
+});
+
+test('actual upload and price restore discrete gray and color density recipes after exact indexed PNG crop',async t=>{
+ if(process.env.SCREEN_SEPARATION_V2==='0'){t.skip();return;}
+ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'cml-test-indexed-crop-')),token=randomUUID(),ctx=createApp({dataDir,adminToken:token}),server=ctx.app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.close();ctx.close();fs.rmSync(dataDir,{recursive:true,force:true});});const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+ const send=async(url:string,body:unknown,method='POST',admin=false)=>{const r=await fetch(base+url,{method,headers:{'content-type':'application/json',...(admin?{'x-admin-token':token}:{})},body:JSON.stringify(body)});const d=await r.json();assert.ok(r.ok,JSON.stringify(d));return d;};
+ const settings=defaultScreenSettings();settings.enabled=true;settings.maxForms=6;settings.book=['#313131','#b1b1b1','#279253','#c18b3e','#ffffff','#000000'].map((hex,i)=>({name:'Test '+i,hex}));await send('/api/admin/screen-printing',{settings},'PUT',true);
+ const piece='front',now='2026-01-01',p:Product={id:randomUUID(),name:'Тест',status:'draft',version:0,patternId:'',createdAt:now,updatedAt:now,productMode:'apparel',baseSize:'M',sizeMode:'apparel',printPricing:'dtf',screenPrinting:{enabled:true},pieces:[{id:piece,name:'Перед',side:'front',glbKey:'front',width:400,height:400,contour:[[0,0],[400,0],[400,400],[0,400]]}],sizes:[{name:'M',widthCm:40,lengthCm:40,scale:1}],colors:[{name:'Белый',hex:'#ffffff',dark:false},{name:'Тёмный',hex:'#191919',dark:true}],fabric:ctx.db.getPricing().fabrics[0].name,techniques:[DTF_NAME],garmentRates:[100,90,80,70]};ctx.db.insertProduct(p);const product=ctx.db.publishProduct(p,now);
+ const upload=async(bytes:Buffer)=>{const form=new FormData();form.set('file',new Blob([new Uint8Array(bytes)],{type:'image/png'}),'density.png');const r=await fetch(base+'/api/uploads',{method:'POST',body:form});assert.ok(r.ok,await r.clone().text());return await r.json();};
+ for(const [a,depth,keys] of [[grayRibbons(),8,['#313131','#b1b1b1']],[wovenCells(),4,['#279253','#c18b3e']]] as const){
+  const pad=padded(a.d,a.W,a.H,11,9,21,13),raw=await upload(encode(a.d,a.W,a.H)),indexed=await upload(encodeIndexed(pad.d,pad.W,pad.H,depth,[chunk('sBIT',Buffer.of(8,8,8)),chunk('sRGB',Buffer.of(0))]));
+  assert.equal(raw.trimmed,false);assert.equal(indexed.trimmed,true);assert.deepEqual([indexed.widthPx,indexed.heightPx],[a.W,a.H]);assert.deepEqual(raw.palette,indexed.palette);assert.deepEqual(visible(native(fs.readFileSync(path.join(ctx.db.uploadsDir,indexed.file))).data),visible(a.d));
+  for(const [color,rotation] of [['#191919',0],['#ffffff',0],['#191919',19]] as const){const prices=[];
+   for(const u of [raw,indexed]){const l:Layer={id:'fixed-layer',type:'image',file:u.file,pieceId:piece,cx:200,cy:200,width:180,height:180*a.H/a.W,rotation,visible:true,application:{technique:'screen',technology:'plastisol'}};const q:PriceResponse=await send('/api/price',{productId:p.id,productVersion:product.version,size:'M',quantity:55,color,technique:SCREEN_NAME,layers:[l]}),g=q.screenGroups?.[0];assert.ok(q.price?.printTotal,JSON.stringify(q));assert.equal(g?.forms,color==='#191919'?3:2);assert.ok(g?.analysis);assert.deepEqual(screenSourceInks(g.analysis.inks).map(x=>x.sourceHex).sort(),[...keys].sort());assert.equal(g.analysis.formCountsUnconfirmed,undefined);prices.push({price:q.price,analysis:g.analysis});}
+   assert.deepEqual(prices[0],prices[1]);
+  }
+ }
+});
