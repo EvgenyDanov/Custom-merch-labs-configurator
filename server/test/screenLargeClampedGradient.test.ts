@@ -61,6 +61,13 @@ for(const d of designs)test('large clamped native gradient: '+d.name,()=>{
   assert.equal(Buffer.compare(Buffer.from(rgba.buffer),Buffer.from(fit.replay.buffer)),0,'all native visible bytes must match');
   assert.ok(Math.abs(fit.pigments.reduce((sum,p)=>sum+p.coverage,0)-100)<1e-8);
 });
+test('large clamped native gradient retains a tiny independently supported spot',()=>{
+  const d:Design={...designs[0],name:'tiny-independent',spot:[96,40,130],patch:[500/1193,400/991,512/1193,412/991]};
+  const rgba=render(d),fit=fitRasterGradient(rgba,d.w,d.h);assert.ok(fit);
+  assert.deepEqual(fit.pigments.map(p=>rgbHex(p.rgb)).sort(),keyset(d));
+  const tiny=fit.pigments.find(p=>rgbHex(p.rgb)==='#602882');assert.ok(tiny&&tiny.coverage<.02);
+  assert.equal(Buffer.compare(Buffer.from(rgba.buffer),Buffer.from(fit.replay.buffer)),0);
+});
 test('large clamped alternatives never swallow isolated or narrow roles, alpha, or nonlinear texture',()=>{
   const d=designs[0],exact=render(d);
   const tiny=exact.slice();tiny.set([10,42,19,255],4*(400*d.w+500));
