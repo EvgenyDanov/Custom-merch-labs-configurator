@@ -76,10 +76,27 @@ export function screenPhotographicRisk(
   const nx=Math.ceil(w/TILE)+1,ny=Math.ceil(h/TILE)+1;
   const n=nx*ny,grids=[Array.from({length:n},tile),Array.from({length:n},tile)];
   const row=width*4*stride,pixel=4*stride;
+  // The classification is a pure function of exact RGB and this call's
+  // fixed ink basis. Bounded direct-mapped cache never shares a decision
+  // between distinct colors, and collisions merely recompute the witness.
+  const colorCacheSize=4096,colorKeys=new Int32Array(colorCacheSize).fill(-1),colorStates=new Uint8Array(colorCacheSize);
+  const colorState=(r:number,g:number,b:number)=>{
+    const key=r*65536+g*256+b,slot=(Math.imul(key^(key>>>12),0x9e3779b1)>>>0)&(colorCacheSize-1);
+    if(colorKeys[slot]===key)return colorStates[slot];
+    const cu=(r-g)*INV_SQRT_2,cv=(r+g-2*b)*INV_SQRT_6,mag2=cu*cu+cv*cv;
+    let state=0;
+    if(mag2>=100){
+      state=1;
+      for(const [au,av] of basis)if(cu*au+cv*av>=0&&Math.abs(cu*av-cv*au)<10){state=0;break;}
+    }
+    colorKeys[slot]=key;colorStates[slot]=state;
+    return state;
+  };
   let unsupported=0;
   for(let sy=1;sy<h-1;sy++){
     const y=sy*stride;
     if(y+stride>=height)break;
+    const ta=Math.floor(sy/TILE)*nx,tb=Math.floor((sy+TILE/2)/TILE)*nx;
     for(let sx=1;sx<w-1;sx++){
       const x=sx*stride;
       if(x+stride>=width)break;
@@ -89,8 +106,8 @@ export function screenPhotographicRisk(
       const al=rgba[i+3],ar1=rgba[i-pixel+3],ar2=rgba[i+pixel+3],ar3=rgba[i-row+3],ar4=rgba[i+row+3];
       const alo=Math.min(al,ar1,ar2,ar3,ar4),ahi=Math.max(al,ar1,ar2,ar3,ar4);
       if(alo<96||alo<224&&ahi-alo>12)continue;
-      const a=grids[0][Math.floor(sy/TILE)*nx+Math.floor(sx/TILE)];
-      const b=grids[1][Math.floor((sy+TILE/2)/TILE)*nx+Math.floor((sx+TILE/2)/TILE)];
+      const a=grids[0][ta+Math.floor(sx/TILE)];
+      const b=grids[1][tb+Math.floor((sx+TILE/2)/TILE)];
       a.n++;b.n++;
       const r=rgba[i],g=rgba[i+1],bb=rgba[i+2];
       const delta=(j:number)=>Math.max(Math.abs(r-rgba[j]),Math.abs(g-rgba[j+1]),Math.abs(bb-rgba[j+2]));
@@ -99,16 +116,9 @@ export function screenPhotographicRisk(
       const gradual=maximum<=32&&maximum>=4&&minimum>=1;
       if(maximum<=3){a.flat++;b.flat++;}
       if(maximum>32){a.edge++;b.edge++;}
-      const cu=(r-g)*INV_SQRT_2,cv=(r+g-2*bb)*INV_SQRT_6,mag2=cu*cu+cv*cv;
-      if(mag2<100)continue;
-      // Distance to the nearest positive chromatic ray. Do not mix distinct
-      // inks at arbitrary coverage in every pixel: that would silently turn
-      // ordinary spot raster estimation into unverified process separation.
-      let supported=false;
-      for(const [au,av] of basis){
-        if(cu*au+cv*av>=0&&Math.abs(cu*av-cv*au)<10){supported=true;break;}
-      }
-      if(supported)continue;
+      // Distance to the nearest positive chromatic ray; cache only exact
+      // RGB witness, never change the spatial tile statistics or predicate.
+      if(!colorState(r,g,bb))continue;
       a.off++;b.off++;
       if(!gradual)continue;
       a.softOff++;b.softOff++;unsupported++;
@@ -151,10 +161,13 @@ function independentSurfaceColor(rgba:Uint8Array|Uint8ClampedArray,width:number,
   if(w<8||h<8)return false;
   const count=w*h,valid=new Uint8Array(count),rgb=new Float32Array(count*3);
   let usable=0;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  for(let y=0;y<h;y++)block:for(let x=0;x<w;x++){
     let r=0,g=0,b=0,rlo=255,glo=255,blo=255,rhi=0,ghi=0,bhi=0,alo=255,ahi=0;
     for(let dy=0;dy<B;dy++)for(let dx=0;dx<B;dx++){
       const i=((y*B+dy)*width+x*B+dx)*4;
+      // One sub-threshold alpha makes the entire block invalid, regardless
+      // of every later sample. Skip its unused sums, not any valid block.
+      if(rgba[i+3]<96)continue block;
       alo=Math.min(alo,rgba[i+3]);ahi=Math.max(ahi,rgba[i+3]);
       const rr=rgba[i],gg=rgba[i+1],bb=rgba[i+2];
       r+=rr;g+=gg;b+=bb;
@@ -177,6 +190,16 @@ function independentSurfaceColor(rgba:Uint8Array|Uint8ClampedArray,width:number,
     for(let y0=-offset;y0<h;y0+=size)for(let x0=-offset;x0<w;x0+=size){
       const x1=Math.max(0,x0),x2=Math.min(w,x0+size),y1=Math.max(0,y0),y2=Math.min(h,y0+size);
       if(x2-x1<4||y2-y1<4)continue;
+      // A component's quantized color set is a subset of its entire tile.
+      // When even the complete valid tile cannot reach the existing color
+      // threshold, no traversal or covariance calculation could qualify.
+      const minColors=size===8?12:20,wholeColors=new Set<number>();
+      tileColors:for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++){
+        const i=y*w+x;if(!valid[i])continue;const j=i*3;
+        wholeColors.add((rgb[j]>>2)*4096+(rgb[j+1]>>2)*64+(rgb[j+2]>>2));
+        if(wholeColors.size>=minColors)break tileColors;
+      }
+      if(wholeColors.size<minColors)continue;
       generation++;
       for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++){
         const start=y*w+x;

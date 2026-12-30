@@ -89,3 +89,13 @@ test('photographic suitability: constant semi-opacity is not a loophole, alpha f
   assert.equal(a.status,'manual');
   assert.ok(a.reviewCodes?.includes('photo'),JSON.stringify(a));
 });
+
+test('photographic suitability: exact alpha cutoff retains independent surface evidence at the first valid opacity',()=>{
+  const w=256,h=224,base=130,inks=[{sourceHex:hex(hsv(base,.7,.8))}];
+  for(const alpha of [95,96,97,142]){
+    const d=image(w,h,(x,y)=>[...surface(x,y,w,h,base),alpha]);
+    const untouched=d.slice();
+    assert.equal(screenPhotographicRisk(d,w,h,inks),alpha>=96,`alpha ${alpha}`);
+    assert.deepEqual(d,untouched);
+  }
+});
