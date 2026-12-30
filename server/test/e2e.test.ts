@@ -2097,6 +2097,25 @@ test('Telegram: защищённая ссылка без входа, части�
   assert.match(selected.headers.get('content-disposition')!,/attachment; filename=/);
   assert.equal(Number(selected.headers.get('content-length')),listedFile.size);
   assert.deepEqual(Buffer.from(await selected.arrayBuffer()),await exactArchive.file(listedFile.path)!.async('nodebuffer'));
+  const pngPreview=await archivePost('preview',{token:cap,revision:listing.revision,entry:listedFile.path});
+  assert.equal(pngPreview.status,200,await (pngPreview.status===200?Promise.resolve(''):pngPreview.text()));
+  assert.equal(pngPreview.headers.get('content-type'),'image/png');
+  assert.match(pngPreview.headers.get('content-disposition')!,/^attachment;/);
+  assert.match(pngPreview.headers.get('cache-control')!,/no-store/);
+  assert.equal(pngPreview.headers.get('x-content-type-options'),'nosniff');
+  assert.deepEqual(Buffer.from(await pngPreview.arrayBuffer()),await exactArchive.file(listedFile.path)!.async('nodebuffer'));
+  const pdfEntry=listing.items.find((item:any)=>item.kind==='file'&&item.path.endsWith('.pdf'));
+  assert.ok(pdfEntry);
+  const pdfPreview=await archivePost('preview',{token:cap,revision:listing.revision,entry:pdfEntry.path});
+  assert.equal(pdfPreview.status,200);
+  assert.equal(pdfPreview.headers.get('content-type'),'application/pdf');
+  const pdfPreviewBytes=Buffer.from(await pdfPreview.arrayBuffer());
+  assert.deepEqual(pdfPreviewBytes,await exactArchive.file(pdfEntry.path)!.async('nodebuffer'));
+  assert.ok((await PDFDocument.load(pdfPreviewBytes)).getPageCount()>0);
+  assert.equal((await archivePost('preview',{token:cap,revision:listing.revision,entry:'../secret.txt'})).status,404);
+  assert.equal((await archivePost('preview',{token:cap,revision:'a'.repeat(64),entry:listedFile.path})).status,409);
+  assert.equal((await archivePost('preview',{token:'a'.repeat(43),revision:listing.revision,entry:listedFile.path})).status,404);
+  assert.equal((await archivePost('preview',{token:cap,revision:listing.revision,entry:'prints'})).status,404);
   const download=(cap:string,extra?:string)=>fetch(base+'/api/order-download',{method:'POST',body:new URLSearchParams(extra?{token:cap,format:extra}:{token:cap})});
   assert.equal((await fetch(base+'/api/order-download?token='+cap)).status,404);
   assert.equal((await fetch(base+'/api/admin/orders/'+id+'/export')).status,401);
@@ -2118,15 +2137,22 @@ test('Telegram: защищённая ссылка без входа, части�
   assert.equal((await archivePost('browse',{token:pdfCap})).status,404);
   assert.equal((await archivePost('archive',{token:pdfCap,revision:listing.revision})).status,404);
   assert.equal((await archivePost('file',{token:pdfCap,revision:listing.revision,entry:listedFile.path})).status,404);
+  assert.equal((await archivePost('preview',{token:pdfCap,revision:listing.revision,entry:listedFile.path})).status,404);
+  const directPreview=await archivePost('document-preview',{token:pdfCap});
+  assert.equal(directPreview.status,200);assert.equal(directPreview.headers.get('content-type'),'application/pdf');
+  assert.ok((await PDFDocument.load(await directPreview.arrayBuffer())).getPageCount()>0);
+  assert.equal((await archivePost('document-preview',{token:cap})).status,404);
   assert.equal((await archivePost('browse',{token:expired})).status,404);
   assert.equal((await archivePost('metadata',{token:expired})).status,404);
   const expiredZip=db.issueOrderDownload(id,'zip',0);
   assert.equal((await archivePost('archive',{token:expiredZip,revision:listing.revision})).status,404);
   assert.equal((await archivePost('file',{token:expiredZip,revision:listing.revision,entry:listedFile.path})).status,404);
+  assert.equal((await archivePost('preview',{token:expiredZip,revision:listing.revision,entry:listedFile.path})).status,404);
   const otherOrder=db.insertOrder('synthetic-other-order',{name:'Другой тест',phone:'+70000000000',comment:''} as any,db.getStoredOrderSnapshot(id)!,new Date().toISOString());
   const otherZip=db.issueOrderDownload(otherOrder,'zip');
   assert.equal((await archivePost('archive',{token:otherZip,revision:listing.revision})).status,409);
   assert.equal((await archivePost('file',{token:otherZip,revision:listing.revision,entry:listedFile.path})).status,409);
+  assert.equal((await archivePost('preview',{token:otherZip,revision:listing.revision,entry:listedFile.path})).status,409);
   assert.ok(db.deleteOrder(otherOrder));
   const pdf=await download(pdfCap);
   assert.equal(pdf.status,200);
@@ -2151,6 +2177,7 @@ test('Telegram: защищённая ссылка без входа, части�
   assert.equal((await archivePost('browse',{token:cap})).status,404);
   assert.equal((await archivePost('archive',{token:cap,revision:listing.revision})).status,404);
   assert.equal((await archivePost('file',{token:cap,revision:listing.revision,entry:listedFile.path})).status,404);
+  assert.equal((await archivePost('preview',{token:cap,revision:listing.revision,entry:listedFile.path})).status,404);
 });
 
 

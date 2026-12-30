@@ -37,6 +37,7 @@ import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
 import { downloadPage, downloadScript, downloadStyles, downloadErrorPage, downloadPageCsp } from './lib/orderDownloads';
 import { OrderArchiveBrowser, MAX_BROWSER_ARCHIVE_BYTES, validArchivePath, staleArchive, archiveAttachment } from './lib/orderArchiveBrowser';
+import {readArchivedPreview,previewMedia} from './lib/orderFilePreview';
 import { pipeline } from 'node:stream/promises';
 import { OrderDrafts, draftRevision } from './lib/orderDrafts';
 import { buildMultiOrderPdf, buildMultiOrderExport } from './lib/multiOrderExport';
@@ -1527,6 +1528,36 @@ export function createApp(opts: AppOptions) {
     try{await pipeline(file.entry.nodeStream('nodebuffer'),res);}
     catch{if(!res.headersSent)throw new HttpError(500,'Не удалось скачать файл.');res.destroy();}
   });
+  const previewRate=rateLimit({windowMs:60_000,max:30,message:'Слишком много попыток просмотра. Повторите через минуту.'});
+  function sendPreview(res:Response,name:string,preview:{mime:string;bytes:Buffer}){
+    // API navigation itself always downloads. The browser workspace displays
+    // the validated MIME in a bounded blob image/native PDF frame or as text.
+    res.setHeader('Content-Type',preview.mime);
+    res.setHeader('Content-Disposition',archiveAttachment(name));
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.send(preview.bytes);
+  }
+  app.post('/api/order-download/preview',archiveHeaders,previewRate,parseArchiveForm,archiveSlots,async(req,res)=>{
+    if(Object.keys(req.body??{}).length!==3||!validArchivePath(req.body?.entry))throw unavailableDownload();
+    const {order,archive}=archivedRequest(req);
+    const file=archive.files.get(req.body.entry);
+    if(!file)throw unavailableDownload();
+    const preview=await readArchivedPreview(req.body.entry,file);
+    // Recheck expiry/deletion/revision after asynchronous decompression.
+    if(archivedRequest(req).order.id!==order.id)throw unavailableDownload();
+    sendPreview(res,req.body.entry,preview);
+  });
+  app.post('/api/order-download/document-preview',archiveHeaders,previewRate,parseDownloadForm,archiveSlots,async(req,res)=>{
+    const grant=db.resolveOrderDownload(req.body?.token);
+    if(!grant||grant.format!=='pdf')throw unavailableDownload();
+    const order=db.getOrder(grant.orderId);
+    if(!order)throw unavailableDownload();
+    const result=await exportOrderDocument(order,true);
+    const current=db.resolveOrderDownload(req.body?.token);
+    if(!current||current.orderId!==order.id||current.format!=='pdf'||!db.getOrder(order.id))throw unavailableDownload();
+    const name=exportName(order)+'.pdf';
+    sendPreview(res,name,previewMedia(name,Buffer.from(result.pdf)));
+  });
   // Only metadata for the exact valid grant, never orders, customer details,
   // other documents, prices, or an estimated size for an unbuilt export.
   app.post('/api/order-download/metadata',
@@ -1588,6 +1619,7 @@ export function createApp(opts: AppOptions) {
       status===429?'Слишком много попыток. Повторите скачивание позже.':
       status===413?'Файл превышает безопасный размер экспорта. Обратитесь к администратору.':
       status===409?'Список файлов устарел. Откройте ссылку из Telegram заново.':
+      status===415?'Этот формат нельзя безопасно просмотреть. Скачайте оригинал.':
       'Не удалось скачать файл. Попробуйте позже или обратитесь к администратору.';
     downloadHeaders(res).status(status).type('html').send(downloadErrorPage(message,getBranding(db).title));
   });
