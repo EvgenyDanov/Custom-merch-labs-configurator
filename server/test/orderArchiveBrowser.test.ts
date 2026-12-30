@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import {inspectOrderArchive, OrderArchiveBrowser, validArchivePath, archiveAttachment} from '../lib/orderArchiveBrowser';
+test('ZIP browser: exact folder tree, sizes and no path traversal',async()=>{
+  const zip=new JSZip();
+  zip.file('01_Шоппер/prints/Перед.png',Buffer.from([1,2,3]));
+  zip.file('01_Шоппер/originals/manifest.json','тест');
+  zip.file('techcard.pdf',Buffer.from([4,5]));
+  const source={zip:await zip.generateAsync({type:'nodebuffer'}),warnings:[]};
+  const result=await inspectOrderArchive(source);
+  assert.ok(result.items.some(x=>x.kind==='folder'&&x.path==='01_Шоппер/prints'));
+  const path='01_Шоппер/prints/Перед.png';
+  assert.deepEqual(result.items.find(x=>x.path===path),{path,kind:'file',size:3});
+  assert.deepEqual(await result.files.get(path)!.entry.async('nodebuffer'),Buffer.from([1,2,3]));
+  assert.match(archiveAttachment(path),/filename\*=UTF-8''%D0%9F/);
+  for(const name of ['../secret','/root','a/../secret','a/./b','a//b','a\\b','a\nname',''])assert.equal(validArchivePath(name),false,name);
+  const malicious=new JSZip();malicious.file('../private.txt','no');
+  await assert.rejects(inspectOrderArchive({zip:await malicious.generateAsync({type:'nodebuffer'}),warnings:[]}),/Недопустимый путь/);
+});
+test('private archive cache: reuses exact revision, evicts, never caches invalid grant',async t=>{
+  const cache=new OrderArchiveBrowser();t.after(()=>cache.close());
+  let made=0;
+  const make=async()=>{made++;const zip=new JSZip();zip.file('file.txt','data'+made);return {zip:await zip.generateAsync({type:'nodebuffer'}),warnings:[]};};
+  const first=await cache.load(1,make,()=>true);
+  assert.equal(await cache.load(1,make,()=>true),first);
+  assert.equal(cache.get(1,first.revision),first);
+  assert.equal(made,1);
+  await assert.rejects(cache.load(1,make,()=>false),/недоступна/);
+  assert.equal(cache.get(1,'wrong'),undefined);
+  await cache.load(2,make,()=>true);
+  await cache.load(3,make,()=>true);
+  assert.equal(cache.get(1),undefined);
+  cache.delete(2);assert.equal(cache.get(2),undefined);
+  await assert.rejects(cache.load(4,make,()=>false),/недоступна/);
+  assert.equal(cache.get(4),undefined);
+});

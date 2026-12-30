@@ -35,7 +35,9 @@ import { readGlbGeometry } from './lib/glbGeometry';
 import { matchMeshesToPieces } from './lib/shapeMatch';
 import { duplicatePiece, scalePiece } from './lib/pieceOps';
 import { Db } from './lib/db';
-import { downloadPage, downloadScript, downloadPageCsp } from './lib/orderDownloads';
+import { downloadPage, downloadScript, downloadStyles, downloadErrorPage, downloadPageCsp } from './lib/orderDownloads';
+import { OrderArchiveBrowser, MAX_BROWSER_ARCHIVE_BYTES, validArchivePath, staleArchive, archiveAttachment } from './lib/orderArchiveBrowser';
+import { pipeline } from 'node:stream/promises';
 import { OrderDrafts, draftRevision } from './lib/orderDrafts';
 import { buildMultiOrderPdf, buildMultiOrderExport } from './lib/multiOrderExport';
 import { exportCatalog, importCatalog, transferLimit } from './lib/transfer';
@@ -85,6 +87,7 @@ export function createApp(opts: AppOptions) {
   const app = express();
   const thumbnails=new CatalogThumbnails(db.uploadsDir,(id,version)=>db.getPublished(id)?.version===version);
   const exportSlot = limiter(2);
+  const orderArchives=new OrderArchiveBrowser();
   const telegram = new Telegram(db, opts.adminToken, opts.telegramFetch);
   const deliverySlot = limiter(1);
   let closed = false;
@@ -1399,6 +1402,7 @@ export function createApp(opts: AppOptions) {
     const id=Number(req.params.id);
     if (!Number.isSafeInteger(id) || !db.getOrder(id)) throw new HttpError(404,'Заявка не найдена.');
     if (!db.deleteOrder(id)) throw new HttpError(409,'Идёт отправка в Telegram. Дождитесь завершения и повторите удаление.');
+    orderArchives.delete(id);
     res.json({ok:true});
   });
 
@@ -1450,21 +1454,96 @@ export function createApp(opts: AppOptions) {
     'Content-Security-Policy':downloadPageCsp,
   });
   app.get('/download-order',(_req,res)=>{
-    downloadHeaders(res).type('html').send(downloadPage);
+    downloadHeaders(res).type('html').send(downloadPage(getBranding(db).title));
   });
   app.get('/download-order.js',(_req,res)=>{
     downloadHeaders(res).type('application/javascript').send(downloadScript);
   });
+  app.get('/download-order.css',(_req,res)=>{
+    downloadHeaders(res).type('text/css').send(downloadStyles);
+  });
   const downloadForm=express.urlencoded({extended:false,limit:'256b',parameterLimit:1,inflate:false});
+  const archiveForm=express.urlencoded({extended:false,limit:'8kb',parameterLimit:3,inflate:false});
   const unavailableDownload=()=>new HttpError(404,'Ссылка недействительна или истекла. Попросите обновить её в админке.');
+  const parseDownloadForm=(req:Request,res:Response,next:NextFunction)=>{
+    if(!req.is('application/x-www-form-urlencoded'))return next(unavailableDownload());
+    // Do not allow the parser's raw error/body to reach the general logger.
+    downloadForm(req,res,err=>err?next(unavailableDownload()):next());
+  };
+  const parseArchiveForm=(req:Request,res:Response,next:NextFunction)=>{
+    if(!req.is('application/x-www-form-urlencoded'))return next(unavailableDownload());
+    archiveForm(req,res,err=>err?next(unavailableDownload()):next());
+  };
+  const grantForZip=(token:unknown)=>{
+    const grant=db.resolveOrderDownload(token);
+    if(!grant||grant.format!=='zip')throw unavailableDownload();
+    const order=db.getOrder(grant.orderId);
+    if(!order)throw unavailableDownload();
+    return {grant,order};
+  };
+  const loadBrowserArchive=(order:Order,token:unknown)=>orderArchives.load(order.id,()=>exportSlot(async()=>{
+    const source=exportOptions(order);
+    return source.kind==='multi'?await buildMultiOrderExport(source.options):
+      await buildExport({...source.options,maxArchiveBytes:MAX_BROWSER_ARCHIVE_BYTES});
+  }),()=>{
+    const grant=db.resolveOrderDownload(token);
+    return !!(grant&&grant.format==='zip'&&grant.orderId===order.id&&db.getOrder(order.id));
+  });
+  const archivedRequest=(req:Request)=>{
+    const {order}=grantForZip(req.body?.token);
+    const revision=req.body?.revision;
+    if(typeof revision!=='string'||!/^([a-f0-9]{64})$/.test(revision))throw unavailableDownload();
+    const archive=orderArchives.get(order.id,revision);
+    if(!archive)throw staleArchive();
+    return {order,archive};
+  };
+  const archiveSlots=uploadSlots(2);
+  const archiveRate=rateLimit({windowMs:60_000,max:30,message:'Слишком много попыток. Повторите через минуту.'});
+  const archiveHeaders=(_req:Request,res:Response,next:NextFunction)=>{downloadHeaders(res);next();};
+  app.post('/api/order-download/browse',archiveHeaders,archiveRate,parseDownloadForm,archiveSlots,async(req,res)=>{
+    const {order}=grantForZip(req.body?.token);
+    const archive=await loadBrowserArchive(order,req.body?.token);
+    // Expiry and deletion are rechecked after expensive generation.
+    if(grantForZip(req.body?.token).order.id!==order.id)throw unavailableDownload();
+    res.json({revision:archive.revision,size:archive.bytes.length,items:archive.items});
+  });
+  app.post('/api/order-download/archive',archiveHeaders,archiveRate,parseArchiveForm,archiveSlots,(req,res)=>{
+    if(Object.keys(req.body??{}).length!==2)throw unavailableDownload();
+    const {order,archive}=archivedRequest(req);
+    res.setHeader('Content-Type','application/zip');
+    res.setHeader('Content-Disposition',`attachment; filename="${exportName(order)}.zip"`);
+    res.setHeader('X-Export-Warnings',String(archive.warnings.length));
+    res.send(archive.bytes);
+  });
+  app.post('/api/order-download/file',archiveHeaders,archiveRate,parseArchiveForm,archiveSlots,async(req,res)=>{
+    if(Object.keys(req.body??{}).length!==3||!validArchivePath(req.body?.entry))throw unavailableDownload();
+    const {archive}=archivedRequest(req);
+    // Exact match in this specific validated ZIP, not a path on the server.
+    const file=archive.files.get(req.body.entry);
+    if(!file)throw unavailableDownload();
+    res.setHeader('Content-Type','application/octet-stream');
+    res.setHeader('Content-Disposition',archiveAttachment(req.body.entry));
+    res.setHeader('Content-Length',String(file.size));
+    try{await pipeline(file.entry.nodeStream('nodebuffer'),res);}
+    catch{if(!res.headersSent)throw new HttpError(500,'Не удалось скачать файл.');res.destroy();}
+  });
+  // Only metadata for the exact valid grant, never orders, customer details,
+  // other documents, prices, or an estimated size for an unbuilt export.
+  app.post('/api/order-download/metadata',
+    (_req,res,next)=>{downloadHeaders(res);next();},
+    rateLimit({windowMs:60_000,max:24,message:'Слишком много попыток. Повторите через минуту.'}),
+    parseDownloadForm,
+    (req,res)=>{
+      const grant=db.resolveOrderDownloadDetails(req.body?.token);
+      if(!grant)throw unavailableDownload();
+      const order=db.getOrder(grant.orderId);
+      if(!order)throw unavailableDownload();
+      res.json({filename:exportName(order)+'.'+grant.format,format:grant.format,expiresAt:grant.expiresAt});
+    });
   app.post('/api/order-download',
     (_req,res,next)=>{downloadHeaders(res);next();},
     rateLimit({windowMs:60_000,max:12,message:'Слишком много попыток скачивания. Повторите через минуту.'}),
-    (req,res,next)=>{
-      if(!req.is('application/x-www-form-urlencoded'))return next(unavailableDownload());
-      // Do not allow the parser's raw error/body to reach the general logger.
-      downloadForm(req,res,err=>err?next(unavailableDownload()):next());
-    },
+    parseDownloadForm,
     (req,res,next)=>{
       const grant=db.resolveOrderDownload(req.body?.token);
       if(!grant||!db.getOrder(grant.orderId))return next(unavailableDownload());
@@ -1476,6 +1555,23 @@ export function createApp(opts: AppOptions) {
       const order=db.getOrder(grant.orderId);
       if(!order)throw unavailableDownload();
       const pdfOnly=grant.format==='pdf';
+      // A regular archive download made during browsing reuses the same
+      // private production bytes. If browsing was refused for size, keep
+      // the original direct download path and its existing protective caps.
+      if(!pdfOnly){
+        const cached=orderArchives.existing(order.id);
+        if(cached){
+          let archive:Awaited<ReturnType<OrderArchiveBrowser['load']>>|undefined;
+          try{archive=await cached;}catch(e){if(!(e instanceof HttpError)||e.status!==413)throw e;}
+          if(archive){
+            if(grantForZip(req.body?.token).order.id!==order.id)throw unavailableDownload();
+            res.setHeader('Content-Type','application/zip');
+            res.setHeader('Content-Disposition',`attachment; filename="${exportName(order)}.zip"`);
+            res.setHeader('X-Export-Warnings',String(archive.warnings.length));
+            res.send(archive.bytes);return;
+          }
+        }
+      }
       const result=await exportOrderDocument(order,pdfOnly);
       // The order may have been deleted, or the token expired, during export.
       const current=db.resolveOrderDownload(req.body?.token);
@@ -1491,8 +1587,9 @@ export function createApp(opts: AppOptions) {
     const message=status===404?'Ссылка недействительна или истекла. Попросите обновить её в админке.':
       status===429?'Слишком много попыток. Повторите скачивание позже.':
       status===413?'Файл превышает безопасный размер экспорта. Обратитесь к администратору.':
+      status===409?'Список файлов устарел. Откройте ссылку из Telegram заново.':
       'Не удалось скачать файл. Попробуйте позже или обратитесь к администратору.';
-    downloadHeaders(res).status(status).type('html').send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom Merch Labs</title><body><main><h1>Файл недоступен</h1><p>'+message+'</p></main></body></html>');
+    downloadHeaders(res).status(status).type('html').send(downloadErrorPage(message,getBranding(db).title));
   });
 
   // Шрифт, которым сервер рисует надписи в принтах: тот же отдаём в превью, чтобы совпадала ширина.
@@ -1611,6 +1708,7 @@ export function createApp(opts: AppOptions) {
       clearInterval(timer);
       thumbnails.close();
       screenQuotes.close();
+      orderArchives.close();
       db.close();
     },
   };

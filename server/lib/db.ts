@@ -499,9 +499,13 @@ export class Db {
     return token;
   }
   resolveOrderDownload(token:unknown,now=Date.now()):{orderId:number;format:OrderDownloadFormat}|null {
+    const row=this.resolveOrderDownloadDetails(token,now);
+    return row?{orderId:row.orderId,format:row.format}:null;
+  }
+  resolveOrderDownloadDetails(token:unknown,now=Date.now()):{orderId:number;format:OrderDownloadFormat;expiresAt:number}|null {
     if(typeof token!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(token))return null;
-    const row=this.db.prepare('SELECT order_id AS orderId, format FROM order_download_links WHERE digest=? AND expires_at>?')
-      .get(digestDownloadToken(token),now) as {orderId:number;format:OrderDownloadFormat}|undefined;
+    const row=this.db.prepare('SELECT order_id AS orderId, format, expires_at AS expiresAt FROM order_download_links WHERE digest=? AND expires_at>?')
+      .get(digestDownloadToken(token),now) as {orderId:number;format:OrderDownloadFormat;expiresAt:number}|undefined;
     return row??null;
   }
   purgeOrderDownloads(now=Date.now()){
