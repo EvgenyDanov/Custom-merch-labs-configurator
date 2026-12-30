@@ -111,6 +111,19 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX order_download_links_expiry ON order_download_links(expires_at);
   `,
+  `
+  CREATE TABLE eskiz_intake_deliveries (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL,source_label TEXT NOT NULL,manifest BLOB NOT NULL CHECK(length(manifest) BETWEEN 1 AND 524288),
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64),state TEXT NOT NULL CHECK(state IN ('pending','sent','failed')),
+    request_id TEXT,error_code TEXT CHECK(error_code IS NULL OR error_code IN ('auth','conflict','large','invalid','busy','unknown','response','rejected')),attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),created_at TEXT NOT NULL,last_attempt TEXT,
+    CHECK((state='sent' AND request_id IS NOT NULL AND error_code IS NULL) OR (state='failed' AND request_id IS NULL AND error_code IS NOT NULL) OR (state='pending' AND request_id IS NULL AND error_code IS NULL))
+  );
+  CREATE TRIGGER eskiz_intake_pin BEFORE UPDATE OF order_id,origin,source_label,manifest,sha256,created_at ON eskiz_intake_deliveries
+    BEGIN SELECT RAISE(ABORT,'Eskiz manifest is immutable'); END;
+  CREATE TRIGGER eskiz_intake_sent BEFORE UPDATE ON eskiz_intake_deliveries WHEN OLD.state='sent'
+    BEGIN SELECT RAISE(ABORT,'Eskiz receipt is immutable'); END;
+  `,
 ];
 
 export type OrderDownloadFormat = 'pdf' | 'zip';

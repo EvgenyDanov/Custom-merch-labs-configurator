@@ -1289,6 +1289,20 @@ function orderRow(o: Order, main: HTMLElement, focused: boolean, expanded?:boole
   if (o.telegram === 'linked') notice.append(h('div',{class:'small-t muted'},'Ссылки действуют 7 дней.'),retry('telegram','Обновить ссылки'));
   if (o.webhook !== 'none') notice.append(h('span', { class: o.webhook === 'sent' ? 'ok' : 'err' }, 'Webhook · ' + result[o.webhook]));
   if (o.webhook === 'failed') notice.append(h('div', { class: 'err' }, o.webhookError), retry('resend','Повторить webhook'));
+  if(o.eskizIntake){
+    const status=o.eskizIntake;
+    const label=status.state==='sent'?'принято в очередь':status.state==='pending'?'приём не подтверждён':result[status.state];
+    notice.append(h('span',{class:status.state==='sent'?'ok':status.state==='failed'?'err':'muted'},'ЭСКИЗ · '+label));
+    if(!status.enabled)notice.append(h('div',{class:'small-t muted'},'Передача отключена.'));
+    if(status.error)notice.append(h('div',{class:'small-t warn'},status.error));
+    if(status.requestId)notice.append(h('div',{class:'small-t muted'},'Заявка: '+status.requestId));
+    if(status.canSend){const button=h('button',{class:'small',onclick:async()=>{
+      if(!confirm('Передать манифест заявки №'+o.id+' в очередь настроенного ЭСКИЗ? Заказ, счёт, оплата и производство там не создаются.'))return;
+      button.disabled=true;try{const received=await api<{eskizIntake:NonNullable<Order['eskizIntake']>}>(`/api/admin/orders/${o.id}/eskiz-intake`,{method:'POST',admin:true,json:{confirm:true}});toast(received.eskizIntake.state==='sent'?'ЭСКИЗ подтвердил приём заявки.':received.eskizIntake.error||'Приём не подтверждён.',received.eskizIntake.state!=='sent');}
+      catch(e){toast(msg(e),true);}finally{button.disabled=false;ordersView(main);}
+    }},status.attempts?'Повторить в ЭСКИЗ':'Передать в ЭСКИЗ');notice.append(button);}
+  }
+
   const c = o.customer;
   const contact = h('td', { class: 'order-contact' }, h('b', {}, c.name));
   for (const [label, value, href] of [

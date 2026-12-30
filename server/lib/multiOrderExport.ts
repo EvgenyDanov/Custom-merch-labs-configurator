@@ -36,6 +36,8 @@ interface MultiOrderPdfResult {
 }
 interface MultiOrderExportResult extends MultiOrderPdfResult {
   zip: Buffer;
+  /** The exact UTF-8 bytes written to the root ZIP manifest. */
+  manifest: Buffer;
 }
 
 const FONT=fileURLToPath(new URL('../assets/fonts/DejaVuSans.ttf',import.meta.url));
@@ -354,6 +356,7 @@ async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
   if(pdf.byteLength>MAX_PDF_BYTES)throw pdfLimit();
   let coverPreview:Buffer|undefined;
   try {coverPreview=preview?.finish();} catch { /* Не препятствуем доставке документов. */ }
+  let rootManifest:Buffer|undefined;
   if(archive) {
     const manifest=JSON.stringify({version:1,draftId:opts.snapshot.draftId,orderId:opts.order.id,
       totals:opts.snapshot.totals,techcard:'techcard.pdf',items:manifestItems},null,2);
@@ -361,10 +364,11 @@ async function prepare(opts:MultiOrderExportOptions,archive?:JSZip) {
     archiveBytes+=pdf.length+Buffer.byteLength(manifest)+Buffer.byteLength(diagnosticText);
     if(archiveBytes>MAX_ARCHIVE_BYTES)throw archiveLimit();
     archive.file('techcard.pdf',pdf,{compression:'STORE'});
-    archive.file('manifest.json',manifest);
+    rootManifest=Buffer.from(manifest,'utf8');
+    archive.file('manifest.json',rootManifest);
     if(diagnosticText)archive.file('warnings.txt',diagnosticText);
   }
-  return {pdf,warnings,...(coverPreview?{preview:coverPreview}:{})};
+  return {pdf,warnings,...(coverPreview?{preview:coverPreview}:{}),...(rootManifest?{manifest:rootManifest}:{})};
 }
 
 export async function buildMultiOrderPdf(opts:MultiOrderExportOptions):Promise<MultiOrderPdfResult> {
@@ -375,5 +379,6 @@ export async function buildMultiOrderExport(opts:MultiOrderExportOptions):Promis
   const result=await prepare(opts,archive);
   const zip=await archive.generateAsync({type:'nodebuffer',compression:'DEFLATE',compressionOptions:{level:1},streamFiles:true});
   if(zip.length>MAX_ARCHIVE_BYTES)throw archiveLimit();
-  return {...result,zip};
+  if(!result.manifest)throw new Error('Корневой манифест не создан.');
+  return {...result,zip,manifest:result.manifest};
 }

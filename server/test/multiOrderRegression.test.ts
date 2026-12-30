@@ -179,10 +179,10 @@ test('database v3 migration preserves a real legacy project and order snapshot',
   const snapshot={product:pub,project,price:{price:null,problems:[],warnings:[]}};
   const id=db.insertOrder(project.id,{name:'Fixture',phone:'+79001234567',email:'',comment:''},snapshot,createdAt);
   const orderBefore=db.getOrder(id);
-  db.db.exec('DROP TABLE order_download_links; ALTER TABLE orders DROP COLUMN telegram_progress; DROP TABLE upload_opacity_proofs; DROP TABLE order_draft_submissions; DROP TABLE order_drafts; DROP INDEX orders_project_id; PRAGMA user_version=3;');
+  db.db.exec('DROP TABLE eskiz_intake_deliveries; DROP TABLE order_download_links; ALTER TABLE orders DROP COLUMN telegram_progress; DROP TABLE upload_opacity_proofs; DROP TABLE order_draft_submissions; DROP TABLE order_drafts; DROP INDEX orders_project_id; PRAGMA user_version=3;');
   db.close();db=undefined;
   db=new Db(dataDir);
-  assert.equal(db.db.pragma('user_version',{simple:true}),6);
+  assert.equal(db.db.pragma('user_version',{simple:true}),7);
   assert.deepEqual(db.getProject(project.id),project);
   assert.deepEqual(db.getOrderSnapshot(id),snapshot);
   assert.deepEqual(db.getOrder(id),orderBefore);

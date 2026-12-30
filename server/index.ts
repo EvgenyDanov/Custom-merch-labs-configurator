@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app';
 import { listener } from './lib/listener';
 import { installedUpdates } from './lib/updates';
+import { eskizIntakeConfig } from './lib/eskizIntake';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -24,6 +25,7 @@ const { app, housekeeping } = createApp({
   adminToken: env.ADMIN_TOKEN,
   publicUrl: env.PUBLIC_URL || undefined,
   proxyIp: env.PROXY_IP || undefined,
+  eskizIntake: eskizIntakeConfig(env),
   orderWebhook: env.ORDER_WEBHOOK_URL ? { url: env.ORDER_WEBHOOK_URL, publicUrl: env.PUBLIC_URL } : undefined,
   projectTtlDays: env.PROJECT_TTL_DAYS ? Number(env.PROJECT_TTL_DAYS) : undefined,
   trustProxy: !trust ? undefined : /^\d+$/.test(trust) ? Number(trust) : trust === 'true' ? true : trust,

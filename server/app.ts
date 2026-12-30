@@ -54,6 +54,7 @@ import { seoPages, saveSeoPages, liveSeoPages, landingHtml, insertSeoNavigation 
 import { seoPagePath } from '../shared/seoPages';
 import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
+import { EskizIntakeDelivery, type EskizIntakeConfig } from './lib/eskizIntake';
 import { contentKey, HEX, nowIso, num, publishProblems, productModeProblem, sanitizeBindings, sanitizeColors, sanitizeLayerApplication, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,8 @@ export interface AppOptions {
   dataDir: string;
   adminToken: string;
   orderWebhook?: WebhookConfig;
+  eskizIntake?: EskizIntakeConfig;
+  eskizFetch?: typeof fetch;
   telegramFetch?: typeof fetch;
   /** Сколько дней хранить проекты без заявок. */
   projectTtlDays?: number;
@@ -81,6 +84,7 @@ const DAY = 86_400_000;
 export function createApp(opts: AppOptions) {
   if (!opts.adminToken || opts.adminToken.length < 12) throw new Error('ADMIN_TOKEN обязателен и должен быть не короче 12 символов.');
   const db = new Db(opts.dataDir);
+  const eskizIntake = new EskizIntakeDelivery(db,opts.eskizIntake,opts.eskizFetch);
   seedScreenBooks(db);
   const fonts = new FontCatalog(db);
   const supplierPalettes = new SupplierPalettes(db);
@@ -1389,19 +1393,21 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true });
   });
 
+  const adminOrder=(order:Order)=>{const status=eskizIntake.status(order);return status?{...order,eskizIntake:status}:order;};
   app.get('/api/admin/orders', ...adminGuard, (_req, res) => {
-    res.json(db.listOrders());
+    res.json(db.listOrders().map(adminOrder));
   });
 
   app.get('/api/admin/orders/:id', ...adminGuard, (req, res) => {
     const o = db.getOrder(Number(String(req.params.id)));
     if (!o) throw new HttpError(404, 'Заявка не найдена.');
-    res.json(o);
+    res.json(adminOrder(o));
   });
 
   app.delete('/api/admin/orders/:id', ...adminGuard, (req,res)=>{
     const id=Number(req.params.id);
     if (!Number.isSafeInteger(id) || !db.getOrder(id)) throw new HttpError(404,'Заявка не найдена.');
+    if(eskizIntake.isSending(id))throw new HttpError(409,'Идёт передача заявки в ЭСКИЗ. Дождитесь окончания.');
     if (!db.deleteOrder(id)) throw new HttpError(409,'Идёт отправка в Telegram. Дождитесь завершения и повторите удаление.');
     orderArchives.delete(id);
     res.json({ok:true});
@@ -1410,6 +1416,7 @@ export function createApp(opts: AppOptions) {
   app.patch('/api/admin/orders/:id', ...adminGuard, (req, res) => {
     const id = Number(String(req.params.id));
     if (!db.getOrder(id)) throw new HttpError(404, 'Заявка не найдена.');
+    if(req.body?.status==='cancelled'&&eskizIntake.isSending(id))throw new HttpError(409,'Идёт передача заявки в ЭСКИЗ. Дождитесь окончания.');
     if (!ORDER_STATUSES.includes(req.body?.status)) throw new HttpError(400, 'Неизвестный статус.');
     db.setOrderStatus(id, req.body.status);
     res.json(db.getOrder(id));
@@ -1421,6 +1428,24 @@ export function createApp(opts: AppOptions) {
     if (!opts.orderWebhook) throw new HttpError(409, 'Адрес для отправки заявок (ORDER_WEBHOOK_URL) не настроен.');
     await deliverWebhook(order);
     res.json(db.getOrder(order.id));
+  });
+
+  // Separate explicit administrator operation; the customer submission and the
+  // existing generic webhook remain untouched. Only exact archived root bytes.
+  app.post('/api/admin/orders/:id/eskiz-intake', ...adminGuard, rateLimit({windowMs:60_000,max:10,message:'Слишком много попыток передачи в ЭСКИЗ.'}),async(req,res)=>{
+    const raw=String(req.params.id),id=Number(raw);
+    if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(id)||!db.getOrder(id))throw new HttpError(404,'Заявка не найдена.');
+    if(!req.body||Object.keys(req.body).length!==1||req.body.confirm!==true)throw new HttpError(400,'Подтвердите передачу корневого манифеста в настроенный ЭСКИЗ.');
+    const status=await eskizIntake.submit(id,()=>exportSlot(async()=>{
+      const current=db.getOrder(id);if(!current)throw new HttpError(404,'Заявка не найдена.');
+      const source=exportOptions(current);
+      if(source.kind!=='multi')throw new HttpError(422,'Старый одиночный заказ не содержит корневого manifest.json.');
+      const result=await buildMultiOrderExport(source.options);
+      return result.manifest;
+    }));
+    // An unsuccessful outbound delivery is not a successful local submission.
+    if(status.state==='failed')return res.status(502).json({error:status.error,eskizIntake:status});
+    res.json({eskizIntake:status});
   });
 
   app.get('/api/admin/orders/:id/export', ...adminGuard, rateLimit({ windowMs: 60_000, max: 20, message: 'Слишком много запросов на экспорт.' }), async (req, res) => {

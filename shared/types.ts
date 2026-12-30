@@ -399,7 +399,13 @@ export interface MultiOrderItemSummary {
   price: PriceResponse;
 }
 
+/** Admin-only submit receipt; token and source bytes never exposed through API. */
+export interface EskizIntakeStatus {
+  state:'none'|'sending'|'pending'|'sent'|'failed'; enabled:boolean;canSend:boolean;attempts:number;
+  requestId?:string;sha256?:string;lastAttempt?:string;error:string;
+}
 export interface Order {
+  eskizIntake?:EskizIntakeStatus;
   /** Стоимость изделий в заявке без подтверждённого тарифа нанесения. */
   knownGarmentTotal?: number;
   items?: MultiOrderItemSummary[];
