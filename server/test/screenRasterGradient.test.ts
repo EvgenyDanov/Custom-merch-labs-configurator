@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {DTF_NAME} from '../../shared/dtf';
-import {fitRasterGradient,hasCompressedRamp} from '../lib/screenRasterGradient';
+import {fitRasterGradient,hasCompressedRamp,type GradientDiagnostics} from '../lib/screenRasterGradient';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,7 +34,50 @@ function raster(field:(x:number,y:number)=>number,spot=false){
 }
 const expected=['#283c96','#8c5f5f','#f08228'];
 const exact=()=>raster(x=>x,true);
+const stripe=(width:number,full=false)=>{const a=exact();
+  for(let y=full?36:40;y<=(full?94:90);y++)for(let x=80;x<80+width;x++)a.set([115,87,109,255],4*(y*w+x));
+  return a;
+};
+function largeRaster(width:number,height:number){
+  const a=new Uint8Array(width*height*4);
+  const x0=Math.round(width*.1),x1=Math.round(width*.25),y0=Math.round(height*.225),y1=Math.round(height*.585);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const t=x/(width-1),solid=x>=x0&&x<x1&&y>=y0&&y<y1;
+    const i=4*(y*width+x);
+    a[i]=solid?140:Math.round(40+200*t);a[i+1]=solid?95:Math.round(60+70*t);
+    a[i+2]=solid?95:Math.round(150-110*t);a[i+3]=255;
+  }
+  return a;
+}
 const keys=(rgba:Uint8Array)=>fitRasterGradient(rgba,w,h)?.pigments.map(p=>'#'+Buffer.from(p.rgb).toString('hex')).sort();
+
+test('Ambiguous native strip cannot confirm fewer inks; isolated coverage still works',()=>{
+  assert.deepEqual(keys(exact()),expected);
+  assert.equal(keys(stripe(1)),undefined,'long opaque single-pixel line is also ambiguous');
+  const isolated=exact();
+  isolated.set([115,87,109,255],4*(40*w+80));
+  assert.deepEqual(keys(isolated),expected,'isolated local coverage sample remains representable');
+  assert.equal(keys(stripe(2)),undefined,'two-pixel opaque native plateau cannot be silently merged');
+  assert.equal(keys(stripe(3)),undefined);
+  const diagnostics:GradientDiagnostics={};
+  assert.equal(fitRasterGradient(stripe(2),w,h,Infinity,diagnostics),undefined);
+  assert.ok(diagnostics.ambiguousFit?.ambiguousResidual,'the complete alternative is replayable but ambiguous');
+  assert.equal(fitRasterGradient(stripe(1),w,h,Infinity,undefined,{pixelWidthMm:.2,pixelHeightMm:.2}),undefined,'partial straight edge is ambiguous even below print feature guidance');
+  const full=stripe(1,true);
+  assert.deepEqual(fitRasterGradient(full,w,h,Infinity,undefined,{pixelWidthMm:.2,pixelHeightMm:.2})?.pigments.map(p=>'#'+Buffer.from(p.rgb).toString('hex')).sort(),expected,'one full narrow straight edge with shared coverage');
+  assert.equal(fitRasterGradient(full,w,h,Infinity,undefined,{pixelWidthMm:.8,pixelHeightMm:.8}),undefined,'full edge alone cannot certify a physically printable colored stripe');
+});
+test('Full native large axis gradient, distinct solid, and unexplained tiny ink',()=>{
+  for(const [width,height] of [[1024,1024],[2048,1024],[3000,3000]]){
+    const a=largeRaster(width,height),fit=fitRasterGradient(a,width,height);
+    assert.ok(fit,JSON.stringify({width,height}));
+    assert.deepEqual(fit.pigments.map(p=>'#'+Buffer.from(p.rgb).toString('hex')).sort(),expected);
+    assert.equal(Buffer.compare(Buffer.from(a.buffer),Buffer.from(fit.replay.buffer)),0,'every native pixel reproduced');
+    a.set([115,87,109,255],4*(Math.floor(height/2)*width+Math.floor(width/3)));
+    assert.equal(fitRasterGradient(a,width,height),undefined,'no unobserved tiny ink can be skipped');
+  }
+  assert.equal(fitRasterGradient(largeRaster(1024,1024),1024,1024,performance.now()-1),undefined,'expired work budget');
+});
 
 test('Линейный переход сохраняет плашку на той же цветовой оси',()=>{
   assert.deepEqual(keys(exact()),expected);
@@ -129,7 +172,53 @@ test('Загрузка и цена PNG и WebP, лимит форм, повор�
     }
     assert.deepEqual(fs.readFileSync(stored),before);
   }
-  image.data.set(raster(x=>x));cx.putImageData(image,0,0);
+  // Independent coherent residual: the same field and pashes must not
+  // receive the same three-form quote after adding an ambiguous color role.
+  settings.book=[...settings.book,{name:'Stripe',hex:'#73576d'}];settings.maxForms=3;
+  let cfg=await fetch(url+'/api/admin/screen-printing',{method:'PUT',headers:{'content-type':'application/json','x-admin-token':token},body:JSON.stringify({settings})});
+  assert.equal(cfg.status,200);
+  for(const [stripeWidth,full] of [[1,false],[2,false],[1,true]] as const){
+  image.data.set(stripe(stripeWidth,full));cx.putImageData(image,0,0);
+  const stripeBytes=canvas.toBuffer('image/png'),stripeForm=new FormData();
+  stripeForm.set('file',new Blob([new Uint8Array(stripeBytes)],{type:'image/png'}),'stripe.png');
+  const stripeUpload=await fetch(url+'/api/uploads',{method:'POST',body:stripeForm});assert.equal(stripeUpload.status,200);
+  const stripeInfo=await stripeUpload.json();
+  const stripeLayer=layer(stripeInfo.file,stripeInfo.widthPx,stripeInfo.heightPx,{width:260,height:130});
+  for(const color of ['#ffffff','#191919']){
+    const res=await fetch(url+'/api/price',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({productId:p.id,productVersion:pub.version,size:FIXED_SIZE,quantity:55,color,technique:SCREEN_NAME,layers:[stripeLayer]})});
+    assert.equal(res.status,200);const q:PriceResponse=await res.json(),g=q.screenGroups?.[0];assert.ok(g?.analysis);
+    assert.equal(q.price,null,JSON.stringify({color,stripeWidth,analysis:g.analysis}));
+    assert.ok(g.analysis.formCountsUnconfirmed,'do not falsely certify four or three physical forms');
+    assert.equal(g.formLimit,undefined,'no numerical DTF trigger when counts are ambiguous');
+  }
+  }
+  settings.maxForms=6;
+  cfg=await fetch(url+'/api/admin/screen-printing',{method:'PUT',headers:{'content-type':'application/json','x-admin-token':token},body:JSON.stringify({settings})});assert.equal(cfg.status,200);
+  for(const [width,height] of [[1024,1024],[3000,3000]]){
+    const c=createCanvas(width,height),largeCtx=c.getContext('2d'),im=largeCtx.createImageData(width,height);
+    im.data.set(largeRaster(width,height));largeCtx.putImageData(im,0,0);
+    const bytes=c.toBuffer('image/png',width===1024?{compressionLevel:0}:undefined);
+    if(width===1024)assert.ok(bytes.length>4*1024*1024,'actual PNG exceeds the old input byte budget');
+    const form=new FormData();form.set('file',new Blob([new Uint8Array(bytes)],{type:'image/png'}),'large.png');
+    const up=await fetch(url+'/api/uploads',{method:'POST',body:form});assert.equal(up.status,200);
+    const info=await up.json();
+    for(const maxForms of width===1024?[3,6]:[6]){
+    settings.maxForms=maxForms;
+    cfg=await fetch(url+'/api/admin/screen-printing',{method:'PUT',headers:{'content-type':'application/json','x-admin-token':token},body:JSON.stringify({settings})});assert.equal(cfg.status,200);
+    for(const color of ['#ffffff','#191919']){
+      const l=layer(info.file,info.widthPx,info.heightPx,{width:260,height:260});
+      const res=await fetch(url+'/api/price',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({productId:p.id,productVersion:pub.version,size:FIXED_SIZE,quantity:55,color,technique:SCREEN_NAME,layers:[l]})});
+      assert.equal(res.status,200);const q:PriceResponse=await res.json(),g=q.screenGroups?.[0];assert.ok(g?.analysis);
+      assert.deepEqual(screenSourceInks(g.analysis.inks).map(c=>c.sourceHex).sort(),expected,JSON.stringify({width,height,color,analysis:g.analysis}));
+      const count=color==='#ffffff'?3:4;
+      if(count>maxForms){assert.equal(q.price,null);assert.deepEqual(g.formLimit,{estimatedForms:count,maxForms,atLeast:false});}
+      else{assert.equal(g.forms,count);assert.ok(q.price?.printTotal);}
+      assert.equal(g.analysis.mode,'tonal');
+    }
+    }
+    assert.deepEqual(fs.readFileSync(path.join(ctx.db.uploadsDir,info.file)),bytes);
+  }
+    image.data.set(raster(x=>x));cx.putImageData(image,0,0);
   for(const [kind,bytes] of [['jpeg',canvas.toBuffer('image/jpeg',92)],['webp',canvas.toBuffer('image/webp',90)]] as const){
     const form=new FormData();
     form.set('file',new Blob([new Uint8Array(bytes)],{type:'image/'+kind}),'compressed.'+kind);

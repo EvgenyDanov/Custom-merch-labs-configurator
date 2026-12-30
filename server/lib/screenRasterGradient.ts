@@ -13,7 +13,7 @@ const linear=Float64Array.from({length:511},(_,i)=>decode(i/510));
 // intercept must lie between max(lo-ax-by) and min(hi-ax-by). A conflicting
 // pair cuts a half-plane off the feasible slope polygon. Bounded iterations
 // may abstain, never accept an approximate fit.
-function solve(indices: number[],w:number,h:number,lo:Float64Array,hi:Float64Array):Field|undefined {
+function solve(indices: number[],w:number,h:number,lo:Float64Array,hi:Float64Array,deadline:number):Field|undefined {
   const lower=(i:number)=>lo[i]===0?-Infinity:lo[i];
   const upper=(i:number)=>hi[i]===1?Infinity:hi[i];
   for(const [a,b,c] of [[1/w,0,.5/w],[0,1/h,.5/h],[1/(w-1),0,0],[0,1/(h-1),0]]) {
@@ -28,6 +28,7 @@ function solve(indices: number[],w:number,h:number,lo:Float64Array,hi:Float64Arr
   const stride=Math.max(1,Math.floor(indices.length/6000));
   let step=stride;
   for(let pass=0;pass<72&&polygon.length;pass++){
+    if(performance.now()>=deadline)return;
     let a=0,b=0;
     for(const p of polygon){a+=p[0];b+=p[1];}
     a/=polygon.length;b/=polygon.length;
@@ -59,11 +60,20 @@ function solve(indices: number[],w:number,h:number,lo:Float64Array,hi:Float64Arr
   }
 }
 
-export function fitRasterGradient(data:Uint8Array,w:number,h:number){
+export const SMALL_GRADIENT_PIXELS=524288;
+export const MAX_GRADIENT_PIXELS=9_000_000;
+type GradientFit={replay:Uint8ClampedArray;pigments:{rgb:V2Rgb;coverage:number}[];multiple?:true;ambiguousResidual?:true};
+export type GradientDiagnostics={ambiguousFit?:GradientFit};
+export type GradientPlacement={pixelWidthMm:number;pixelHeightMm:number};
+export function fitRasterGradient(data:Uint8Array,w:number,h:number,deadline=Infinity,diagnostics?:GradientDiagnostics,placement?:GradientPlacement):GradientFit|undefined{
   const n=w*h;
-  if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||h<32||n>524288||data.length!==4*n)return;
-  const single=fitField(data,w,h);
-  if(single)return single;
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||h<32||w>8192||h>8192||n>MAX_GRADIENT_PIXELS||data.length!==4*n||performance.now()>=deadline)return;
+  // Large sources use the bounded exact native axis model, not a resampled preview.
+  if(n>SMALL_GRADIENT_PIXELS)return fitLargeAxis(data,w,h,deadline);
+  const single=fitField(data,w,h,deadline,placement);
+  const confirmed=(fit:GradientFit)=>{if(fit.ambiguousResidual){if(diagnostics)diagnostics.ambiguousFit=fit;return undefined;}return fit;};
+  if(single)return confirmed(single);
+  if(performance.now()>=deadline)return;
 
   // Two independent panels separated by an entirely transparent gutter.
   // No recursive subdivision, no search for a cheaper decomposition.
@@ -80,15 +90,15 @@ export function fitRasterGradient(data:Uint8Array,w:number,h:number){
   if(!!vertical===!!horizontal)return;
   const [gap,next]=(vertical??horizontal)!;
   const replay=new Uint8ClampedArray(data.length),weights=new Map<number,number>();
-  let total=0;
+  let total=0,ambiguous=false;
   for(const [x,y,width,height] of vertical?[[0,0,gap,h],[next,0,w-next,h]]:[[0,0,w,gap],[0,next,w,h-next]]){
     const panel=new Uint8Array(width*height*4);
     for(let j=0;j<height;j++){
       const offset=4*((j+y)*w+x);
       panel.set(data.subarray(offset,offset+4*width),4*j*width);
     }
-    const fit=fitField(panel,width,height);
-    if(!fit)return;
+    const fit=fitField(panel,width,height,deadline,placement);
+    if(!fit)return;ambiguous||=!!fit.ambiguousResidual;
     for(let j=0;j<height;j++)replay.set(fit.replay.subarray(4*j*width,4*(j+1)*width),4*((j+y)*w+x));
     let opacity=0;
     for(let j=3;j<panel.length;j+=4)opacity+=panel[j];
@@ -99,15 +109,16 @@ export function fitRasterGradient(data:Uint8Array,w:number,h:number){
     }
   }
   if(weights.size>8)return;
-  return {replay,pigments:Array.from(weights,([c,v])=>({rgb:unpack(c),coverage:v/total})),multiple:true};
+  return confirmed({replay,pigments:Array.from(weights,([c,v])=>({rgb:unpack(c),coverage:v/total})),multiple:true,...(ambiguous?{ambiguousResidual:true as const}:{})});
 }
 
-function fitField(data:Uint8Array,w:number,h:number){
+function fitField(data:Uint8Array,w:number,h:number,deadline:number,placement?:GradientPlacement):GradientFit|undefined{
   const n=w*h;
   const colors=new Int32Array(n),square=new Uint16Array(n),flat=new Set<number>();
   const alpha=(i:number)=>data[4*i+3];
   // Large constant patches are held out of the fit, even on the color line.
   for(let i=0;i<n;i++){
+    if((i&4095)===0&&performance.now()>=deadline)return;
     const c=colors[i]=pack(data[4*i],data[4*i+1],data[4*i+2]);
     if(alpha(i)!==255)continue;
     square[i]=i>=w&&i%w&&colors[i-1]===c&&colors[i-w]===c&&colors[i-w-1]===c?
@@ -121,6 +132,7 @@ function fitField(data:Uint8Array,w:number,h:number){
   // Only coherent, changing pixels can nominate endpoints. Avoid the
   // antialiased boundary of a solid by checking three steps in each direction.
   for(let i=0;i<n;i++){
+    if((i&4095)===0&&performance.now()>=deadline)return;
     if(alpha(i)!==255)continue;
     const x=i%w,y=Math.floor(i/w);
     let varying=false,smooth=true;
@@ -175,7 +187,8 @@ function fitField(data:Uint8Array,w:number,h:number){
       lo[i]=l;hi[i]=u;
     }
     if(!possible)continue;
-    const field=solve(train,w,h,lo,hi);
+    const field=solve(train,w,h,lo,hi,deadline);
+    if(performance.now()>=deadline)return;
     const spatial=field?((x:number,y:number)=>clamp(field[0]*x+field[1]*y+field[2])):radial();
     if(!spatial)continue;
     const result=reconstruct(spatial,light,a,delta,!field);
@@ -218,6 +231,7 @@ function fitField(data:Uint8Array,w:number,h:number){
     // Wide quantization bands of a shallow gradient are not such witnesses.
     const solids=new Set<number>();
     for(let i=0;i<n;i++){
+      if((i&4095)===0&&performance.now()>=deadline)return;
       const c=colors[i],x=i%w,y=Math.floor(i/w);
       if(!flat.has(c)||c===start||c===end||alpha(i)!==255){square[i]=0;continue;}
       const t=at(x,y);
@@ -226,8 +240,85 @@ function fitField(data:Uint8Array,w:number,h:number){
         1+Math.min(square[i-1],square[i-w],square[i-w-1]):1;
       if(square[i]>=5)solids.add(c);
     }
-    let fringe=0;
+    // A coherent unexplained source-colored area is not established by
+    // merely finding a nearby solid that could blend to the same RGB. A
+    // 2x2 plateau is already ambiguous (an independently authored thin
+    // strip and an antialiased edge can have identical pixel values).
+    // Do not turn either hypothesis into a confirmed smaller plate count.
+    const fieldColor=(i:number)=>{const t=at(i%w,Math.floor(i/w));return pack(pixel(0,t),pixel(1,t),pixel(2,t));};
+    const provenEdge=new Map<number,{ink:number;cover:number}>();
+    // The production feature guidance is 0.25 mm. We do not discard any
+    // thinner source mark: only a complete, straight, one-pixel blend edge
+    // below that width can overcome a coherent-line ambiguity. The whole
+    // line must have one quantized coverage value, rather than a separate
+    // freely fitted blend at each pixel. This also keeps internal short
+    // stripes ambiguous even when source resolution happens to be high.
+    const straightEdge=(i:number,step:number)=>{
+      const vertical=step===w,thickness=vertical?placement?.pixelWidthMm:placement?.pixelHeightMm;
+      if(!(thickness!==undefined&&Number.isFinite(thickness)&&thickness>0&&thickness<.25))return false;
+      const edgeKey=vertical?0:n;
+      if(provenEdge.has(i+edgeKey))return true;
+      const cross=vertical?i%w:Math.floor(i/w),along=vertical?Math.floor(i/w):i%w;
+      const crossSize=vertical?w:h,alongSize=vertical?h:w,normal=vertical?1:w;
+      if(cross===0||cross===crossSize-1)return false;
+      for(const sign of [-1,1]){
+        const offset=sign*normal,ink=colors[i+offset];
+        if(!solids.has(ink)||alpha(i+offset)!==255)continue;
+        const pure=(p:number)=>alpha(p+offset)===255&&colors[p+offset]===ink;
+        let lo=along,hi=along;
+        while(lo>0&&pure(i+(lo-1-along)*step))lo--;
+        while(hi+1<alongSize&&pure(i+(hi+1-along)*step))hi++;
+        if(hi-lo+1<8)continue;
+        let lower=0,upper=1,valid=true;const solid=unpack(ink);
+        // Up to 1.5 byte units from quantizing the source field,
+        // 8-bit coverage and the final composited sample. This is less
+        // than the existing two-byte local replay error budget. The
+        // entire straight edge must share a single coverage interval.
+        for(let v=lo;v<=hi&&valid;v++){
+          const q=i+(v-along)*step,base=fieldColor(q);
+          if(alpha(q)!==255||colors[q]===base||colors[q]===ink||
+             alpha(q-offset)!==255||colors[q-offset]!==fieldColor(q-offset)){valid=false;break;}
+          const field=unpack(base),sample=unpack(colors[q]);
+          for(let k=0;k<3;k++){const d=solid[k]-field[k];
+            if(!d){if(Math.abs(sample[k]-field[k])>1){valid=false;break;}continue;}
+            const a=(sample[k]-1.5-field[k])/d,b=(sample[k]+1.5-field[k])/d;
+            lower=Math.max(lower,Math.min(a,b));upper=Math.min(upper,Math.max(a,b));
+          }
+          if(lower>upper)valid=false;
+        }
+        if(valid&&lower<=upper&&lower>0&&upper<1){
+          const cover=(lower+upper)/2;
+          for(let v=lo;v<=hi;v++)provenEdge.set(i+(v-along)*step+edgeKey,{ink,cover});
+          return true;
+        }
+      }
+      return false;
+    };
+    const residualPlateau=(i:number,c:number)=>{
+      const x=i%w,y=Math.floor(i/w);
+      const same=(j:number)=>alpha(j)===255&&colors[j]===c&&fieldColor(j)!==c;
+      if(x+1<w&&y+1<h&&same(i+1)&&same(i+w)&&same(i+w+1))return true;
+      // Even one pixel across can be an independently authored long,
+      // uniform colored line. A mathematically possible blend is not
+      // evidence that this coherent opaque line really is antialias.
+      for(const [length,step] of [[w-x,1],[h-y,w]])if(length>=8){
+        let run=true;for(let k=1;k<8;k++)if(!same(i+k*step)){run=false;break;}
+        if(run&&!straightEdge(i,step))return true;
+      }
+      return false;
+    };
+    let fringe=0,ambiguous=false;
+    // Decide the coherent edges before reconstruction so their shared
+    // coverage is applied to the entire witnessed line, including pixels
+    // encountered earlier than the first quantized same-color run.
     for(let i=0;i<n;i++){
+      if((i&4095)===0&&performance.now()>=deadline)return;
+      if(alpha(i)!==255)continue;const c=colors[i];
+      if(c===fieldColor(i)||solids.has(c)&&local(i,j=>square[j]>=2&&colors[j]===c))continue;
+      if(residualPlateau(i,c))ambiguous=true;
+    }
+    for(let i=0;i<n;i++){
+      if((i&4095)===0&&performance.now()>=deadline)return;
       const opacity=alpha(i);
       if(!opacity)continue;
       const x=i%w,y=Math.floor(i/w),t=at(x,y);
@@ -255,7 +346,15 @@ function fitField(data:Uint8Array,w:number,h:number){
         // solid and the predicted field. No free residual RGB channel.
         if(++fringe>n*.04)return;
         let ink=-1;
-        local(i,j=>{
+        const verticalEdge=provenEdge.get(i),horizontalEdge=provenEdge.get(i+n);
+        if(verticalEdge&&horizontalEdge)return;
+        const edge=verticalEdge??horizontalEdge;
+        if(edge){
+          ink=edge.ink;cover=edge.cover;const a=unpack(ink);
+          const R=Math.round(r+(a[0]-r)*cover),G=Math.round(g+(a[1]-g)*cover),B=Math.round(b+(a[2]-b)*cover);
+          if(Math.max(Math.abs(R-data[p]),Math.abs(G-data[p+1]),Math.abs(B-data[p+2]))>2)return;
+          replay[p]=R;replay[p+1]=G;replay[p+2]=B;
+        }else local(i,j=>{
           const v=colors[j];
           if(!solids.has(v)||alpha(j)!==255)return false;
           const dr=(v>>>16)-r,dg=((v>>>8)&255)-g,db=(v&255)-b;
@@ -277,8 +376,104 @@ function fitField(data:Uint8Array,w:number,h:number){
     if(support.some(v=>v<(isRadial?4:8))||bins.filter(v=>v>=16).length<14)return;
     const sum=[...mass.values()].reduce((s,v)=>s+v,0);
     const pigments=Array.from(mass,([rgb,weight])=>({rgb:unpack(rgb),coverage:weight*100/sum}));
-    return {replay,pigments};
+    return {replay,pigments,...(ambiguous?{ambiguousResidual:true as const}:{})};
   }
+}
+
+// A bounded exact proposal for large native sources. Find a complete
+// observed axis line; never infer invisible endpoints or reinterpret
+// downsampled colors. Every original pixel must be an exact field sample,
+// transparent, or a separately witnessed opaque solid. This excludes
+// general antialias at large sizes rather than losing small inks.
+function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):GradientFit|undefined{
+  let x0=w,x1=-1,y0=h,y1=-1,visible=0;
+  for(let y=0;y<h;y++){
+    if(performance.now()>=deadline)return;
+    for(let x=0;x<w;x++){
+      const a=data[4*(y*w+x)+3];if(!a)continue;if(a!==255)return;
+      x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1);visible++;
+    }
+  }
+  if(visible<4096||x1-x0<31||y1-y0<31)return;
+  const rgb=(i:number)=>pack(data[4*i],data[4*i+1],data[4*i+2]);
+  const candidates=new Map<string,{horizontal:boolean;length:number;start:number;end:number;field:Uint32Array;centered:boolean}>();
+  for(const horizontal of [true,false]){
+    const length=horizontal?x1-x0+1:y1-y0+1;
+    const cross=horizontal?y1-y0+1:x1-x0+1;
+    for(let k=0;k<9;k++){
+      if(performance.now()>=deadline)return;
+      const j=Math.round(k*(cross-1)/8);
+      const index=(i:number)=>horizontal?(y0+j)*w+x0+i:(y0+i)*w+x0+j;
+      if(data[4*index(0)+3]!==255||data[4*index(length-1)+3]!==255)continue;
+      const start=rgb(index(0)),end=rgb(index(length-1)),A=unpack(start),B=unpack(end);
+      if(Math.max(...A.map((v,i)=>Math.abs(v-B[i])))<16)continue;
+      for(const light of [false,true])for(const centered of [false,true]){
+        const field=new Uint32Array(length),levels=new Set<number>();let match=true;
+        const a=A.map(v=>light?linear[2*v]:v),b=B.map(v=>light?linear[2*v]:v);
+        for(let i=0;i<length;i++){
+          const t=centered?(i+.5)/length:i/(length-1);
+          const values=a.map((v,j)=>Math.round((light?255*encode(v+(b[j]-v)*t):v+(b[j]-v)*t)+1e-10));
+          const color=pack(values[0],values[1],values[2]);
+          if(data[4*index(i)+3]!==255||rgb(index(i))!==color){match=false;break;}
+          field[i]=color;levels.add(color);
+        }
+        if(match&&levels.size>=24){
+          // Different interpolation conventions can be byte-identical;
+          // collapse those rather than treating a tie as a second recipe.
+          const key=(horizontal?'h:':'v:')+start+':'+end+':'+Array.from(field).join(',');
+          candidates.set(key,{horizontal,length,start,end,field,centered});
+        }
+      }
+      // A matching complete line is sufficient to nominate a proposal.
+      // Do not try multiple different models until one gives fewer inks.
+      if(candidates.size)break;
+    }
+    if(candidates.size)break;
+  }
+  if(candidates.size!==1||performance.now()>=deadline)return;
+  const {horizontal,length,start,end,field,centered}=candidates.values().next().value!;
+  const residuals=new Map<number,{count:number;square:number}>();
+  let left=0,right=0;const bins=new Uint32Array(16),support=[0,0];
+  let prev=new Uint16Array(w),cur=new Uint16Array(w);
+  for(let y=0;y<h;y++){
+    if(performance.now()>=deadline)return;
+    cur.fill(0);
+    for(let x=0;x<w;x++){
+      const i=y*w+x,a=data[4*i+3];if(!a)continue;
+      const coord=horizontal?x-x0:y-y0,c=rgb(i);
+      if(c===field[coord]){
+        const t=centered?(coord+.5)/length:coord/(length-1);
+        left+=1-t;right+=t;bins[Math.min(15,Math.floor(t*16))]++;
+        if(c===start)support[0]++;if(c===end)support[1]++;
+        continue;
+      }
+      // A true additional ink needs a native two-dimensional plateau of
+      // its own, outside the proposed field. No small residual is dropped.
+      let r=residuals.get(c);
+      if(!r){if(residuals.size>=6||c===start||c===end)return;r={count:0,square:0};residuals.set(c,r);}
+      r.count++;
+      cur[x]=x&&y&&rgb(i-1)===c&&rgb(i-w)===c&&rgb(i-w-1)===c?1+Math.min(cur[x-1],prev[x],prev[x-1]):1;
+      r.square=Math.max(r.square,cur[x]);
+    }
+    [prev,cur]=[cur,prev];
+  }
+  if(support.some(v=>v<8)||bins.filter(v=>v>=16).length<14)return;
+  if([...residuals.values()].some(r=>r.square<10))return;
+  if(performance.now()>=deadline)return;
+  const replay=new Uint8ClampedArray(data.length);
+  // Reconstruct from the accepted field and the exact supported solid roles.
+  for(let y=0;y<h;y++){
+    if(performance.now()>=deadline)return;
+    for(let x=0;x<w;x++){
+      const i=y*w+x;if(!data[4*i+3])continue;
+      const c=rgb(i),base=field[horizontal?x-x0:y-y0];
+      const selected=c===base?base:residuals.has(c)?c:undefined;if(selected===undefined)return;
+      replay[4*i]=selected>>>16;replay[4*i+1]=(selected>>>8)&255;replay[4*i+2]=selected&255;replay[4*i+3]=255;
+    }
+  }
+  const pigments=[{rgb:unpack(start),coverage:100*left/visible},{rgb:unpack(end),coverage:100*right/visible},
+    ...Array.from(residuals,([c,r])=>({rgb:unpack(c),coverage:100*r.count/visible}))];
+  return {replay,pigments};
 }
 
 // Advisory only for compressed full-frame ramps. Fit one spatial direction
