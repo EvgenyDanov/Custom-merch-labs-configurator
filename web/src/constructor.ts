@@ -1845,6 +1845,7 @@ function colorwaySection(p:Product) {
     h('div',{class:'sewing-info small-t',id:'sewing-info',role:'status'}));
 }
 
+const seoPublicNavigation=document.getElementById('seo-public-navigation');
 function renderSide() {
   const side = $('side');
   side.replaceChildren();
@@ -1879,6 +1880,7 @@ function renderSide() {
     h('div', { id: 'price' }),
     offerNote,
     h('div', { class: 'actions', id: 'actions' }),
+    ...(seoPublicNavigation?[seoPublicNavigation]:[]),
   );
   $('design').replaceChildren(layersSection(),h('div',{id:'props'}));
   panelControls(side,side.querySelector('header')!);
@@ -2565,7 +2567,7 @@ async function boot() {
     products = catalog;
     publishedCatalog=catalog;
     if (!products.length) {
-      side.replaceChildren(brand, h('p', {}, 'Пока нет доступных изделий. Загляните позже.'));
+      side.replaceChildren(brand, h('p', {}, 'Пока нет доступных изделий. Загляните позже.'), ...(seoPublicNavigation?[seoPublicNavigation]:[]));
       return;
     }
     const draft = loadDraft();

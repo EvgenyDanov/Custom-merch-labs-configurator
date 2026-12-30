@@ -31,31 +31,31 @@ export function saveSeo(db:Db,raw:unknown,publicUrl?:string) {
   return {...seo,origin};
 }
 
-function escape(value:string) {
+export function escapeHtml(value:string) {
   return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 }
 
-export function pageHtml(template:string,seo:Seo & {origin:string}) {
-  const title=escape(seo.title), description=escape(seo.description);
-  const socialTitle=escape(seo.socialTitle||seo.title), socialDescription=escape(seo.socialDescription||seo.description);
-  const canonical=seo.origin && escape(seo.origin+'/');
+export function pageHtml(template:string,seo:Seo & {origin:string},canonicalPath='/') {
+  const title=escapeHtml(seo.title), description=escapeHtml(seo.description);
+  const socialTitle=escapeHtml(seo.socialTitle||seo.title), socialDescription=escapeHtml(seo.socialDescription||seo.description);
+  const canonical=seo.origin && escapeHtml(seo.origin+canonicalPath);
   const tags=[
     '<title>'+title+'</title>',
     '<meta name="description" content="'+description+'">',
     '<meta name="robots" content="'+(seo.indexing?'index,follow':'noindex,nofollow')+'">',
     '<meta property="og:type" content="website">',
     '<meta property="og:locale" content="ru_RU">',
-    seo.keywords && '<meta name="keywords" content="'+escape(seo.keywords)+'">',
+    seo.keywords && '<meta name="keywords" content="'+escapeHtml(seo.keywords)+'">',
     '<meta property="og:title" content="'+socialTitle+'">',
     '<meta property="og:description" content="'+socialDescription+'">',
     '<meta name="twitter:title" content="'+socialTitle+'">',
     '<meta name="twitter:description" content="'+socialDescription+'">',
     canonical && '<link rel="canonical" href="'+canonical+'">',
     canonical && '<meta property="og:url" content="'+canonical+'">',
-    seo.image && '<meta property="og:image" content="'+escape(seo.image)+'">',
+    seo.image && '<meta property="og:image" content="'+escapeHtml(seo.image)+'">',
     '<meta name="twitter:card" content="'+(seo.image?'summary_large_image':'summary')+'">',
-    seo.google && '<meta name="google-site-verification" content="'+escape(seo.google)+'">',
-    seo.yandex && '<meta name="yandex-verification" content="'+escape(seo.yandex)+'">',
+    seo.google && '<meta name="google-site-verification" content="'+escapeHtml(seo.google)+'">',
+    seo.yandex && '<meta name="yandex-verification" content="'+escapeHtml(seo.yandex)+'">',
   ];
   return template.replace(/<title>.*?<\/title>/,()=>tags.filter(Boolean).join('\n  '));
 }

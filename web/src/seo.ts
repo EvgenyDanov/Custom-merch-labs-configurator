@@ -1,4 +1,5 @@
 import { api, h } from './api';
+import { seoPagesView } from './seoPages';
 import { parseSeo, seoLimits, siteOrigin, type Seo } from '../../shared/seo';
 
 export async function seoView(panel:HTMLElement) {
@@ -9,7 +10,7 @@ export async function seoView(panel:HTMLElement) {
   const field=(key:keyof typeof seoLimits,title:string,placeholder='')=>{
     const params={name:key,value:saved[key],maxLength:seoLimits[key],placeholder,required:key==='title'||key==='description'};
     const count=h('small',{class:'muted'});
-    const input=key.toLowerCase().endsWith('description')?
+    const input=(key.toLowerCase().endsWith('description')||key==='homeIntro')?
       h('textarea',{...params,rows:3}):h('input',{...params,type:key==='image'?'url':'text'});
     const update=()=>{count.textContent=' · '+input.value.length+' / '+params.maxLength;};
     input.oninput=update;
@@ -33,6 +34,10 @@ export async function seoView(panel:HTMLElement) {
       h('h2',{},'Вид в поиске'),search,
       field('title','Заголовок страницы'),field('description','Описание для поиска'),
       field('keywords','Ключевые слова','Через запятую')),
+    h('section',{class:'card'},
+      h('h2',{},'Видимый текст конструктора'),
+      h('p',{class:'muted small-t'},'Необязательно. Отображается внизу панели заказа и доступен без JavaScript. Напишите коротко и по существу.'),
+      field('homeHeading','Заголовок H1'),field('homeIntro','Описание конструктора')),
     h('details',{class:'card'},h('summary',{},'Социальные сети и мессенджеры'),
       field('socialTitle','Заголовок карточки','Как в поиске'),field('socialDescription','Описание карточки','Как в поиске'),
       field('image','Ссылка на обложку','https://…'),social),
@@ -69,5 +74,7 @@ export async function seoView(panel:HTMLElement) {
       status.textContent=(e as Error).message;
     } finally { submit.disabled=false; }
   };
-  panel.replaceChildren(form);
+  const pages=h('div',{class:'seo-page-editor'});
+  panel.replaceChildren(form,pages);
+  try{await seoPagesView(pages);}catch(e){pages.replaceChildren(h('p',{class:'err'},(e as Error).message));}
 }

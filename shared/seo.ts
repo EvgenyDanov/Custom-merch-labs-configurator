@@ -1,10 +1,10 @@
-export const seoLimits={title:100,description:320,image:2048,google:160,yandex:160,keywords:300,socialTitle:100,socialDescription:320};
+export const seoLimits={title:100,description:320,image:2048,google:160,yandex:160,keywords:300,socialTitle:100,socialDescription:320,homeHeading:120,homeIntro:800};
 export type Seo = Record<keyof typeof seoLimits,string> & {indexing:boolean};
 export const defaultSeo:Seo={
   indexing:false,
   title:'Конструктор мерча — Custom Merch',
   description:'Создайте макет мерча, разместите принты на изделии, проверьте результат в 3D и рассчитайте стоимость заказа по размерам.',
-  image:'',google:'',yandex:'',keywords:'',socialTitle:'',socialDescription:'',
+  image:'',google:'',yandex:'',keywords:'',socialTitle:'',socialDescription:'',homeHeading:'',homeIntro:'',
 };
 
 export function siteOrigin(value:string|undefined) {

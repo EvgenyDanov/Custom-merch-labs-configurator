@@ -46,7 +46,9 @@ import {makeUploadOpacityProof} from './lib/uploadOpacityProof';
 import { MAX_PRINT_UPLOAD_MB,MAX_PRINT_UPLOAD_BYTES } from '../shared/printUpload';
 import { sniffImage,preflightPrintRaster,validatePrintDimensions } from './lib/printUpload';
 import { HttpError, limiter, rateLimit, uploadSlots, webGuard, webCsp } from './lib/guards';
-import { pageHtml, saveSeo, seoSettings } from './lib/seo';
+import { pageHtml, saveSeo, seoSettings, escapeHtml } from './lib/seo';
+import { seoPages, saveSeoPages, liveSeoPages, landingHtml, insertSeoNavigation } from './lib/seoPages';
+import { seoPagePath } from '../shared/seoPages';
 import { metrikaPage, metrikaSettings, saveMetrikaSettings } from './lib/metrika';
 import { sendOrderWebhook, type WebhookConfig } from './lib/webhook';
 import { contentKey, HEX, nowIso, num, publishProblems, productModeProblem, sanitizeBindings, sanitizeColors, sanitizeLayerApplication, sanitizeNames, sanitizeSizes, str, uuid } from './lib/sanitize';
@@ -812,6 +814,8 @@ export function createApp(opts: AppOptions) {
       res.set('Connection','close').json({port:network.current()});
     });
   }
+  app.get('/api/admin/seo/pages', ...adminGuard, (_req,res)=>res.json({pages:seoPages(db),products:db.listPublished().map(p=>({id:p.id,name:p.name}))}));
+  app.put('/api/admin/seo/pages', ...adminGuard, (req,res)=>res.json({pages:saveSeoPages(db,req.body),products:db.listPublished().map(p=>({id:p.id,name:p.name}))}));
   app.get('/api/admin/seo', ...adminGuard, (_req,res)=>res.json(seoSettings(db,opts.publicUrl)));
   app.put('/api/admin/seo', ...adminGuard, (req,res)=>res.json(saveSeo(db,req.body,opts.publicUrl)));
 
@@ -1512,7 +1516,17 @@ export function createApp(opts: AppOptions) {
     res.set('Cache-Control','no-cache');
     if (!seo.indexing) return res.sendStatus(404);
     res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n'+
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+seo.origin+'/</loc></url></urlset>');
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/',...liveSeoPages(db).map(p=>seoPagePath(p.slug))].map(p=>'<url><loc>'+escapeHtml(seo.origin+p)+'</loc></url>').join('')+'</urlset>');
+  });
+  app.get('/info/:slug',(req,res)=>{
+    const seo=seoSettings(db,opts.publicUrl),pages=liveSeoPages(db);
+    const page=pages.find(p=>p.slug===req.params.slug);
+    res.set('Cache-Control','no-cache');
+    if(!page)return res.sendStatus(404);
+    const canonical=seoPagePath(page.slug);
+    if(req.path!==canonical)return res.redirect(301,canonical);
+    if(seo.indexing)res.removeHeader('X-Robots-Tag');
+    res.type('html').send(landingHtml(page,seo,pages));
   });
   const home=path.join(dist,'index.html');
   if (fs.existsSync(home)) {
@@ -1520,7 +1534,7 @@ export function createApp(opts: AppOptions) {
     app.get('/index.html',(_req,res)=>res.redirect(301,'/'));
     app.get('/',(req,res)=>{
       const seo=seoSettings(db,opts.publicUrl);
-      if (!seo.indexing) res.set('X-Robots-Tag','noindex, nofollow');
+      if (!seo.indexing || Object.keys(req.query).length) res.set('X-Robots-Tag','noindex, nofollow');
       const metrika=metrikaSettings(db);
       if (metrika.counterId) {
         res.set('Content-Security-Policy',webCsp(true,metrika.webvisor));
@@ -1528,7 +1542,7 @@ export function createApp(opts: AppOptions) {
         // источников сохраняет точный список frame-ancestors данной страницы.
         if (metrika.webvisor) res.removeHeader('X-Frame-Options');
       }
-      res.set('Cache-Control','no-cache').type('html').send(metrikaPage(pageHtml(template,seo),metrika));
+      res.set('Cache-Control','no-cache').type('html').send(metrikaPage(pageHtml(insertSeoNavigation(template,liveSeoPages(db),seo),{...seo,indexing:seo.indexing&&!Object.keys(req.query).length}),metrika));
     });
     app.get('/admin.html',(_req,res)=>res.sendFile(path.join(dist,'admin.html')));
     app.use('/licenses',express.static(path.join(dist,'licenses'),{index:false}));

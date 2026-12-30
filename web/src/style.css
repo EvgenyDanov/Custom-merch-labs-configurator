@@ -703,3 +703,14 @@ table.t input, table.t select { min-height: 32px; padding: 4px 10px; }
 .colorway-summary { display:inline-flex; align-items:center; gap:9px; flex-wrap:wrap; vertical-align:middle; max-width:calc(100% - 18px); }
 .colorway-swatch { display:inline-block; width:24px; height:24px; flex:none; }
 .colorway-card .option-appearance { background:var(--panel); }
+
+.seo-public-navigation { padding:8px 2px; font-size:12px; line-height:1.5; color:var(--text); overflow-wrap:anywhere; }
+.seo-public-navigation h2 { font-size:12px; margin:0 0 4px; }
+.seo-public-navigation ul { padding-left:16px; margin:0; }
+.seo-public-navigation li { margin:4px 0; }
+.seo-public-navigation a { color:inherit; text-decoration:underline; text-underline-offset:2px; }
+.seo-page-editor { display:grid; gap:12px; min-width:0; }
+.seo-page-editor textarea { resize:vertical; }
+.seo-page-editor .seo-preview p { white-space:pre-line; }
+.seo-public-navigation h1 { font-size:15px; line-height:1.35; margin:4px 0; }
+.seo-public-navigation p { white-space:pre-line; margin:6px 0; }
