@@ -158,6 +158,48 @@ function exactSingleRay(data:Pixels):boolean{
   }
   return true;
 }
+/** A chroma ray is not a full RGB line: distinct neutral plateaus plus
+ * a single chromatic fill can satisfy the approximate aggregate ray test.
+ * Require positive exact *opaque* protected source cores before declining
+ * that shortcut. This is solely permission to run the ordinary full spatial
+ * suitability test, never a palette/physical-ink or price certificate.
+ */
+function hasOpaqueNonCollinearCores(data:Pixels,w:number,h:number,regions:V2Regions):boolean{
+  const wanted=new Map<number,number>();
+  for(let id=0;id<regions.candidates.length;id++){
+    const c=regions.candidates[id];
+    if(c.protected&&c.kind==='region'&&c.corePixels>0&&validColor(c.rgb)&&c.rgb.every(Number.isInteger))
+      wanted.set(id,c.rgb[0]*65536+c.rgb[1]*256+c.rgb[2]);
+  }
+  if(new Set(wanted.values()).size<3)return false;
+  const witnessed=new Set<number>();
+  const same=(p:number,k:number)=>data[4*p+3]===255&&data[4*p]*65536+data[4*p+1]*256+data[4*p+2]===k;
+  for(let y=1;y<h-1&&wanted.size;y++)for(let x=1;x<w-1&&wanted.size;x++){
+    const p=y*w+x,id=regions.labels[p],k=wanted.get(id);
+    if(k===undefined||!same(p,k))continue;
+    let core=true;
+    for(let dy=-1;dy<=1&&core;dy++)for(let dx=-1;dx<=1;dx++)if(!same(p+dy*w+dx,k)){core=false;break;}
+    if(core){witnessed.add(k);wanted.delete(id);}
+  }
+  if(witnessed.size<3)return false;
+  const colors=[...witnessed].map(k=>[k>>16,k>>8&255,k&255] as V2Rgb);
+  let ai=0,bi=1,farthest=-1;
+  for(let i=0;i<colors.length;i++)for(let j=i+1;j<colors.length;j++){
+    const d=colors[i].reduce((n,v,k)=>n+sq(v-colors[j][k]),0);if(d>farthest){ai=i;bi=j;farthest=d;}
+  }
+  const a=colors[ai],b=colors[bi],v=b.map((x,k)=>x-a[k]),lv=Math.sqrt(farthest);
+  for(let i=0;i<colors.length;i++){
+    if(i===ai||i===bi)continue;
+    const q=colors[i].map((x,k)=>x-a[k]),lq=Math.hypot(...q);
+    const area=Math.hypot(v[1]*q[2]-v[2]*q[1],v[2]*q[0]-v[0]*q[2],v[0]*q[1]-v[1]*q[0]);
+    // Each observed channel quantizes to an interval of radius 0.5. For
+    // two edge vectors the perturbation norm is at most sqrt(3), so by
+    // the cross-product triangle inequality no points in those intervals
+    // can be collinear when this strict lower bound on triangle area > 0.
+    if(area>SQRT3*(lv+lq)+3)return true;
+  }
+  return false;
+}
 interface Plane {w:number;h:number;rgb:Float32Array;span:Float32Array;mass:Float32Array;valid:Uint8Array;varied:Uint8Array;broad:Uint8Array;anchored:Uint8Array;slow:Uint8Array;flat:Uint8Array;visible:number;continuous:number;flatMass:number;flatOrAxisMass:number;}
 /** Average compact blocks: RGB noise is not counted as independent
  * color content. The standard deviation gate rejects discontinuities.
@@ -458,10 +500,15 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
   const reconstructed=isReconstructed(model);
   if(raw.exactLimited&&reconstructed)return {...result,graphicEvidence:true,kind:'graphic',reason:'Подтверждены отдельные исходные цвета без непрерывных полноцветных переходов.'};
   if(raw.provenSingleAxis){
-    // A mathematically one-axis grayscale or tint can be represented as
-    // tonal coverage, not arbitrary independently varying surface colours.
-    return {...result,graphicEvidence:raw.exactLimited,singleAxisProof:exactSingleRay(data),kind:'tonal',
-      reason:'Исходные цвета меняются вдоль одной тональной оси.'};
+    // Keep established strict one-ray behavior, and the conservative tonal
+    // route when independent positive full-RGB plateaus are not established.
+    // An approximate chroma-ray result alone cannot short-circuit the
+    // stronger existing spatial/photo tests for demonstrably non-collinear
+    // protected opaque plateaus (e.g. neutral fills plus one chromatic hue).
+    const strict=exactSingleRay(data);
+    if(strict||!reconstructed||!hasOpaqueNonCollinearCores(data,w,h,regions))
+      return {...result,graphicEvidence:raw.exactLimited,singleAxisProof:strict,kind:'tonal',
+        reason:'Исходные цвета меняются вдоль одной тональной оси.'};
   }
   const fine=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/256)),false,regions);
   const coarse=plane(data,w,h,Math.max(2,Math.round(Math.max(w,h)/128)),true,regions);
@@ -549,6 +596,8 @@ export function screenV2Suitability(data:Pixels,w:number,h:number,regions:V2Regi
   };
   // The earlier exact-literal graphic shortcut may depend on the model.
   // Do not export the resolver unless that shortcut was impossible.
-  if(prepared&&!raw.exactLimited)prepared.resolve=m=>resolve(isReconstructed(m));
+  // The approximate-axis exception also depends on accepted reconstruction.
+  // Do not publish a source-only resolver for a model-dependent shortcut.
+  if(prepared&&!raw.exactLimited&&!raw.provenSingleAxis)prepared.resolve=m=>resolve(isReconstructed(m));
   return resolve(reconstructed);
 }

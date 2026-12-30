@@ -259,3 +259,23 @@ test('screen v2 suitability / contiguous supported low-difference spot cores do 
     assert.notEqual(s.kind,'photo',JSON.stringify({size,...s}));
   }
 });
+
+test('screen v2 suitability / approximate chroma ray cannot skip full spatial tests for positive non-collinear opaque plateaus',()=>{
+  const w=192,h=144,palette:V2Rgb[]=[[18,18,18],[168,168,168],[52,104,156]];
+  // More than twelve visible RGB values, all on the same chroma ray or
+  // neutral axis. Exact opaque gray/black/blue cores contradict a full RGB
+  // line; a thin neutral transition is not evidence of another source role.
+  const pixels=(noExactGray:boolean)=>rgba(w,h,(x,y)=>{
+    const t=x-64;let c:V2Rgb=x<64?palette[0]:x<80?[20+t*9,20+t*9,20+t*9]:x<132?palette[1]:palette[2];
+    if(noExactGray&&x>=80&&x<132){const v=168+(x+y)%2;c=[v,v,v];}
+    return [...c,255] as readonly [number,number,number,number];
+  });
+  const full=claimed(pixels(false),w,h,palette);
+  assert.equal(full.kind,'graphic',JSON.stringify(full));assert.equal(full.graphicEvidence,true);assert.equal(full.singleAxisProof,false);
+  // Even an adversarial candidate with reported corePixels cannot bypass
+  // the tonal branch without a real exact opaque 3x3 core of every needed role.
+  const weak=claimed(pixels(true),w,h,palette);
+  assert.equal(weak.kind,'tonal',JSON.stringify(weak));assert.equal(weak.graphicEvidence,false);assert.equal(weak.singleAxisProof,false);
+  const failed=claimed(pixels(false),w,h,palette,false);
+  assert.notEqual(failed.kind,'graphic','no shortcut waiver for failed reconstruction');
+});
