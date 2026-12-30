@@ -17,6 +17,35 @@ type Proxy=Awaited<ReturnType<typeof renderScreenProxy>>;
 const maxPixels=SMALL_GRADIENT_PIXELS;
 const maxLargePngInputBytes=12*1024*1024;
 
+// A cheap nomination only for an apparent photo. Do not decode every large
+// photograph a second time: exact endpoint plateaus should already be
+// visible as two substantial opaque constant blocks in the actual proxy.
+// Passing does NOT certify inks; the strict native/replay proof still must.
+function hasTwoProxyPlateaus(proxy:Proxy):boolean{
+  const {width:w,height:h,rgba:a}=proxy;
+  let previous=new Uint16Array(w),current=new Uint16Array(w);
+  const blocks=new Set<number>();
+  const color=(i:number)=>(a[4*i]<<16)|(a[4*i+1]<<8)|a[4*i+2];
+  for(let y=0;y<h;y++){
+    current.fill(0);
+    for(let x=0;x<w;x++){
+      const i=y*w+x;if(a[4*i+3]!==255)continue;
+      const c=color(i);
+      current[x]=x&&y&&color(i-1)===c&&color(i-w)===c&&color(i-w-1)===c?1+Math.min(current[x-1],previous[x],previous[x-1]):1;
+      if(current[x]>=8){
+        if(!blocks.has(c)){
+          // Distinct endpoint RGB, not two almost identical quantization bands.
+          for(const d of blocks)if(Math.max(Math.abs((c>>>16)-(d>>>16)),Math.abs(((c>>>8)&255)-((d>>>8)&255)),Math.abs((c&255)-(d&255)))>=16)return true;
+          if(blocks.size>=64)return false;
+          blocks.add(c);
+        }
+      }
+    }
+    [previous,current]=[current,previous];
+  }
+  return false;
+}
+
 // JPEG / VP8: use only the decoded, visible raster. Never infer the
 // pre-compression RGB or use a lossy tolerance to approve a price.
 async function compressed(bytes:Buffer,kind:'jpg'|'webp'){
@@ -35,15 +64,21 @@ async function compressed(bytes:Buffer,kind:'jpg'|'webp'){
 export async function proveRasterGradient(job:ScreenJob,prior:ScreenAnalysis,hash:string,primary:Proxy,
   sample:(side:number,smooth:boolean)=>Promise<Proxy>,deadline=Infinity):Promise<ScreenAnalysis|undefined>{
   const {product,project,plan,options,uploadsDir}=job;
+  const photo=prior.reviewCodes?.includes('photo')===true;
   if(performance.now()+500>=deadline||options.technology!=='plastisol'||prior.status!=='manual'||!prior.reviewCodes?.length||
-    prior.reviewCodes.some(c=>!['complex','form-limit','book'].includes(c))||
-    !prior.reviewCodes.some(c=>c==='form-limit'||c==='complex')||
+    prior.reviewCodes.some(c=>!['complex','form-limit','book','photo'].includes(c))||
+    (!photo&&!prior.reviewCodes.some(c=>c==='form-limit'||c==='complex'))||
+    (photo&&!prior.formCountsUnconfirmed)||
     plan.layerIndices.length!==1||plan.layerIds.length!==1||project.layers.filter(l=>l.visible).length!==1)return;
   const layer=project.layers[plan.layerIndices[0]];
   if(!layer?.visible||layer.id!==plan.layerIds[0]||layer.type!=='image'||layer.pieceId!==plan.pieceId||
     !layer.file||!/^[a-f0-9-]{36}\.(png|webp|jpg)$/.test(layer.file)||!layer.srcWidthPx||!layer.srcHeightPx||
     layer.srcWidthPx*layer.srcHeightPx>(layer.file.endsWith('.png')?MAX_GRADIENT_PIXELS:maxPixels))return;
   const large=layer.srcWidthPx*layer.srcHeightPx>maxPixels;
+  // Only the new strict large clamped PNG model can even challenge this
+  // classifier result. No JPEG, WebP, small raster, old full-axis model,
+  // multi-layer/photo subregion or approximate fit changes photo status.
+  if(photo&&(!large||!layer.file.endsWith('.png')||!hasTwoProxyPlateaus(primary)))return;
   const pixelLimit=large?MAX_GRADIENT_PIXELS:maxPixels;
   const byteLimit=large?maxLargePngInputBytes:4*1024*1024;
   const piece=product.pieces.find(p=>p.id===layer.pieceId),box=layerExtent(layer);
@@ -65,6 +100,11 @@ export async function proveRasterGradient(job:ScreenJob,prior:ScreenAnalysis,has
   const scale=sizeScale(product,project.size);
   const confirmed=advisory?undefined:fitRasterGradient(raw.data,raw.width,raw.height,deadline-750,diagnostics,{pixelWidthMm:layer.width*scale/raw.width,pixelHeightMm:layer.height*scale/raw.height});
   const fit=confirmed??diagnostics.ambiguousFit;
+  // A classified photograph remains review-only unless the whole opaque
+  // native source is exactly one clamped axis plus independent solids, with
+  // both truly visible endpoint blocks >=10x10, and all actual proxy
+  // samples below also match exactly. No ambiguity or residual threshold.
+  if(photo&&!confirmed?.strongClampedAxis)return;
   if(!fit){
     if(performance.now()<deadline&&'compressed' in raw&&prior.formCountsUnconfirmed&&hasCompressedRamp(raw.data,raw.width,raw.height)){
       return {...prior,mode:'tonal',reason:'Виден плавный переход, но после сжатия нельзя точно определить исходные краски. Для проверки загрузите оригинал в PNG или SVG. '+(prior.reason??'')};

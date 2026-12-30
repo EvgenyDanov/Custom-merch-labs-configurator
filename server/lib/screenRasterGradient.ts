@@ -62,7 +62,7 @@ function solve(indices: number[],w:number,h:number,lo:Float64Array,hi:Float64Arr
 
 export const SMALL_GRADIENT_PIXELS=524288;
 export const MAX_GRADIENT_PIXELS=9_000_000;
-type GradientFit={replay:Uint8ClampedArray;pigments:{rgb:V2Rgb;coverage:number}[];multiple?:true;ambiguousResidual?:true};
+type GradientFit={replay:Uint8ClampedArray;pigments:{rgb:V2Rgb;coverage:number}[];multiple?:true;ambiguousResidual?:true;clampedAxis?:true;strongClampedAxis?:true};
 export type GradientDiagnostics={ambiguousFit?:GradientFit};
 export type GradientPlacement={pixelWidthMm:number;pixelHeightMm:number};
 export function fitRasterGradient(data:Uint8Array,w:number,h:number,deadline=Infinity,diagnostics?:GradientDiagnostics,placement?:GradientPlacement):GradientFit|undefined{
@@ -380,11 +380,76 @@ function fitField(data:Uint8Array,w:number,h:number,deadline:number,placement?:G
   }
 }
 
+// Exact one-dimensional quantization constraints for t=clamp(a*i+b).
+// A visibly constant endpoint plateau is required; this is not a general
+// least-squares rescue of any line. All varying channels must admit the
+// same t interval at every byte. Clamp endpoints constrain only one side of
+// the unclamped field, allowing real authored constant endpoint regions.
+function fitClampedAxisLine(line:Uint32Array,light:boolean,deadline:number):{field:Uint32Array;weights:Float64Array}|undefined{
+  const length=line.length,start=line[0],end=line[length-1],A=unpack(start),B=unpack(end);
+  if(start===end||new Set(line).size<24)return;
+  let prefix=1,suffix=1;
+  while(prefix<length&&line[prefix]===start)prefix++;
+  while(suffix<length&&line[length-1-suffix]===end)suffix++;
+  if(Math.max(prefix,suffix)<Math.max(8,Math.ceil(length*.02)))return;
+  const f=(v:number)=>light?linear[2*v]:v;
+  const a=A.map(f),delta=B.map((v,k)=>f(v)-a[k]);
+  const lo=new Float64Array(length),hi=new Float64Array(length);
+  for(let i=0;i<length;i++){
+    if((i&255)===0&&performance.now()>=deadline)return;
+    const value=unpack(line[i]);let lower=0,upper=1;
+    for(let k=0;k<3;k++){
+      const d=delta[k],v=value[k];
+      if(!d){if(v!==A[k])return;continue;}
+      const r=(f(Math.max(0,v-.5))-a[k])/d,q=(f(Math.min(255,v+.5))-a[k])/d;
+      lower=Math.max(lower,Math.min(r,q));upper=Math.min(upper,Math.max(r,q));
+    }
+    if(lower>upper)return;lo[i]=lower;hi[i]=upper;
+  }
+  // With slope fixed, all pixel intervals intersect to an interval for b.
+  // If they do not, the two extrema exclude an entire half of slope-space:
+  // a*(i-j) >= lo[i]-hi[j]. Keep a bounded feasible interval, no fitting
+  // tolerance can approve a source. This is the 1D analogue of solve().
+  let minSlope=0,maxSlope=1;
+  for(let pass=0;pass<72;pass++){
+    if(performance.now()>=deadline||minSlope>maxSlope)return;
+    const slope=(minSlope+maxSlope)/2;
+    let low=-Infinity,high=Infinity,l=-1,u=-1;
+    for(let i=0;i<length;i++){
+      const off=slope*i;
+      if(lo[i]>0&&lo[i]-off>low){low=lo[i]-off;l=i;}
+      if(hi[i]<1&&hi[i]-off<high){high=hi[i]-off;u=i;}
+    }
+    if(l<0||u<0)return;
+    if(low<=high){
+      const offset=(low+high)/2;
+      if(!(slope>0)||offset>=0&&slope*(length-1)+offset<=1)return;
+      // Require a true clamped region with more than just the few endpoint
+      // bytes that would round to an extreme of an ordinary full ramp.
+      const plateau=Math.max(0,-offset/slope,(slope*(length-1)+offset-1)/slope);
+      if(plateau<Math.max(4,length*.01))return;
+      const field=new Uint32Array(length),weights=new Float64Array(length);
+      for(let i=0;i<length;i++){
+        const t=weights[i]=clamp(slope*i+offset);
+        const rgb=a.map((v,k)=>Math.round((light?255*encode(v+delta[k]*t):v+delta[k]*t)+1e-10));
+        field[i]=pack(rgb[0],rgb[1],rgb[2]);
+        // The entire native candidate line is independently evaluated from
+        // the model; byte-for-byte reconstruction, not residual copying.
+        if(field[i]!==line[i])return;
+      }
+      return {field,weights};
+    }
+    if(l===u)return;
+    const bound=(lo[l]-hi[u])/(l-u);
+    if(l>u){if(!(bound>minSlope))return;minSlope=bound;}
+    else{if(!(bound<maxSlope))return;maxSlope=bound;}
+  }
+}
+
 // A bounded exact proposal for large native sources. Find a complete
 // observed axis line; never infer invisible endpoints or reinterpret
 // downsampled colors. Every original pixel must be an exact field sample,
-// transparent, or a separately witnessed opaque solid. This excludes
-// general antialias at large sizes rather than losing small inks.
+// transparent, or a separately witnessed opaque solid.
 function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):GradientFit|undefined{
   let x0=w,x1=-1,y0=h,y1=-1,visible=0;
   for(let y=0;y<h;y++){
@@ -396,7 +461,10 @@ function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):Gradien
   }
   if(visible<4096||x1-x0<31||y1-y0<31)return;
   const rgb=(i:number)=>pack(data[4*i],data[4*i+1],data[4*i+2]);
-  const candidates=new Map<string,{horizontal:boolean;length:number;start:number;end:number;field:Uint32Array;centered:boolean}>();
+  const candidates=new Map<string,{horizontal:boolean;length:number;start:number;end:number;field:Uint32Array;centered:boolean;weights?:Float64Array}>();
+  // Keep the existing full-span proposal/search ordering verbatim. Only if
+  // neither axis had a complete full-span line, try the new plateau model.
+  for(const clamped of [false,true]){
   for(const horizontal of [true,false]){
     const length=horizontal?x1-x0+1:y1-y0+1;
     const cross=horizontal?y1-y0+1:x1-x0+1;
@@ -407,7 +475,20 @@ function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):Gradien
       if(data[4*index(0)+3]!==255||data[4*index(length-1)+3]!==255)continue;
       const start=rgb(index(0)),end=rgb(index(length-1)),A=unpack(start),B=unpack(end);
       if(Math.max(...A.map((v,i)=>Math.abs(v-B[i])))<16)continue;
-      for(const light of [false,true])for(const centered of [false,true]){
+      if(clamped){
+        const line=new Uint32Array(length);let opaque=true;
+        for(let i=0;i<length;i++){
+          const j=index(i);if(data[4*j+3]!==255){opaque=false;break;}line[i]=rgb(j);
+        }
+        if(!opaque)continue;
+        for(const light of [false,true]){
+          const fit=fitClampedAxisLine(line,light,deadline);
+          if(fit){
+            const key=(horizontal?'h:':'v:')+start+':'+end+':'+Array.from(fit.field).join(',');
+            candidates.set(key,{horizontal,length,start,end,centered:false,...fit});
+          }
+        }
+      }else for(const light of [false,true])for(const centered of [false,true]){
         const field=new Uint32Array(length),levels=new Set<number>();let match=true;
         const a=A.map(v=>light?linear[2*v]:v),b=B.map(v=>light?linear[2*v]:v);
         for(let i=0;i<length;i++){
@@ -430,10 +511,12 @@ function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):Gradien
     }
     if(candidates.size)break;
   }
+  if(candidates.size)break;
+  }
   if(candidates.size!==1||performance.now()>=deadline)return;
-  const {horizontal,length,start,end,field,centered}=candidates.values().next().value!;
+  const {horizontal,length,start,end,field,centered,weights}=candidates.values().next().value!;
   const residuals=new Map<number,{count:number;square:number}>();
-  let left=0,right=0;const bins=new Uint32Array(16),support=[0,0];
+  let left=0,right=0;const bins=new Uint32Array(16),support=[0,0],endpointSquares=[0,0];
   let prev=new Uint16Array(w),cur=new Uint16Array(w);
   for(let y=0;y<h;y++){
     if(performance.now()>=deadline)return;
@@ -442,9 +525,16 @@ function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):Gradien
       const i=y*w+x,a=data[4*i+3];if(!a)continue;
       const coord=horizontal?x-x0:y-y0,c=rgb(i);
       if(c===field[coord]){
-        const t=centered?(coord+.5)/length:coord/(length-1);
+        const t=weights?weights[coord]:centered?(coord+.5)/length:coord/(length-1);
         left+=1-t;right+=t;bins[Math.min(15,Math.floor(t*16))]++;
-        if(c===start)support[0]++;if(c===end)support[1]++;
+        const endpoint=c===start?0:c===end?1:-1;
+        if(endpoint>=0){
+          support[endpoint]++;
+          if(weights){
+            cur[x]=x&&y&&rgb(i-1)===c&&rgb(i-w)===c&&rgb(i-w-1)===c?1+Math.min(cur[x-1],prev[x],prev[x-1]):1;
+            endpointSquares[endpoint]=Math.max(endpointSquares[endpoint],cur[x]);
+          }
+        }
         continue;
       }
       // A true additional ink needs a native two-dimensional plateau of
@@ -473,7 +563,7 @@ function fitLargeAxis(data:Uint8Array,w:number,h:number,deadline:number):Gradien
   }
   const pigments=[{rgb:unpack(start),coverage:100*left/visible},{rgb:unpack(end),coverage:100*right/visible},
     ...Array.from(residuals,([c,r])=>({rgb:unpack(c),coverage:100*r.count/visible}))];
-  return {replay,pigments};
+  return {replay,pigments,...(weights?{clampedAxis:true as const,...(endpointSquares.every(v=>v>=10)?{strongClampedAxis:true as const}:{})}:{})};
 }
 
 // Advisory only for compressed full-frame ramps. Fit one spatial direction
