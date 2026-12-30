@@ -3,7 +3,7 @@
  * no image, export pixels, Pantone asset or stored order is changed. */
 import {analyzeScreenRgba, MAX_SCREEN_ANALYSIS_PIXELS, MAX_SCREEN_INK_BOOK, screenDeltaE2000, screenMatchPercent,
   screenRgbToLab, screenSourceInks, type ScreenAnalysis, type ScreenAnalysisOptions, type ScreenInk} from './screenAnalysis';
-import {screenRgbToLabD50, validLabD50} from './screenColorLab';
+import {screenRgbToLabD50, validLabD50,screenLinearRgbChord} from './screenColorLab';
 import {screenTechnologyAllowed} from './printApplications';
 import {SCREEN_PHOTOGRAPHIC_REASON} from './screenPhotoSuitability';
 import {screenProtectedSpotsFit,hasUnsupportedLegacyTonalExtras} from './screenEvidence';
@@ -456,6 +456,8 @@ function exactPaletteMayMix(keys:ReadonlySet<number>):boolean{
    if(den>0){const t=v.reduce((n,c,z)=>n+c*(p[z]-x[z]),0)/den;
     if(t>=.10&&t<=.90&&p.reduce((n,c,z)=>n+(c-x[z]-v[z]*t)**2,0)<=81)return true;
    }
+   const linear=screenLinearRgbChord(p,x,y);
+   if(linear&&linear.t>=.10&&linear.t<=.90&&linear.error<=3)return true;
    const mul:V2Rgb=[x[0]*y[0]/255,x[1]*y[1]/255,x[2]*y[2]/255];
    if(Math.hypot(p[0]-mul[0],p[1]-mul[1],p[2]-mul[2])<=12)return true;
   }

@@ -9,6 +9,17 @@ const hex=(rgb:readonly number[])=>'#'+rgb.map(v=>Math.max(0,Math.min(255,Math.r
 const f=(t:number)=>t>216/24389?Math.cbrt(t):(24389/27*t+16)/116;
 const inv=(t:number)=>t>6/29?t**3:(116*t-16)*27/24389;
 const encode=(v:number)=>v<=.0031308?12.92*v:1.055*Math.max(0,v)**(1/2.4)-.055;
+/** Digital linear-light interpolation witness, not a physical ink model.
+ * Same sRGB transfer and strict byte error as the source-literal ambiguity veto.
+ * Only callers with independent spatial conflict may revoke form certainty. */
+export function screenLinearRgbChord(p:readonly [number,number,number],a:readonly [number,number,number],b:readonly [number,number,number]){
+  const x=a.map(c=>linear(c/255)),y=b.map(c=>linear(c/255)),q=p.map(c=>linear(c/255)),v=y.map((c,k)=>c-x[k]);
+  const den=v.reduce((n,c)=>n+c*c,0);if(!den)return undefined;
+  const t=v.reduce((n,c,k)=>n+c*(q[k]-x[k]),0)/den;
+  if(t<=0||t>=1)return undefined;
+  const color=x.map((c,k)=>255*encode(c+t*v[k])) as [number,number,number];
+  return {t,color,error:Math.max(...p.map((c,k)=>Math.abs(c-color[k])))};
+}
 // Bradford-adapted sRGB -> XYZ D50 (ICC), then Lab.
 export function screenRgbToLabD50(rgb:readonly [number,number,number]):ScreenLab {
   const [r,g,b]=rgb.map(v=>linear(v/255));

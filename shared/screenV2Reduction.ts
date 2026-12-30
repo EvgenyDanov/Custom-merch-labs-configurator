@@ -1,4 +1,4 @@
-import {screenRgbToLabD50} from './screenColorLab';
+import {screenRgbToLabD50,screenLinearRgbChord} from './screenColorLab';
 import {screenDeltaE2000,type ScreenAnalysisOptions} from './screenAnalysis';
 import {verifyV2Palette,type V2Reconstruction} from './screenV2Reconstruction';
 import type {V2Rgb,V2Regions} from './screenV2Regions';
@@ -210,6 +210,10 @@ function ambiguousDependencies(data:Pixels,w:number,h:number,regions:V2Regions):
       if(distances[a][b]<15||distances[a][id]<5||distances[b][id]<5)continue;
       const fit=chord(c.rgb,A,B);
       let error=fit&&fit.t>=.10&&fit.t<=.90&&fit.error<=9?de(c.rgb,fit.color):Infinity;
+      // Digital linear-light interpolation is used by real compositors;
+      // require the SAME positive spatial conflict and keep every candidate.
+      const linear=screenLinearRgbChord(c.rgb,A,B);
+      if(linear&&linear.t>=.10&&linear.t<=.90&&linear.error<=3)error=Math.min(error,de(c.rgb,linear.color));
       // A separate ambiguity-only hypothesis for a dark overlapping
       // raster: a subtractive/display-multiply color can be below both
       // endpoints, so an RGB chord alone cannot establish its independence.
