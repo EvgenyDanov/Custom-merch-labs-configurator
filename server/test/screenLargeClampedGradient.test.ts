@@ -61,8 +61,9 @@ for(const d of designs)test('large clamped native gradient: '+d.name,()=>{
   assert.equal(Buffer.compare(Buffer.from(rgba.buffer),Buffer.from(fit.replay.buffer)),0,'all native visible bytes must match');
   assert.ok(Math.abs(fit.pigments.reduce((sum,p)=>sum+p.coverage,0)-100)<1e-8);
 });
+const tinyDesign:Design={...designs[0],name:'tiny-independent',spot:[96,40,130],patch:[500/1193,400/991,512/1193,412/991]};
 test('large clamped native gradient retains a tiny independently supported spot',()=>{
-  const d:Design={...designs[0],name:'tiny-independent',spot:[96,40,130],patch:[500/1193,400/991,512/1193,412/991]};
+  const d=tinyDesign;
   const rgba=render(d),fit=fitRasterGradient(rgba,d.w,d.h);assert.ok(fit);
   assert.deepEqual(fit.pigments.map(p=>rgbHex(p.rgb)).sort(),keyset(d));
   const tiny=fit.pigments.find(p=>rgbHex(p.rgb)==='#602882');assert.ok(tiny&&tiny.coverage<.02);
@@ -96,7 +97,7 @@ test('large clamped PNG uploaded quote: two endpoint inks plus independent patch
   const p=product();ctx.db.insertProduct(p);
   const pub=ctx.db.publishProduct(p,p.createdAt),settings=defaultScreenSettings();settings.enabled=true;
   const expectedFailures:string[]=[];
-  for(const d of [designs[0],designs[1]]){
+  for(const d of [designs[0],designs[1],tinyDesign]){
     const rgba=render(d),canvas=createCanvas(d.w,d.h),cx=canvas.getContext('2d'),image=cx.createImageData(d.w,d.h);
     image.data.set(rgba);cx.putImageData(image,0,0);
     const bytes=canvas.toBuffer('image/png',d===designs[0]?{compressionLevel:0}:undefined);
