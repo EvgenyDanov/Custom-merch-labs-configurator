@@ -27,11 +27,11 @@ export interface V5VectorPaintWitness extends V5AuthoredPaint {native:Visibility
 export interface V5VectorDiagnostic {
  diagnosticOnly:true;canPrice:false;physicalInkCountCertified:false;
  reason:'accepted'|'unresolved-paints'|'invalid-options'|'multi-layer'|'unsupported-layer'|'clip-or-crop'|'invalid-source'|'unsupported-vector'|'dimension-mismatch'|'diagnostic-work-budget'|'renderer-disagreement'|'reconstruction-mismatch'|'source-changed'|'render-error';
- sourceHash?:string;detail?:string;fractionalPaintOpacity?:true;localLeafUse?:true;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
+ sourceHash?:string;detail?:string;fractionalPaintOpacity?:true;opaqueTwoStopGradient?:true;gradientSyntaxPresent?:true;canonicalHighParity?:true;localLeafUse?:true;nativeDimensions?:[number,number];proxyDimensions?:[number,number];cropApplied?:boolean;completeVisibilityWitness:boolean;
  paints:V5VectorPaintWitness[];observedSourceColors:string[];unresolvedSourceColors:string[];provenCoveredSourceColors:string[];
  nativeReplay?:ReplayError;composedReplay?:ReplayError;
 }
-export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;localLeafUse?:boolean;exactStaticSourceColors?:readonly string[]}
+export interface V5VectorGroupOptions {maxSide?:number;maxDiagnosticColors?:number;maxRenderPixels?:number;fractionalPaintOpacity?:boolean;singleInkGradient?:boolean;opaqueTwoStopGradient?:boolean;localLeafUse?:boolean;exactStaticSourceColors?:readonly string[]}
 function pixels(i:Image):Plane {const c=createCanvas(i.width,i.height),ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {rgba:ctx.getImageData(0,0,i.width,i.height).data,width:i.width,height:i.height};}
 function dimensions(a:Plane,b:Plane){return a.width===b.width&&a.height===b.height&&a.rgba.length===b.rgba.length;}
 function exactPixels(a:Plane,b:Plane){return dimensions(a,b)&&Buffer.from(a.rgba.buffer,a.rgba.byteOffset,a.rgba.byteLength).equals(Buffer.from(b.rgba.buffer,b.rgba.byteOffset,b.rgba.byteLength));}
@@ -84,7 +84,10 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  // The larger palette rescue is not an alternate SVG parser. It may only
  // corroborate ALL of an already detected static 9–12-color palette, with
  // the original worker's render bound and no optional paint features.
- const exact=options.exactStaticSourceColors;
+ const exact=options.exactStaticSourceColors,twoStops=options.opaqueTwoStopGradient===true;
+ // The new route has the same 5MP render ceiling as existing authored
+ // proofs. It is not a switch for expanding the opacity/local-use grammar.
+ if(twoStops&&(side!==512||maxColors>8||maxWork>5_000_000||options.fractionalPaintOpacity||options.singleInkGradient||options.localLeafUse||exact!==undefined))return out;
  if(exact!==undefined&&(!Array.isArray(exact)||exact.length<9||exact.length>12||exact.length!==maxColors||
   exact.some(v=>typeof v!=='string'||!/^#[a-f0-9]{6}$/.test(v))||new Set(exact).size!==exact.length||
   side!==512||maxWork>5_000_000||options.fractionalPaintOpacity||options.singleInkGradient||options.localLeafUse))return out;
@@ -92,15 +95,33 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  if(plan.layerIndices.length!==1||plan.layerIds.length!==1||project.layers.filter(l=>l.visible).length!==1){out.reason='multi-layer';return out;}
  const l=project.layers[plan.layerIndices[0]];
  if(!l||l.id!==plan.layerIds[0]||l.pieceId!==plan.pieceId||l.type!=='image'||!l.visible||!l.file||!FILE.test(l.file)||product.id!==project.productId||product.version!==project.productVersion){out.reason='unsupported-layer';return out;}
+ if(twoStops&&(!Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx||l.srcWidthPx<1||l.srcHeightPx<1||l.srcWidthPx*l.srcHeightPx>262144)){out.reason='dimension-mismatch';return out;}
  if(![l.cx,l.cy,l.rotation,l.width,l.height,plan.x0,plan.x1,plan.y0,plan.y1].every(Number.isFinite)||l.width<=0||l.height<=0||plan.x0>=plan.x1||plan.y0>=plan.y1){out.reason='clip-or-crop';return out;}
  try{out.cropApplied=!!screenGroupCrop(product,project,plan);}catch{out.reason='clip-or-crop';return out;}
  const b=layerExtent(l),extentClipped=plan.x0>b.x0+1e-7||plan.y0>b.y0+1e-7||plan.x1<b.x1-1e-7||plan.y1<b.y1-1e-7;const clipped=out.cropApplied||extentClipped;
  let source:Source;const file=l.file;
  try{source=readSource(uploadsDir,file);}catch{out.reason='invalid-source';return out;}
  out.sourceHash=source.hash;
+ if(source.bytes.length<=32768&&(source.bytes.includes(Buffer.from('<linearGradient'))||source.bytes.includes(Buffer.from('<radialGradient'))))out.gradientSyntaxPresent=true;
  let doc:ReturnType<typeof inspectV5VectorDocument>;
  let newStatic=false,env:ReturnType<typeof normalizedScreenStaticVectorCropEnvelope>;
- try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,singleInkGradient:options.singleInkGradient});}catch(e){
+ if(twoStops){
+  // This is an exclusive parser attempt on the unchanged direct SVG, or
+  // its already recognized own trimPrint envelope. No arbitrary nesting;
+  // the latter still requires the exact original native crop proof below.
+  if(!out.gradientSyntaxPresent){out.reason='unsupported-vector';return out;}
+  try{doc=inspectV5VectorDocument(source.bytes,{opaqueTwoStopGradient:true});}
+  catch(e){
+   try{
+    env=normalizedScreenStaticVectorCropEnvelope(source.bytes);
+    if(!env||!/^<svg[ \t\r\n>]/.test(env.inner.subarray(0,6).toString('latin1'))||env.inner.includes(Buffer.from('<!--')))throw e;
+    doc=inspectV5VectorDocument(env.inner,{opaqueTwoStopGradient:true});
+    if(doc.width!==env.sourceWidth||doc.height!==env.sourceHeight)throw Error('gradient-envelope-dimensions');
+    newStatic=true;
+   }catch(f){out.reason='unsupported-vector';out.detail=f instanceof Error?f.message:'parse-failed';return out;}
+  }
+  if(!doc.opaqueTwoStopGradient){out.reason='unsupported-vector';return out;}
+ }else try{doc=inspectV5VectorDocument(source.bytes,{fractionalPaintOpacity:options.fractionalPaintOpacity,singleInkGradient:options.singleInkGradient});}catch(e){
   try{
    if(source.bytes.length>32768||!Number.isSafeInteger(l.srcWidthPx)||!Number.isSafeInteger(l.srcHeightPx)||!l.srcWidthPx||!l.srcHeightPx)throw e;
    env=normalizedScreenStaticVectorCropEnvelope(source.bytes);
@@ -126,7 +147,8 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
  if(exact&&(doc.fractionalPaintOpacity||doc.singleInkGradient||doc.localLeafUse||doc.paints.map(p=>p.sourceHex).sort().join(',')!==[...exact].sort().join(','))){out.reason='unsupported-vector';out.detail='static-source-colors-mismatch';return out;}
  if(doc.fractionalPaintOpacity)out.fractionalPaintOpacity=true;
  if(doc.localLeafUse)out.localLeafUse=true;
- if((doc.fractionalPaintOpacity||newStatic||exact)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
+ if(doc.opaqueTwoStopGradient)out.opaqueTwoStopGradient=true;
+ if((doc.fractionalPaintOpacity||newStatic||exact||twoStops)&&(extentClipped||!screenGroupIsUnclippedForProof(product,project,plan,side))){out.reason='clip-or-crop';return out;}
  // Recolor the *same* validated envelope, not a bare inner raster. The
  // only generated strings are the existing validated canonical AST/masks.
  const maskBytes=(svg:string)=>env?Buffer.concat([source.bytes.subarray(0,env.inner.byteOffset-source.bytes.byteOffset),Buffer.from(svg),source.bytes.subarray(-12)]):Buffer.from(svg);
@@ -140,7 +162,7 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
   const original=await loadImage(source.bytes),w=original.width,h=original.height;
   const expectedW=env?.crop.width??doc.width,expectedH=env?.crop.height??doc.height;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>2048||h>2048||w*h>MAX_PIXELS||
-   (newStatic?(w!==expectedW||h!==expectedH):(Math.abs(w-expectedW)>1||Math.abs(h-expectedH)>1))||
+   (newStatic||twoStops?(w!==expectedW||h!==expectedH):(Math.abs(w-expectedW)>1||Math.abs(h-expectedH)>1))||
    (l.srcWidthPx!==undefined&&l.srcWidthPx!==w)||(l.srcHeightPx!==undefined&&l.srcHeightPx!==h)){out.reason='dimension-mismatch';return out;}
   out.nativeDimensions=[w,h];spend(w*h);
   const native=pixels(original);
@@ -163,10 +185,10 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
   const composed=await render(original);spend(composed.width*composed.height);out.proxyDimensions=[composed.width,composed.height];
   const canonicalBytes=maskBytes(doc.canonical);spend(w*h+composed.width*composed.height);
   // Identical byte input to the same renderer needs no second native decode.
-  if(!(doc.singleInkGradient||newStatic)||!source.bytes.equals(canonicalBytes)){
+  if(twoStops||!(doc.singleInkGradient||newStatic)||!source.bytes.equals(canonicalBytes)){
    const normalized=await loadImage(canonicalBytes);
    const n=pixels(normalized),p=await render(normalized);
-   if(doc.localLeafUse){
+   if(doc.localLeafUse||twoStops){
     if(!exactPixels(native,n)||!exactPixels(composed,p)){out.reason='renderer-disagreement';return out;}
     // Native equality is insufficient for real scaled groups (the same
     // source may sample differently at production proxy sizes).
@@ -174,6 +196,7 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
     spend(highBound);const high=await render(original,1024);work-=highBound-high.width*high.height;
     spend(highBound);const highCanonical=await render(normalized,1024);work-=highBound-highCanonical.width*highCanonical.height;
     if(!exactPixels(high,highCanonical)){out.reason='renderer-disagreement';return out;}
+    if(twoStops)out.canonicalHighParity=true;
    }else if(!dimensions(native,n)||!dimensions(composed,p)||!alreadyClose(diff(native,n))||!alreadyClose(diff(composed,p))){out.reason='renderer-disagreement';return out;}
   }
   const nr=new Replay(native),pr=new Replay(composed);
@@ -187,7 +210,7 @@ export async function inspectScreenV5VectorGroup(product:Product,project:Project
    // A >50% source contribution cannot be explained by that coincident AA
    // fringe alone. Keep weaker authored hues unresolved, not discarded.
    const nativeStrong=nv.purePairedPixels>0||nv.maxContribution>127.5,composedStrong=pv.purePairedPixels>0||pv.maxContribution>127.5;
-   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity||newStatic||exact)||composedStrong)?'visible':!exact&&!newStatic&&!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
+   const state=nv.positivePixels&&pv.positivePixels&&nativeStrong&&(!(clipped||doc.fractionalPaintOpacity||newStatic||exact||twoStops)||composedStrong)?'visible':!twoStops&&!exact&&!newStatic&&!doc.fractionalPaintOpacity&&a.allCommandsCovered&&!nv.positivePixels&&!pv.positivePixels?'covered':'unresolved';
    witnesses.push({...a,native:nv,composed:pv,state});
   }
   out.nativeReplay=nr.finish();out.composedReplay=pr.finish();

@@ -82,7 +82,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   if(process.env.SCREEN_SEPARATION_V2==='0'||job.options.technology!=='plastisol'||prior.status==='empty'||prior.continuousToneUnconfirmed||
     prior.reviewCodes?.some(code=>code==='photo'||code==='invalid'))return prior;
   const layers=job.plan.layerIndices.map(i=>job.project.layers[i]);
-  let palette:ReturnType<typeof literalPalette>=[],fractionalVector=false,exactHighStatic=false;
+  let palette:ReturnType<typeof literalPalette>=[],fractionalVector=false,exactHighStatic=false,opaqueTwoStopVector=false;
   if(layers.length>0&&layers.length<=8&&layers.every(l=>l?.visible&&l.type==='text'&&!l.file)){
     const declared=[...new Set(layers.map(l=>l.color?.toLowerCase()))].sort().join(',');
     if(confirmed(prior)&&sourceKeys(prior)===declared)return prior;
@@ -115,6 +115,16 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
         exactHighStatic=true;
       }
     }
+    // The existing one-ink opacity gradient remains untouched. A separate
+    // literal two-stop source proof may run only after the normal parser
+    // declined before rendering. Unlike a guessed raster corridor, two
+    // explicit source colors can correct even a confirmed phantom overcount.
+    if(a.sourceHash===source.hash&&a.reason==='unsupported-vector'&&a.gradientSyntaxPresent&&!exactHighStatic){
+      const two=await inspectScreenV5VectorGroup(job.product,job.project,job.plan,job.uploadsDir,
+        {maxSide:512,maxDiagnosticColors:8,maxRenderPixels:5_000_000,opaqueTwoStopGradient:true});
+      if(two.sourceHash===source.hash&&two.reason==='accepted'&&two.opaqueTwoStopGradient&&two.canonicalHighParity&&two.completeVisibilityWitness&&two.nativeReplay&&two.composedReplay&&
+        two.paints.every(p=>p.state==='visible')){a=two;opaqueTwoStopVector=true;}
+    }
     if(a.sourceHash===source.hash&&a.reason==='accepted'&&a.completeVisibilityWitness&&a.nativeReplay&&a.composedReplay){palette=literalPalette(a.paints);fractionalVector=a.fractionalPaintOpacity===true;}
     }
   }else if(layers.length>=2&&layers.length<=4&&layers.every(l=>l?.visible&&l.type==='image'&&l.file?.endsWith('.svg'))){
@@ -131,6 +141,7 @@ async function authoredProof(job:ScreenJob,prior:ScreenAnalysis,sources:(ReturnT
   // Do not perturb previously confirmed source keys or effect references
   // where the actual source palette and physical form rows agree.
   if(!result||exactHighStatic&&(sourceKeys(prior)!==sourceKeys(result)||prior.inks.length!==result.inks.length)||confirmed(prior)&&sourceKeys(prior)===sourceKeys(result)&&prior.inks.length===result.inks.length)return prior;
+  if(opaqueTwoStopVector)return {...result,mode:'tonal',reason:[result.reason,'Исходные краски авторского градиента подтверждены; промежуточные оттенки воспроизводятся растровым переходом. Плотности и наложения проверит технолог.'].filter(Boolean).join(' ')};
   return fractionalVector?{...result,mode:'tonal',reason:[result.reason,'Прозрачность авторских элементов предполагает растровое нанесение; плотности и наложения проверит технолог.'].filter(Boolean).join(' ')}:result;
 }
 

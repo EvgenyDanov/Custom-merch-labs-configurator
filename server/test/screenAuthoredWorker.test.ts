@@ -64,7 +64,7 @@ for(const clockJump of [undefined,'svg','text'] as const)test('actual worker rec
    assert.deepEqual(p.result.analysis,p.baseline);
  assert.ok([a,b].some(p=>p.result.analysis.reason?.includes('авторскими элементами')),JSON.stringify([a,b]));
  assert.ok(c.result.analysis.reason?.includes('авторскими элементами'),JSON.stringify(c));
- const unsupported='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160"><defs><linearGradient id="g"><stop offset="0" stop-color="#7f4617"/><stop offset="1" stop-color="#235578"/></linearGradient></defs><rect width="320" height="160" fill="url(#g)"/></svg>';
+ const unsupported='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160"><defs><linearGradient id="g"><stop offset="0" stop-color="#7f4617"/><stop offset="0.5" stop-color="#514e48"/><stop offset="1" stop-color="#235578"/></linearGradient></defs><rect width="320" height="160" fill="url(#g)"/></svg>';
  fs.writeFileSync(path.join(dir,file),unsupported);
  const rejected=await run([layer],'#191919');
  assert.deepEqual(rejected.result.analysis,rejected.baseline);
