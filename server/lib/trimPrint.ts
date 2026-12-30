@@ -4,6 +4,7 @@ import { HttpError } from './guards';
 import { printBounds, stripHeight } from '../../shared/printBounds';
 import type {PrintUploadKind} from '../../shared/printUpload';
 import {opacityProofEligible} from './uploadOpacityProof';
+import {tryExactStraightCrop} from './trimStraightProof';
 
 export async function trimPrint(img:Image, source:Buffer, kind:PrintUploadKind):Promise<{image:Image|Canvas;bytes?:Buffer;opaqueWebp?:true}> {
   if (kind==='jpg') return {image:img};
@@ -35,5 +36,7 @@ export async function trimPrint(img:Image, source:Buffer, kind:PrintUploadKind):
   }
   const canvas=createCanvas(width,height);
   canvas.getContext('2d').drawImage(img,left,top,width,height,0,0,width,height);
-  return {image:canvas,bytes:canvas.toBuffer('image/png')};
+  const legacy=canvas.toBuffer('image/png');
+  const exact=kind==='png'?await tryExactStraightCrop(source,kind,crop,legacy):undefined;
+  return {image:canvas,bytes:exact??legacy};
 }
